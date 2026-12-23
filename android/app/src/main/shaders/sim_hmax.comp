@@ -1,0 +1,20 @@
+#version 460
+// Propagates the largest smoothing length up the tree so the force pass can find neighbors j
+// whose kernel reaches particle i even when i's own kernel does not reach j.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint k = gl_GlobalInvocationID.x;
+    uint l = pc.first;
+    if (k >= cfg.level[l].y) return;
+    uint begin = k * TREE_ARITY;
+    float h = 0.0;
+    if (l == 0u) {
+        for (uint i = begin; i < min(begin + TREE_ARITY, cfg.n); ++i) h = max(h, pred[i].w);
+    } else {
+        uint base = cfg.level[l - 1u].x;
+        for (uint c = begin; c < min(begin + TREE_ARITY, cfg.level[l - 1u].y); ++c) h = max(h, boxMin[base + c].w);
+    }
+    boxMin[cfg.level[l].x + k].w = h;
+}

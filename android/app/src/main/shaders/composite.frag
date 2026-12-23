@@ -1,0 +1,73 @@
+#version 460
+// Scene + bloom + analytic shells, ACES filmic tone mapping, sRGB encoding and dither.
+#include "render_common.glsl"
+layout(set = 1, binding = 0) uniform sampler2D sceneTex;
+layout(set = 1, binding = 1) uniform sampler2D depthTex;
+layout(set = 1, binding = 2) uniform sampler2D bloomTex;
+layout(set = 1, binding = 3) uniform sampler2D normalTex;
+layout(location = 0) in vec2 vUv;
+layout(location = 0) out vec4 outColor;
+
+// ACES RRT + ODT fit by Stephen Hill (linear sRGB in, linear sRGB out).
+vec3 aces(vec3 c) {
+    const mat3 inM = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
+    const mat3 outM = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
+    c = inM * c;
+    c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
+    return clamp(outM * c, 0.0, 1.0);
+}
+
+void main() {
+    vec4 scene = texture(sceneTex, vUv);
+    float sceneDepth = scene.a > 1e-3 ? texture(depthTex, vUv).r / scene.a : 1e6;
+    vec2 ndc = vUv * 2.0 - 1.0;
+    vec3 ray = viewRay(ndc);
+    float cosView = dot(ray, fr.camForward.xyz);
+
+    // Light the resolved surface: sunlit crust, a molten sheen, and limb darkening of the glow.
+    vec3 color = scene.rgb;
+    vec4 nb = texture(normalTex, vUv);
+    float solid = length(nb.xyz);
+    if (solid > 0.01) {
+        vec3 n = nb.xyz / solid;
+        vec3 v = vec3(-dot(ray, fr.camRight.xyz), -dot(ray, fr.camUp.xyz), cosView);
+        vec3 l = vec3(dot(fr.sun.xyz, fr.camRight.xyz), dot(fr.sun.xyz, fr.camUp.xyz), -dot(fr.sun.xyz, fr.camForward.xyz));
+        float nv = clamp(dot(n, v), 0.0, 1.0);
+        float nl = max(dot(n, l), 0.0);
+        float nh = max(dot(n, normalize(l + v)), 0.0);
+        float glowLum = dot(scene.rgb, vec3(0.2126, 0.7152, 0.0722));
+        color *= mix(1.0, 0.42 + 0.70 * nv, solid);
+        vec3 crust = fr.surface.rgb * (nl * fr.surface.w);
+        float sheen = pow(nh, 70.0) * 0.55 + pow(nh, 14.0) * 0.07;
+        color += solid * (crust + sheen * step(0.0, nl) * smoothstep(0.0, 0.2, nl) * vec3(1.0, 0.96, 0.9));
+        color += solid * pow(1.0 - nv, 4.0) * (0.02 + 0.5 * min(glowLum, 1.0)) * scene.rgb;
+    }
+    color += texture(bloomTex, vUv).rgb * fr.output_.w;
+    for (int k = 0; k < MAX_SHELLS; ++k) {
+        float rim = fr.shellColor[k].w;
+        if (rim <= 0.0) continue;
+        vec3 oc = fr.camPos.xyz - fr.shell[k].xyz;
+        float R = fr.shell[k].w;
+        float b = dot(oc, ray);
+        float disc = b * b - dot(oc, oc) + R * R;
+        if (disc <= 0.0) continue;
+        float s = sqrt(disc);
+        for (int side = -1; side <= 1; side += 2) {
+            float t = -b + float(side) * s;
+            if (t <= 0.0) continue;
+            float facing = s / R;  // |cos| between the ray and the shell normal at both crossings
+            float glow = pow(1.0 - facing, rim) + 0.035;
+            float hidden = t * cosView > sceneDepth ? scene.a : 0.0;
+            color += fr.shellColor[k].rgb * glow * (1.0 - 0.96 * hidden);
+        }
+    }
+
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = max(mix(vec3(luma), color, 1.18), 0.0);  // offset the desaturation of the filmic curve
+    color = aces(color * fr.sun.w);
+    color = max(color - 0.0012, 0.0);  // the filmic toe never quite reaches zero; OLED black must
+    vec3 display_ = toDisplay(color);
+    float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    display_ += (noise - 0.5) / 255.0 * step(1e-4, max(color.r, max(color.g, color.b)));
+    outColor = vec4(display_, 1.0);
+}

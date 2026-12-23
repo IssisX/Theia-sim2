@@ -1,0 +1,97 @@
+#version 460
+// Each particle becomes a camera-facing quad carrying its SPH kernel. The fragment stage turns
+// kernel column density into opacity, so the sorted blend integrates emission and absorption
+// through the body like a ray-marched volume.
+#include "render_common.glsl"
+layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
+layout(std430, set = 0, binding = 2) readonly buffer OrderBlock { uint order[]; };
+layout(std430, set = 0, binding = 3) readonly buffer RampBlock { vec4 ramp[]; };
+
+layout(location = 0) out vec2 vUv;
+layout(location = 1) flat out vec4 vEmission;   // rgb, optical depth through the center
+layout(location = 2) flat out vec4 vAlbedo;     // ambient rgb, view depth
+layout(location = 3) flat out vec4 vNormal;     // view-space normal, lighting weight
+
+vec4 sampleRamp(int row, float x) {
+    float f = clamp(x, 0.0, 1.0) * float(RAMP_SAMPLES - 1);
+    int i = min(int(f), RAMP_SAMPLES - 2);
+    return mix(ramp[row * RAMP_SAMPLES + i], ramp[row * RAMP_SAMPLES + i + 1], f - float(i));
+}
+vec3 octDecodeN(vec2 e) {
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return normalize(n);
+}
+
+void main() {
+    uint id = order[uint(gl_VertexIndex) >> 2];
+    vec2 corner = vec2(gl_VertexIndex & 1, (gl_VertexIndex >> 1) & 1) * 2.0 - 1.0;
+    RenderParticle p = part[id];
+    vec3 rel = p.posH.xyz - fr.camPos.xyz;
+    float z = dot(rel, fr.camForward.xyz);
+    float h = p.posH.w;
+    vUv = corner;
+    vEmission = vAlbedo = vNormal = vec4(0.0);
+    if (z < fr.range.x) {
+        gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+        return;
+    }
+
+    vec2 a = unpackHalf2x16(p.attr.x);
+    vec2 b = unpackHalf2x16(p.attr.y);
+    float tempK = a.x * 1000.0, speed = a.y, rho = b.x, heating = b.y;
+    uint mat = p.attr.z & 15u, phase = (p.attr.z >> 4) & 15u, clump = (p.attr.z >> 8) & 31u;
+    bool escaping = (p.attr.z & (1u << 13)) != 0u;
+    float surface = float((p.attr.z >> 16) & 255u) / 255.0;
+    bool iron = (mat & 1u) != 0u;
+    float mass = fr.replay.z;
+
+    // Column density through the kernel center: 0.557 m / h^2 for the Wendland C2 kernel.
+    float column = 0.557 * mass / (h * h);
+    float condensed = smoothstep(0.03, 0.11, rho);
+    vec3 emission = vec3(0.0), albedo = vec3(0.0);
+    float kappa;
+    uint mode = fr.mode.x;
+    if (mode == VIEW_THERMAL) {
+        vec4 bb = sampleRamp(iron ? RAMP_IRON : RAMP_BLACKBODY, tempK / RAMP_MAX_KELVIN);
+        emission = bb.rgb * bb.w;
+        if (iron) {
+            // Shade the core as a body of its own so it reads as a sphere through the mantle.
+            vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
+            float edge = smoothstep(0.10, 0.35, surface);
+            float nv = clamp(-dot(n, normalize(rel)), 0.0, 1.0);
+            float nl = max(dot(n, fr.sun.xyz), 0.0);
+            emission *= mix(1.5, 0.55 + 1.15 * nv * nv + 0.9 * nl * nl, edge);
+            emission += edge * pow(nl, 14.0) * vec3(0.9, 1.1, 1.2);
+        }
+        albedo = vec3(0.0015);
+        kappa = iron ? 42.0 : mix(24.0, 6.5, condensed);
+        // Freshly shocked matter outshines its surroundings while the front passes.
+        emission *= 1.0 + 1.5 * clamp(heating * 0.35, 0.0, 1.5);
+    } else {
+        vec3 c;
+        if (mode == VIEW_VELOCITY) c = sampleRamp(RAMP_VELOCITY, speed / RAMP_MAX_SPEED).rgb;
+        else if (mode == VIEW_MATERIAL) c = fr.materialColor[mat & 3u].rgb;
+        else c = fr.phaseColor[min(phase, 4u)].rgb * (0.35 + 0.9 * smoothstep(300.0, 9000.0, tempK));
+        emission = c * 0.42;
+        albedo = vec3(0.0);
+        kappa = iron ? 40.0 : 20.0;
+    }
+    if (escaping && (fr.mode.y & OVERLAY_ESCAPE) != 0u) emission = emission * 0.5 + vec3(0.10, 0.42, 0.62);
+    if (fr.mode.w != 0u && clump == fr.mode.w) emission = emission * 1.25 + vec3(0.03, 0.05, 0.05);
+
+    // Sub-pixel particles keep their total light by growing to one pixel and thinning out.
+    float radius = 2.0 * h;
+    float pixel = z * 2.0 / (fr.camPos.w * fr.target.y);
+    float grown = max(radius, 1.1 * pixel);
+    float tau = kappa * column * (radius * radius) / (grown * grown);
+    tau = max(tau, 0.02 * condensed);
+
+    vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
+    vNormal = vec4(dot(n, fr.camRight.xyz), dot(n, fr.camUp.xyz), -dot(n, fr.camForward.xyz),
+                   smoothstep(0.06, 0.3, surface) * condensed);
+    vEmission = vec4(emission, tau);
+    vAlbedo = vec4(albedo, z);
+    vec3 world = p.posH.xyz + (fr.camRight.xyz * corner.x + fr.camUp.xyz * corner.y) * grown;
+    gl_Position = fr.viewProj * vec4(world, 1.0);
+}

@@ -1,0 +1,43 @@
+#version 460
+// Tree leaves: bounds and multipole moments of each run of eight particles.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint k = gl_GlobalInvocationID.x;
+    if (k >= cfg.level[0].y) return;
+    uint begin = k * TREE_ARITY;
+    uint end = min(begin + TREE_ARITY, cfg.n);
+    vec3 lo = vec3(1e30), hi = vec3(-1e30), com = vec3(0.0);
+    float m = 0.0;
+    vec3 origin = pos[begin].xyz;  // sum offsets, not positions, to keep float precision far from the origin
+    for (uint i = begin; i < end; ++i) {
+        vec4 p = pos[i];
+        lo = min(lo, p.xyz);
+        hi = max(hi, p.xyz);
+        com += p.w * (p.xyz - origin);
+        m += p.w;
+    }
+    com = origin + com / m;
+    float r2max = 0.0;
+    float qxx = 0.0, qxy = 0.0, qxz = 0.0, qyy = 0.0, qyz = 0.0, qzz = 0.0;
+    for (uint i = begin; i < end; ++i) {
+        vec4 p = pos[i];
+        vec3 d = p.xyz - com;
+        float r2 = dot(d, d);
+        r2max = max(r2max, r2);
+        qxx += p.w * (3.0 * d.x * d.x - r2);
+        qyy += p.w * (3.0 * d.y * d.y - r2);
+        qzz += p.w * (3.0 * d.z * d.z - r2);
+        qxy += p.w * 3.0 * d.x * d.y;
+        qxz += p.w * 3.0 * d.x * d.z;
+        qyz += p.w * 3.0 * d.y * d.z;
+    }
+    float r = sqrt(r2max) * 1.00001 + 1e-6;
+    float open = r * cfg.invTheta;
+    nodeA[k] = vec4(com, open * open);
+    nodeB[k] = vec4(m, qxx, qxy, qxz);
+    nodeC[k] = vec4(qyy, qyz, qzz, r);
+    boxMin[k] = vec4(lo, 0.0);
+    boxMax[k] = vec4(hi, 0.0);
+}

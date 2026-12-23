@@ -1,0 +1,53 @@
+#version 460
+// Barnes-Hut self-gravity with quadrupole moments over the implicit tree.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint i = pc.first + gl_GlobalInvocationID.x;
+    if (gl_GlobalInvocationID.x >= pc.count) return;
+    vec3 xi = pos[i].xyz;
+    vec3 a = vec3(0.0);
+    float phi = 0.0;
+    int lvl = int(cfg.levels) - 1;
+    uint idx = 0u;
+    while (true) {
+        uint node = cfg.level[lvl].x + idx;
+        vec4 na = nodeA[node];
+        vec3 d = xi - na.xyz;
+        float r2 = dot(d, d);
+        if (r2 <= na.w) {
+            if (lvl > 0) {
+                --lvl;
+                idx *= TREE_ARITY;
+                continue;
+            }
+            uint begin = idx * TREE_ARITY;
+            uint end = min(begin + TREE_ARITY, cfg.n);
+            for (uint j = begin; j < end; ++j) {
+                vec4 pj = pos[j];
+                vec3 dx = xi - pj.xyz;
+                float ir = inversesqrt(dot(dx, dx) + cfg.eps2);
+                float mir = pj.w * ir;
+                phi -= mir;
+                a -= dx * (mir * ir * ir);
+            }
+        } else {
+            vec4 b = nodeB[node];
+            vec4 c = nodeC[node];
+            float ir2 = 1.0 / (r2 + cfg.eps2);
+            float ir = sqrt(ir2);
+            float ir3 = ir * ir2;
+            float ir5 = ir3 * ir2;
+            vec3 qd = vec3(b.y * d.x + b.z * d.y + b.w * d.z,
+                           b.z * d.x + c.x * d.y + c.y * d.z,
+                           b.w * d.x + c.y * d.y + c.z * d.z);
+            float dqd = dot(d, qd);
+            phi -= b.x * ir + 0.5 * dqd * ir5;
+            a += qd * ir5 - d * (b.x * ir3 + 2.5 * dqd * ir5 * ir2);
+        }
+        if (!treeNext(lvl, idx)) break;
+    }
+    phi += pos[i].w * inversesqrt(cfg.eps2);  // remove the softened self-interaction
+    grav[i] = vec4(a, phi);
+}

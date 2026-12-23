@@ -1,0 +1,34 @@
+// Differentiated planet construction: hydrostatic profile plus low-noise particle placement.
+#pragma once
+#include <vector>
+
+#include "core/materials.h"
+#include "core/math.h"
+
+namespace theia {
+
+struct ProfileSample {
+    double r, m, rho, tempK, pressure;
+    int material;
+};
+
+struct PlanetProfile {
+    std::vector<ProfileSample> samples;  // center to surface
+    double mass = 0, radius = 0, coreRadius = 0, coreMass = 0, centralPressure = 0;
+};
+
+struct ParticleInit {
+    Vec3f pos;
+    float u;
+    uint32_t material;  // MaterialId
+    float rho;
+};
+
+// Solves dP/dr = -rho G m / r^2 for an iron core of mass fraction `coreFraction` under a silicate mantle.
+PlanetProfile solveProfile(double mass, double coreFraction);
+
+// Places exactly `count` equal-mass particles on spherical shells that follow the profile
+// (after Kegerreis et al. 2019), with deterministic per-shell rotations drawn from `seed`.
+std::vector<ParticleInit> placeParticles(const PlanetProfile& p, uint32_t count, bool impactor, uint64_t seed);
+
+}  // namespace theia

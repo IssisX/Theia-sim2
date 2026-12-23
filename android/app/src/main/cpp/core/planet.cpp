@@ -1,0 +1,192 @@
+#include "core/planet.h"
+
+#include <cassert>
+
+#include "core/units.h"
+
+namespace theia {
+namespace {
+
+constexpr double kSurfaceTempK = 1900.0;  // partially molten magma-ocean surface
+constexpr double kCoreRefTempK = 2600.0;  // iron temperature at reference density
+
+// Density as a function of pressure along an adiabat T = T0 * (rho / rho_ref).
+class Adiabat {
+public:
+    Adiabat(int material, double refTempK) : mat_(material), refT_(refTempK) {
+        const MaterialSet& set = materials();
+        const Material& m = set.mat[material];
+        double prevP = -1.0;
+        for (int i = 0; i < kN; ++i) {
+            double eta = 0.75 + (4.0 - 0.75) * i / (kN - 1);
+            double rho = eta * m.rho0;
+            double p = evalTillotson(m, float(rho), set.energyAt(material, float(rho), float(tempAt(rho)))).pressure;
+            if (p > prevP && p > 0.0) {
+                if (rho_.empty() && i > 0) {  // start exactly at the zero-pressure density
+                    rho_.push_back(rho);
+                    p_.push_back(0.0);
+                }
+                rho_.push_back(rho);
+                p_.push_back(p);
+                prevP = p;
+            }
+        }
+    }
+    double tempAt(double rho) const { return refT_ * rho / materials().mat[mat_].rho0; }
+    double density(double p) const {
+        if (p <= 0.0) return rho_.front();
+        auto it = std::upper_bound(p_.begin(), p_.end(), p);
+        if (it == p_.end()) return rho_.back();
+        size_t i = size_t(it - p_.begin());
+        double f = (p - p_[i - 1]) / (p_[i] - p_[i - 1]);
+        return rho_[i - 1] + f * (rho_[i] - rho_[i - 1]);
+    }
+
+private:
+    static constexpr int kN = 1200;
+    int mat_;
+    double refT_;
+    std::vector<double> rho_, p_;
+};
+
+const Adiabat& adiabat(int material) {
+    static const Adiabat silicate(kSilicate, kSurfaceTempK);
+    static const Adiabat iron(kIron, kCoreRefTempK);
+    return material == kIron ? iron : silicate;
+}
+
+// Integrates outward from the center. Returns the mass enclosed where the pressure vanishes.
+double integrate(double pc, double coreMass, double massCap, PlanetProfile* out) {
+    double r = 0.0, m = 0.0, p = pc;
+    double coreRadius = 0.0;
+    constexpr double dr = 1.0 / 1200.0;
+    int material = coreMass > 0.0 ? kIron : kSilicate;
+    while (p > 0.0 && m < massCap) {
+        const double rho = adiabat(material).density(p);
+        if (out) out->samples.push_back({r, m, rho, adiabat(material).tempAt(rho), p, material});
+        const double rm = r + 0.5 * dr;
+        const double mHalf = m + 2.0 * kPi * rm * rm * rho * dr;
+        const double pMid = p - 0.5 * dr * rho * mHalf / (rm * rm);
+        const double rhoMid = adiabat(material).density(std::max(pMid, 0.0));
+        const double dm = 4.0 * kPi * rm * rm * rhoMid * dr;
+        double step = 1.0;
+        if (material == kIron && m + dm >= coreMass) step = (coreMass - m) / dm;
+        const double dp = dr * step * rhoMid * (m + 0.5 * dm * step) / (rm * rm);
+        if (p - dp <= 0.0) {
+            const double f = p / dp;
+            r += dr * step * f;
+            m += dm * step * f;
+            p = 0.0;
+            break;
+        }
+        r += dr * step;
+        m += dm * step;
+        p -= dp;
+        if (step < 1.0) {
+            coreRadius = r;
+            if (out) out->samples.push_back({r, m, rhoMid, adiabat(material).tempAt(rhoMid), p, material});
+            material = kSilicate;
+        }
+    }
+    if (out) {
+        const double rho = adiabat(material).density(0.0);
+        out->samples.push_back({r, m, rho, adiabat(material).tempAt(rho), 0.0, material});
+        out->mass = m;
+        out->radius = r;
+        out->coreRadius = coreRadius;
+        out->coreMass = coreMass;
+        out->centralPressure = pc;
+    }
+    return m;
+}
+
+}  // namespace
+
+PlanetProfile solveProfile(double mass, double coreFraction) {
+    const double coreMass = mass * std::clamp(coreFraction, 0.0, 0.95);
+    double lo = 1e-6, hi = 8.0;
+    for (int i = 0; i < 48; ++i) {
+        const double mid = std::sqrt(lo * hi);
+        (integrate(mid, coreMass, mass * 1.5, nullptr) < mass ? lo : hi) = mid;
+    }
+    PlanetProfile p;
+    p.samples.reserve(2000);
+    integrate(std::sqrt(lo * hi), coreMass, mass * 1.5, &p);
+    return p;
+}
+
+std::vector<ParticleInit> placeParticles(const PlanetProfile& p, uint32_t count, bool impactor, uint64_t seed) {
+    std::vector<ParticleInit> out;
+    out.reserve(count);
+    if (count == 0) return out;
+    Prng rng(seed);
+    const double mp = p.mass / count;
+    const uint32_t coreCount = uint32_t(std::lround(p.coreMass / mp));
+    const MaterialSet& set = materials();
+
+    struct Layer { int material; uint32_t count; size_t begin, end; };
+    size_t split = 0;
+    while (split < p.samples.size() && p.samples[split].material == kIron) ++split;
+    const Layer layers[2] = {{kIron, coreCount, 0, split}, {kSilicate, count - coreCount, split, p.samples.size()}};
+
+    for (const Layer& layer : layers) {
+        if (layer.count == 0 || layer.end - layer.begin < 2) continue;
+        // xi counts isotropic particle spacings through the layer; shells sit at equal steps of xi.
+        std::vector<double> xi(layer.end - layer.begin, 0.0);
+        for (size_t i = 1; i < xi.size(); ++i) {
+            const ProfileSample& a = p.samples[layer.begin + i - 1];
+            const ProfileSample& b = p.samples[layer.begin + i];
+            xi[i] = xi[i - 1] + (b.r - a.r) / std::cbrt(mp / (0.5 * (a.rho + b.rho)));
+        }
+        const int shells = std::max(1, int(std::lround(xi.back())));
+        auto sampleAt = [&](double target) {
+            size_t i = size_t(std::lower_bound(xi.begin(), xi.end(), target) - xi.begin());
+            i = std::clamp<size_t>(i, 1, xi.size() - 1);
+            const ProfileSample& a = p.samples[layer.begin + i - 1];
+            const ProfileSample& b = p.samples[layer.begin + i];
+            const double span = xi[i] - xi[i - 1];
+            const double f = span > 0 ? std::clamp((target - xi[i - 1]) / span, 0.0, 1.0) : 0.0;
+            ProfileSample s = a;
+            s.r = a.r + f * (b.r - a.r);
+            s.m = a.m + f * (b.m - a.m);
+            s.rho = a.rho + f * (b.rho - a.rho);
+            s.tempK = a.tempK + f * (b.tempK - a.tempK);
+            return s;
+        };
+        const double m0 = p.samples[layer.begin].m;
+        const double layerMass = p.samples[layer.end - 1].m - m0;
+        uint32_t placed = 0;
+        for (int s = 0; s < shells; ++s) {
+            const ProfileSample outer = sampleAt(xi.back() * (s + 1) / shells);
+            uint32_t target = s + 1 == shells ? layer.count
+                                              : uint32_t(std::lround((outer.m - m0) / layerMass * layer.count));
+            target = std::min(target, layer.count);
+            const uint32_t n = target - placed;
+            placed = target;
+            if (n == 0) continue;
+            const ProfileSample mid = sampleAt(xi.back() * (s + 0.5) / shells);
+            const float u = set.energyAt(layer.material, float(mid.rho), float(mid.tempK));
+            const uint32_t id = uint32_t(layer.material) | (impactor ? 2u : 0u);
+
+            // Fibonacci sphere with a random orientation per shell, so shells do not align.
+            const double a0 = 2.0 * kPi * rng.uniform();
+            const double cb = 2.0 * rng.uniform() - 1.0, sb = std::sqrt(std::max(0.0, 1.0 - cb * cb));
+            const double a1 = 2.0 * kPi * rng.uniform();
+            const double ca = std::cos(a1), sa = std::sin(a1);
+            constexpr double kGolden = 2.39996322972865332;
+            for (uint32_t k = 0; k < n; ++k) {
+                const double z = n == 1 ? 0.0 : 1.0 - (2.0 * k + 1.0) / n;
+                const double rho = std::sqrt(std::max(0.0, 1.0 - z * z));
+                const double phi = kGolden * k + a0;
+                const Vec3d d{rho * std::cos(phi), rho * std::sin(phi), z};
+                const Vec3d t{d.x * cb + d.z * sb, d.y, -d.x * sb + d.z * cb};  // tilt about y
+                const Vec3d w{t.x * ca - t.y * sa, t.x * sa + t.y * ca, t.z};   // spin about z
+                out.push_back({toFloat(w * (n == 1 && s == 0 ? 0.0 : mid.r)), u, id, float(mid.rho)});
+            }
+        }
+    }
+    assert(out.size() == count);
+    return out;
+}
+
+}  // namespace theia

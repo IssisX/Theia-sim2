@@ -1,0 +1,66 @@
+// Turns impact parameters into two staged bodies in the center-of-mass frame.
+#pragma once
+#include <vector>
+
+#include "core/orbit.h"
+#include "core/planet.h"
+
+namespace theia {
+
+struct ImpactParams {
+    float angleDeg = 45.0f;       // impact angle at contact: 0 head-on, 90 grazing
+    float velocity = 1.05f;       // contact speed in units of mutual escape speed
+    float massRatio = 0.13f;      // impactor mass / total mass
+    float coreFraction = 0.30f;   // iron mass fraction of both bodies
+    float totalMass = 1.02f;      // M_earth
+    float coolingBoost = 500.0f; // multiplier on physical radiative cooling
+    uint64_t seed = 4527;
+    uint32_t particleCount = 32768;
+    bool custom = false;          // slingshot: impactor state given explicitly
+    Vec3f customPos{};            // impactor relative to target, R_earth
+    Vec3f customVel{};            // impactor relative to target, code velocity
+};
+
+constexpr float kMinAngle = 0.0f, kMaxAngle = 85.0f;
+constexpr float kMinVelocity = 0.8f, kMaxVelocity = 3.0f;
+constexpr float kMinMassRatio = 0.02f, kMaxMassRatio = 0.5f;
+constexpr float kMinCoreFraction = 0.05f, kMaxCoreFraction = 0.7f;
+constexpr uint32_t kMinParticles = 2048, kMaxParticles = 131072;
+
+ImpactParams sanitized(ImpactParams p);
+
+struct BodyState {
+    double mass = 0, radius = 0, coreRadius = 0;
+    Vec3d pos, vel;
+    uint32_t particles = 0;
+};
+
+struct Staging {
+    ImpactParams params;
+    BodyState target, impactor;
+    double contactDistance = 0;
+    double escapeSpeed = 0;        // mutual, at contact
+    TrajectoryPrediction approach; // impactor relative to target
+    double impactParameter = 0;    // sin(angle)
+    double angularMomentum = 0;    // about the center of mass
+    double velocityAtInfinity = 0; // 0 when bound
+};
+
+class ScenarioBuilder {
+public:
+    // Recomputes only what changed; angle and velocity edits do not rebuild the planets.
+    const Staging& stage(const ImpactParams& params);
+    // Particles in the center-of-mass frame at t = 0, bodies at rest (bulk velocity is applied at launch).
+    void particles(std::vector<ParticleInit>& out);
+    const Staging& staging() const { return staging_; }
+
+private:
+    Staging staging_;
+    PlanetProfile target_, impactor_;
+    std::vector<ParticleInit> targetParticles_, impactorParticles_;
+    float builtRatio_ = -1, builtCore_ = -1, builtMass_ = -1;
+    uint64_t builtSeed_ = 0;
+    uint32_t builtCount_ = 0;
+};
+
+}  // namespace theia

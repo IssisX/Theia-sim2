@@ -1,0 +1,37 @@
+#version 460
+// Second half-kick, radiative cooling of exposed matter, and per-chunk conservation sums.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= cfg.n) return;
+    float dt = st.dt;
+    vec4 v = vel[i] + 0.5 * dt * acc[i];
+    v.xyz *= st.velocityKeep;
+
+    uint mat = meta[i].y & 1u;
+    Material m = cfg.mat[mat];
+    float rho = thermo[i].x;
+    float uCold = coldEnergy(mat, rho);
+    float floorU = uCold + m.cv * cfg.minK;
+    float added = max(floorU - v.w, 0.0);
+    v.w += added;
+
+    // Graybody cooling through the exposed fraction of the particle's surface. dT/dt = -k T^4
+    // has the closed form below, so any boost factor stays stable.
+    float radiated = 0.0;
+    float h = pred[i].w;
+    float exposed = smoothstep(0.12, 0.45, surf[i].w);
+    exposed = max(exposed, smoothstep(0.25, 0.9, h));
+    float tempK = temperatureK(m, rho, v.w - uCold);
+    if (st.velocityKeep == 1.0 && cfg.coolingK > 0.0 && exposed > 0.0 && tempK > cfg.spaceK) {
+        float k = cfg.coolingK * exposed * h * h / pos[i].w / m.cv;
+        float cooled = tempK * pow(1.0 + 3.0 * k * dt * tempK * tempK * tempK, -1.0 / 3.0);
+        float du = min((v.w - uCold) * (1.0 - max(cooled, cfg.spaceK) / tempK), v.w - floorU);
+        v.w -= max(du, 0.0);
+        radiated = max(du, 0.0);
+    }
+    vel[i] = v;
+    surf[i].w = radiated - added;
+}

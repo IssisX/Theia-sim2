@@ -1,0 +1,131 @@
+// Thin Vulkan 1.3 layer: device selection, memory, pipelines and barriers. No third-party wrapper.
+#pragma once
+#include <vulkan/vulkan.h>
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace theia::vk {
+
+enum class Memory {
+    Device,    // GPU only
+    Upload,    // CPU writes, GPU reads
+    Readback,  // GPU writes, CPU reads (cached)
+};
+
+struct Buffer {
+    VkBuffer handle = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize size = 0;
+    void* map = nullptr;
+    bool coherent = true;
+    template <class T> T* as() const { return static_cast<T*>(map); }
+};
+
+struct Image {
+    VkImage handle = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    uint32_t width = 0, height = 0;
+};
+
+struct Binding {
+    uint32_t slot;
+    VkDescriptorType type;
+    const Buffer* buffer = nullptr;
+    VkDeviceSize offset = 0;
+    VkDeviceSize range = VK_WHOLE_SIZE;
+    const Image* image = nullptr;
+    VkSampler sampler = VK_NULL_HANDLE;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+};
+
+class Device {
+public:
+    ~Device();
+    // Fills error() and returns false when the device cannot run the app.
+    bool init(const std::vector<const char*>& instanceExtensions, bool presentable, bool validation);
+    const std::string& error() const { return error_; }
+
+    VkInstance instance() const { return instance_; }
+    VkPhysicalDevice physical() const { return physical_; }
+    VkDevice handle() const { return device_; }
+    VkQueue queue() const { return queue_; }
+    uint32_t queueFamily() const { return family_; }
+    const VkPhysicalDeviceProperties& properties() const { return props_; }
+    double timestampPeriodNs() const { return props_.limits.timestampPeriod; }
+    bool hasTimestamps() const { return timestampBits_ > 0; }
+    uint64_t timestampMask() const { return timestampBits_ >= 64 ? ~0ull : (1ull << timestampBits_) - 1; }
+    int validationErrors() const { return validationErrors_; }
+
+    Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory);
+    void destroy(Buffer& b);
+    void invalidate(const Buffer& b) const;  // make GPU writes visible to the CPU
+    Image createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage);
+    void destroy(Image& i);
+
+    VkDescriptorSetLayout createSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
+    VkDescriptorPool createPool(uint32_t sets, uint32_t storage, uint32_t uniform, uint32_t sampled);
+    VkDescriptorSet allocateSet(VkDescriptorPool pool, VkDescriptorSetLayout layout);
+    void write(VkDescriptorSet set, std::span<const Binding> bindings);
+    VkPipelineLayout createPipelineLayout(std::span<const VkDescriptorSetLayout> sets, uint32_t pushBytes,
+                                          VkShaderStageFlags stages);
+    VkPipeline createCompute(std::string_view shader, VkPipelineLayout layout);
+
+    struct GraphicsDesc {
+        std::string_view vertex, fragment;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        std::vector<VkFormat> colorFormats;
+        enum class Blend { None, Premultiplied, Additive } blend = Blend::None;
+        VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    };
+    VkPipeline createGraphics(const GraphicsDesc& desc);
+
+    // Records and submits a one-off command buffer, then waits for it.
+    template <class F> void immediate(F&& record) {
+        VkCommandBuffer cmd = beginImmediate();
+        record(cmd);
+        endImmediate(cmd);
+    }
+    void waitIdle() const { vkDeviceWaitIdle(device_); }
+
+private:
+    VkCommandBuffer beginImmediate();
+    void endImmediate(VkCommandBuffer cmd);
+    int findMemory(uint32_t bits, VkMemoryPropertyFlags flags) const;
+    VkShaderModule createModule(std::string_view name);
+    static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                                                    VkDebugUtilsMessageTypeFlagsEXT types,
+                                                    const VkDebugUtilsMessengerCallbackDataEXT* data, void* user);
+
+    VkInstance instance_ = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
+    VkPhysicalDevice physical_ = VK_NULL_HANDLE;
+    VkDevice device_ = VK_NULL_HANDLE;
+    VkQueue queue_ = VK_NULL_HANDLE;
+    uint32_t family_ = 0;
+    uint32_t timestampBits_ = 0;
+    VkPhysicalDeviceProperties props_{};
+    VkPhysicalDeviceMemoryProperties memProps_{};
+    VkCommandPool immediatePool_ = VK_NULL_HANDLE;
+    VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
+    std::string error_;
+    int validationErrors_ = 0;
+};
+
+// Global memory barrier. A handful of coarse barriers beats dozens of per-buffer ones here:
+// every solver pass consumes what the previous one produced.
+void barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
+             VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess);
+void computeBarrier(VkCommandBuffer cmd);
+void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
+                VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
+                VkAccessFlags2 dstAccess);
+
+// SPIR-V compiled at build time and linked into the library.
+std::span<const uint32_t> embeddedShader(std::string_view name);
+
+}  // namespace theia::vk

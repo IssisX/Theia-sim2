@@ -1,0 +1,88 @@
+#version 460
+// SPH density with a self-consistent smoothing length, velocity divergence and curl, then the EOS.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+const int MAX_ITER = 4;
+
+void main() {
+    uint i = pc.first + gl_GlobalInvocationID.x;
+    if (gl_GlobalInvocationID.x >= pc.count) return;
+    vec3 xi = pos[i].xyz;
+    float mi = pos[i].w;
+    vec3 vi = pred[i].xyz;
+    float h = pred[i].w;
+
+    float rho = 0.0, dRhoDh = 0.0, div = 0.0;
+    vec3 curl = vec3(0.0);
+    float omega = 1.0;
+    for (int iter = 0; iter < MAX_ITER; ++iter) {
+        float support2 = 4.0 * h * h;
+        float invH = 1.0 / h;
+        rho = 0.0;
+        dRhoDh = 0.0;
+        div = 0.0;
+        curl = vec3(0.0);
+        int lvl = int(cfg.levels) - 1;
+        uint idx = 0u;
+        while (true) {
+            uint node = cfg.level[lvl].x + idx;
+            vec3 d = max(max(boxMin[node].xyz - xi, xi - boxMax[node].xyz), vec3(0.0));
+            if (dot(d, d) < support2) {
+                if (lvl > 0) {
+                    --lvl;
+                    idx *= TREE_ARITY;
+                    continue;
+                }
+                uint begin = idx * TREE_ARITY;
+                uint end = min(begin + TREE_ARITY, cfg.n);
+                for (uint j = begin; j < end; ++j) {
+                    vec4 pj = pos[j];
+                    vec3 dx = xi - pj.xyz;
+                    float r2 = dot(dx, dx);
+                    if (r2 >= support2) continue;
+                    float q = sqrt(r2) * invH;
+                    float w = 1.0 - 0.5 * q;
+                    float w3 = w * w * w;
+                    float kernel = w3 * w * (2.0 * q + 1.0);
+                    float grad = -5.0 * w3;  // (dW/dq) / q
+                    rho += pj.w * kernel;
+                    dRhoDh -= pj.w * (3.0 * kernel + q * q * grad);
+                    vec3 dv = vi - pred[j].xyz;
+                    div -= pj.w * grad * dot(dv, dx);
+                    curl += pj.w * grad * cross(dv, dx);
+                }
+            }
+            if (!treeNext(lvl, idx)) break;
+        }
+        float norm = WENDLAND * invH * invH * invH;
+        rho *= norm;
+        dRhoDh *= norm * invH;
+        float g = norm * invH * invH / rho;
+        div *= g;
+        curl *= g;
+        float target = mi * pow(cfg.eta * invH, 3.0);
+        omega = clamp(1.0 + h * dRhoDh / (3.0 * rho), 0.2, 4.0);
+        float next = h * clamp(1.0 + (target - rho) / (3.0 * target * omega) , 0.7, 1.4);
+        next = clamp(next, cfg.hFloor, cfg.hMax);
+        float change = abs(next - h) / h;
+        if (change < 2e-3 || iter == MAX_ITER - 1) break;
+        h = next;
+    }
+    if (h >= 0.999 * cfg.hMax) omega = 1.0;
+
+    uint mat = meta[i].y & 1u;
+    Material m = cfg.mat[mat];
+    float uCold = coldEnergy(mat, rho);
+    float u = max(aux[i].x, uCold + m.cv * cfg.minK);
+    EosResult e = evalTillotson(m, rho, u);
+    float uTh = u - uCold;
+    float tempK = temperatureK(m, rho, uTh);
+    float curlMag = length(curl);
+    float shear = abs(div) / (abs(div) + curlMag + 1e-4 * e.soundSpeed / h);
+
+    pred[i].w = h;
+    thermo[i] = vec4(rho, e.pressure / (omega * rho * rho), e.soundSpeed, shear);
+    aux[i] = vec4(u, tempK, div, aux[i].w);
+    meta[i].y = (meta[i].y & 0xFFFF00FFu) | (phaseOf(m, rho, uTh, tempK, e.pressure) << 8);
+}
