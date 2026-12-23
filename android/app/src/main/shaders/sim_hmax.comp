@@ -1,11 +1,14 @@
 #version 460
 // Propagates the largest smoothing length up the tree so the force pass can find neighbors j
-// whose kernel reaches particle i even when i's own kernel does not reach j. On the way it puts position
-// and smoothing length of each particle side by side, which is all the search for neighbors reads.
+// whose kernel reaches particle i even when i's own kernel does not reach j. On the way it packs each
+// leaf's particles for the passes that look at all of them.
 #define POS_ACCESS readonly
 #define PRED_ACCESS readonly
 #define TREE_ACCESS
+#define SCRATCH_ACCESS writeonly
+#define SCRATCH_BITS
 #include "sim_common.glsl"
+#include "sim_pack.glsl"
 layout(local_size_x = 64) in;
 
 void main() {
@@ -15,11 +18,20 @@ void main() {
     uint begin = k * TREE_ARITY;
     float h = 0.0;
     if (l == 0u) {
-        for (uint i = begin; i < min(begin + TREE_ARITY, cfg.n); ++i) {
-            scratch[i] = vec4(pos[i].xyz, pred[i].w);
-            h = max(h, pred[i].w);
+        uint end = min(begin + TREE_ARITY, cfg.n);
+        for (uint i = begin; i < end; ++i) h = max(h, pred[i].w);
+        vec3 corner = boxMin(k).xyz;
+        uint bits = packSize(vec4(boxMax(k).xyz - corner, h));
+        vec4 size = packedSize(bits);
+        uvec4 rows[2] = uvec4[2](uvec4(0u), uvec4(0u));
+        for (uint i = begin; i < end; ++i) {
+            uvec3 at = uvec3(clamp((pos[i].xyz - corner) / size.xyz, 0.0, 1.0) * PACK_STEPS + 0.5);
+            uint lacks = uint(clamp(64.0 * (1.0 - pred[i].w / size.w), 0.0, 31.0));
+            rows[(i - begin) >> 2][i & 3u] = at.x | at.y << 9 | at.z << 18 | lacks << 27;
         }
-        if (k == 0u) scratch[cfg.n] = vec4(pos[cfg.n].xyz, pred[cfg.n].w);  // the void particle
+        scratch[PACK_ROWS * k] = uvec4(floatBitsToUint(corner), bits);
+        scratch[PACK_ROWS * k + 1u] = rows[0];
+        scratch[PACK_ROWS * k + 2u] = rows[1];
     } else {
         uint base = cfg.level[l - 1u].x;
         for (uint c = begin; c < min(begin + TREE_ARITY, cfg.level[l - 1u].y); ++c) h = max(h, boxMin(base + c).w);

@@ -3,7 +3,10 @@
 // The far cells of its group's list join the series, which all eight then read off in one go. Left are the
 // few cells and leaves whose pull changes across the leaf, and the leaves that may hold SPH neighbors.
 #define LEAF_ACCESS
+#define SCRATCH_ACCESS readonly
+#define SCRATCH_BITS
 #include "sim_common.glsl"
+#include "sim_pack.glsl"
 #include "sim_series.glsl"
 layout(local_size_x = 64) in;
 
@@ -45,9 +48,11 @@ void main() {
             uvec4 k = group[from + GROUP_NEAR + r];
             for (int s = 0; s < 4; ++s) {
                 if (k[s] >= cfg.level[0].y) break;
-                vec4 other = boxMin(k[s]);
-                vec3 gap = max(max(other.xyz - hi, lo.xyz - boxMax(k[s]).xyz), vec3(0.0));
-                float reach = 2.0 * cfg.listReach * max(lo.w, other.w);
+                uvec4 other = scratch[PACK_ROWS * k[s]];
+                vec3 corner = uintBitsToFloat(other.xyz);
+                vec4 size = packedSize(other.w);
+                vec3 gap = max(max(corner - hi, lo.xyz - corner - size.xyz), vec3(0.0));
+                float reach = 2.0 * cfg.listReach * max(lo.w, size.w);
                 if (dot(gap, gap) < reach * reach) keep(near, k[s], false);
             }
         }
@@ -58,7 +63,8 @@ void main() {
 
     if (lists.x != LISTS_NONE) {
         vec3 center = nodeA(leaf).xyz, middle = 0.5 * (lo.xyz + hi), extent = 0.5 * (hi - lo.xyz);
-        float radius = nodeC(leaf).w;
+        float radius = nodeRadius(nodeA(leaf).w);
+        float heavy = heaviest(center, radius, placeBefore(leaf << LEAF_SHIFT));
         Series far;
         for (uint r = 0u; r < SERIES_ROWS; ++r) far.row[r] = uintBitsToFloat(group[from + 1u + r]);
         far = shifted(far, center - nodeA(cfg.level[GROUP_LEVEL].x + (leaf >> (GROUP_SHIFT - LEAF_SHIFT))).xyz);
@@ -70,16 +76,18 @@ void main() {
             uvec4 k = group[from + GROUP_POOL + (whole ? r : GROUP_POOL_ROWS + r - rows)];
             if (!whole) k = mix(k, uvec4(cfg.nodeCount), greaterThanEqual(k, uvec4(cfg.level[0].y)));
             Cells c = loadCells(k);
-            vec4 dx = c.x - center.x, dy = c.y - center.y, dz = c.z - center.z, both = c.radius + radius;
-            bvec4 fits = lessThan(both * both, LEAF_REACH * LEAF_REACH * (dx * dx + dy * dy + dz * dz));
-            addCells(far, c, center, vec4(fits));
-            if (all(fits)) continue;
+            vec4 dx = c.x - center.x, dy = c.y - center.y, dz = c.z - center.z;
+            vec4 both = radius + sqrt(c.open2) / cfg.invTheta;
+            vec4 r2 = dx * dx + dy * dy + dz * dz;
+            vec4 fits = vec4(lessThan(both * both, LEAF_REACH * LEAF_REACH * r2)) * vec4(lessThan(c.m, heavy * r2 * r2 * sqrt(r2)));
+            addCells(far, c, center, fits);
+            if (fits == vec4(1.0)) continue;
             dx = max(abs(c.x - middle.x) - extent.x, 0.0);
             dy = max(abs(c.y - middle.y) - extent.y, 0.0);
             dz = max(abs(c.z - middle.z) - extent.z, 0.0);
             bvec4 single = greaterThan(dx * dx + dy * dy + dz * dz, c.open2 * cfg.groupOpen);
             for (int s = 0; s < 4; ++s) {
-                if (fits[s]) continue;
+                if (fits[s] == 1.0) continue;
                 if (whole || single[s]) keep(cells, k[s], false);
                 else keep(direct, k[s], true);
             }

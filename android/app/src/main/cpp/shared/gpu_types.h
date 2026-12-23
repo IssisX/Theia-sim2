@@ -63,6 +63,7 @@ using uint = std::uint32_t;
 #define LEAF_POOL_ROWS 192u
 #define LEAF_ROWS (LEAF_POOL + LEAF_POOL_ROWS)
 #define LISTS_NONE 0xFFFFFFFFu     // in a header: the list ran over or was never made
+#define PACK_ROWS 3u               // a leaf's particles for whoever looks at all of them, see sim_pack.glsl
 
 // What the picture knows of a particle. For the last three synchronized moments: position and time
 // since the moment before, velocity. Then density, temperature, shock heating and smoothing length

@@ -22,25 +22,25 @@ void main() {
         hi = max(hi, boxMax(c).xyz);
     }
     com = origin + com / m;
-    vec4 qb = vec4(m, 0.0, 0.0, 0.0);
-    vec3 qc = vec3(0.0);
+    vec3 qb = vec3(0.0), qc = vec3(0.0);  // xx xy xz, yy yz zz
     float r = 0.0;
     for (uint c = childBase + begin; c < childBase + end; ++c) {
-        vec4 b = nodeB(c);
-        vec4 cc = nodeC(c);
-        vec3 d = nodeA(c).xyz - com;
+        vec4 a = nodeA(c), b = nodeB(c);
+        float scale = momentScale(b.x, a.w);
+        vec2 q0 = unpackSnorm2x16(floatBitsToUint(b.y)), q1 = unpackSnorm2x16(floatBitsToUint(b.z));
+        vec2 q2 = unpackSnorm2x16(floatBitsToUint(b.w));
+        vec3 d = a.xyz - com;
         float d2 = dot(d, d);
-        qb.yzw += b.yzw + b.x * vec3(3.0 * d.x * d.x - d2, 3.0 * d.x * d.y, 3.0 * d.x * d.z);
-        qc += cc.xyz + b.x * vec3(3.0 * d.y * d.y - d2, 3.0 * d.y * d.z, 3.0 * d.z * d.z - d2);
-        r = max(r, sqrt(d2) + cc.w);
+        qb += scale * vec3(q0, q1.x) + b.x * vec3(3.0 * d.x * d.x - d2, 3.0 * d.x * d.y, 3.0 * d.x * d.z);
+        qc += scale * vec3(q1.y, q2) + b.x * vec3(3.0 * d.y * d.y - d2, 3.0 * d.y * d.z, 3.0 * d.z * d.z - d2);
+        r = max(r, sqrt(d2) + nodeRadius(a.w));
     }
     vec3 corner = max(hi - com, com - lo);
     r = min(r, length(corner)) * 1.00001 + 1e-6;
     float open = r * cfg.invTheta;
     uint at = cfg.level[l].x + k;
     nodeA(at) = vec4(com, open * open);
-    nodeB(at) = qb;
-    nodeC(at) = vec4(qc, r);
+    nodeB(at) = packMoments(m, open * open, qb, qc);
     boxMin(at) = vec4(lo, 0.0);
     boxMax(at) = vec4(hi, 0.0);
 }

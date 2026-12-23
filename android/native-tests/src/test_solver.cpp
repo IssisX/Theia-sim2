@@ -81,9 +81,10 @@ void checkSame(const test::Particles& a, const test::Particles& b) {
 
 }  // namespace
 
-// One impact serves both the force comparison and the conservation budget.
+// One impact serves both the force comparison and the conservation budget. It takes this many particles
+// for some lists to run over once matter has spread out, which must cost time and nothing else.
 TEST("solver/conservation and brute force through a 45 degree impact") {
-    test::Sim s(test::Sim::defaults(4096));
+    test::Sim s(test::Sim::defaults(8192));
     s.start(6);
     s.cycles(1);
     const gpu::SimState first = s.state();
@@ -139,6 +140,7 @@ TEST("solver/conservation and brute force through a 45 degree impact") {
                 peakDensity * units::kDensityKgM3);
     CHECK(test::simTime(st) >= end);
     CHECK(compared);
+    compareForces(s, p, "after impact");
     CHECK(st.internal > first.internal);  // the impact really happened
     CHECK_LT(worstE, 0.002);
     CHECK_LT(worstL, 0.005);

@@ -16,7 +16,8 @@ void main() {
     vec3 hi = boxMax(self).xyz;
     vec3 middle = 0.5 * (lo.xyz + hi), extent = 0.5 * (hi - lo.xyz);
     vec3 center = nodeA(self).xyz;
-    float radius = nodeC(self).w;
+    float radius = nodeRadius(nodeA(self).w);
+    float heavy = heaviest(center, radius, placeBefore(g << GROUP_SHIFT));
     uint block = g * GROUP_ROWS, pool = block + GROUP_POOL;
     uvec4 head = uvec4(0u);
 
@@ -33,8 +34,9 @@ void main() {
         vec3 d = max(abs(na.xyz - middle) - extent, vec3(0.0));
         if (dot(d, d) > na.w * cfg.groupOpen) {
             vec3 r = na.xyz - center;
-            float both = radius + sqrt(na.w) / cfg.invTheta;
-            if (both * both < GROUP_REACH * GROUP_REACH * dot(r, r)) {
+            float r2 = dot(r, r), both = radius + nodeRadius(na.w);
+            float mass = cfg.particleMass * float(TREE_ARITY << (3 * lvl));  // of a full node
+            if (both * both < GROUP_REACH * GROUP_REACH * r2 && mass < heavy * r2 * r2 * sqrt(r2)) {
                 farRow[farCount & 3u] = k;
                 if ((++farCount & 3u) == 0u) {
                     addCells(far, loadCells(farRow), center, vec4(1.0));

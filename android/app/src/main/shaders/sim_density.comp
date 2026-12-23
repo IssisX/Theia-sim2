@@ -1,9 +1,9 @@
 #version 460
-// SPH density with a self-consistent smoothing length, velocity divergence and curl, then the EOS.
+// SPH density with a self-consistent smoothing length, then the EOS, packed for the neighbors to read.
 #define POS_ACCESS readonly
-#define PRED_ACCESS readonly
-#define THERMO_ACCESS writeonly
+#define MATE_ACCESS writeonly
 #include "sim_common.glsl"
+#include "sim_mates.glsl"
 layout(local_size_x = 64) in;
 
 const int MAX_ITER = 4;
@@ -11,15 +11,13 @@ const int MAX_ITER = 4;
 // next step: one particle in fifty would ask for that round and make all that run beside it wait.
 const float LAX = 1e-2, STRICT = 2e-3;
 
-vec3 xi, vi;
+vec3 xi;
 float invH;
-float rho, dRhoDh, div;  // sums for unit particle mass
-vec3 curl;
+float rho, dRhoDh;  // sums for unit particle mass
 
 // Four neighbors at once: their loads overlap, and the kernel vanishes by itself out of reach.
 void gather(uvec4 j) {
     vec3 d0 = xi - pos[j.x].xyz, d1 = xi - pos[j.y].xyz, d2 = xi - pos[j.z].xyz, d3 = xi - pos[j.w].xyz;
-    vec3 v0 = vi - pred[j.x].xyz, v1 = vi - pred[j.y].xyz, v2 = vi - pred[j.z].xyz, v3 = vi - pred[j.w].xyz;
     vec4 q = sqrt(vec4(dot(d0, d0), dot(d1, d1), dot(d2, d2), dot(d3, d3))) * invH;
     vec4 w = max(1.0 - 0.5 * q, 0.0);
     vec4 w3 = w * w * w;
@@ -27,8 +25,6 @@ void gather(uvec4 j) {
     vec4 grad = -5.0 * w3;  // (dW/dq) / q
     rho += dot(kernel, vec4(1.0));
     dRhoDh -= dot(3.0 * kernel + q * q * grad, vec4(1.0));
-    div -= dot(grad, vec4(dot(v0, d0), dot(v1, d1), dot(v2, d2), dot(v3, d3)));
-    curl += grad.x * cross(v0, d0) + grad.y * cross(v1, d1) + grad.z * cross(v2, d2) + grad.w * cross(v3, d3);
 }
 
 void main() {
@@ -36,7 +32,6 @@ void main() {
     bool walk;
     if (!takeParticle(i, walk)) return;
     xi = pos[i].xyz;
-    vi = pred[i].xyz;
     float mi = pos[i].w;
     float h = pred[i].w;
     uvec2 head = listHead[i];
@@ -48,8 +43,7 @@ void main() {
     float enough = st.dt > 0.0 ? LAX : STRICT;
     for (int iter = 0; iter < MAX_ITER; ++iter) {
         invH = 1.0 / h;
-        rho = dRhoDh = div = 0.0;
-        curl = vec3(0.0);
+        rho = dRhoDh = 0.0;
         if (walk) {
             float support = 2.0 * cfg.listReach * h;  // the tree may be a few steps old
             int lvl = int(cfg.levels) - 1;
@@ -74,9 +68,6 @@ void main() {
         float norm = mi * WENDLAND * invH * invH * invH;
         rho = max(rho, 1.0) * norm;  // never less than the particle itself
         dRhoDh *= norm * invH;
-        float g = norm * invH * invH / rho;
-        div *= g;
-        curl *= g;
         float target = mi * pow(cfg.eta * invH, 3.0);
         omega = clamp(1.0 + h * dRhoDh / (3.0 * rho), 0.2, 4.0);
         float next = h * clamp(1.0 + (target - rho) / (3.0 * target * omega), 0.7, 1.4);
@@ -94,12 +85,11 @@ void main() {
     EosResult e = evalTillotson(m, rho, u);
     float uTh = u - uCold;
     float tempK = temperatureK(m, rho, uTh);
-    float curlMag = length(curl);
-    float shear = abs(div) / (abs(div) + curlMag + 1e-4 * e.soundSpeed / h);
+    float push = e.pressure / (omega * rho * rho);
 
-    predOut[i].w = h;
-    thermo[i] = vec4(rho, e.pressure / (omega * rho * rho), mat == 1u ? -e.soundSpeed : e.soundSpeed, shear);
-    float growth = div + (st.dt > 0.0 ? 3.0 * late / st.dt : 0.0);
-    aux[i] = vec4(u, tempK, growth, aux[i].w);
+    pred[i].w = h;
+    thermo[i].xyz = vec3(rho, push, mat == 1u ? -e.soundSpeed : e.soundSpeed);
+    mate[i] = packMate(pred[i].xyz, 1.0 / h, push, rho, e.soundSpeed, thermo[i].w, mat == 1u);
+    aux[i].xyz = vec3(u, tempK, st.dt > 0.0 ? 3.0 * late / st.dt : 0.0);  // the force pass adds what the flow does to h
     meta[i].y = (meta[i].y & 0xFFFF00FFu) | (phaseOf(m, rho, uTh, tempK, e.pressure) << 8);
 }

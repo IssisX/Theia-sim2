@@ -6,17 +6,44 @@ struct Series { vec4 row[SERIES_ROWS]; };
 // It serves when the radii of mass and receiver add up to less than this share of their distance.
 const float GROUP_REACH = 0.65, LEAF_REACH = 0.7;
 
+// Its error for a mass M at distance R is about 4 M r^3 / R^5 at the rim of a receiver of radius r. Where matter
+// is spread thin, r is large and that adds up, so a cell has to stay below this share of the usual pull there.
+const float SERIES_ERROR = 2e-4;
+
+// The largest M / R^5 a receiver takes: around `center`, with particle i, which lay at `before` a cycle ago.
+float heaviest(vec3 center, float radius, uint before) {
+    vec3 d = center - nodeA(cfg.nodeCount - 1u).xyz;
+    float all = cfg.particleMass * float(cfg.n) / (dot(d, d) + 1.5);
+    return SERIES_ERROR * max(length(grav[before].xyz), all) / (radius * radius * radius);
+}
+
+// Where particle i's data from before this cycle's sort is. pc.a = 1: it was sorted.
+uint placeBefore(uint i) { return pc.a == 1u ? order[i] : i; }
+
 // Four tree nodes side by side.
-struct Cells { vec4 x, y, z, open2, m, xx, xy, xz, yy, yz, zz, radius; };
+struct Cells { vec4 x, y, z, open2, m, xx, xy, xz, yy, yz, zz; };
 
 Cells loadCells(uvec4 k) {
     vec4 a0 = nodeA(k.x), a1 = nodeA(k.y), a2 = nodeA(k.z), a3 = nodeA(k.w);
     vec4 b0 = nodeB(k.x), b1 = nodeB(k.y), b2 = nodeB(k.z), b3 = nodeB(k.w);
-    vec4 c0 = nodeC(k.x), c1 = nodeC(k.y), c2 = nodeC(k.z), c3 = nodeC(k.w);
-    return Cells(vec4(a0.x, a1.x, a2.x, a3.x), vec4(a0.y, a1.y, a2.y, a3.y), vec4(a0.z, a1.z, a2.z, a3.z),
-                 vec4(a0.w, a1.w, a2.w, a3.w), vec4(b0.x, b1.x, b2.x, b3.x), vec4(b0.y, b1.y, b2.y, b3.y),
-                 vec4(b0.z, b1.z, b2.z, b3.z), vec4(b0.w, b1.w, b2.w, b3.w), vec4(c0.x, c1.x, c2.x, c3.x),
-                 vec4(c0.y, c1.y, c2.y, c3.y), vec4(c0.z, c1.z, c2.z, c3.z), vec4(c0.w, c1.w, c2.w, c3.w));
+    Cells c;
+    c.x = vec4(a0.x, a1.x, a2.x, a3.x);
+    c.y = vec4(a0.y, a1.y, a2.y, a3.y);
+    c.z = vec4(a0.z, a1.z, a2.z, a3.z);
+    c.open2 = vec4(a0.w, a1.w, a2.w, a3.w);
+    c.m = vec4(b0.x, b1.x, b2.x, b3.x);
+    vec4 scale = c.m * c.open2 * (2.0 / (cfg.invTheta * cfg.invTheta));  // see packMoments
+    ivec4 q = floatBitsToInt(vec4(b0.y, b1.y, b2.y, b3.y));
+    scale /= 32767.0;
+    c.xx = scale * vec4((q << 16) >> 16);
+    c.xy = scale * vec4(q >> 16);
+    q = floatBitsToInt(vec4(b0.z, b1.z, b2.z, b3.z));
+    c.xz = scale * vec4((q << 16) >> 16);
+    c.yy = scale * vec4(q >> 16);
+    q = floatBitsToInt(vec4(b0.w, b1.w, b2.w, b3.w));
+    c.yz = scale * vec4((q << 16) >> 16);
+    c.zz = scale * vec4(q >> 16);
+    return c;
 }
 
 float sum(vec4 v) { return dot(v, vec4(1.0)); }

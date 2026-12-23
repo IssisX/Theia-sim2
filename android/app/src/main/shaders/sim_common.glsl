@@ -28,35 +28,41 @@
 #ifndef SCRATCH_ACCESS
 #define SCRATCH_ACCESS
 #endif
+#ifndef MATE_ACCESS
+#define MATE_ACCESS readonly
+#endif
 
 layout(std140, set = 0, binding = 0) uniform ConfigBlock { SimConfig cfg; };
 layout(std430, set = 0, binding = 1) restrict buffer StateBlock { SimState st; };
 layout(std430, set = 0, binding = 2) restrict POS_ACCESS buffer PosBlock { vec4 pos[]; };  // xyz, mass
 layout(std430, set = 0, binding = 3) restrict buffer VelBlock { vec4 vel[]; };        // velocity, internal energy
 layout(std430, set = 0, binding = 4) restrict buffer AccBlock { vec4 acc[]; };        // pressure and viscosity force per mass, du/dt
-layout(std430, set = 0, binding = 5) PRED_ACCESS buffer PredBlock { vec4 pred[]; };   // predicted velocity, smoothing length
+layout(std430, set = 0, binding = 5) restrict PRED_ACCESS buffer PredBlock { vec4 pred[]; };   // predicted velocity, smoothing length
 layout(std430, set = 0, binding = 6) restrict THERMO_ACCESS buffer ThermoBlock { vec4 thermo[]; };  // density, P/(Omega rho^2), sound speed (negative: iron), shear switch
 layout(std430, set = 0, binding = 7) restrict buffer AuxBlock { vec4 aux[]; };        // predicted u, temperature, three times the growth rate of h, shock heating
 layout(std430, set = 0, binding = 8) restrict buffer GravBlock { vec4 grav[]; };      // gravity, potential
 layout(std430, set = 0, binding = 9) restrict buffer SurfBlock { vec4 surf[]; };      // outward normal * surface weight, exposure
 layout(std430, set = 0, binding = 10) restrict buffer MetaBlock { uvec2 meta[]; };    // particle id, material | phase << 8
 layout(std430, set = 0, binding = 11) restrict buffer LedgerBlock { float ledger[]; };  // energy radiated in this cycle
-layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { vec4 node[]; };  // see nodeA, nodeB, nodeC
+layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { vec4 node[]; };  // see nodeA, nodeB
 layout(std430, set = 0, binding = 13) restrict TREE_ACCESS buffer BoxBlock { vec4 box[]; };    // see boxMin, boxMax
 layout(std430, set = 0, binding = 14) restrict readonly buffer ColdBlock { float cold[]; };
+#ifdef SCRATCH_BITS
+layout(std430, set = 0, binding = 15) restrict SCRATCH_ACCESS buffer ScratchBlock { uvec4 scratch[]; };
+#else
 layout(std430, set = 0, binding = 15) restrict SCRATCH_ACCESS buffer ScratchBlock { vec4 scratch[]; };
+#endif
 layout(std430, set = 0, binding = 16) restrict readonly buffer OrderBlock { uint order[]; };
 layout(std430, set = 0, binding = 17) restrict buffer SnapBlock { uint snapData[]; };
 layout(std430, set = 0, binding = 18) restrict buffer SnapHeaderBlock { SimState snapHeader[]; };
 layout(std430, set = 0, binding = 19) restrict LIST_ACCESS buffer ListBlock { uvec4 list[]; };
 layout(std430, set = 0, binding = 20) restrict LIST_ACCESS buffer ListHeadBlock { uvec2 listHead[]; };  // entries, longest h they serve; then see walkerSlot
-layout(std430, set = 0, binding = 21) writeonly buffer PredOutBlock { vec4 predOut[]; };  // `pred` again, for the pass that updates h
+layout(std430, set = 0, binding = 21) restrict MATE_ACCESS buffer MateBlock { uvec4 mate[]; };  // what neighbors ask about, see sim_mates.glsl
 layout(std430, set = 0, binding = 22) restrict GROUP_ACCESS buffer GroupBlock { uvec4 group[]; };  // see GROUP_ROWS
 layout(std430, set = 0, binding = 23) restrict LEAF_ACCESS buffer LeafBlock { uvec4 leaves[]; };  // see LEAF_ROWS
 
-#define nodeA(k) node[3u * (k)]        // center of mass, squared opening radius
-#define nodeB(k) node[3u * (k) + 1u]   // mass, Qxx, Qxy, Qxz
-#define nodeC(k) node[3u * (k) + 2u]   // Qyy, Qyz, Qzz, bounding radius
+#define nodeA(k) node[2u * (k)]        // center of mass, squared opening radius
+#define nodeB(k) node[2u * (k) + 1u]   // mass, quadrupole moments: see packMoments
 #define boxMin(k) box[2u * (k)]        // xyz, largest smoothing length
 #define boxMax(k) box[2u * (k) + 1u]
 
@@ -68,6 +74,18 @@ layout(push_constant) uniform Push {
     vec4 v0;
     vec4 v1;
 } pc;
+
+// A node's bounding radius from its squared opening radius.
+float nodeRadius(float open2) { return sqrt(open2) / cfg.invTheta; }
+
+// Quadrupole moments stay below twice mass times radius squared. As shares of that, 16 bits each hold them.
+float momentScale(float m, float open2) { return 2.0 * m * open2 / (cfg.invTheta * cfg.invTheta); }
+
+vec4 packMoments(float m, float open2, vec3 xx_xy_xz, vec3 yy_yz_zz) {
+    float share = 1.0 / momentScale(m, open2);
+    vec3 a = xx_xy_xz * share, b = yy_yz_zz * share;
+    return vec4(m, uintBitsToFloat(uvec3(packSnorm2x16(a.xy), packSnorm2x16(vec2(a.z, b.x)), packSnorm2x16(b.yz))));
+}
 
 const float PI = 3.14159265358979;
 const float WENDLAND = 21.0 / (16.0 * PI);  // C2 kernel, compact support 2h

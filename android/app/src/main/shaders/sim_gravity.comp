@@ -6,12 +6,18 @@
 // kick they still lack, so pressure work and viscosity see the true motion and energy is conserved
 // across the kick.
 #define POS_ACCESS readonly
+#define SCRATCH_ACCESS readonly
+#define SCRATCH_BITS
 #include "sim_common.glsl"
+#include "sim_pack.glsl"
 #include "sim_series.glsl"
 layout(local_size_x = 64) in;
 
 vec3 xi;
-vec4 total = vec4(0.0);  // pull, potential
+uint ownLeaf;
+float coarse;                // leaves larger than this are too coarse in packed form: a close pair would feel it
+vec4 total = vec4(0.0);      // pull, potential
+vec4 particles = vec4(0.0);  // the same from single particles, for mass one
 
 void pullCells(uvec4 k) {
     Cells c = loadCells(k);
@@ -28,33 +34,46 @@ void pullCells(uvec4 k) {
     total += vec4(sum(qx * ir5 - dx * p), sum(qy * ir5 - dy * p), sum(qz * ir5 - dz * p), -sum(c.m * ir + 0.5 * dqd * ir5));
 }
 
-void pullParticles(uvec4 j) {
-    vec4 p0 = pos[j.x], p1 = pos[j.y], p2 = pos[j.z], p3 = pos[j.w];
-    vec4 dx = xi.x - vec4(p0.x, p1.x, p2.x, p3.x);
-    vec4 dy = xi.y - vec4(p0.y, p1.y, p2.y, p3.y);
-    vec4 dz = xi.z - vec4(p0.z, p1.z, p2.z, p3.z);
-    vec4 ir = inversesqrt(dx * dx + dy * dy + dz * dz + cfg.eps2);
-    vec4 mir = vec4(p0.w, p1.w, p2.w, p3.w) * ir;
-    vec4 s = mir * ir * ir;
-    total -= vec4(dot(dx, s), dot(dy, s), dot(dz, s), sum(mir));
+// Pull and potential of four particles of mass one, or none.
+vec4 pullFour(vec4 dx, vec4 dy, vec4 dz, vec4 on) {
+    vec4 ir = on * inversesqrt(dx * dx + dy * dy + dz * dz + cfg.eps2);
+    vec4 s = ir * ir * ir;
+    return -vec4(dot(dx, s), dot(dy, s), dot(dz, s), sum(ir));
 }
 
 void pullLeaf(uint leaf) {
     if (leaf >= cfg.level[0].y) return;  // the rest of a list's last row
-    pullParticles(leafRow(leaf, 0u));
-    pullParticles(leafRow(leaf, 1u));
+    uvec4 head = scratch[PACK_ROWS * leaf];
+    vec3 from = xi - uintBitsToFloat(head.xyz), size = packedSize(head.w).xyz;
+    bool exact = leaf == ownLeaf || max(size.x, max(size.y, size.z)) > coarse;
+    for (uint r = 0u; r < 2u; ++r) {
+        uvec4 j = leaf * TREE_ARITY + 4u * r + uvec4(0u, 1u, 2u, 3u);
+        vec4 dx, dy, dz;
+        if (exact) {
+            uvec4 k = min(j, uvec4(cfg.n));
+            vec3 d0 = xi - pos[k.x].xyz, d1 = xi - pos[k.y].xyz, d2 = xi - pos[k.z].xyz, d3 = xi - pos[k.w].xyz;
+            dx = vec4(d0.x, d1.x, d2.x, d3.x);
+            dy = vec4(d0.y, d1.y, d2.y, d3.y);
+            dz = vec4(d0.z, d1.z, d2.z, d3.z);
+        } else {
+            packedOffsets(scratch[PACK_ROWS * leaf + 1u + r], from, size, dx, dy, dz);
+        }
+        particles += pullFour(dx, dy, dz, vec4(lessThan(j, uvec4(cfg.n))));
+    }
 }
 
 void main() {
     if (gl_GlobalInvocationID.x >= pc.count) return;
     uint i = pc.first + gl_GlobalInvocationID.x;
     xi = pos[i].xyz;
-    uint leaf = i >> LEAF_SHIFT, block = leaf * LEAF_ROWS;
+    ownLeaf = i >> LEAF_SHIFT;
+    coarse = 0.05 * PACK_STEPS * sqrt(cfg.eps2);
+    uint block = ownLeaf * LEAF_ROWS;
     uvec4 head = leaves[block];
     Series far;
     if (head.y != LISTS_NONE) {
         for (uint r = 0u; r < SERIES_ROWS; ++r) far.row[r] = uintBitsToFloat(leaves[block + 1u + r]);
-        total += seriesAt(far, xi - nodeA(leaf).xyz);
+        total += seriesAt(far, xi - nodeA(ownLeaf).xyz);
         block += LEAF_POOL;
         for (uint r = head.w; r < head.w + head.y; ++r) {
             uvec4 k = leaves[block + r];
@@ -98,7 +117,9 @@ void main() {
             if (!treeNext(lvl, idx)) break;
         }
     }
-    total.w += pos[i].w * inversesqrt(cfg.eps2);  // remove the softened self-interaction
+    float m = pos[i].w;  // all particles weigh the same
+    total += m * particles;
+    total.w += m * inversesqrt(cfg.eps2);  // remove the softened self-interaction
     grav[i] = total;
     pred[i].xyz += (st.cycleTime + st.dt - st.openKick) * total.xyz;
 }

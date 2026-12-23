@@ -143,7 +143,7 @@ private:
                     pathSet_ = VK_NULL_HANDLE;
 
     vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, ledger_,
-        ledgerTmp_, paths_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, snapData_, snapHeaders_;
+        ledgerTmp_, paths_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, snapData_, snapHeaders_;
 
     std::vector<Slice> plan_;  // the passes of the next cycle
     size_t cursor_ = 0;        // the pass at hand
