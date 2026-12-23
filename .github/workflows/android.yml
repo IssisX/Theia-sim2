@@ -121,11 +121,13 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Install the emulator
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpulse0 libnss3 libxkbfile1 libxcb-cursor0 libxdamage1 libxcomposite1 libxcursor1 libxi6 libxtst6 libgl1 libasound2t64 imagemagick > /dev/null
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$tools/sdkmanager" --list 2> /dev/null | grep -oE 'system-images;android-3[6-9][^ ]*x86_64' | sort -u || true
-          { yes || true; } | "$tools/sdkmanager" emulator platform-tools "$IMAGE" | tail -5
-          "$tools/avdmanager" list device -c
-          echo no | "$tools/avdmanager" create avd --name theia --package "$IMAGE" --device pixel_fold
+          { yes || true; } | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name theia --package "$IMAGE" --device "7.6in Foldable"
+          LD_LIBRARY_PATH="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib" \
+            ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64-headless" | grep "not found" || true
       - name: Start the app and look at it
         run: bash android/tools/emulator_smoke.sh app-debug.apk smoke
       - uses: actions/upload-artifact@v7
