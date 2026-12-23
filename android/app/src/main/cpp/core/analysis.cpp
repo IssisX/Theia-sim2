@@ -238,6 +238,10 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     }
     if (separated_ && !used[2]) separated_ = false;
     used[2] = true;
+    // A new body must not take over the id of one that vanished in this very snapshot: the event
+    // detector would see it as still alive and miss the collision.
+    for (uint32_t id : prevIds_)
+        if (id < used.size()) used[id] = true;
     for (size_t g = 1; g < ids.size(); ++g) {
         if (ids[g]) continue;
         uint32_t id = 3;
