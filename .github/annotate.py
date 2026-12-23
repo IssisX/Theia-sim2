@@ -32,6 +32,9 @@ for m in re.finditer(r"^(?:C/C\+\+: )?(/\S+?):(\d+)(?::\d+)?: (?:fatal )?error: 
 for m in re.finditer(r"^(?:C/C\+\+: )?(?:ld\.lld: error: |CMake Error).*(?:\n.+){0,6}", text, re.M):
     error(m[0], "Native build")
 
+for m in re.finditer(r"^(/\S+?):(\d+): Error: (.+)$", text, re.M):
+    error(m[3], "Lint", m[1], m[2])
+
 for folder in sys.argv[2:]:
     for report in sorted(pathlib.Path(folder).rglob("*.xml")):
         for case in ET.parse(report).getroot().iter("testcase"):
@@ -39,7 +42,7 @@ for folder in sys.argv[2:]:
                 detail = "\n".join(filter(None, [bad.get("message"), bad.text, case.findtext("system-out")]))
                 error(detail[-3500:], f"Test failed: {case.get('classname')} {case.get('name')}")
 
-for m in re.finditer(r"^\* What went wrong:\n((?:.*\n){1,25}?)(?=\* Try:)", text, re.M):
+for m in re.finditer(r"^\* What went wrong:\n((?:.*\n)+?)(?=\* Try:)", text, re.M):
     error(m[1], "Gradle")
 
 print("\n".join(seen[:MAX]))

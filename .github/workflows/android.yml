@@ -67,26 +67,33 @@ jobs:
       - name: Show failures as annotations
         if: failure()
         run: python3 ../.github/annotate.py gradle.log app/build/test-results
+      - name: Lint findings
+        if: ${{ !cancelled() }}
+        run: cat app/build/reports/lint-results-debug.txt
       - name: Database schema is committed
+        if: ${{ !cancelled() }}
         run: |
           if [ -n "$(git status --porcelain app/schemas)" ]; then
             for f in app/schemas/*/*.json; do echo "::error title=Commit the exported schema $f::$(jq -c . "$f" | sed 's/%/%25/g')"; done
             exit 1
           fi
       - name: Check the APKs
+        if: ${{ !cancelled() }}
         run: python3 tools/check_apk.py app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: theia-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: theia-release-unsigned-apk
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: reports
           path: |
