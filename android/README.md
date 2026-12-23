@@ -59,17 +59,24 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
-| Same seed and settings twice, through the impact | all 39 recorded frames identical |
+| Same seed and settings twice, through the impact | all 34 recorded frames identical |
 | Branch from a scrubbed frame | the run continues, drift stays below 0.003 % |
 | Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 | Kotlin bridge against the real engine with a stand-in for the screen | 26 of 26 steps, including fold size changes and losing the surface |
 
 **How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the
-largest fragment falls back, and that changes with every detail: at five angles between 44.6° and 45.4° (8,192
-particles, 6 hours) the disk holds 1.0 to 2.0 lunar masses and the largest moon seed 0.1 to 1.1. The first, slower
-solver left more in the same five runs: 1.3 to 2.0 and 0.8 to 1.4. **Whether that is chance or a flaw of the faster
-solver is still open.**
+largest fragment falls back, and that changes with every detail. Six random arrangements of 8,192 particles, same
+impact, 6 hours:
+
+| | Disk, lunar masses | Largest moon seed |
+| --- | --- | --- |
+| This solver | 1.5 to 1.8, mean 1.6 | 0.4 to 1.1, mean 0.7 |
+| The first, slower solver | 1.1 to 1.9, mean 1.5 | 0.3 to 1.3, mean 0.6 |
+
+So the faster solver shows no loss. In the one arrangement followed through the crash itself, the mass beyond 2 R⊕
+and its angular momentum agree within 2 % from hour 1.25 to 2.5, before chance takes over.
+
 [Published runs](https://www2.boulder.swri.edu/~robin/canup2004a.pdf) of this kind of impact with 20,000 to 120,000
 particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed survives in one piece is
 [only settled above three million particles](https://ar5iv.labs.arxiv.org/html/2210.01814), more than a phone can run.
