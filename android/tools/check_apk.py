@@ -47,6 +47,7 @@ def check(apk, abis):
     expect("android.permission.INTERNET" not in badging, "no internet permission")
     tree = run(newest_tool("aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", apk).stdout
     expect("android.hardware.vulkan.version" in tree and ("0x403000" in tree or str(0x403000) in tree), "requires Vulkan 1.3")
+    print("\n".join(l for l in (badging + tree).splitlines() if "vulkan" in l or "version(" in l))
 
     with zipfile.ZipFile(apk) as z:
         libs = [n for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")]
