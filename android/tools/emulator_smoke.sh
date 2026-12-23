@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, waits for a real impact,
-# heats the phone, saves, replays, branches and goes through unfolded, tabletop and cover layout. Then it
-# leaves the app and comes back, closes it, and loads the saved run.
+# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, waits for a real impact, heats the
+# phone, saves, closes the app and loads the saved run, replays, branches and goes through unfolded, tabletop and
+# cover layout. Then it leaves the app and comes back.
 # Records screenshots and logs on the way and reports only what it has seen.
 # Usage: emulator_smoke.sh APK OUTPUT_DIR
 set -euo pipefail
@@ -74,6 +74,56 @@ tap() {
 # Waits for a line of the app's own log. Usage: logged PATTERN SECONDS
 logged() { timeout "$2" adb logcat -s theia:I -m 1 -e "$1" 2>/dev/null | grep -E "$1"; }
 
+# Presses Home until the app has really left the screen: right after other events the emulator drops the key.
+go_home() {
+    for _ in $(seq 10); do
+        adb shell input keyevent KEYCODE_HOME
+        sleep 2
+        top=$(adb shell dumpsys activity activities | grep -E "ResumedActivity[:=]" || true)
+        case $top in *"$app"*) ;; *) return ;; esac
+    done
+    { echo "::error title=Emulator::the app does not leave the screen"; shot stuck; } >&2
+    return 1
+}
+
+# The one line of the notification while a run goes on out of sight, such as "3.2 h simulated. ...".
+progress() { adb shell dumpsys notification --noredact | sed -n 's/.*android.text=String (\(.* simulated.*\))/\1/p' | head -1; }
+
+# Waits until the notification shows something else than $1.
+moves_on() {
+    for _ in $(seq 60); do
+        now=$(progress)
+        [ -n "$now" ] && [ "$now" != "$1" ] && echo "$now" && return
+        sleep 5
+    done
+    { echo "::error title=Emulator::the background run stands still at \"$1\""; shot stuck; } >&2
+    return 1
+}
+
+# Waits until nothing of a closed app works any more: no service, no notification, no thread of the engine.
+ended() {
+    for _ in $(seq 12); do
+        pid=$(adb shell pidof "$app" || true)
+        [ -n "$pid" ] && engine=$(adb shell ps -T -p "$pid" | grep -c theia-render || true) || engine=0
+        service=$(adb shell dumpsys activity services "$app" | grep -c "ServiceRecord{" || true)
+        [ "$engine" = 0 ] && [ "$service" = 0 ] && [ -z "$(progress)" ] && seen+=("run ends $1") && return
+        sleep 5
+    done
+    echo "::error title=Emulator::the run does not end $1 (engine $engine, service $service, notification \"$(progress)\")"
+    shot not-ended
+    exit 1
+}
+
+# Starts the app and opens the saved run.
+load() {
+    adb shell am start -W -n "$activity" > /dev/null
+    sleep 15
+    tap Menu
+    tap Runs
+    tap Load
+    locate Resume > /dev/null
+}
+
 # Number of the device state with this name, empty when the AVD has none.
 posture() { adb shell cmd device_state print-states | sed -n "s/.*identifier=\([0-9]*\), name='$1'.*/\1/p" | head -1; }
 
@@ -145,6 +195,41 @@ tap Runs
 tap "Save run"
 locate Saved > /dev/null
 seen+=("saving")
+tap "Close menu"
+
+# --- Closing the app ends the run, and the saved one is there afterward ---
+cover() { adb shell wm size 484x1188; adb shell wm density 210; sleep 10; }
+cover
+tap Resume
+go_home
+moves_on "" > /dev/null
+task=$(adb shell am stack list | sed -n "s|.*taskId=\([0-9]*\): $app/.*|\1|p" | head -1)
+adb shell am stack remove "$task"
+ended "when the app is closed from the home screen"
+
+load
+if opened=$(logged "Opened a run" 60); then echo "::notice title=Saved run::${opened##*: }"; else exit 1; fi
+sleep 5
+shot 3-loaded
+alive "after loading"
+seen+=("loading the saved run after a restart")
+
+tap Resume
+sleep 10
+adb shell input keyevent KEYCODE_APP_SWITCH
+sleep 8
+shot 3-recent-apps
+adb shell input swipe 242 640 242 60 150
+sleep 3
+ended "when the app is swiped away"
+shot 3-swiped-away
+
+load
+adb shell wm size 928x1080
+adb shell wm density 210
+sleep 10
+
+tap Menu
 tap Look
 tap Velocity
 tap Top
@@ -188,29 +273,14 @@ alive "half folded"
 adb shell settings delete global display_features
 adb shell settings put system user_rotation 0
 
-adb shell wm size 484x1188
-adb shell wm density 210
-sleep 10
+cover
 shot 8-cover
 alive "on the cover screen"
 logged "layout: Cover" 5 && seen+=("cover layout")
 
 # --- A run goes on while the app is out of sight ---
-# The one line of its notification, such as "3.2 h simulated".
-progress() { adb shell dumpsys notification --noredact | sed -n 's/.*android.text=String (\(.* simulated.*\))/\1/p' | head -1; }
-# Waits until the notification shows something else than $1.
-moves_on() {
-    for _ in $(seq 60); do
-        now=$(progress)
-        [ -n "$now" ] && [ "$now" != "$1" ] && echo "$now" && return
-        sleep 5
-    done
-    { echo "::error title=Emulator::the background run stands still at \"$1\""; shot stuck; } >&2
-    return 1
-}
 tap Resume
-sleep 3
-adb shell input keyevent KEYCODE_HOME
+go_home
 first=$(moves_on "")
 second=$(moves_on "$first")
 echo "::notice title=Background run::$first, then $second"
@@ -237,7 +307,7 @@ sleep 10
 [ -z "$(progress)" ] || { echo "::error title=Emulator::the notification stays while the app is on screen"; exit 1; }
 shot 10-back
 alive "after coming back to the run"
-adb shell input keyevent KEYCODE_HOME
+go_home
 first=$(moves_on "")
 moves_on "$first"
 adb shell am start -W -n "$activity" > /dev/null
@@ -248,7 +318,7 @@ locate Pause > /dev/null
 adb shell settings put global always_finish_activities 0
 seen+=("same run in a new window")
 
-adb shell input keyevent KEYCODE_HOME
+go_home
 moves_on "" > /dev/null
 adb shell cmd statusbar expand-notifications
 sleep 3
@@ -259,47 +329,4 @@ adb shell cmd statusbar collapse
 adb shell am start -W -n "$activity" > /dev/null
 locate Resume > /dev/null
 seen+=("Stop in the notification pauses the run")
-
-# --- Closing the app ends the run ---
-# Nothing of it may still work: no service, no notification, no thread of the engine.
-ended() {
-    for _ in $(seq 12); do
-        pid=$(adb shell pidof "$app" || true)
-        [ -n "$pid" ] && engine=$(adb shell ps -T -p "$pid" | grep -c theia-render || true) || engine=0
-        service=$(adb shell dumpsys activity services "$app" | grep -c "ServiceRecord{" || true)
-        [ "$engine" = 0 ] && [ "$service" = 0 ] && [ -z "$(progress)" ] && seen+=("run ends $1") && return
-        sleep 5
-    done
-    echo "::error title=Emulator::the run does not end $1 (engine $engine, service $service, notification \"$(progress)\")"
-    shot not-ended
-    exit 1
-}
-tap Resume
-adb shell input keyevent KEYCODE_HOME
-moves_on "" > /dev/null
-task=$(adb shell am stack list | sed -n "s|.*taskId=\([0-9]*\): $app/.*|\1|p" | head -1)
-adb shell am stack remove "$task"
-ended "when the app is closed from the home screen"
-
-adb shell am start -W -n "$activity" > /dev/null
-sleep 15
-tap Menu
-tap Runs
-tap Load
-if opened=$(logged "Opened a run" 60); then echo "::notice title=Saved run::${opened##*: }"; else exit 1; fi
-locate Resume > /dev/null
-sleep 5
-shot 12-loaded
-alive "after loading"
-seen+=("loading the saved run after a restart")
-
-tap Resume
-sleep 10
-adb shell input keyevent KEYCODE_APP_SWITCH
-sleep 8
-shot 13-recent-apps
-adb shell input swipe 242 640 242 60 150
-sleep 3
-ended "when the app is swiped away"
-shot 14-swiped-away
 echo "::notice title=Emulator::seen without a crash: $(printf '%s; ' "${seen[@]}")"
