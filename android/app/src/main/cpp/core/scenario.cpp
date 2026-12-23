@@ -82,8 +82,13 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
 
     Vec3d rel, vel;
     if (p.custom) {
-        rel = toDouble(p.customPos);
-        vel = toDouble(p.customVel);
+        // A NaN or infinite drag must not reach the particles; such a component counts as zero.
+        auto finite = [](const Vec3f& v) {
+            auto f = [](float x) { return std::isfinite(x) ? std::clamp(x, -1.0e3f, 1.0e3f) : 0.0f; };
+            return Vec3d{f(v.x), f(v.y), f(v.z)};
+        };
+        rel = finite(p.customPos);
+        vel = finite(p.customVel);
         // Keep the bodies apart at t = 0 whatever the user dragged.
         const double d = length(rel), minD = 1.35 * s.contactDistance;
         if (d < minD) rel = d > 1e-6 ? rel * (minD / d) : Vec3d{minD, 0, 0};
