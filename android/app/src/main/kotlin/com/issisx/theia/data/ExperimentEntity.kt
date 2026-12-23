@@ -78,7 +78,7 @@ internal fun Experiment.toEntity() = ExperimentEntity(
     ),
 )
 
-internal fun ExperimentEntity.toModel() = Experiment(
+internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
     id = id,
     name = name,
     savedAtMillis = savedAtMillis,
@@ -107,6 +107,7 @@ internal fun ExperimentEntity.toModel() = Experiment(
             angularMomentumDriftPct = angularMomentumDriftPct,
         )
     },
+    fileBytes = fileBytes,
 )
 
 /** SQLite stores NaN as NULL, which a required column rejects: the save would fail. */

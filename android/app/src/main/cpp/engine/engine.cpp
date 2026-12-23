@@ -564,7 +564,7 @@ void Engine::applyParticleCount(uint32_t n) {
     }
     recorder_.reset(n, options_.recorder, kFirstInterval);
     membership_.clear();
-    renderer_->bindSim(*sim_);
+    if (renderer_) renderer_->bindSim(*sim_);
     rebuild_ = true;
 }
 
@@ -639,6 +639,17 @@ void Engine::beginRun() {
 }
 
 // --- Solver ---------------------------------------------------------------------------------------
+
+// Makes the solver's state and any snapshots readable for the CPU once the commands are done.
+void Engine::copyState(VkCommandBuffer cmd, const vk::Buffer& to) {
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                VK_ACCESS_2_TRANSFER_READ_BIT);
+    const VkBufferCopy region{0, 0, sizeof(gpu::SimState)};
+    vkCmdCopyBuffer(cmd, sim_->stateBuffer().handle, to.handle, 1, &region);
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                VK_ACCESS_2_HOST_READ_BIT);
+}
 
 void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     vkCmdResetQueryPool(cmd, s.queries, 0, kMaxMarks + 3);
@@ -748,13 +759,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     }
 
     stamp();
-    vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                VK_ACCESS_2_TRANSFER_READ_BIT);
-    const VkBufferCopy region{0, 0, sizeof(gpu::SimState)};
-    vkCmdCopyBuffer(cmd, sim_->stateBuffer().handle, s.state.handle, 1, &region);
-    vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                VK_ACCESS_2_HOST_READ_BIT);
+    copyState(cmd, s.state);
     s.runId = runId_;
     s.cyclesDone = cyclesDone_;
     s.ready = sim_->cycleReady();
@@ -839,9 +844,16 @@ void Engine::branchHere() {
     waitForAnalysis();
     const Recorder::Bracket k = recorder_.bracket(playhead_);
     recorder_.truncate(recorder_[k.fraction < 0.5 ? k.a : k.b].time);
-    const Snapshot& at = recorder_.back();
-    THEIA_LOGI("Branched at %.2f h", units::hours(at.time));
+    const double from = recorder_.endTime();
+    THEIA_LOGI("Branched at %.2f h", units::hours(from));
+    std::erase_if(bookmarks_, [&](const ImpactEvent& e) { return e.time > from; });
+    continueFrom(recorder_.back());
+    branchedAt_ = units::hours(from);
+    mode_ = RunMode::Running;
+}
 
+// Puts the solver back to a recorded moment.
+void Engine::continueFrom(const Snapshot& at) {
     const size_t n = sim_->particles();
     ParticleFrame f;
     f.resize(n);
@@ -860,7 +872,6 @@ void Engine::branchHere() {
     work_ = Work::Restore;
 
     analyzer_.resume(materials_, sim_->config().particleMass, at);
-    std::erase_if(bookmarks_, [&](const ImpactEvent& e) { return e.time > at.time; });
     clumps_ = at.clumps;
     outcome_ = at.outcome;
     analyzedAt_ = at.time;
@@ -871,9 +882,92 @@ void Engine::branchHere() {
     liveTime_ = liveShown_ = at.time;
     pacer_.reset();
     pulseArmed_ = true;
-    branchedAt_ = units::hours(at.time);
-    mode_ = RunMode::Running;
+    windowStart_ = -1;  // the clock has jumped, which is no pace
     playing_ = false;
+}
+
+// --- Saved runs -----------------------------------------------------------------------------------
+
+// Lets the solver finish the cycle it is in and records where that ends, so that a saved run ends where
+// the live one stands and not at the last moment that happened to be due.
+void Engine::recordPresent() {
+    drain();
+    if (work_ != Work::None || launchNow_) return;  // nothing has happened yet since the last recorded moment
+    const vk::Buffer& state = slots_[0].state;      // free while the GPU is idle
+    auto run = [&](const std::function<void(VkCommandBuffer)>& record) {
+        device_.immediate([&](VkCommandBuffer cmd) {
+            record(cmd);
+            copyState(cmd, state);
+        });
+        device_.invalidate(state);
+        live_ = *state.as<gpu::SimState>();
+        takeSnapshots(live_);
+    };
+    run([&](VkCommandBuffer cmd) {
+        if (ackPending_) sim_->recordSnapshotAck(cmd, snapshotsTaken_);
+        ackPending_ = false;
+        sim_->recordCycle(cmd);
+    });
+    if (recorder_.empty() || recorder_.endTime() < clockOf(live_))
+        run([&](VkCommandBuffer cmd) { sim_->recordSnapshot(cmd, snapshotsTaken_); });
+    liveTime_ = clockOf(live_) - live_.lastCycle;  // the finished cycle still waits for its hand-over
+}
+
+SavedRun Engine::capture() {
+    SavedRun run;
+    if (mode_ == RunMode::Staged) return run;
+    recordPresent();
+    waitForAnalysis();
+    run.params = params_;
+    run.params.particleCount = sim_->particles();
+    run.baseEnergy = baseEnergy_;
+    run.energyScale = energyScale_;
+    run.angularScale = angularScale_;
+    run.shockScale = shockScale_;
+    run.baseAngular = baseAngular_;
+    run.branchedAtHours = branchedAt_;
+    run.interval = recorder_.interval();
+    if (mode_ == RunMode::Replay) run.playhead = playhead_;
+    run.bookmarks = bookmarks_;
+    run.materials = materials_;
+    for (size_t i = 0; i < recorder_.size(); ++i) run.moments.push_back(recorder_[i]);
+    publish();
+    return run;
+}
+
+void Engine::open(SavedRun run) {
+    if (run.moments.empty()) return;
+    drain();
+    params_ = run.params;
+    builder_.stage(sanitized(params_));
+    const uint32_t n = uint32_t(run.materials.size());
+    if (n != sim_->particles()) applyParticleCount(n);
+    sim_->configure(settingsFor(params_));
+    materials_ = std::move(run.materials);
+    if (renderer_) renderer_->setMaterials(materials_);
+    stageDirty_ = rebuild_ = drifted_ = launchPending_ = launchNow_ = false;
+    aiming_ = grabbing_ = dragged_ = false;
+    settleLeft_ = 0;
+
+    recorder_.reset(n, options_.recorder, run.interval);
+    recorder_.adopt(std::move(run.moments));
+    bookmarks_ = std::move(run.bookmarks);
+    baseEnergy_ = run.baseEnergy;
+    energyScale_ = run.energyScale;
+    angularScale_ = run.angularScale;
+    shockScale_ = run.shockScale;
+    baseAngular_ = run.baseAngular;
+    branchedAt_ = run.branchedAtHours;
+    continueFrom(recorder_.back());
+    mode_ = RunMode::Paused;
+    if (run.playhead >= 0) scrubTo(units::hours(run.playhead));
+
+    trackId_ = 0;
+    if (snap_ != CameraSnap::Top && snap_ != CameraSnap::Edge && snap_ != CameraSnap::Tilt) snap(CameraSnap::Auto);
+    cameraReady_ = false;  // another world: no sliding there from the old one
+    newsFade_ = 1;
+    THEIA_LOGI("Opened a run of %u particles at %.2f h", n, units::hours(recorder_.endTime()));
+    publish();
 }
 
 void Engine::loadReplayFrame(Slot& s, uint32_t index) {

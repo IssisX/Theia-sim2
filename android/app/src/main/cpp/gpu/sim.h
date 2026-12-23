@@ -73,6 +73,9 @@ public:
                       double contactSpeed = 0);
     // Shifts the bodies without touching their internal state, for dragging before launch.
     void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
+    // Snapshots come by themselves, one per interval. This one holds the end of a finished cycle whether it is
+    // due or not; all `taken` before it must have been consumed.
+    void recordSnapshot(VkCommandBuffer cmd, uint32_t taken);
     void recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed);
     void recordSnapshotInterval(VkCommandBuffer cmd, double interval);
 

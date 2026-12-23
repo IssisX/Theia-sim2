@@ -70,6 +70,7 @@ internal fun PictureLayout(screen: Screen, narrow: Boolean) {
         ) {
             Legend(screen.legend(state.viewMode))
             WarmLine(state.telemetry.duty)
+            FileLine(state)
         }
 
         Column(

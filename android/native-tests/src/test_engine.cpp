@@ -1,4 +1,6 @@
 // The engine as the app drives it: launch, recording, replay, branching, slingshot and windows.
+#include <filesystem>
+
 #include "core/units.h"
 #include "engine/engine.h"
 
@@ -188,6 +190,188 @@ TEST("engine/replay, scrubbing and branching") {
     CHECK(e.mode() == RunMode::Staged);
     CHECK(r.telemetry().hours == 0);
     r.done();
+}
+
+namespace {
+
+// What a user would compare by eye: the same moment seen from above, whatever the camera did before.
+std::vector<uint8_t> seenFromAbove(Rig& r, double hours) {
+    r.engine.post([=](Engine& e) {
+        e.snap(CameraSnap::Top);
+        e.scrubTo(hours);
+    });
+    r.frames(120);  // the camera takes its time
+    return r.engine.readPixels();
+}
+
+double meanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    double sum = 0;
+    for (size_t i = 0; i < a.size(); ++i) sum += std::abs(int(a[i]) - int(b[i]));
+    return a.size() == b.size() ? sum / double(a.size()) : 255;
+}
+
+// Out of the engine, through a file that is gone before the run is used, as if the app had been closed in between.
+SavedRun throughFile(Rig& r) {
+    SavedRun run;
+    r.engine.post([&](Engine& e) { run = e.capture(); });
+    r.step();
+    CHECK(!run.moments.empty());
+    const std::string path = (std::filesystem::temp_directory_path() / "theia-engine-test.run").string();
+    std::atomic<float> progress;
+    CHECK(writeRun(path, std::move(run), progress) == RunFile::Ok);
+    CHECK(readRun(path, run) == RunFile::Ok);
+    std::filesystem::remove(path);
+    return run;
+}
+
+void open(Rig& r, const SavedRun& run) {
+    r.engine.post([=](Engine& e) { e.open(run); });
+    r.step();
+}
+
+}  // namespace
+
+TEST("engine/a saved run opens as it was left, whatever the app was doing, and goes on") {
+    Rig a;
+    a.engine.post([](Engine& e) { e.setParams(angled(40)); });
+    a.launch();
+    CHECK(a.runTo(1.0));
+    a.engine.post([](Engine& e) { e.pause(); });
+    a.frames(3);
+    const SavedRun run = throughFile(a);
+    const Published left = a.engine.published();
+    const double end = left.result.hours;
+    const size_t moments = a.engine.recorder().size();
+    CHECK(end >= 1.0 && left.telemetry.mode == RunMode::Paused && a.engine.bookmarks().size() == 1);
+    CHECK_NEAR(left.telemetry.endHours, end, 1e-9);  // what was saved ends where the run stands
+    const std::vector<uint8_t> middle = seenFromAbove(a, 0.65), after = seenFromAbove(a, 0.9);
+    CHECK(meanDifference(middle, after) > 1);
+
+    auto check = [&](Rig& r, const char* where) {
+        const Published p = r.engine.published();
+        const Telemetry &t = p.telemetry, &l = left.telemetry;
+        CHECK(t.mode == RunMode::Paused && !t.playing);
+        CHECK_NEAR(t.hours, end, 1e-9);
+        CHECK_NEAR(t.endHours, end, 1e-9);
+        CHECK_NEAR(p.result.hours, end, 1e-9);
+        CHECK(t.particles == kParticles && p.params.particleCount == kParticles && p.params.angleDeg == 40);
+        CHECK(r.engine.recorder().size() == moments && p.bookmarks.size() == 1 && p.bodies.size() == left.bodies.size());
+        CHECK(t.outcome.diskMassLunar == l.outcome.diskMassLunar && p.result.peakTempK == left.result.peakTempK);
+        CHECK(t.energyDriftPct == left.result.energyDriftPct);
+        r.frames(30);  // paused: the solver has taken the particles in, and nothing moves
+        const Published q = r.engine.published();
+        CHECK_NEAR(q.telemetry.hours, end, 1e-6);
+        CHECK_NEAR(q.telemetry.energyDriftPct, l.energyDriftPct, 0.02);
+        CHECK_NEAR(q.telemetry.maxSpeedKms, l.maxSpeedKms, 0.05);
+        const double d1 = meanDifference(seenFromAbove(r, 0.65), middle), d2 = meanDifference(seenFromAbove(r, 0.9), after);
+        std::printf("    %s: the pictures differ by %.4f and %.4f of 255 on average\n", where, d1, d2);
+        CHECK_LT(d1, 0.05);
+        CHECK_LT(d2, 0.05);
+        r.engine.post([](Engine& e) { e.goLive(); });
+        r.frames(3);
+        CHECK(r.engine.mode() == RunMode::Paused);
+        CHECK_NEAR(r.engine.frameClock().hours, end, 1e-6);
+    };
+
+    // In the same app, back at the start with other settings.
+    a.engine.post([](Engine& e) { e.reset(); });
+    a.step();
+    a.engine.post([](Engine& e) { e.setParams(angled(10)); });
+    a.frames(3);
+    CHECK(a.engine.mode() == RunMode::Staged);
+    open(a, run);
+    check(a, "after a reset");
+
+    // In the middle of another run, with another number of particles.
+    Rig b;
+    b.engine.post([](Engine& e) {
+        ImpactParams p = angled(20);
+        p.particleCount = 2 * kParticles;
+        e.setParams(p);
+    });
+    b.launch();
+    CHECK(b.runTo(0.05));
+    CHECK(b.telemetry().particles == 2 * kParticles);
+    open(b, run);
+    check(b, "over another run");
+
+    // It goes on like any run: no second first impact, the books still balance, one recording.
+    const double drift = left.telemetry.energyDriftPct;
+    b.engine.post([](Engine& e) { e.resume(); });
+    CHECK(b.runTo(end + 0.6));
+    b.engine.post([](Engine& e) { e.pause(); });
+    b.frames(3);
+    b.engine.waitForAnalysis();
+    const Telemetry on = b.telemetry();
+    std::printf("    from %.2f h to %.2f h, energy drift %.4f %% then %.4f %%\n", end, on.endHours, drift, on.energyDriftPct);
+    CHECK_LT(std::abs(on.energyDriftPct - drift), 0.1);
+    size_t impacts = 0;
+    for (const ImpactEvent& e : b.engine.bookmarks()) impacts += e.type == ImpactEvent::Type::PeakImpact;
+    CHECK(impacts == 1);
+    const Recorder& r = b.engine.recorder();
+    CHECK(r.size() > moments + 10 && r.startTime() == 0);
+    for (size_t i = 1; i < r.size(); ++i) CHECK(r[i].time > r[i - 1].time);
+
+    // Saved again, now from its old file and new moments, and while an earlier moment is shown.
+    b.engine.post([](Engine& e) { e.scrubTo(0.8); });
+    b.frames(3);
+    open(a, throughFile(b));
+    CHECK(a.engine.mode() == RunMode::Replay);
+    CHECK_NEAR(a.engine.published().telemetry.hours, 0.8, 1e-6);
+    CHECK(a.engine.recorder().size() == r.size());
+    CHECK_NEAR(a.engine.recorder().endTime(), r.endTime(), 1e-9);
+    a.engine.post([](Engine& e) { e.branchHere(); });
+    CHECK(a.runTo(0.95));
+    CHECK_LT(std::abs(a.telemetry().energyDriftPct), 0.3);
+
+    a.engine.post([](Engine& e) { e.reset(); });
+    a.launch();
+    CHECK(a.runTo(0.05));
+    a.done();
+    b.done();
+}
+
+TEST("engine/saving does not change the run, and there is nothing to save before the start") {
+    Rig a;
+    a.launch();
+    CHECK(a.runTo(0.85));
+    a.engine.waitForAnalysis();
+
+    Rig b(25.0, 0.017);
+    SavedRun run;
+    b.engine.post([&](Engine& e) { run = e.capture(); });
+    b.step();
+    CHECK(run.moments.empty());
+    b.engine.post([](Engine& e) { e.open({}); });
+    b.step();
+    CHECK(b.engine.mode() == RunMode::Staged);
+    b.launch();
+    size_t extra = 0;
+    for (double at : {0.0, 0.2, 0.5}) {
+        CHECK(b.runTo(at));
+        b.frames(2);
+        const size_t before = b.engine.recorder().size();
+        b.engine.post([&](Engine& e) { run = e.capture(); });
+        b.step();
+        CHECK(b.engine.mode() == RunMode::Running);
+        CHECK(run.moments.size() >= before && run.moments.back().time == b.engine.recorder().endTime());
+        extra += run.moments.size() - before;
+    }
+    CHECK(b.runTo(0.85));
+    b.engine.waitForAnalysis();
+    const Recorder &r = a.engine.recorder(), &q = b.engine.recorder();
+    size_t found = 0, different = 0;
+    for (size_t i = 0; i < r.size(); ++i)
+        for (size_t k = 0; k < q.size(); ++k)
+            if (r[i].time == q[k].time) {
+                ++found;
+                different += std::memcmp(r[i].words.get(), q[k].words.get(), r.bytesPerSnapshot()) != 0;
+            }
+    std::printf("    %zu of %zu moments found again, %zu differ, %zu more from saving\n", found, r.size(), different, extra);
+    CHECK(found + 1 >= r.size() && different == 0);
+    CHECK(a.engine.bookmarks().size() == 1 && b.engine.bookmarks().size() == 1);
+    a.done();
+    b.done();
 }
 
 TEST("engine/the slingshot aims and launches") {

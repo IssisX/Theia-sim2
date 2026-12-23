@@ -28,6 +28,11 @@ class ExperimentEntityTest {
         assertEquals(run, run.toEntity().toModel())
     }
 
+    @Test fun `a run knows the size of its file and that an early one has none`() {
+        assertEquals(run.copy(fileBytes = 5_000), run.toEntity().toModel(fileBytes = 5_000))
+        assertEquals(0L, run.copy(fileBytes = 5_000).toEntity().toModel().fileBytes)
+    }
+
     @Test fun `columns hold the values they are named after`() {
         val row = run.toEntity()
         assertEquals(7L, row.id)

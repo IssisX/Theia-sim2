@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -57,7 +58,8 @@ private val FONTS = TheiaFonts(
 
 class MainActivity : ComponentActivity() {
     private val model by lazy { (application as TheiaApp).model }
-    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var asking = false
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { asking = false }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -99,16 +101,22 @@ class MainActivity : ComponentActivity() {
         model.comeBack()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // The notification says it too, but not to those who do not allow any.
+        if (!asking && model.goesOn()) Toast.makeText(this, "Still simulating. Swipe the app away to end it.", Toast.LENGTH_LONG).show()
+    }
+
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && model.leave()) RunService.start(this)
+        if (!isChangingConfigurations && !isFinishing && model.leave()) RunService.start(this)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         windows--
-        // Closed for good with no run going on: give the memory back.
-        if (isFinishing && windows == 0 && !model.away.value) (application as TheiaApp).viewModelStore.clear()
+        // Leaving keeps the window or at least its place among the recent apps. This one was swiped away from there.
+        if (isFinishing && windows == 0) (application as TheiaApp).close()
     }
 
     /** Once, with the first run: from then on leaving the app shows how the run is doing. It goes on either way. */
@@ -116,8 +124,10 @@ class MainActivity : ComponentActivity() {
         val asked = getPreferences(MODE_PRIVATE)
         if (asked.getBoolean(ASKED, false)) return
         asked.edit().putBoolean(ASKED, true).apply()
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            asking = true
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     private companion object {

@@ -22,8 +22,12 @@ data class SimUiState(
     val aimPlane: AimPlane = AimPlane.ORBITAL,
     val haptics: Boolean = true,
     val experiments: List<Experiment> = emptyList(),
-    /** The saved experiment this run came from or was saved as, if any. */
+    /** The saved run that is on screen, until it goes on or gives way to something else. */
     val currentExperimentId: Long? = null,
+    /** While this is set, no other run can be saved or loaded. */
+    val filing: Filing? = null,
+    /** Why the last save or load failed, for a few seconds. */
+    val fileProblem: String? = null,
     /** Set when the GPU cannot run the simulator; the interface shows it instead of the viewport. */
     val fatalError: String? = null,
 ) {
@@ -68,7 +72,9 @@ interface SimActions {
 
     fun setHaptics(on: Boolean)
 
+    /** Keeps the whole run up to its present moment. */
     fun saveExperiment(name: String)
+    /** Brings a saved run back as it was left, paused; one without a file only sets up its start. */
     fun loadExperiment(id: Long)
     fun renameExperiment(id: Long, name: String)
     fun deleteExperiment(id: Long)

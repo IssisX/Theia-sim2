@@ -10,6 +10,19 @@ import com.issisx.theia.engine.SimViewModel
 class TheiaApp : Application(), ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
 
+    /** The simulator, or null when nobody has opened the app since it was closed. */
+    var running: SimViewModel? = null
+        private set
+
+    /** The simulator, started if need be. */
     val model: SimViewModel
-        get() = ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory.getInstance(this))[SimViewModel::class.java]
+        get() = running
+            ?: ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory.getInstance(this))[SimViewModel::class.java]
+                .also { running = it }
+
+    /** Ends the run, and with it [RunService], and gives the memory back. */
+    fun close() {
+        running = null
+        viewModelStore.clear()
+    }
 }

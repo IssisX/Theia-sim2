@@ -11,20 +11,25 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.PowerManager
 import android.util.Log
+import com.issisx.theia.engine.SimViewModel
+import com.issisx.theia.model.Filing
+import com.issisx.theia.model.SimUiState
 import com.issisx.theia.ui.awayText
+import com.issisx.theia.ui.savingText
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Keeps a run going while the app is out of sight, behind one silent notification that shows how far it is.
+ * Keeps a run going while the app is out of sight, behind one silent notification that shows how far it is and
+ * comes back when it is wiped away: nothing works on unseen. Swiping the app itself away ends the run.
  * When the run has ended by itself the service stays, without holding the phone awake: otherwise Android would
  * soon close the app and the result would be gone before anyone has seen it.
  */
 class RunService : Service() {
     private val scope = MainScope()
-    private val model by lazy { (application as TheiaApp).model }
+    private val app get() = application as TheiaApp
     private val notices by lazy { getSystemService(NotificationManager::class.java) }
     private val awake by lazy {
         getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "theia:run").apply {
@@ -32,66 +37,76 @@ class RunService : Service() {
         }
     }
     private var following = false
-    private var stopped = false
-    private var swipedAway = false
-    private var shown = ""
 
     override fun onBind(intent: Intent?) = null
 
     override fun onCreate() {
         super.onCreate()
-        val channel = NotificationChannel(CHANNEL, "Run in the background", NotificationManager.IMPORTANCE_LOW)
+        // Silent, but in plain sight: "low" would put it at the very end, among what nobody reads.
+        val channel = NotificationChannel(CHANNEL, "Run in the background", NotificationManager.IMPORTANCE_DEFAULT)
+        channel.setSound(null, null)
+        channel.enableVibration(false)
         channel.setShowBadge(false)
         notices.createNotificationChannel(channel)
+        notices.deleteNotificationChannel(EARLIER_CHANNEL)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val model = app.running  // none when the app was closed just now
         when (intent?.action) {
             STOP -> {
-                stopped = true
-                model.stop()
-                if (!following) finish()
+                model?.stop()
+                finish()
             }
-            SWIPED -> if (following) swipedAway = true else finish()
+            WIPED -> if (!following) finish()
             else -> {
-                // Android insists on this for every start, also when the app is already back on screen.
-                startForeground(NOTICE, notice(awayText(model.state.value.telemetry.hours), going = true))
-                stopped = false
-                swipedAway = false
-                if (!following) follow()
+                // Android insists on this for every start, also when there is nothing left to do.
+                startForeground(NOTICE, notice(model?.state?.value ?: SimUiState(), going = true))
+                if (model == null) finish() else if (!following) follow(model)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun follow() {
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i("theia", "Swiped away")
+        app.close()
+        finish()
+    }
+
+    private fun follow(model: SimViewModel) {
         following = true
-        shown = ""
         scope.launch {
-            // Back on screen the app needs no service, whatever the run is doing.
+            // Back on screen or closed, the app needs no service, whatever the run is doing.
             launch {
                 model.away.first { !it }
                 finish()
             }
-            model.followAway { hours ->
+            var shown = ""
+            val ran = model.followAway { state ->
                 awake.acquire(60_000)  // renewed every second, so a mishap cannot keep the phone awake
-                val text = awayText(hours)
-                if (text != shown && !swipedAway) notices.notify(NOTICE, notice(text, going = true))
-                if (text != shown) Log.i("theia", "In the background: $text")
+                val text = textOf(state)
+                if (text != shown) {
+                    notices.notify(NOTICE, notice(state, going = true))
+                    Log.i("theia", "In the background: $text")
+                }
                 shown = text
             }
             following = false
             awake.release()
             val state = model.state.value
-            if (stopped || state.fatalError != null) finish()
-            else notices.notify(NOTICE, notice("${awayText(state.telemetry.hours)}. Tap to watch.", going = false))
+            if (ran && state.fatalError == null) notices.notify(NOTICE, notice(state, going = false)) else finish()
         }
     }
 
     private fun finish() {
+        scope.cancel()  // or it might still show something
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
+
+    private fun textOf(state: SimUiState) =
+        (state.filing as? Filing.Saving)?.let { savingText(it.progress) } ?: awayText(state.telemetry.hours)
 
     override fun onDestroy() {
         super.onDestroy()
@@ -99,15 +114,16 @@ class RunService : Service() {
         if (awake.isHeld) awake.release()
     }
 
-    private fun notice(text: String, going: Boolean): Notification {
+    private fun notice(state: SimUiState, going: Boolean): Notification {
         val open = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_run)
             .setContentTitle(if (going) "Simulating" else "Simulation done")
-            .setContentText(text)
+            .setContentText(textOf(state))
+            .setSubText(if (going) "Swipe the app away to end it" else "Tap to watch")
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
-            .setDeleteIntent(toSelf(SWIPED))
+            .setDeleteIntent(toSelf(WIPED))
             .setOnlyAlertOnce(true)
             .setOngoing(going)
             .setShowWhen(false)
@@ -120,10 +136,11 @@ class RunService : Service() {
         PendingIntent.getService(this, 0, Intent(this, RunService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
 
     companion object {
-        private const val CHANNEL = "run"
+        private const val CHANNEL = "running"
+        private const val EARLIER_CHANNEL = "run"
         private const val NOTICE = 1
         private const val STOP = "stop"
-        private const val SWIPED = "swiped"
+        private const val WIPED = "wiped"
 
         /** Call while the app is just leaving the screen; Android does not allow it later. */
         fun start(context: Context) {

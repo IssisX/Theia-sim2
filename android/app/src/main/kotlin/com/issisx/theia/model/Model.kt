@@ -152,7 +152,7 @@ data class OutcomeMetrics(
     val angularMomentumDriftPct: Double,
 )
 
-/** A saved run: everything needed to repeat it, and what came out. */
+/** A saved run: what it was, how it went, and usually a file that brings it back as it was left. */
 data class Experiment(
     val id: Long,
     val name: String,
@@ -163,7 +163,15 @@ data class Experiment(
     val hours: Double,
     val branchedAtHours: Double?,
     val outcome: OutcomeMetrics,
+    /** Size of its file; 0 when only its settings and results were kept, as in the app's first versions. */
+    val fileBytes: Long = 0,
 )
+
+/** A run on its way to or from storage. */
+sealed interface Filing {
+    data class Saving(val progress: Float) : Filing
+    data class Loading(val id: Long) : Filing
+}
 
 data class Preset(val name: String, val summary: String, val params: ImpactParams)
 

@@ -2,6 +2,7 @@ package com.issisx.theia.engine
 
 import android.app.Application
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -13,20 +14,24 @@ import com.issisx.theia.data.AppSettings
 import com.issisx.theia.data.ExperimentRepository
 import com.issisx.theia.data.SettingsStore
 import com.issisx.theia.engine.NativeEngine.Command
+import com.issisx.theia.engine.NativeEngine.RunFile
 import com.issisx.theia.model.AimPlane
 import com.issisx.theia.model.AimTool
 import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.Covered
 import com.issisx.theia.model.Experiment
+import com.issisx.theia.model.Filing
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
-import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +41,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Held by whoever works on the files of saved runs, also while a closed simulator is still writing and the next one starts. */
+private val files = Mutex()
 
 /**
  * Owns the native engine. Lives as long as the app's process and not only as long as its window, so that a run
@@ -95,14 +106,16 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch {
             runs.experiments.collect { list -> ui.update { it.copy(experiments = list) } }
         }
+        viewModelScope.launch(Dispatchers.IO) { files.withLock { runs.tidy() } }
     }
 
     override fun onCleared() {
         val closing = engine
         engine = 0
+        awayNow.value = false
         haptics.rest()
-        // Waits for the GPU to finish, which must not hold up the screen.
-        if (closing != 0L) thread(name = "theia-close") { NativeEngine.destroy(closing) }
+        // Waits for the GPU and for a run that is just being saved, which must not hold up the screen.
+        if (closing != 0L) CoroutineScope(Dispatchers.IO).launch { files.withLock { NativeEngine.destroy(closing) } }
     }
 
     // --- The picture ----------------------------------------------------------------------------
@@ -163,10 +176,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal val away: StateFlow<Boolean> get() = awayNow
     private val awayNow = MutableStateFlow(false)
 
-    /** The app leaves the screen. False when there is no run that should go on. */
+    /** The app leaves the screen. False when there is nothing that should go on. */
     internal fun leave(): Boolean {
-        read()
-        if (!goingOn()) return false
+        if (!goesOn() && ui.value.filing !is Filing.Saving) return false
         NativeEngine.command(engine, Command.BACKGROUND.ordinal, 1.0)
         awayNow.value = true
         return true
@@ -180,21 +192,26 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     /**
-     * Keeps an eye on a run that goes on out of sight: heat protection as on screen, and [report] gets the
-     * simulated hours. Returns when the run has ended by itself, was paused, or cannot go on.
+     * Keeps an eye on what goes on out of sight, with heat protection as on screen, and [report]s it every second.
+     * Returns when it is over: true when there was a run and not just one being saved.
      */
-    internal suspend fun followAway(report: (hours: Double) -> Unit) = coroutineScope {
+    internal suspend fun followAway(report: (SimUiState) -> Unit): Boolean = coroutineScope {
         val heat = launch { followHeat { 60f } }
+        var ran = false
         while (true) {
-            read()
-            if (!goingOn()) break
-            report(ui.value.telemetry.hours)
+            val running = goesOn()
+            if (!running && ui.value.filing !is Filing.Saving) break
+            ran = ran || running
+            report(ui.value)
             delay(1000)
         }
         heat.cancel()
+        ran
     }
 
-    private fun goingOn(): Boolean {
+    /** Whether there is a run that goes on by itself. */
+    internal fun goesOn(): Boolean {
+        read()
         if (engine == 0L || ui.value.fatalError != null) return false
         if (SystemClock.uptimeMillis() < expectedBy) return expected
         return ui.value.telemetry.run { mode == RunMode.RUNNING || launchPending }
@@ -280,14 +297,24 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     // --- Actions --------------------------------------------------------------------------------
 
+    /** What is on screen is not a saved run, or more than what was saved. */
+    private fun moveOn() {
+        moves++
+        ui.update { it.copy(currentExperimentId = null) }
+    }
+
+    private var moves = 0
+
     override fun setParams(params: ImpactParams) {
-        ui.update { it.copy(params = params, currentExperimentId = null) }
+        moveOn()
+        ui.update { it.copy(params = params) }
         push(params)
     }
 
     override fun start() {
         press()
         if (ui.value.aiming) setAiming(false)
+        moveOn()
         expect(true)
         send(Command.START)
         save { it.copy(lastParams = ui.value.params) }
@@ -302,11 +329,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     override fun resume() = tap {
-        ui.update { it.copy(currentExperimentId = null) }  // from here on it is more than what was saved
+        moveOn()
         expect(true)
         send(Command.RESUME)
     }
     override fun reset() = tap {
+        moveOn()
         expect(false)
         send(Command.RESET)
     }
@@ -316,7 +344,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun stopReplay() = tap { send(Command.STOP_REPLAY) }
     override fun goLive() = tap { send(Command.GO_LIVE) }
     override fun branchHere() = tap {
-        ui.update { it.copy(currentExperimentId = null) }
+        moveOn()
         expect(true)
         send(Command.BRANCH)
     }
@@ -373,39 +401,101 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     override fun saveExperiment(name: String) = tap {
-        val s = latest ?: return@tap
-        val run = Experiment(
-            id = 0,
-            name = name,
-            savedAtMillis = System.currentTimeMillis(),
-            params = ui.value.params,
-            particles = s.telemetry.particles,
-            hours = s.runHours,
-            branchedAtHours = s.telemetry.branchedAtHours.takeIf { it >= 0 },
-            outcome = s.runOutcome,
-        )
-        viewModelScope.launch {
-            val id = runs.save(run)
-            ui.update { it.copy(currentExperimentId = id) }
+        filing(Filing.Saving(0f)) { engine ->
+            val saved = moves
+            val draft = io { runs.draft() }
+            val captured = io { NativeEngine.captureRun(engine) }
+            if (captured == 0L) return@filing RunFile.FAILED
+            read()  // now, because the run may go on while it is being written
+            val run = latest?.let { s ->
+                Experiment(
+                    id = 0,
+                    name = name,
+                    savedAtMillis = System.currentTimeMillis(),
+                    params = ui.value.params,
+                    particles = s.telemetry.particles,
+                    hours = s.runHours,
+                    branchedAtHours = s.telemetry.branchedAtHours.takeIf { it >= 0 },
+                    outcome = s.runOutcome,
+                )
+            }
+            val progress = viewModelScope.launch {
+                while (true) {
+                    ui.update { it.copy(filing = Filing.Saving(NativeEngine.writeProgress())) }
+                    delay(100)
+                }
+            }
+            val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path) }]
+            progress.cancel()
+            if (result == RunFile.OK && run != null) {
+                val id = io { runs.add(run, draft) }
+                if (moves == saved) ui.update { it.copy(currentExperimentId = id) }
+            }
+            result
         }
     }
 
     override fun loadExperiment(id: Long) = tap {
         val run = ui.value.experiments.firstOrNull { it.id == id } ?: return@tap
-        send(Command.RESET)
-        // The count it really ran with: "automatic" may mean another number by now.
-        val params = run.params.copy(particles = run.particles)
-        ui.update { it.copy(params = params, currentExperimentId = id) }
-        push(params)
+        if (run.fileBytes == 0L) {
+            expect(false)
+            send(Command.RESET)
+            // The count it really ran with: "automatic" may mean another number by now.
+            setParams(run.params.copy(particles = run.particles))
+            return@tap
+        }
+        filing(Filing.Loading(id)) { engine ->
+            expect(false)
+            val result = RunFile.entries[io { NativeEngine.openRun(engine, runs.file(id).path) }]
+            if (result == RunFile.OK) {
+                unconfirmed = null  // the settings are those of the opened run now
+                read()
+                moveOn()
+                ui.update { it.copy(currentExperimentId = id, aiming = false) }
+                watch()
+            }
+            result
+        }
     }
+
+    /** Does [work] on the file of a run unless one is being worked on already, and shows for a while why it failed. */
+    private fun filing(what: Filing, work: suspend (engine: Long) -> RunFile) {
+        val e = engine
+        if (e == 0L || ui.value.filing != null) return
+        problemShown?.cancel()
+        ui.update { it.copy(filing = what, fileProblem = null) }
+        viewModelScope.launch {
+            // Closing the app must not leave half a run behind.
+            val result = withContext(NonCancellable) {
+                files.withLock {
+                    try {
+                        work(e)
+                    } catch (failure: Exception) {
+                        Log.e("theia", "Saved runs", failure)
+                        RunFile.FAILED
+                    }
+                }
+            }
+            Log.i("theia", "$what: $result")
+            ui.update { it.copy(filing = null, fileProblem = fileProblem(what, result)) }
+            problemShown = launch {
+                delay(10_000)
+                ui.update { it.copy(fileProblem = null) }
+            }
+        }
+    }
+
+    private var problemShown: Job? = null
+
+    private suspend fun <T> io(work: suspend () -> T): T = withContext(Dispatchers.IO) { work() }
 
     override fun renameExperiment(id: Long, name: String) {
         viewModelScope.launch { runs.rename(id, name) }
     }
 
     override fun deleteExperiment(id: Long) {
-        if (ui.value.currentExperimentId == id) ui.update { it.copy(currentExperimentId = null) }
-        viewModelScope.launch { runs.delete(id) }
+        if (ui.value.currentExperimentId == id) moveOn()
+        viewModelScope.launch { withContext(NonCancellable) { io { runs.delete(id) } } }
     }
 
     override fun setCovered(area: Covered) {
@@ -427,6 +517,14 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private fun press() {
         if (ui.value.haptics) haptics.click()
     }
+}
+
+/** What to tell when working on the file of a run went wrong; null when it did not. */
+internal fun fileProblem(what: Filing, result: RunFile): String? = when (result) {
+    RunFile.OK -> null
+    RunFile.NO_ROOM -> "Not saved: too little free storage"
+    RunFile.UNREADABLE -> "Not opened: the file of this run is damaged"
+    RunFile.FAILED -> if (what is Filing.Saving) "Not saved: the file could not be written" else "Not opened: the file could not be read"
 }
 
 /** Bit n stands for the overlay with ordinal n. */

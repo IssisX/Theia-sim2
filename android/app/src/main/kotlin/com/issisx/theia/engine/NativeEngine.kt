@@ -4,7 +4,8 @@ import android.view.Surface
 
 /**
  * The C++ engine (cpp/jni/bridge.cpp). Commands are queued for its render thread and return at
- * once; only [setSurface] waits, until the previous surface is no longer in use.
+ * once. [setSurface] waits until the previous surface is no longer in use. [captureRun],
+ * [writeRun] and [openRun] wait until all is done, so they are not for the main thread.
  */
 internal object NativeEngine {
     /** The order is part of the native contract. */
@@ -12,6 +13,9 @@ internal object NativeEngine {
         START, PAUSE, RESUME, RESET, SCRUB, REPLAY, STOP_REPLAY, GO_LIVE, BRANCH, SPEED, VIEW_MODE, OVERLAYS, SNAP, TRACK,
         AIMING, AIM_TOOL, AIM_PLANE, SOFTNESS, BACKGROUND,
     }
+
+    /** What became of the file of a saved run. The order is part of the native contract. */
+    enum class RunFile { OK, NO_ROOM, UNREADABLE, FAILED }
 
     init {
         System.loadLibrary("theia")
@@ -42,6 +46,18 @@ internal object NativeEngine {
     )
 
     external fun command(engine: Long, code: Int, value: Double)
+
+    /** The whole run up to its present moment, for exactly one [writeRun]; 0 when there is none to be had. */
+    external fun captureRun(engine: Long): Long
+
+    /** Writes a captured run to [path] and lets go of it. Returns the ordinal of a [RunFile]. */
+    external fun writeRun(run: Long, path: String): Int
+
+    /** How much of that is done, 0..1. */
+    external fun writeProgress(): Float
+
+    /** Puts the run from [path] in place of the present one, paused where it was left. Returns the ordinal of a [RunFile]. */
+    external fun openRun(engine: Long, path: String): Int
     external fun setInsets(
         engine: Long, left: Float, top: Float, right: Float, bottom: Float, cornerRight: Float, cornerBottom: Float,
     )

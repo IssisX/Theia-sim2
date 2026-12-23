@@ -21,7 +21,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -41,12 +40,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Experiment
+import com.issisx.theia.model.Filing
 import com.issisx.theia.model.RunMode
-import com.issisx.theia.model.SimActions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.delay
 
 private fun savedAt(millis: Long): String = SimpleDateFormat("d MMM, HH:mm", Locale.US).format(Date(millis))
 
@@ -54,7 +52,6 @@ private fun savedAt(millis: Long): String = SimpleDateFormat("d MMM, HH:mm", Loc
 @Composable
 internal fun RunsPanel(screen: Screen, modifier: Modifier = Modifier) {
     val experiments = screen.state.experiments
-    val actions = screen.actions
     val memory = screen.memory
     val shown = experiments.filter { it.id !in memory.deleted && it.id != memory.pendingDelete }
     val picked = memory.picked.filter { id -> shown.any { it.id == id } }
@@ -82,36 +79,57 @@ internal fun RunsPanel(screen: Screen, modifier: Modifier = Modifier) {
                 )
             }
             for (run in shown.sortedByDescending { it.savedAtMillis }) {
-                key(run.id) { RunCard(run, run.id == screen.state.currentExperimentId, run.id in picked, actions, memory) }
+                key(run.id) { RunCard(run, run.id in picked, screen) }
             }
         }
     }
 }
 
+/** Whether there is a run on screen that would be lost to another one. */
+private fun unsaved(screen: Screen) = screen.state.run { telemetry.mode != RunMode.STAGED && currentExperimentId == null }
+
 /** Saves the whole run so far. A running one is paused first, so that what is saved is what is on screen. */
 @Composable
 private fun SaveButton(screen: Screen) {
-    var saved by remember { mutableStateOf(false) }
-    LaunchedEffect(saved) {
-        if (saved) {
-            delay(2000)
-            saved = false
-        }
-    }
-    val running = screen.state.telemetry.mode == RunMode.RUNNING
+    val state = screen.state
+    val running = state.telemetry.mode == RunMode.RUNNING
+    val filing = state.filing
     Button(
-        if (saved) "Saved" else if (running) "Pause and save" else "Save run",
+        when {
+            filing is Filing.Saving -> savingText(filing.progress)
+            !unsaved(screen) -> "Saved"
+            running -> "Pause and save"
+            else -> "Save run"
+        },
         {
             if (running) screen.actions.pause()
-            screen.actions.saveExperiment(defaultRunName(screen.state.params, screen.state.experiments.map { it.name }))
-            saved = true
+            screen.actions.saveExperiment(defaultRunName(state.params, state.experiments.map { it.name }))
         },
-        Modifier.fillMaxWidth(), enabled = !saved,
+        Modifier.fillMaxWidth(), enabled = filing == null && unsaved(screen),
     )
 }
 
+/** Puts a saved run on screen and gets out of the way. Asks for a second tap when that costs the present run. */
 @Composable
-private fun RunCard(run: Experiment, current: Boolean, picked: Boolean, actions: SimActions, memory: UiMemory) {
+private fun LoadButton(label: String, run: Experiment, screen: Screen, modifier: Modifier) {
+    val open = run.id == screen.state.currentExperimentId
+    val load = {
+        screen.actions.loadExperiment(run.id)
+        screen.memory.comparing = false
+        screen.memory.panel = Panel.NONE
+    }
+    when {
+        open -> Button("Open now", {}, modifier, enabled = false)
+        screen.state.filing == null && unsaved(screen) -> ConfirmButton(label, load, modifier)
+        else -> Button(label, load, modifier, enabled = screen.state.filing == null)
+    }
+}
+
+@Composable
+private fun RunCard(run: Experiment, picked: Boolean, screen: Screen) {
+    val current = run.id == screen.state.currentExperimentId
+    val actions = screen.actions
+    val memory = screen.memory
     var draft by remember(run.id) { mutableStateOf<String?>(null) }
     Column(
         Modifier.fillMaxWidth().panel().border(1.dp, if (current) Ink.edge else Ink.line, Corner).padding(8.dp),
@@ -147,20 +165,21 @@ private fun RunCard(run: Experiment, current: Boolean, picked: Boolean, actions:
         } else {
             Txt(run.name, size = 14.sp, weight = FontWeight.SemiBold, maxLines = 2)
         }
-        Txt(
-            savedAt(run.savedAtMillis) + if (current) " · open now" else "",
-            size = 11.sp, color = Ink.soft, maxLines = 1,
-        )
+        Txt(savedAt(run.savedAtMillis), size = 11.sp, color = Ink.soft, maxLines = 1)
         Txt(paramsSummary(run.params), size = 12.sp, color = Ink.soft)
         Txt(
             "Disk ${formatMass(run.outcome.diskMassLunar)} Moons, escaping ${formatPercent(run.outcome.escapingPct)}, " +
                 "after ${formatHours(run.hours)}",
             size = 12.sp,
         )
+        Txt(
+            "${particleLabel(run.particles)} particles, " + if (run.fileBytes > 0) formatBytes(run.fileBytes) else "only setup and results",
+            size = 12.sp, color = Ink.soft,
+        )
         BoxWithConstraints {
             val wide = maxWidth >= 250.dp
             val load: @Composable (Modifier) -> Unit = {
-                Button("Load", { actions.loadExperiment(run.id) }, it)
+                LoadButton(if (run.fileBytes > 0) "Load" else "Load setup", run, screen, it)
             }
             val compare: @Composable (Modifier) -> Unit = {
                 if (picked) {
@@ -197,12 +216,11 @@ private fun RunCard(run: Experiment, current: Boolean, picked: Boolean, actions:
 internal fun CompareScreen(
     a: Experiment,
     b: Experiment,
-    actions: SimActions,
-    memory: UiMemory,
+    screen: Screen,
     modifier: Modifier,
-    safeArea: PaddingValues,
     upperHalfOnly: Boolean,
 ) {
+    val safeArea = screen.safeArea
     Box(modifier.background(Ink.black), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier
@@ -212,7 +230,7 @@ internal fun CompareScreen(
         ) {
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt("Compare runs", Modifier.weight(1f), size = 17.sp, weight = FontWeight.SemiBold)
-                IconButton(Glyph.CLOSE, "Close comparison", { memory.comparing = false })
+                IconButton(Glyph.CLOSE, "Close comparison", { screen.memory.comparing = false })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Spacer(Modifier.weight(1f))
@@ -222,15 +240,7 @@ internal fun CompareScreen(
                         Box(Modifier.height(36.dp)) {
                             Txt(run.name, size = 13.sp, weight = FontWeight.SemiBold, maxLines = 2)
                         }
-                        Button(
-                            "Load $tag",
-                            {
-                                actions.loadExperiment(run.id)
-                                memory.comparing = false
-                                memory.panel = Panel.NONE
-                            },
-                            Modifier.fillMaxWidth(),
-                        )
+                        LoadButton("Load $tag", run, screen, Modifier.fillMaxWidth())
                     }
                 }
             }

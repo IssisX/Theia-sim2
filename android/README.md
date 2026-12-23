@@ -9,14 +9,19 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 
 - **Engine:** Vulkan 1.3 directly, without a rendering library, because solver and renderer share the same GPU
   buffers and one queue. Kotlin and Compose only draw the controls.
-- **Physics, all on the GPU:** self-gravity with an 8-way tree (Barnes-Hut), smoothed-particle hydrodynamics with
-  variable smoothing length, the Tillotson equation of state for iron and silicate, artificial viscosity, shock
-  heating and radiative cooling. A leapfrog integrator picks its step from the current sound-crossing time and
-  acceleration, so steps shrink during core impacts.
-- **Fast because the search is shared:** once every four steps, groups of 64 neighboring particles walk the tree
-  together and write down what pulls on them and what touches them. Everything else only reads those lists. Pressure
-  acts on every step, gravity as one push per four steps.
-- **Particles:** 8,192 to 262,144, all of equal mass. Position, velocity, mass, density, internal energy,
+- **Physics, all on the GPU:** self-gravity with an 8-way tree, smoothed-particle hydrodynamics with variable
+  smoothing length, the Tillotson equation of state for iron and silicate, artificial viscosity, shock heating and
+  radiative cooling. A leapfrog integrator picks its step from the current sound-crossing time and acceleration, so
+  steps shrink during core impacts.
+- **Gravity in three stages:** groups of 64 neighboring particles walk the tree together and turn the pull of all that
+  is far away into one Taylor series. Each leaf of eight particles takes that series over, adds what is far from it
+  alone, and keeps a short list of the rest. A particle reads the series and adds up its leaf's list. A mass joins a
+  series only where the error stays small against the pull that acts there anyway.
+- **The search is shared too:** the same walk, once every four steps, finds the neighbors for pressure. Pressure acts
+  on every step, gravity as one push per four steps.
+- **Few memory reads,** which are probably what holds a phone GPU back: what neighbors ask about besides a position
+  is packed into one 128-bit read, and eight positions into three.
+- **Particles:** 10,000 to 250,000, all of equal mass. Position, velocity, mass, density, internal energy,
   temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them.
 - **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
   The setup panel can set it to the real rate or turn it off.
@@ -27,21 +32,27 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves. When drawing takes too long, its resolution drops;
-  when Android reports heat, physics slows down and the screen says so. With particles on "Auto", the app measures
+  when Android reports that the phone is hot, physics slows down and the screen says so. Android's forecast of heat
+  does not count: on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures
   the phone's GPU after every update and picks the most particles that play at normal pace with room to spare.
+- **Vibration** marks impacts as they happen, one buzz for each. Every page of the menu has the switch for it.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. The softness setting blends that into a glowing volume. At 0, the default, nothing is blurred,
   sorted or blended, which is also the cheapest way to draw.
 - **Nothing hidden:** glow only brightens what is there. Loose debris that is too thin to act as a fluid is drawn as
   the ball of rock or iron each particle stands for.
 - **Replay:** the GPU writes 24 bytes per particle at regular simulated times. The recording is a nameless file in the
-  app's cache, at most 4 GB and a quarter of the free storage, so 24 simulated hours of 262,144 particles fit with a
+  app's cache, at most 4 GB and a quarter of the free storage, so 24 simulated hours of 250,000 particles fit with a
   frame every 2.7 minutes. It is gone when the app ends. With little free storage it uses 384 MB of memory
   instead. "Branch from here" loads a frame back into the solver.
+- **Saved runs:** Save keeps the whole recording and all that the solver needs in one file per run, in the app's own
+  storage. Load opens that file in place, so it takes no time to copy: the run is back as it was left, paused, ready to
+  replay, branch or go on. A file takes at most half of the free storage; if that is not enough it keeps fewer frames,
+  evenly spread. Runs saved by the first versions of the app hold only settings and results.
 - **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
-  drawing. A silent notification shows how far it is and has a Stop button. At every full 24 simulated hours the run
-  pauses by itself. Heat protection stays on. The run also survives Android closing the app's window, but not Android
-  ending the whole app, or you doing so with "Force stop".
+  drawing. A silent notification shows how far it is and has a Stop button. **Swiping the app away from the recent apps
+  ends the run.** At every full 24 simulated hours the run pauses by itself. Heat protection stays on. The run also
+  survives Android closing the app's window, but not Android ending the whole app.
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.

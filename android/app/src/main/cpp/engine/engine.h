@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "core/run_file.h"
 #include "engine/analyzer.h"
 #include "engine/governor.h"
 #include "engine/pacer.h"
@@ -123,6 +124,10 @@ public:
     void stopReplay();
     void goLive();
     void branchHere();
+    // The whole run as it is now, for any thread to write to storage. Without moments when there is none.
+    SavedRun capture();
+    // Puts a saved run in place of the present one, paused where it was left. From there it goes on like any other.
+    void open(SavedRun run);
     void setSpeed(float speed);  // 1 = normal; anything above what the GPU can do = as fast as it goes
     // On: a run goes on at full speed while there is nothing to draw into, and pauses at the next full day.
     void setBackground(bool on);
@@ -183,11 +188,14 @@ private:
     double staminaPace(double particles) const;
     void measureParticleCount();
     void beginRun();
+    void continueFrom(const Snapshot& at);
+    void recordPresent();
     void prepareSolver();
     bool hidden() const { return !swapchain_ && !offscreen_.handle; }
     bool workHidden(Slot& s, double dt);
     bool submit(Slot& s, const vk::Swapchain::Frame* output);
     void recordSolver(VkCommandBuffer cmd, Slot& s, double dt);
+    void copyState(VkCommandBuffer cmd, const vk::Buffer& to);
     void advanceReplay(double dt);
     void updateScene(double dt);
     void updateCamera(double dt);

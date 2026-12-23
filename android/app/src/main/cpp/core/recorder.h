@@ -32,6 +32,8 @@ public:
     };
     void reset(uint32_t particles, const Budget& budget, double interval);
 
+    // Takes over the moments of a saved run, right after a reset. What is appended goes on behind them.
+    void adopt(std::vector<Snapshot> moments);
     // Copies one snapshot. Returns true when the history was thinned, which doubles interval().
     bool append(double time, const gpu::SimState& state, const uint32_t* words);
     // Drops everything later than `time`, for branching.

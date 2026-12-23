@@ -59,6 +59,7 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
             ) {
                 Legend(screen.legend(state.viewMode))
                 WarmLine(t.duty)
+                FileLine(state)
             }
         }
 

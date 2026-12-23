@@ -355,6 +355,16 @@ void GpuSim::recordPath(VkCommandBuffer cmd, bool still) {
     vk::computeBarrier(cmd);
 }
 
+void GpuSim::recordSnapshot(VkCommandBuffer cmd, uint32_t taken) {
+    const uint32_t slot = taken % SNAPSHOT_SLOTS, count = taken + 1;
+    updateState(cmd, offsetof(gpu::SimState, snapSlot), &slot, 4);
+    updateState(cmd, offsetof(gpu::SimState, snapCount), &count, 4);
+    const VkDescriptorSet sets[] = {set_, snapSet_};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0, nullptr);
+    dispatch(cmd, snapshot_, cfg_.n);
+    vk::computeBarrier(cmd);
+}
+
 void GpuSim::recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed) {
     updateState(cmd, offsetof(gpu::SimState, snapAck), &consumed, 4);
 }

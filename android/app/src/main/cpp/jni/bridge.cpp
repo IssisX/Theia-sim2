@@ -2,7 +2,11 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 
+#include <chrono>
+#include <future>
+
 #include "core/palette.h"
+#include "core/run_file.h"
 #include "core/units.h"
 #include "jni/host.h"
 
@@ -10,6 +14,26 @@ namespace theia {
 namespace {
 
 Host& host(jlong handle) { return *reinterpret_cast<Host*>(handle); }
+
+std::string text(JNIEnv* env, jstring s) {
+    const char* chars = env->GetStringUTFChars(s, nullptr);
+    std::string out = chars;
+    env->ReleaseStringUTFChars(s, chars);
+    return out;
+}
+
+// Has the render thread do `job` and waits for it. After false it may still do it later, so `job` must own what it uses.
+bool onRenderThread(Host& h, std::function<void(Engine&)> job) {
+    if (!h.failure().empty()) return false;
+    const auto done = std::make_shared<std::promise<void>>();
+    h.engine().post([done, job = std::move(job)](Engine& e) {
+        job(e);
+        done->set_value();
+    });
+    return done->get_future().wait_for(std::chrono::seconds(60)) == std::future_status::ready;
+}
+
+std::atomic<float> written{0};  // of the run being saved, 0..1
 
 // Values in the order NativeState.decode() reads them.
 class Writer {
@@ -105,9 +129,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) { return JNI_VERSIO
 
 NATIVE(jlong, create)(JNIEnv* env, jobject, jint autoParticles, jstring cacheFolder) {
     Engine::Options o;
-    const char* folder = env->GetStringUTFChars(cacheFolder, nullptr);
-    o.recorder.folder = folder;
-    env->ReleaseStringUTFChars(cacheFolder, folder);
+    o.recorder.folder = text(env, cacheFolder);
     o.autoParticles = uint32_t(std::max(autoParticles, 0));
     return reinterpret_cast<jlong>(new Host(o));
 }
@@ -161,6 +183,27 @@ NATIVE(void, setParams)(JNIEnv*, jobject, jlong handle, jfloat angle, jfloat vel
 NATIVE(void, command)(JNIEnv*, jobject, jlong handle, jint code, jdouble value) {
     host(handle).engine().post([=](Engine& e) { execute(e, Command(code), value); });
 }
+
+// These three take their time, so they are not for the main thread, and only one of them runs at a time.
+// The run belongs to the caller until writeRun().
+NATIVE(jlong, captureRun)(JNIEnv*, jobject, jlong handle) {
+    const auto run = std::make_shared<SavedRun>();
+    if (!onRenderThread(host(handle), [run](Engine& e) { *run = e.capture(); }) || run->moments.empty()) return 0;
+    return reinterpret_cast<jlong>(new SavedRun(std::move(*run)));
+}
+
+NATIVE(jint, writeRun)(JNIEnv* env, jobject, jlong captured, jstring path) {
+    const std::unique_ptr<SavedRun> run(reinterpret_cast<SavedRun*>(captured));
+    return jint(writeRun(text(env, path), std::move(*run), written));
+}
+
+NATIVE(jint, openRun)(JNIEnv* env, jobject, jlong handle, jstring path) {
+    const auto run = std::make_shared<SavedRun>();
+    if (const RunFile r = readRun(text(env, path), *run); r != RunFile::Ok) return jint(r);
+    return jint(onRenderThread(host(handle), [run](Engine& e) { e.open(std::move(*run)); }) ? RunFile::Ok : RunFile::Failed);
+}
+
+NATIVE(jfloat, writeProgress)(JNIEnv*, jobject) { return written; }
 
 NATIVE(void, setInsets)(JNIEnv*, jobject, jlong handle, jfloat left, jfloat top, jfloat right, jfloat bottom,
                         jfloat cornerRight, jfloat cornerBottom) {

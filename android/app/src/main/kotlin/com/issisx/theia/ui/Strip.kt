@@ -34,8 +34,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.Filing
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.RunMode
+import com.issisx.theia.model.SimUiState
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -370,4 +372,17 @@ internal fun AimBar(screen: Screen, modifier: Modifier = Modifier) {
 internal fun WarmLine(duty: Double, modifier: Modifier = Modifier) {
     if (duty >= 0.95) return
     Txt("Android reports severe heat: physics at ${formatPercent(duty * 100)}", modifier, size = 12.sp, color = Ink.amber, align = TextAlign.Start, shadow = true)
+}
+
+/** One line on the picture about a run on its way to or from storage, or why that failed. */
+@Composable
+internal fun FileLine(state: SimUiState) {
+    val filing = state.filing
+    val problem = state.fileProblem
+    val text = when (filing) {
+        is Filing.Saving -> savingText(filing.progress)
+        is Filing.Loading -> "Opening"
+        null -> problem ?: return
+    }
+    Txt(text, size = 12.sp, color = if (filing == null) Ink.red else Ink.text, align = TextAlign.Start, shadow = true)
 }

@@ -26,6 +26,17 @@ class FormatTest {
     }
 
     @Test
+    fun savedRunsHaveASizeAndAProgress() {
+        assertEquals("Saving 0 %", savingText(0f))
+        assertEquals("Saving 45 %", savingText(0.449f))
+        assertEquals("1 MB", formatBytes(12_000))
+        assertEquals("842 MB", formatBytes(842_300_000))
+        assertEquals("999 MB", formatBytes(999_499_999))
+        assertEquals("1.0 GB", formatBytes(999_500_000))
+        assertEquals("3.2 GB", formatBytes(3_210_000_000))
+    }
+
+    @Test
     fun driftKeepsItsSignAndFlagsAboveOnePercent() {
         assertEquals("+0.34 %", formatDrift(0.34))
         assertEquals("−0.05 %", formatDrift(-0.05))

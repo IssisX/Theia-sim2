@@ -205,7 +205,7 @@ internal fun SimulatorContent(
                 if (memory.comparing) {
                     val pair = memory.picked.mapNotNull { id -> state.experiments.firstOrNull { it.id == id } }
                     if (pair.size == 2) {
-                        CompareScreen(pair[0], pair[1], actions, memory, upper.blockTouches(), safeArea, tabletop != null)
+                        CompareScreen(pair[0], pair[1], screen, upper.blockTouches(), tabletop != null)
                     }
                 }
             }

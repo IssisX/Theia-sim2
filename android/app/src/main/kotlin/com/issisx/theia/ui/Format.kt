@@ -4,6 +4,7 @@ import com.issisx.theia.model.ImpactParams
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** Text for every number the interface shows. Always US digits, so columns line up. */
@@ -23,6 +24,14 @@ internal fun formatHours(hours: Double): String {
 
 /** How far a run has come while nobody was watching: "3.2 h simulated". */
 internal fun awayText(hours: Double): String = "${fixed(hours, 1)} h simulated"
+
+internal fun savingText(progress: Float): String = "Saving ${shareText(progress)}"
+
+/** The size of a file, "2.4 GB". */
+internal fun formatBytes(bytes: Long): String = when {
+    bytes >= 999_500_000 -> "${fixed(bytes / 1e9, 1)} GB"
+    else -> "${fixed(max(bytes / 1e6, 1.0), 0)} MB"
+}
 
 /** A conservation error in percent, signed, with precision that shrinks as it grows. */
 internal fun formatDrift(pct: Double): String {

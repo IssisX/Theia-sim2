@@ -24,6 +24,11 @@ void Recorder::reset(uint32_t particles, const Budget& budget, double interval) 
     store_ = BlockStore::create(block, capacity_ + kLate, file ? budget.folder : std::string());
 }
 
+void Recorder::adopt(std::vector<Snapshot> moments) {
+    items_ = std::move(moments);
+    for (Snapshot& s : items_) s.serial = nextSerial_++;
+}
+
 // Keeps the first, the last, every pinned and every second remaining snapshot.
 bool Recorder::thin() {
     if (items_.size() < kFewest) return false;

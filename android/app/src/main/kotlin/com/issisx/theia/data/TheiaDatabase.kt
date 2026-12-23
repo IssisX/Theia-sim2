@@ -15,6 +15,9 @@ interface ExperimentDao {
     @Query("SELECT * FROM experiments ORDER BY savedAtMillis DESC, id DESC")
     fun all(): Flow<List<ExperimentEntity>>
 
+    @Query("SELECT id FROM experiments")
+    suspend fun ids(): List<Long>
+
     @Query("SELECT * FROM experiments WHERE id = :id")
     suspend fun find(id: Long): ExperimentEntity?
 
