@@ -36,24 +36,22 @@ class FormatTest {
         assertEquals("4.2 %", formatPercent(4.21))
         assertEquals("38 %", formatPercent(38.2))
         assertEquals("65,536", formatCount(65_536))
-        assertEquals(listOf("Auto", "8k", "16k", "32k", "64k", "128k"), ImpactParams.PARTICLE_CHOICES.map(::particleLabel))
+        assertEquals(listOf("Auto", "8k", "16k", "33k", "66k", "131k", "262k"), ImpactParams.PARTICLE_CHOICES.map(::particleLabel))
     }
 
     @Test
     fun parametersReadAsPlainWords() {
-        assertEquals("Theia 13 % of the total mass", massRatioText(0.13f))
-        assertEquals("Iron core 30 %", coreText(0.30f))
-        assertEquals("Cooling × 500", coolingText(500f))
-        assertEquals("Cooling × 5,000", coolingText(5000f))
-        assertEquals("Cooling off", coolingText(0f))
-        assertEquals("1.05 × escape (9.6 km/s)", speedText(1.05f, 9.62f))
-        assertEquals("1.05 × escape", speedText(1.05f, 0f))
+        assertEquals("×500", coolingValue(500f))
+        assertEquals("×5,000", coolingValue(5000f))
+        assertEquals("off", coolingValue(0f))
+        assertEquals("13 %", shareText(0.13f))
         assertEquals("45°", angleText(45f))
     }
 
     @Test
     fun paceAndPeriod() {
         assertEquals(listOf("0.1×", "0.25×", "0.5×", "1×", "2×", "4×"), REPLAY_SPEEDS.map(::paceText))
+        assertEquals(listOf("0.07×", "0.1×", "0.3×", "2.6×"), listOf(0.07f, 0.1f, 0.34f, 2.61f).map(::reachedText))
         assertEquals("unbound", formatPeriod(Double.POSITIVE_INFINITY))
         assertEquals("14.2 h", formatPeriod(14.2))
     }

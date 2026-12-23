@@ -6,11 +6,14 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.VelocityTracker
+import android.view.ViewConfiguration
 
 /** The picture. The native render thread draws straight into this view's surface. */
 @SuppressLint("ViewConstructor")
 internal class SimSurface(context: Context, private val model: SimViewModel) : SurfaceView(context), SurfaceHolder.Callback {
-    private val gestures = Gestures(model.touch)
+    var onTap: () -> Unit = {}
+
+    private val gestures = Gestures(model.touch, ViewConfiguration.get(context).scaledTouchSlop.toFloat()) { performClick() }
     private var velocity: VelocityTracker? = null
 
     init {
@@ -26,14 +29,20 @@ internal class SimSurface(context: Context, private val model: SimViewModel) : S
 
     override fun surfaceDestroyed(holder: SurfaceHolder) = model.detach(holder.surface)
 
-    @SuppressLint("ClickableViewAccessibility")  // nothing here is a click
+    override fun performClick(): Boolean {
+        super.performClick()
+        onTap()
+        return true
+    }
+
+    @SuppressLint("ClickableViewAccessibility")  // a tap ends in performClick, by way of Gestures
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val tracker = velocity ?: VelocityTracker.obtain().also { velocity = it }
         tracker.addMovement(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 requestUnbufferedDispatch(event)  // samples arrive as they are taken, not once per frame
-                gestures.firstDown(event.x, event.y)
+                gestures.firstDown(event.x, event.y, event.eventTime)
             }
             MotionEvent.ACTION_POINTER_DOWN -> gestures.fingersChanged(event.xs(), event.ys())
             MotionEvent.ACTION_POINTER_UP ->
@@ -41,11 +50,11 @@ internal class SimSurface(context: Context, private val model: SimViewModel) : S
             MotionEvent.ACTION_MOVE -> gestures.moved(event.xs(), event.ys())
             MotionEvent.ACTION_UP -> {
                 tracker.computeCurrentVelocity(1000)
-                gestures.lastUp(tracker.xVelocity, tracker.yVelocity)
+                gestures.lastUp(tracker.xVelocity, tracker.yVelocity, event.eventTime)
                 release()
             }
             MotionEvent.ACTION_CANCEL -> {
-                gestures.lastUp(0f, 0f)
+                gestures.canceled()
                 release()
             }
         }

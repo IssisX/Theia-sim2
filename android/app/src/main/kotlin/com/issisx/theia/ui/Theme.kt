@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -46,6 +47,8 @@ internal fun Txt(
     mono: Boolean = false,
     maxLines: Int = Int.MAX_VALUE,
     align: TextAlign = TextAlign.Start,
+    /** For text straight on the picture. */
+    shadow: Boolean = false,
 ) {
     val fonts = LocalFonts.current
     val styled = remember(text, mono, fonts, size) {
@@ -64,6 +67,7 @@ internal fun Txt(
             fontWeight = weight,
             fontFamily = if (mono) fonts.mono else fonts.sans,
             textAlign = align,
+            shadow = if (shadow) Shadow(Color.Black, blurRadius = 6f) else null,
         ),
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,

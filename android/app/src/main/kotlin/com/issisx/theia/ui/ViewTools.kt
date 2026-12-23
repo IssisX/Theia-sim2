@@ -2,25 +2,25 @@ package com.issisx.theia.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.ViewMode
+import kotlin.math.roundToInt
 
 internal val ViewMode.title: String
     get() = when (this) {
@@ -52,21 +52,6 @@ internal fun CameraChip(snap: CameraSnap, selected: Boolean, actions: SimActions
     Chip(snap.name, selected, { actions.snapCamera(snap) }, modifier, mono = true, size = 11.sp, role = Role.Button, inner = 1.dp)
 }
 
-/** The seven camera snaps in one row, for places with width to spare. */
-@Composable
-internal fun CameraRow(camera: CameraSnap?, actions: SimActions, modifier: Modifier = Modifier) {
-    FitGrid(7, modifier.fillMaxWidth(), gap = 2.dp) {
-        for (snap in CameraSnap.values()) CameraChip(snap, snap == camera, actions)
-    }
-}
-
-@Composable
-internal fun CameraColumn(camera: CameraSnap?, actions: SimActions, modifier: Modifier = Modifier, columns: Int = 1) {
-    FitGrid(columns, modifier.width(56.dp * columns), gap = 3.dp) {
-        for (snap in CameraSnap.values()) CameraChip(snap, snap == camera, actions)
-    }
-}
-
 @Composable
 internal fun OverlayToggles(overlays: Set<Overlay>, actions: SimActions, columns: Int, modifier: Modifier = Modifier) {
     FitGrid(columns, modifier.fillMaxWidth()) {
@@ -77,32 +62,41 @@ internal fun OverlayToggles(overlays: Set<Overlay>, actions: SimActions, columns
     }
 }
 
-/** What the colors of the current view mean. */
+/** How the particles are drawn, from solid balls to a glowing fluid. Follows the finger. */
+@Composable
+internal fun Fuzziness(softness: Float, onChange: (Float) -> Unit) {
+    Column {
+        Txt("Fuzziness", size = 13.sp, weight = FontWeight.Medium)
+        Slider(softness, "Fuzziness", "${(softness * 100).roundToInt()} %", onChange, Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Txt("Hard balls", size = 11.sp, color = Ink.soft)
+            Txt("Soft glow", size = 11.sp, color = Ink.soft)
+        }
+    }
+}
+
+/** What the colors of the current view mean, in slim lines straight on the picture. */
 @Composable
 internal fun Legend(bands: List<LegendBand>, modifier: Modifier = Modifier) {
-    if (bands.isEmpty()) return
-    Column(modifier.panel().padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (band in bands) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Txt(band.title, size = 11.sp, color = Ink.soft, maxLines = 1)
-                if (isCategorical(band.colors.size, band.labels)) {
-                    ChoiceGrid(band.colors.indices.toList(), 2) { i, cell ->
-                        Row(cell, verticalAlignment = Alignment.CenterVertically) {
-                            Canvas(Modifier.size(10.dp)) { drawRect(band.colors[i]) }
-                            Txt(band.labels[i], Modifier.padding(start = 6.dp), size = 11.sp, maxLines = 1)
-                        }
+            if (isCategorical(band.colors.size, band.labels)) {
+                for (i in band.colors.indices) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Canvas(Modifier.size(8.dp)) { drawRect(band.colors[i]) }
+                        Txt(band.labels[i], Modifier.padding(start = 6.dp), size = 11.sp, maxLines = 1, shadow = true)
                     }
-                } else {
-                    Canvas(Modifier.fillMaxWidth().height(8.dp)) {
-                        if (band.colors.size > 1) {
-                            drawRect(Brush.horizontalGradient(band.colors))
-                        } else if (band.colors.isNotEmpty()) {
-                            drawRect(band.colors[0])
-                        }
+                }
+            } else if (band.labels.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // "Rock temperature" is "Rock" here: the unit says the rest.
+                    if (bands.size > 1) Txt(band.title.substringBefore(' '), Modifier.widthIn(min = 26.dp), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+                    Txt(band.labels.first(), size = 11.sp, maxLines = 1, shadow = true)
+                    Canvas(Modifier.size(72.dp, 4.dp)) {
+                        if (band.colors.size > 1) drawRect(Brush.horizontalGradient(band.colors))
+                        else band.colors.firstOrNull()?.let { drawRect(it) }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        for (label in band.labels) Box { Txt(label, size = 11.sp, maxLines = 1) }
-                    }
+                    Txt(band.labels.last(), size = 11.sp, maxLines = 1, shadow = true)
                 }
             }
         }

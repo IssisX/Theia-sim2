@@ -64,23 +64,19 @@ internal fun formatPeriod(hours: Double): String = when {
     else -> "${fixed(hours, 1)} h"
 }
 
-/** Particle choice on a button: 0 is the automatic choice. */
-internal fun particleLabel(count: Int): String =
-    if (count == 0) "Auto" else "${(count / 1024.0).roundToInt()}k"
+/** A particle count in short, "33k"; 0 is the automatic choice. */
+internal fun particleLabel(count: Int): String = when {
+    count == 0 -> "Auto"
+    count < 1000 -> "$count"
+    else -> "${(count / 1000.0).roundToInt()}k"
+}
 
-internal fun massRatioText(ratio: Float) = "Theia ${(ratio * 100).roundToInt()} % of the total mass"
-
-internal fun coreText(fraction: Float) = "Iron core ${(fraction * 100).roundToInt()} %"
-
-internal fun coolingText(boost: Float) =
-    if (boost <= 0f) "Cooling off" else "Cooling × ${formatCount(boost.roundToInt().toLong())}"
+/** Cooling as a multiple of the real rate. */
+internal fun coolingValue(boost: Float) = if (boost <= 0f) "off" else "×${formatCount(boost.roundToInt().toLong())}"
 
 internal fun shareText(fraction: Float) = "${(fraction * 100).roundToInt()} %"
 
 internal fun angleText(deg: Float) = "${deg.roundToInt()}°"
-
-internal fun speedText(ratio: Float, kms: Float): String =
-    "${fixed(ratio, 2)} × escape" + if (kms > 0f) " (${fixed(kms, 1)} km/s)" else ""
 
 /** Speed setting such as "0.1×", "1×", "2.5×". */
 internal fun paceText(speed: Float): String {
@@ -92,6 +88,9 @@ internal fun paceText(speed: Float): String {
     }
     return "$s×"
 }
+
+/** A measured pace, with fewer digits than a chosen one because it keeps moving: "0.3×". */
+internal fun reachedText(pace: Float): String = "${fixed(pace, if (pace < 0.095f) 2 else 1)}×"
 
 internal fun paramsSummary(p: ImpactParams): String {
     val approach = if (p.custom != null) "Slingshot" else "${angleText(p.angleDeg)}, ${fixed(p.velocity, 2)} × escape"

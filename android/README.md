@@ -38,7 +38,7 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | Checked | Result |
 | --- | --- |
 | 13 native test groups: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, quality control, display clock, framing and name tags, engine | pass |
-| 50 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
+| 56 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact, 16,384 particles, 12 simulated hours | energy drift 0.013 %, angular momentum drift 0.11 % |
 | Same run, bodies at the end | one moon seed of 1.01 lunar masses outside the Roche limit (a 6.4 R⊕, e 0.11, 22.5 h), disk 1.53 lunar masses |
 | Canonical impact, 4,096 particles, 30 simulated hours | energy drift 0.04 %, angular momentum drift 1.3 % |

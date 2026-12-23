@@ -54,4 +54,39 @@ class GesturesTest {
         gestures.moved(floatArrayOf(0f, 100f), floatArrayOf(50f, 50f))
         assertEquals(listOf("pinch 1.0 0.0 0.0"), log)
     }
+
+    private var taps = 0
+    private val tapping = Gestures(object : Gestures.Output {
+        override fun down(x: Float, y: Float) = Unit
+        override fun move(x: Float, y: Float) = Unit
+        override fun up(vx: Float, vy: Float) { log += "up $vx $vy" }
+        override fun pinch(scale: Float, dx: Float, dy: Float) = Unit
+    }, slop = 20f) { taps++ }
+
+    @Test fun `a short still touch is a tap and does not spin the view`() {
+        tapping.firstDown(100f, 100f, atMillis = 1000)
+        tapping.moved(floatArrayOf(110f), floatArrayOf(105f))
+        tapping.lastUp(80f, 40f, atMillis = 1120)
+        assertEquals(1, taps)
+        assertEquals(listOf("up 0.0 0.0"), log)
+    }
+
+    @Test fun `drags, long presses, pinches and canceled touches are not taps`() {
+        tapping.firstDown(100f, 100f, atMillis = 0)
+        tapping.moved(floatArrayOf(160f), floatArrayOf(100f))
+        tapping.moved(floatArrayOf(100f), floatArrayOf(100f))
+        tapping.lastUp(0f, 0f, atMillis = 100)
+
+        tapping.firstDown(100f, 100f, atMillis = 0)
+        tapping.lastUp(0f, 0f, atMillis = 900)
+
+        tapping.firstDown(100f, 100f, atMillis = 0)
+        tapping.fingersChanged(floatArrayOf(100f, 200f), floatArrayOf(100f, 100f))
+        tapping.fingersChanged(floatArrayOf(100f), floatArrayOf(100f))
+        tapping.lastUp(0f, 0f, atMillis = 100)
+
+        tapping.firstDown(100f, 100f, atMillis = 0)
+        tapping.canceled()
+        assertEquals(0, taps)
+    }
 }

@@ -25,7 +25,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +39,7 @@ import com.issisx.theia.model.Posture
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.ui.SimulatorScreen
 import com.issisx.theia.ui.TheiaFonts
+import com.issisx.theia.ui.isOpenShape
 
 private val FONTS = TheiaFonts(
     sans = FontFamily(
@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
             val view = LocalView.current
             SideEffect {
                 view.keepScreenOn = state.telemetry.mode == RunMode.RUNNING || state.telemetry.playing
-                // The cover layout is made for portrait; the unfolded one turns freely.
+                // The cover layout is made for portrait; the open one turns freely.
                 requestedOrientation = if (posture is Posture.Cover) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
                 playhead = { model.playhead },
                 legend = Legends::of,
                 back = { enabled, onBack -> BackHandler(enabled, onBack) },
-            ) { modifier -> AndroidView({ SimSurface(it, model) }, modifier) }
+            ) { modifier, onTap -> AndroidView({ SimSurface(it, model) }, modifier, update = { it.onTap = onTap }) }
         }
     }
 
@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
         }
         if (hinge != null) return Posture.Tabletop(hinge.bounds.top, hinge.bounds.bottom)
         val window = LocalWindowInfo.current.containerSize
-        val narrow = with(LocalDensity.current) { minOf(window.width, window.height) < 600.dp.toPx() }
-        return if (narrow) Posture.Cover else Posture.Unfolded
+        val open = isOpenShape(window.width, window.height, LocalDensity.current.density)
+        return if (open) Posture.Unfolded else Posture.Cover
     }
 }

@@ -125,13 +125,17 @@ adb shell cmd thermalservice reset
 alive "while hot"
 
 tap Pause
+tap Menu
+tap Runs
 tap "Save run"
+tap Look
 tap Velocity
 tap TOP
 sleep 3
 shot 4-velocity-top
 tap Thermal
 tap AUTO
+tap Menu
 tap Timeline
 sleep 6
 shot 5-replay
@@ -185,6 +189,7 @@ seen+=("left and came back")
 adb shell am force-stop "$app"
 adb shell am start -W -n "$activity" > /dev/null
 sleep 15
+tap Menu
 tap Runs
 locate "Pick two runs to compare them." > /dev/null
 shot 10-saved-run

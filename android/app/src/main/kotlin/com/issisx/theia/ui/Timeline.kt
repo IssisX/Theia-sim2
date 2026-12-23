@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,132 +37,143 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Bookmark
 import com.issisx.theia.model.EventKind
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val Bookmark.title: String
+internal val Bookmark.title: String
     get() = if (kind == EventKind.PEAK_IMPACT) "Impact" else "Re-impact"
 
+/** What the finger is doing on the timeline: the moment under it, or null, and how much its drag is slowed. */
+internal class Scrub {
+    var hours by mutableStateOf<Double?>(null)
+    var factor by mutableFloatStateOf(1f)
+}
+
 /**
- * The recording: shock heating as a filled trace, events as labeled ticks, and a
- * playhead that can be dragged. Moving the finger away from the bar slows the drag.
+ * The recording as a bar that can be dragged: shock heating as a filled trace, events as ticks, and the
+ * playhead. Moving the finger away from the bar slows the drag. The trace starts [traceTop] below the
+ * upper edge and ends [bottom] above the lower one, so the touch area can be taller than the drawing.
  */
 @Composable
-internal fun Timeline(
-    hours: Double,
-    endHours: Double,
-    bookmarks: List<Bookmark>,
-    shockCurve: List<Float>,
-    playhead: () -> Float,
-    onScrub: (Double) -> Unit,
-    modifier: Modifier = Modifier,
-    barHeight: Int = 68,
-) {
+internal fun TimelineBar(screen: Screen, scrub: Scrub, traceTop: Dp, bottom: Dp, modifier: Modifier = Modifier) {
+    val state = screen.state
+    val hours = state.telemetry.hours
+    val endHours = state.telemetry.endHours
+    val bookmarks = state.bookmarks
+    val shockCurve = state.shockCurve
     val end by rememberUpdatedState(endHours)
     val marks by rememberUpdatedState(bookmarks)
-    val now by rememberUpdatedState(hours)
-    val scrub by rememberUpdatedState(onScrub)
-    var dragged by remember { mutableStateOf<Double?>(null) }
-    var factor by remember { mutableFloatStateOf(1f) }
-    val shown = dragged ?: hours
-
-    Column(modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(barHeight.dp).padding(horizontal = 6.dp)) {
-            Canvas(
-                Modifier
-                    .fillMaxSize()
-                    .semantics {
-                        contentDescription = "Timeline"
-                        stateDescription = "${formatHours(hours)} of ${formatHours(endHours)}"
-                        val at = if (endHours > 0) (hours / endHours).toFloat().coerceIn(0f, 1f) else 0f
-                        progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..1f)
-                        setProgress {
-                            scrub(it.coerceIn(0f, 1f) * end)
-                            true
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            down.consume()
-                            val width = size.width.toFloat()
-                            val ticks = marks.map { if (end > 0) (it.hours / end).toFloat() * width else 0f }
-                            val hit = nearestMark(down.position.x, ticks, 10.dp.toPx())
-                            var target = if (hit >= 0) marks[hit].hours else hoursAt(down.position.x, width, end)
-                            var x = down.position.x
-                            var moved = false
-                            dragged = target
-                            scrub(target)
-                            while (true) {
-                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                val y = change.position.y
-                                val away = if (y < 0) -y else (y - size.height).coerceAtLeast(0f)
-                                factor = scrubFactor(away / density)
-                                // A touch that snapped to an event stays there until it really moves.
-                                if (!moved && kotlin.math.abs(change.position.x - down.position.x) < viewConfiguration.touchSlop && factor == 1f) {
-                                    change.consume()
-                                    continue
-                                }
-                                moved = true
-                                val next = scrubStep(target, change.position.x - x, width, end, factor)
-                                x = change.position.x
-                                change.consume()
-                                if (next != target) {
-                                    target = next
-                                    dragged = next
-                                    scrub(next)
-                                }
-                            }
-                            dragged = null
-                            factor = 1f
-                        }
-                    },
-            ) {
-                val top = 24.dp.toPx()
-                val base = size.height - 2.dp.toPx()
-                val trace = Path()
-                trace.moveTo(0f, base)
-                if (shockCurve.size > 1) {
-                    for (i in shockCurve.indices) {
-                        val x = size.width * i / (shockCurve.size - 1)
-                        trace.lineTo(x, base - (base - top) * shockCurve[i].coerceIn(0f, 1f))
-                    }
+    val scrubTo by rememberUpdatedState(screen.actions::scrubTo)
+    DisposableEffect(scrub) {
+        onDispose {
+            scrub.hours = null
+            scrub.factor = 1f
+        }
+    }
+    Canvas(
+        modifier
+            .semantics {
+                contentDescription = "Timeline"
+                stateDescription = "${formatHours(hours)} of ${formatHours(endHours)}"
+                val at = if (endHours > 0) (hours / endHours).toFloat().coerceIn(0f, 1f) else 0f
+                progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..1f)
+                setProgress {
+                    scrubTo(it.coerceIn(0f, 1f) * end)
+                    true
                 }
-                trace.lineTo(size.width, base)
-                trace.close()
-                // Read here, while drawing, so a moving playhead does not recompose anything.
-                val at = playhead().coerceIn(0f, 1f) * size.width
-                drawPath(trace, Ink.edge)
-                clipRect(right = at) { drawPath(trace, Ink.faint) }
-                drawPath(trace, Ink.soft, style = Stroke(1.dp.toPx()))
-                drawLine(Ink.edge, Offset(0f, base), Offset(size.width, base), 2.dp.toPx())
-                if (endHours > 0) {
-                    for (mark in bookmarks) {
-                        val x = (mark.hours / endHours).toFloat().coerceIn(0f, 1f) * size.width
-                        drawLine(Ink.text, Offset(x, 17.dp.toPx()), Offset(x, base), 1.dp.toPx())
-                    }
-                }
-                drawLine(Ink.amber, Offset(at, 16.dp.toPx()), Offset(at, size.height), 2.dp.toPx())
-                drawCircle(Ink.amber, 6.dp.toPx(), Offset(at, base - 4.dp.toPx()))
-                drawCircle(Ink.black, 2.dp.toPx(), Offset(at, base - 4.dp.toPx()))
             }
-            BookmarkLabels(bookmarks, endHours) { scrub(it) }
+            .pointerInput(scrub) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    val width = size.width.toFloat()
+                    val ticks = marks.map { if (end > 0) (it.hours / end).toFloat() * width else 0f }
+                    val hit = nearestMark(down.position.x, ticks, 10.dp.toPx())
+                    var target = if (hit >= 0) marks[hit].hours else hoursAt(down.position.x, width, end)
+                    var x = down.position.x
+                    var moved = false
+                    scrub.hours = target
+                    scrubTo(target)
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val y = change.position.y
+                        val away = if (y < 0) -y else (y - size.height).coerceAtLeast(0f)
+                        scrub.factor = scrubFactor(away / density)
+                        // A touch that snapped to an event stays there until it really moves.
+                        if (!moved && abs(change.position.x - down.position.x) < viewConfiguration.touchSlop && scrub.factor == 1f) {
+                            change.consume()
+                            continue
+                        }
+                        moved = true
+                        val next = scrubStep(target, change.position.x - x, width, end, scrub.factor)
+                        x = change.position.x
+                        change.consume()
+                        if (next != target) {
+                            target = next
+                            scrub.hours = next
+                            scrubTo(next)
+                        }
+                    }
+                    scrub.hours = null
+                    scrub.factor = 1f
+                }
+            },
+    ) {
+        val top = traceTop.toPx()
+        val base = size.height - bottom.toPx()
+        val trace = Path()
+        trace.moveTo(0f, base)
+        if (shockCurve.size > 1) {
+            for (i in shockCurve.indices) {
+                val x = size.width * i / (shockCurve.size - 1)
+                trace.lineTo(x, base - (base - top) * shockCurve[i].coerceIn(0f, 1f))
+            }
+        }
+        trace.lineTo(size.width, base)
+        trace.close()
+        // Read here, while drawing, so a moving playhead does not recompose anything.
+        val at = screen.playhead().coerceIn(0f, 1f) * size.width
+        drawPath(trace, Ink.edge)
+        clipRect(right = at) { drawPath(trace, Ink.faint) }
+        drawPath(trace, Ink.soft, style = Stroke(1.dp.toPx()))
+        drawLine(Ink.edge, Offset(0f, base), Offset(size.width, base), 2.dp.toPx())
+        if (endHours > 0) {
+            for (mark in bookmarks) {
+                val x = (mark.hours / endHours).toFloat().coerceIn(0f, 1f) * size.width
+                drawLine(Ink.text, Offset(x, top - 6.dp.toPx()), Offset(x, base), 1.dp.toPx())
+            }
+        }
+        drawLine(Ink.amber, Offset(at, top - 6.dp.toPx()), Offset(at, base), 2.dp.toPx())
+        drawCircle(Ink.amber, 6.dp.toPx(), Offset(at, base))
+        drawCircle(Ink.black, 2.dp.toPx(), Offset(at, base))
+    }
+}
+
+/** The bar with its events named above it and the time below; nothing until something has been recorded. */
+@Composable
+internal fun Timeline(screen: Screen, modifier: Modifier = Modifier) {
+    val t = screen.state.telemetry
+    if (t.endHours <= 0.0) return
+    val scrub = remember { Scrub() }
+    val shown = scrub.hours ?: t.hours
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp)) {
+            TimelineBar(screen, scrub, traceTop = 24.dp, bottom = 6.dp, Modifier.fillMaxSize())
+            BookmarkLabels(screen.state.bookmarks, t.endHours, screen.actions::scrubTo)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(
-                "${formatHours(shown)} / ${formatHours(maxOf(shown, endHours))}",
+                "${formatHours(shown)} / ${formatHours(maxOf(shown, t.endHours))}",
                 size = 13.sp, weight = FontWeight.Medium, color = Ink.amber, maxLines = 1,
             )
             Txt(
-                when {
-                    factor < 1f -> "Fine scrub ${paceText(factor)}"
-                    dragged != null -> "Slide up to scrub finely"
-                    else -> "Shock heating"
-                },
+                if (scrub.factor < 1f) "Fine ${paceText(scrub.factor)}" else "Shock heating",
                 Modifier.weight(1f).padding(start = 12.dp),
                 size = 11.sp, color = Ink.soft, maxLines = 1, align = TextAlign.End,
             )
@@ -206,15 +218,4 @@ private fun BookmarkLabel(mark: Bookmark, onClick: () -> Unit) {
             size = 11.sp, weight = FontWeight.Medium, color = if (pressed) Ink.amber else Ink.text, maxLines = 1,
         )
     }
-}
-
-/** The timeline of the current state; nothing until something has been recorded. */
-@Composable
-internal fun RecordedTimeline(screen: Screen, modifier: Modifier = Modifier, barHeight: Int = 68) {
-    val state = screen.state
-    if (state.telemetry.endHours <= 0.0) return
-    Timeline(
-        state.telemetry.hours, state.telemetry.endHours, state.bookmarks, state.shockCurve,
-        screen.playhead, screen.actions::scrubTo, modifier, barHeight,
-    )
 }
