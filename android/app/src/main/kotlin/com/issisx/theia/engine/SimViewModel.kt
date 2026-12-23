@@ -91,13 +91,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             ui.update {
                 it.copy(
                     params = saved.lastParams, viewMode = saved.viewMode, overlays = saved.overlays,
-                    softness = saved.softness, haptics = saved.haptics,
+                    softness = saved.softness, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen, haptics = saved.haptics,
                 )
             }
             engine = NativeEngine.create(saved.autoParticles, app.cacheDir.path)
             send(Command.VIEW_MODE, saved.viewMode.ordinal.toDouble())
             send(Command.OVERLAYS, maskOf(saved.overlays))
             send(Command.SOFTNESS, saved.softness.toDouble())
+            send(Command.LIQUID_SKIN, if (saved.liquidSkin) 1.0 else 0.0)
+            send(Command.CUT_OPEN, if (saved.cutOpen) 1.0 else 0.0)
             push(saved.lastParams)
             pushCovered()
             window?.run { NativeEngine.setSurface(engine, surface, width, height, pxPerDp) }
@@ -375,6 +377,18 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     private var softnessSave: Job? = null
+
+    override fun setLiquidSkin(on: Boolean) = tap {
+        ui.update { it.copy(liquidSkin = on) }
+        send(Command.LIQUID_SKIN, if (on) 1.0 else 0.0)
+        save { it.copy(liquidSkin = on) }
+    }
+
+    override fun setCutOpen(on: Boolean) = tap {
+        ui.update { it.copy(cutOpen = on) }
+        send(Command.CUT_OPEN, if (on) 1.0 else 0.0)
+        save { it.copy(cutOpen = on) }
+    }
 
     override fun snapCamera(snap: CameraSnap) = tap { send(Command.SNAP, snap.ordinal.toDouble()) }
     override fun track(bodyId: Int) = tap { send(Command.TRACK, bodyId.toDouble()) }

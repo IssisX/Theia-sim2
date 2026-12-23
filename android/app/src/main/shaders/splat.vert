@@ -25,7 +25,7 @@ void main() {
     Look l = unpackLook(p);
     float condensed = condensedShare(l.rho);
     float keep = mix(1.0, fr.quality.x, condensed * (1.0 - smoothstep(0.02, 0.12, l.surface)));
-    if (z < fr.range.x || float(p.attr.z >> 24) >= keep * 256.0) {
+    if (z < fr.range.x || (cutOpen() && aboveCut(p.posH.xyz) > 0.0) || float(p.attr.z >> 24) >= keep * 256.0) {
         gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
         return;
     }

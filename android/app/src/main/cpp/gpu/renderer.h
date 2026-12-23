@@ -35,7 +35,7 @@ public:
     // All three need an idle device.
     void bindSim(const GpuSim& sim);  // after every change of the particle count
     void setMaterials(std::span<const uint32_t> materialById);  // before the first replay of a run
-    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale);
+    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, bool liquid);
 
     // Per-slot CPU-visible inputs, safe to write once the slot's fence has signaled.
     struct SlotInputs {
@@ -66,6 +66,7 @@ private:
     void beginPass(VkCommandBuffer cmd, std::span<const VkImageView> colors, uint32_t w, uint32_t h, bool clear,
                    VkImageView depth = VK_NULL_HANDLE);
     void drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool particles);
+    void drawSkin(VkCommandBuffer cmd, const Slot& s, int layer);
 
     vk::Device& device_;
     const RadixSortPipelines& sortPipelines_;
@@ -73,7 +74,7 @@ private:
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_;
     VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_;
-    VkPipeline publishLive_, publishReplay_, ball_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
+    VkPipeline publishLive_, publishReplay_, ball_, ballGlowing_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
     VkSampler sampler_, nearest_;
     VkFormat ballFormat_;
     vk::Image atlas_;
@@ -89,8 +90,12 @@ private:
 
     uint32_t width_ = 0, height_ = 0;  // of the ball layers
     vk::Image ballColor_[2], ballDepth_[2], ldr_;  // rock and iron, then both tone-mapped
+    // The liquid skin, only while it is chosen: glow of the balls, then the shape and glow of each layer's
+    // surface at most at half the display size, and one pair in between.
+    bool liquid_ = false;
+    vk::Image ballGlow_[2], skinShape_[3], skinGlow_[3];
     vk::Image scene_, depth_, normal_, bloom_[kBloomLevels];  // the soft volume, at most half the display size
-    VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE, ldrSet_ = VK_NULL_HANDLE;
+    VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE, ldrSet_ = VK_NULL_HANDLE, skinSet_[3]{};
     VkDescriptorSet bloomSet_[kBloomLevels + 1]{};  // 0 samples the scene, k samples bloom level k - 1
 };
 

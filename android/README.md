@@ -39,6 +39,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. The softness setting blends that into a glowing volume. At 0, the default, nothing is blurred,
   sorted or blended, which is also the cheapest way to draw.
+- **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
+  the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
+- **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
+  works with balls, glow and liquid skin, live and in replay.
 - **Nothing hidden:** glow only brightens what is there. Loose debris that is too thin to act as a fluid is drawn as
   the ball of rock or iron each particle stands for.
 - **Replay:** the GPU writes 24 bytes per particle at regular simulated times. The recording is a nameless file in the
@@ -76,6 +80,8 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | 262,144 particles | settles, starts and steps with 0 validation errors; no full impact run |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
+| Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, bit for bit |
+| Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 34 recorded frames identical |
 | Branch from a scrubbed frame | the run continues, drift stays below 0.003 % |
