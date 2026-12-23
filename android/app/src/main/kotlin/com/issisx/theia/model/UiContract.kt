@@ -13,7 +13,8 @@ data class SimUiState(
     val shockCurve: List<Float> = emptyList(),
     val viewMode: ViewMode = ViewMode.THERMAL,
     val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
-    val camera: CameraSnap = CameraSnap.AUTO,
+    /** Null after the camera was moved by hand. */
+    val camera: CameraSnap? = CameraSnap.AUTO,
     val aiming: Boolean = false,
     val aimTool: AimTool = AimTool.PULL,
     val aimPlane: AimPlane = AimPlane.ORBITAL,

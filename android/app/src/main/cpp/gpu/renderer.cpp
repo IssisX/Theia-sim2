@@ -29,7 +29,7 @@ void toSampled(VkCommandBuffer cmd, const vk::Image& im) {
 }  // namespace
 
 Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat outputFormat, const FontAtlas& font)
-    : device_(device), sortPipelines_(sort), outputFormat_(outputFormat) {
+    : device_(device), sortPipelines_(sort) {
     auto layout = [&](std::initializer_list<VkDescriptorType> types, VkShaderStageFlags stages) {
         std::vector<VkDescriptorSetLayoutBinding> b;
         for (VkDescriptorType t : types) b.push_back({uint32_t(b.size()), t, 1, stages, nullptr});

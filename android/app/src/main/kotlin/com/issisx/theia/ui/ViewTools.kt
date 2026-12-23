@@ -56,14 +56,14 @@ internal fun CameraChip(snap: CameraSnap, selected: Boolean, actions: SimActions
 
 /** The seven camera snaps in one row, for places with width to spare. */
 @Composable
-internal fun CameraRow(camera: CameraSnap, actions: SimActions, modifier: Modifier = Modifier) {
+internal fun CameraRow(camera: CameraSnap?, actions: SimActions, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         for (snap in CameraSnap.values()) CameraChip(snap, snap == camera, actions, Modifier.weight(1f))
     }
 }
 
 @Composable
-internal fun CameraColumn(camera: CameraSnap, actions: SimActions, modifier: Modifier = Modifier, columns: Int = 1) {
+internal fun CameraColumn(camera: CameraSnap?, actions: SimActions, modifier: Modifier = Modifier, columns: Int = 1) {
     Box(modifier.width(56.dp * columns)) {
         ChoiceGrid(CameraSnap.values().toList(), columns, gap = 3.dp) { snap, cell ->
             CameraChip(snap, snap == camera, actions, cell)

@@ -65,7 +65,6 @@ private:
 
     vk::Device& device_;
     const RadixSortPipelines& sortPipelines_;
-    VkFormat outputFormat_;
     uint32_t particles_ = 0;
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_;

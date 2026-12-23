@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Posture
+import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
@@ -49,7 +50,7 @@ data class LegendBand(val title: String, val colors: List<Color>, val labels: Li
  * The whole interface around the 3D surface.
  *
  * [playhead] is the shown time over endHours. It changes every frame, so it is only
- * ever read while drawing or placing.
+ * ever read while drawing or placing. [back] is the system's back gesture.
  */
 @Composable
 fun SimulatorScreen(
@@ -60,9 +61,19 @@ fun SimulatorScreen(
     safeArea: PaddingValues,
     playhead: () -> Float,
     legend: (ViewMode) -> List<LegendBand>,
+    back: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit,
     viewport: @Composable (Modifier) -> Unit,
 ) {
     val memory = rememberSaveable(saver = UiMemory.Saver) { UiMemory() }
+    val sheet = posture is Posture.Cover && memory.sheetOpen
+    val aiming = state.aiming && state.telemetry.mode == RunMode.STAGED
+    back(memory.comparing || sheet || aiming) {
+        when {
+            memory.comparing -> memory.comparing = false
+            sheet -> memory.sheetOpen = false
+            else -> actions.setAiming(false)
+        }
+    }
     SimulatorContent(state, actions, posture, fonts, safeArea, playhead, legend, memory, viewport)
 }
 
