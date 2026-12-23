@@ -144,8 +144,7 @@ void Engine::attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height
     detachSurface();
     swapchain_ = std::make_unique<vk::Swapchain>(device_, surface);
     ensureRenderer(swapchain_->format());
-    pxPerDp_ = pxPerDp;
-    resize(width, height);
+    resize(width, height, pxPerDp);
 }
 
 void Engine::detachSurface() {
@@ -154,9 +153,10 @@ void Engine::detachSurface() {
     swapchain_.reset();
 }
 
-void Engine::resize(uint32_t width, uint32_t height) {
+void Engine::resize(uint32_t width, uint32_t height, float pxPerDp) {
     width_ = width;
     height_ = height;
+    pxPerDp_ = pxPerDp;
     reconfigure_ = true;
     touch();
 }
@@ -167,8 +167,7 @@ void Engine::attachOffscreen(uint32_t width, uint32_t height, float pxPerDp) {
     offscreen_ = device_.createImage(width, height, VK_FORMAT_R8G8B8A8_UNORM,
                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     ensureRenderer(VK_FORMAT_R8G8B8A8_UNORM);
-    pxPerDp_ = pxPerDp;
-    resize(width, height);
+    resize(width, height, pxPerDp);
 }
 
 std::vector<uint8_t> Engine::readPixels() {
