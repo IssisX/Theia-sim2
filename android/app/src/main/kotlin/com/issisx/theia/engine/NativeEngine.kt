@@ -10,7 +10,7 @@ internal object NativeEngine {
     /** The order is part of the native contract. */
     enum class Command {
         START, PAUSE, RESUME, RESET, SCRUB, REPLAY, STOP_REPLAY, GO_LIVE, BRANCH, SPEED, VIEW_MODE, OVERLAYS, SNAP, TRACK,
-        AIMING, AIM_TOOL, AIM_PLANE,
+        AIMING, AIM_TOOL, AIM_PLANE, SOFTNESS,
     }
 
     init {

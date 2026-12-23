@@ -73,11 +73,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch {
             val saved = store.settings.first()
             ui.update {
-                it.copy(params = saved.lastParams, viewMode = saved.viewMode, overlays = saved.overlays, haptics = saved.haptics)
+                it.copy(
+                    params = saved.lastParams, viewMode = saved.viewMode, overlays = saved.overlays,
+                    softness = saved.softness, haptics = saved.haptics,
+                )
             }
             engine = NativeEngine.create(saved.autoParticles)
             send(Command.VIEW_MODE, saved.viewMode.ordinal.toDouble())
             send(Command.OVERLAYS, maskOf(saved.overlays))
+            send(Command.SOFTNESS, saved.softness.toDouble())
             push(saved.lastParams)
             pushCovered()
             window?.run { NativeEngine.setSurface(engine, surface, width, height, pxPerDp) }
@@ -259,6 +263,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         ui.update { it.copy(overlays = overlays) }
         send(Command.OVERLAYS, maskOf(overlays))
         save { it.copy(overlays = overlays) }
+    }
+
+    override fun setSoftness(softness: Float) {
+        ui.update { it.copy(softness = softness) }
+        send(Command.SOFTNESS, softness.toDouble())
+        save { it.copy(softness = softness) }
     }
 
     override fun snapCamera(snap: CameraSnap) = tap { send(Command.SNAP, snap.ordinal.toDouble()) }

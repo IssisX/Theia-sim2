@@ -43,7 +43,7 @@ data class ImpactParams(
         val MASS_RATIO = 0.02f..0.5f
         val CORE_FRACTION = 0.05f..0.7f
         val COOLING = 0f..5000f
-        val PARTICLE_CHOICES = listOf(0, 8_192, 16_384, 32_768, 65_536, 131_072)
+        val PARTICLE_CHOICES = listOf(0, 8_192, 16_384, 32_768, 65_536, 131_072, 262_144)
     }
 }
 

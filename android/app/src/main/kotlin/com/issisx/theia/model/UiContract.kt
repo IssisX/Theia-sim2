@@ -13,6 +13,8 @@ data class SimUiState(
     val shockCurve: List<Float> = emptyList(),
     val viewMode: ViewMode = ViewMode.THERMAL,
     val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
+    /** How particles are drawn: 0 = hard solid balls, 1 = a soft glowing fluid. */
+    val softness: Float = DEFAULT_SOFTNESS,
     /** Null after the camera was moved by hand. */
     val camera: CameraSnap? = CameraSnap.AUTO,
     val aiming: Boolean = false,
@@ -24,7 +26,11 @@ data class SimUiState(
     val currentExperimentId: Long? = null,
     /** Set when the GPU cannot run the simulator; the interface shows it instead of the viewport. */
     val fatalError: String? = null,
-)
+) {
+    companion object {
+        const val DEFAULT_SOFTNESS = 0f
+    }
+}
 
 /** Everything the interface can do. */
 interface SimActions {
@@ -50,6 +56,8 @@ interface SimActions {
 
     fun setViewMode(mode: ViewMode)
     fun setOverlay(overlay: Overlay, on: Boolean)
+    /** 0 = hard solid balls .. 1 = soft glow; takes effect at once, in every mode. */
+    fun setSoftness(softness: Float)
     fun snapCamera(snap: CameraSnap)
     /** Follows one body with the camera; 0 stops following. */
     fun track(bodyId: Int)

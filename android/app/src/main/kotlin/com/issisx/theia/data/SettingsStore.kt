@@ -17,6 +17,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Overlay
+import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.map
 data class AppSettings(
     val viewMode: ViewMode = ViewMode.THERMAL,
     val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
+    val softness: Float = SimUiState.DEFAULT_SOFTNESS,
     val haptics: Boolean = true,
     /** Particle count measured for this device; 0 = not measured yet. */
     val autoParticles: Int = 0,
@@ -52,6 +54,7 @@ class SettingsStore(context: Context) {
 private object Keys {
     val viewMode = stringPreferencesKey("view_mode")
     val overlays = stringSetPreferencesKey("overlays")
+    val softness = floatPreferencesKey("softness")
     val haptics = booleanPreferencesKey("haptics")
     val autoParticles = intPreferencesKey("auto_particles")
     val autoParticlesDevice = stringPreferencesKey("auto_particles_device")
@@ -73,6 +76,7 @@ internal fun Preferences.toSettings(device: String): AppSettings {
     return AppSettings(
         viewMode = ViewMode.entries.find { it.name == this[Keys.viewMode] } ?: fallback.viewMode,
         overlays = this[Keys.overlays]?.let(::overlaysNamed) ?: fallback.overlays,
+        softness = this[Keys.softness]?.coerceIn(0f, 1f) ?: fallback.softness,
         haptics = this[Keys.haptics] ?: fallback.haptics,
         autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesDevice] == device }
             ?: fallback.autoParticles,
@@ -96,6 +100,7 @@ internal fun Preferences.toSettings(device: String): AppSettings {
 internal fun MutablePreferences.write(settings: AppSettings, device: String) {
     this[Keys.viewMode] = settings.viewMode.name
     this[Keys.overlays] = settings.overlays.mapTo(mutableSetOf()) { it.name }
+    this[Keys.softness] = settings.softness
     this[Keys.haptics] = settings.haptics
     this[Keys.autoParticles] = settings.autoParticles
     this[Keys.autoParticlesDevice] = device

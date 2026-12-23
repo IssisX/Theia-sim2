@@ -27,6 +27,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Replay:** the GPU writes 24 bytes per particle at regular simulated times into at most 384 MB. Playback reads
   those frames. "Branch from here" loads one back into the solver.
 
+The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
+`app/src/main/assets/licenses`.
+
 ## What has been checked
 
 Every push runs the solver tests, the Kotlin tests, lint, the APK build and an APK check on GitHub. The solver

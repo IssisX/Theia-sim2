@@ -938,6 +938,8 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) 
 
 void Engine::setViewMode(uint32_t mode) { viewMode_ = std::min(mode, uint32_t(VIEW_PHASE)); }
 void Engine::setOverlays(uint32_t mask) { overlays_ = mask; }
+
+void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f, 1.0f); }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }

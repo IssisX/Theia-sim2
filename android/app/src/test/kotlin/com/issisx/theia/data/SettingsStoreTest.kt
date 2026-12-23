@@ -16,6 +16,7 @@ class SettingsStoreTest {
         viewMode = ViewMode.PHASE,
         overlays = setOf(Overlay.GRID, Overlay.ROCHE),
         haptics = false,
+        softness = 0.35f,
         autoParticles = 65_536,
         lastParams = ImpactParams(
             angleDeg = 12f, velocity = 2.1f, massRatio = 0.4f, coreFraction = 0.2f, coolingBoost = 0f,
