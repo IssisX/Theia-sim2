@@ -19,6 +19,8 @@ namespace theia::gpu {
 #define OVERLAY_LABELS 8u
 #define OVERLAY_TRAILS 16u
 #define OVERLAY_SHOCKS 32u
+#define LOOK_LIQUID 64u        // the balls are drawn as one closed liquid surface
+#define LOOK_CUT 128u          // everything above the plane of the orbits is left out
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
@@ -45,7 +47,7 @@ struct FrameUniforms {
     VEC4 planet;        // Earth center, radius
     VEC4 planetVel;     // Earth velocity, w: gravitational parameter
     VEC4 roche;         // x: limit radius, y: tube radius, z: opacity, w: grid opacity
-    UVEC4 mode;         // view mode, overlay flags, particle count, highlighted clump slot
+    UVEC4 mode;         // view mode, overlay and look flags, particle count, highlighted clump slot
     VEC4 range;         // near, far, 1 / log(far / near), the moment shown live, 0 to 2
     VEC4 replay;        // x: segment fraction (live: share of new results to show), y: segment duration,
                         // z: particle mass, w: eta

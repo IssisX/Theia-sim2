@@ -595,3 +595,47 @@ TEST("engine/a run in the background respects heat, pauses when told and ends by
     CHECK(r.hours() == stopped);
     CHECK(e.device().validationErrors() == 0);
 }
+
+TEST("engine/liquid skin and cut open change the picture, in every view and softness, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) {
+        g.scrubTo(0.95);
+        g.setOverlays(0);
+    });
+    r.frames(400);  // the last thousandths of the camera's way there
+    auto shows = [&](bool liquid, bool cut) {
+        e.post([=](Engine& g) {
+            g.setLiquidSkin(liquid);
+            g.setCutOpen(cut);
+        });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    auto covered = [](const std::vector<uint8_t>& px) {
+        size_t n = 0;
+        for (size_t i = 0; i < px.size(); i += 4) n += px[i] + px[i + 1] + px[i + 2] > 30;
+        return double(n);
+    };
+    for (uint32_t view : {VIEW_THERMAL, VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE})
+        for (float softness : {0.0f, 0.5f, 1.0f}) {
+            e.post([=](Engine& g) {
+                g.setViewMode(view);
+                g.setSoftness(softness);
+            });
+            const auto plain = shows(false, false), liquid = shows(true, false), cut = shows(false, true), both = shows(true, true);
+            CHECK(shows(false, false) == plain);
+            CHECK((liquid == plain) == (softness == 1.0f));  // where only glow is left, there are no balls to close
+            CHECK((both == cut) == (softness == 1.0f));
+            CHECK_NEAR(covered(liquid) / covered(plain), 1.0, 0.15);
+            CHECK(covered(cut) < covered(plain));
+            CHECK(covered(cut) > 0.3 * covered(plain));
+            CHECK_NEAR(covered(both) / covered(cut), 1.0, 0.15);
+        }
+    r.done();
+}

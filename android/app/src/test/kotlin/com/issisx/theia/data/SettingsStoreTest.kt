@@ -17,6 +17,8 @@ class SettingsStoreTest {
         overlays = setOf(Overlay.GRID, Overlay.ROCHE),
         haptics = false,
         softness = 0.35f,
+        liquidSkin = true,
+        cutOpen = true,
         autoParticles = 65_536,
         lastParams = ImpactParams(
             angleDeg = 12f, velocity = 2.1f, massRatio = 0.4f, coreFraction = 0.2f, coolingBoost = 0f,

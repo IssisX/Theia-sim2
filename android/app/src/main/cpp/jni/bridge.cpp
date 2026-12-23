@@ -91,7 +91,7 @@ void write(Writer& w, const Published& p) {
 // Kotlin's Command enum, in the same order.
 enum class Command : int {
     Start, Pause, Resume, Reset, Scrub, Replay, StopReplay, GoLive, Branch, Speed, ViewMode, Overlays, Snap, Track, Aiming,
-    AimTool, AimPlane, Softness, Background
+    AimTool, AimPlane, Softness, Background, LiquidSkin, CutOpen
 };
 
 void execute(Engine& e, Command c, double v) {
@@ -115,6 +115,8 @@ void execute(Engine& e, Command c, double v) {
         case Command::AimPlane: e.setAimPlane(AimPlane(int(v))); break;
         case Command::Softness: e.setSoftness(float(v)); break;
         case Command::Background: e.setBackground(v != 0); break;
+        case Command::LiquidSkin: e.setLiquidSkin(v != 0); break;
+        case Command::CutOpen: e.setCutOpen(v != 0); break;
     }
 }
 
