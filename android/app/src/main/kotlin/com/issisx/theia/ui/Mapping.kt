@@ -68,20 +68,29 @@ internal val COOLING_SCALE = Scale(ImpactParams.COOLING, curve = 3f) { v ->
 internal fun isOpenShape(width: Int, height: Int, pxPerDp: Float): Boolean =
     width >= 0.7f * height || minOf(width, height) >= 600 * pxPerDp
 
-/** Live pace settings offered by the slider, 0.1× to 4×. */
-internal val PACE_STOPS = listOf(
-    0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 3.5f, 4f,
+/** As fast as the phone goes. */
+internal const val FULL_PACE = 1000f
+
+private val PACE_STOPS = listOf(
+    0.02f, 0.05f, 0.1f, 0.15f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 3.5f, 4f,
+    5f, 6f, 8f, 10f,
 )
+
+/**
+ * The paces the slider offers when the phone can do [reach]: every one that it can hold, then full
+ * speed. So moving the slider always changes something, whatever the particle count.
+ */
+internal fun paceStops(reach: Double): List<Float> =
+    PACE_STOPS.filter { if (reach > 0) it < 0.93 * reach else it <= 4f } + FULL_PACE
 
 internal val REPLAY_SPEEDS = listOf(0.1f, 0.25f, 0.5f, 1f, 2f, 4f)
 
-internal fun paceIndex(speed: Float): Int =
-    PACE_STOPS.indices.minByOrNull { abs(PACE_STOPS[it] - speed) } ?: 0
+/** Where [speed] sits on a slider with these [stops]; at the end when the phone cannot reach it. */
+internal fun paceFraction(speed: Float, stops: List<Float>): Float =
+    if (stops.size < 2) 1f else (stops.indexOfFirst { it >= speed * 0.999f }.takeIf { it >= 0 } ?: stops.lastIndex) / stops.lastIndex.toFloat()
 
-internal fun paceFraction(speed: Float): Float = paceIndex(speed) / (PACE_STOPS.size - 1f)
-
-internal fun paceFromFraction(fraction: Float): Float =
-    PACE_STOPS[(fraction.coerceIn(0f, 1f) * (PACE_STOPS.size - 1)).roundToInt()]
+internal fun paceFromFraction(fraction: Float, stops: List<Float>): Float =
+    stops[(fraction.coerceIn(0f, 1f) * stops.lastIndex).roundToInt()]
 
 /** Simulated hours per real second at a pace of 1×. */
 private const val HOURS_PER_SECOND = 0.2

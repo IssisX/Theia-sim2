@@ -7,14 +7,14 @@
 namespace theia {
 namespace {
 
-constexpr double kGpuUtilization = 0.90;  // leave the compositor some time every frame
+constexpr double kGpuUtilization = 0.95;  // leave the compositor some time every frame
 
 float dutyFor(int status, float headroom) {
     switch (status) {
         case kThermalNone:
         case kThermalLight:
-            // Back off a little before the system has to throttle.
-            return headroom > 0.80f ? std::clamp(1.0f - (headroom - 0.80f) * 2.0f, 0.6f, 1.0f) : 1.0f;
+            // Back off a little just before the system has to throttle.
+            return headroom > 0.90f ? std::clamp(1.0f - (headroom - 0.90f) * 2.5f, 0.6f, 1.0f) : 1.0f;
         case kThermalModerate: return 0.60f;
         case kThermalSevere: return 0.35f;
         case kThermalCritical: return 0.15f;
@@ -47,7 +47,7 @@ const Governor::Plan& Governor::update(const Input& in) {
     plan_.solverMs = plan_.halt ? 0.0 : std::max(available, quarter) * plan_.duty;
 
     // Resolution follows the drawing cost, one notch at a time and never flapping.
-    const double allowed = frameMs * (in.simulating ? 0.36 : 0.70);
+    const double allowed = frameMs * (in.simulating ? 0.30 : 0.70);
     sinceChange_ += in.dt;
     const bool canGrow = scale_ + 1 < int(std::size(kScales));
     const double grown = canGrow ? in.drawMs * (1.0 + in.drawShare * (std::pow(kScales[scale_ + 1] / kScales[scale_], 2) - 1.0)) : 0;

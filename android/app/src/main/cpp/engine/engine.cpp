@@ -14,9 +14,11 @@ constexpr double kPace = 0.2 * 3600.0 / units::kTimeS;  // 1x: 0.2 simulated hou
 constexpr double kFirstInterval = 0.1;    // code time between snapshots until the recorder thins them
 constexpr double kEditPause = 0.25;       // seconds without edits before the bodies settle again
 constexpr double kPublishEvery = 0.1;
+constexpr double kClockNews = 5.0;         // per second, how fast the shown time takes in measured cycle lengths
 constexpr int kMeasureCycles = 2;         // settling cycles, and seconds, before their cost is trusted
 constexpr double kMeasureAfter = 1.5;
 constexpr double kPhysicsShare = 0.65;    // of the GPU's time while a run is on, for the automatic particle count
+constexpr double kReserve = 1.5;          // a phone gets slower as it warms up, and faster settings need room too
 constexpr double kImpactStep = 0.7;       // steps during an impact are this much shorter than before it
 constexpr uint32_t kTiers[] = {8192, 16384, 32768, 65536, 131072, 262144};
 constexpr float kNear = 0.05f, kFar = 600.0f;
@@ -492,6 +494,13 @@ void Engine::applyParticleCount(uint32_t n) {
     rebuild_ = true;
 }
 
+// The pace this GPU holds through an impact with that many particles, going by the measured cost.
+double Engine::staminaPace(double particles) const {
+    const double here = sim_->particles();
+    const double step = GpuSim::stepCost(passNs_) * 1e-9 * particles * std::log2(particles) / std::log2(here);  // seconds
+    return kPhysicsShare / step * stepSize_ * kImpactStep * std::cbrt(here / particles) / kPace;
+}
+
 // Picks the particle count this GPU can move at a good pace, from the cost of the settling steps.
 void Engine::measureParticleCount() {
     if (autoMeasured_ || params_.particleCount || !passMeasured_ || work_ != Work::None || drifted_) return;
@@ -499,14 +508,9 @@ void Engine::measureParticleCount() {
     const bool warmedUp = options_.settleCycles - settleLeft_ >= kMeasureCycles && now_ - settleBegan_ > kMeasureAfter;
     if (settleLeft_ > 0 && !warmedUp) return;
     autoMeasured_ = true;
-    const double nsPerParticle = GpuSim::stepCost(passNs_), here = sim_->particles();
-    auto pace = [&](double n) {  // simulated hours per second this GPU can reach with n particles
-        const double stepSeconds = nsPerParticle * 1e-9 * n * std::log2(n) / std::log2(here);
-        return kPhysicsShare / stepSeconds * units::hours(stepSize_ * kImpactStep * std::cbrt(here / n));
-    };
     uint32_t best = kTiers[0];
     for (uint32_t n : kTiers)
-        if (pace(n) >= kPace) best = n;  // the most detail that still plays at normal pace
+        if (staminaPace(n) >= kReserve) best = n;  // the most detail that plays at normal pace with room to spare
     stageDirty_ |= best != sim_->particles();
     autoParticles_ = best;
 }
@@ -633,7 +637,8 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     } else if (mode_ == RunMode::Running && !full) {
         const double h = cycleTime();
         auto phase = [&] { return double(cyclesDone_) + sim_->progress(passNs_); };
-        const double from = phase();
+        const double from = phase(), shown = pacer_.shown();
+        double handed = 0;  // cycles
         bool limited = false;
         pacer_.begin(dt, speed_ * kPace / h);
         while (true) {  // the solver stays one cycle ahead, so the way goes on when the picture gets there
@@ -641,12 +646,16 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
             if (!pacer_.wantsCycle()) break;
             sim_->recordHandover(cmd);
             pacer_.handOver();
+            ++handed;
             liveTime_ += h;
             ++cyclesDone_;
             totalSteps_ += GpuSim::kCycle;
         }
         pacer_.end(sim_->progress(passNs_), phase() - from, budget > 0 ? spent / budget : 0.0, limited);
-        liveShown_ = std::max(liveShown_, liveTime_ - (2.0 - pacer_.shown()) * h);
+        // How long the latest cycles were is only known once their results are back. The clock moves
+        // on evenly and takes such news in over several frames.
+        const double next = liveShown_ + (pacer_.shown() + handed - shown) * h, exact = liveTime_ - (2.0 - pacer_.shown()) * h;
+        liveShown_ = std::max(liveShown_, next + (exact - next) * ease(kClockNews, dt));
     }
 
     stamp();
@@ -672,7 +681,7 @@ void Engine::resume() {
     playing_ = false;
 }
 
-void Engine::setSpeed(float speed) { speed_ = std::clamp(speed, 0.1f, 4.0f); }
+void Engine::setSpeed(float speed) { speed_ = std::clamp(speed, 0.02f, 1000.0f); }
 
 void Engine::reset() {
     mode_ = RunMode::Staged;
@@ -1156,6 +1165,7 @@ void Engine::publish() {
     t.launchPending = launchPending_;
     t.playing = playing_;
     t.speed = mode_ == RunMode::Replay ? replaySpeed_ : speed_;
+    t.reach = pacer_.capacity() >= 0 ? pacer_.capacity() * cycleTime() / kPace : passMeasured_ ? staminaPace(sim_->particles()) : 0.0;
     t.fps = fps_;
     t.gpuMs = gpuMs_;
     t.renderScale = scale_;

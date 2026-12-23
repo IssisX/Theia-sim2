@@ -41,13 +41,14 @@ private val Context.settingsData by preferencesDataStore(
 
 class SettingsStore(context: Context) {
     private val data = context.applicationContext.settingsData
+    private val here = context.run { "${Build.MODEL} ${packageManager.getPackageInfo(packageName, 0).lastUpdateTime}" }
 
     val settings: Flow<AppSettings> = data.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it.toSettings(Build.MODEL) }
+        .map { it.toSettings(here) }
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
-        data.edit { it.write(transform(it.toSettings(Build.MODEL)), Build.MODEL) }
+        data.edit { it.write(transform(it.toSettings(here)), here) }
     }
 }
 
@@ -57,7 +58,7 @@ private object Keys {
     val softness = floatPreferencesKey("softness")
     val haptics = booleanPreferencesKey("haptics")
     val autoParticles = intPreferencesKey("auto_particles")
-    val autoParticlesDevice = stringPreferencesKey("auto_particles_device")
+    val autoParticlesMeasured = stringPreferencesKey("auto_particles_device")
     val angle = floatPreferencesKey("angle_deg")
     val velocity = floatPreferencesKey("velocity")
     val massRatio = floatPreferencesKey("mass_ratio")
@@ -68,8 +69,12 @@ private object Keys {
     val custom = listOf("x", "y", "z", "vx", "vy", "vz").map { floatPreferencesKey("custom_$it") }
 }
 
-/** `device` is this phone's model: a backup restored on another phone must not bring its particle count along. */
-internal fun Preferences.toSettings(device: String): AppSettings {
+/**
+ * `here` names this phone and this installation of the app. The measured particle count is only good
+ * where it was measured: not on another phone that restored a backup, and not for a new version, whose
+ * physics may be faster.
+ */
+internal fun Preferences.toSettings(here: String): AppSettings {
     val fallback = AppSettings()
     val params = fallback.lastParams
     val launch = Keys.custom.mapNotNull { this[it] }
@@ -78,7 +83,7 @@ internal fun Preferences.toSettings(device: String): AppSettings {
         overlays = this[Keys.overlays]?.let(::overlaysNamed) ?: fallback.overlays,
         softness = this[Keys.softness]?.coerceIn(0f, 1f) ?: fallback.softness,
         haptics = this[Keys.haptics] ?: fallback.haptics,
-        autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesDevice] == device }
+        autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesMeasured] == here }
             ?: fallback.autoParticles,
         lastParams = ImpactParams(
             angleDeg = this[Keys.angle] ?: params.angleDeg,
@@ -97,13 +102,13 @@ internal fun Preferences.toSettings(device: String): AppSettings {
     )
 }
 
-internal fun MutablePreferences.write(settings: AppSettings, device: String) {
+internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.viewMode] = settings.viewMode.name
     this[Keys.overlays] = settings.overlays.mapTo(mutableSetOf()) { it.name }
     this[Keys.softness] = settings.softness
     this[Keys.haptics] = settings.haptics
     this[Keys.autoParticles] = settings.autoParticles
-    this[Keys.autoParticlesDevice] = device
+    this[Keys.autoParticlesMeasured] = here
     val params = settings.lastParams
     this[Keys.angle] = params.angleDeg
     this[Keys.velocity] = params.velocity

@@ -55,7 +55,7 @@ TEST("governor/heat cuts fast and recovers slowly") {
     const Governor::Plan stop = run(g, frame(3.0, true, kThermalEmergency), 1);
     CHECK(stop.halt && stop.solverMs == 0);
     Governor warm;
-    CHECK(run(warm, frame(3.0, true, 0, 0.95f), 20).duty < 0.75f);  // headroom warns ahead of status
+    CHECK(run(warm, frame(3.0, true, 0, 0.99f), 20).duty < 0.8f);  // headroom warns ahead of status
 }
 
 TEST("governor/constant input never flaps") {
@@ -65,7 +65,6 @@ TEST("governor/constant input never flaps") {
             for (bool closed : {false, true}) {
                 Governor g;
                 Governor::Plan p = g.plan();
-                p.renderScale = Governor::kScales[2];
                 int late = 0, reversals = 0, direction = 0;
                 for (int i = 0; i < 60 * 90; ++i) {
                     const double s = p.renderScale / Governor::kScales[2];

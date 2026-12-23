@@ -202,7 +202,7 @@ internal fun StripButton(
     ) { content() }
 }
 
-/** The pace asked for, and in amber the one the phone reaches when it falls short. */
+/** The pace asked for, and the one the phone reaches at full speed or, in amber, when it falls short. */
 @Composable
 private fun PaceButton(screen: Screen, stacked: Boolean) {
     val t = screen.state.telemetry
@@ -219,7 +219,7 @@ private fun PaceButton(screen: Screen, stacked: Boolean) {
             )
         }
         val real: @Composable () -> Unit = {
-            if (reached != null) Txt(reachedText(reached), size = 14.sp, color = Ink.amber, weight = FontWeight.Medium, maxLines = 1)
+            if (reached != null) Txt(reachedText(reached), size = 14.sp, color = reachedColor(asked), weight = FontWeight.Medium, maxLines = 1)
         }
         if (stacked) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -234,6 +234,9 @@ private fun PaceButton(screen: Screen, stacked: Boolean) {
         }
     }
 }
+
+/** Amber where the phone falls short of what was asked, not where it was told to give all it has. */
+internal fun reachedColor(asked: Float) = if (asked >= FULL_PACE) Ink.text else Ink.amber
 
 /** The particle count in use. */
 @Composable
@@ -276,11 +279,14 @@ private fun LivePace(screen: Screen, modifier: Modifier) {
             dragged = null
         }
     }
+    // The end of the scale follows what the phone can do, but holds still under the finger.
+    var stops by remember { mutableStateOf(paceStops(t.reach)) }
+    if (dragged == null) stops = paceStops(t.reach)
     LabeledSlider(
         label = "Pace", value = paceText(speed), description = "Pace of the simulation",
-        fraction = paceFraction(speed), modifier = modifier,
+        fraction = paceFraction(speed, stops), modifier = modifier,
         onChange = {
-            val next = paceFromFraction(it)
+            val next = paceFromFraction(it, stops)
             if (next != speed) {
                 dragged = next
                 screen.actions.setSpeed(next)

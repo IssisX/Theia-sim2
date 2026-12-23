@@ -37,7 +37,7 @@ void write(Writer& w, const Published& p) {
     w << double(t.mode) << t.hours << t.endHours << t.settling << t.launchPending << t.playing << t.energyDriftPct
       << t.angularMomentumDriftPct << t.angularMomentum << t.maxSpeedKms << t.vaporPct << t.meltPct;
     write(w, t.outcome);
-    w << t.stepSeconds << t.stepsPerSecond << t.rate << t.speed << t.fps << t.gpuMs << t.renderScale << t.particles
+    w << t.stepSeconds << t.stepsPerSecond << t.rate << t.reach << t.speed << t.fps << t.gpuMs << t.renderScale << t.particles
       << t.thermalStatus << t.duty << t.recordedMb << t.branchedAtHours;
     w << p.result.hours << p.result.energyDriftPct << p.result.angularMomentumDriftPct << p.result.peakTempK;
     write(w, p.result.outcome);

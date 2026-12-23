@@ -18,7 +18,7 @@ class EngineStateTest {
     private fun state(custom: Boolean = false, camera: Int = 0) = buildList<Double> {
         addAll(listOf(3.0, 1.5, 12.0, 1.0, 0.0, 1.0, -0.02, 0.11, 1.2, 14.5, 3.0, 40.0))
         addAll(shown)
-        addAll(listOf(9.5, 30.0, 0.2, -2.0, 60.0, 11.0, 0.55, 32_768.0, 2.0, 0.6, 210.0, -1.0))
+        addAll(listOf(9.5, 30.0, 0.2, 1.4, -2.0, 60.0, 11.0, 0.55, 32_768.0, 2.0, 0.6, 210.0, -1.0))
         addAll(listOf(12.5, 0.03, 0.12, 24_000.0))
         addAll(whole)
         addAll(listOf(45.0, 1.05, 0.13, 0.30, 500.0, 999_999_999_999.0, 0.0, if (custom) 1.0 else 0.0, 3.0, 2.0, 0.0, -0.5, 0.0, 0.0))
@@ -48,6 +48,7 @@ class EngineStateTest {
             assertEquals(1.01, moonSeedMassLunar, 0.0)
             assertEquals(21_000.0, peakTempK, 0.0)
             assertEquals(9.5, stepSeconds, 0.0)
+            assertEquals(1.4, reach, 0.0)
             assertEquals(-2f, speed)
             assertEquals(32_768, particles)
             assertEquals(2, thermalStatus)

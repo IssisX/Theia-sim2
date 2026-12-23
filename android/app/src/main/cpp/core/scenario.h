@@ -25,7 +25,7 @@ constexpr float kMinAngle = 0.0f, kMaxAngle = 85.0f;
 constexpr float kMinVelocity = 0.8f, kMaxVelocity = 3.0f;
 constexpr float kMinMassRatio = 0.02f, kMaxMassRatio = 0.5f;
 constexpr float kMinCoreFraction = 0.05f, kMaxCoreFraction = 0.7f;
-constexpr uint32_t kMinParticles = 2048, kMaxParticles = 131072;
+constexpr uint32_t kMinParticles = 2048, kMaxParticles = 262144;
 
 ImpactParams sanitized(ImpactParams p);
 

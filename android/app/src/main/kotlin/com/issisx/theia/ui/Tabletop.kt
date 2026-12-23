@@ -84,7 +84,7 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
                     PlayButton(screen, 96.dp)
                     if (staged) Approach(screen, short = false, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
                     val reached = if (t.mode == RunMode.RUNNING) reachedPace(t.rate, t.speed) else null
-                    if (reached != null) Txt(reachedText(reached), size = 14.sp, color = Ink.amber, weight = FontWeight.Medium)
+                    if (reached != null) Txt(reachedText(reached), size = 14.sp, color = reachedColor(t.speed), weight = FontWeight.Medium)
                     if (t.mode == RunMode.REPLAY) ReplayExits(screen)
                     CountButton(screen) {
                         // The slider comes first in the setup beside it.

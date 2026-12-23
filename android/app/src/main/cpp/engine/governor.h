@@ -22,7 +22,7 @@ public:
     struct Plan {
         float targetFps = 60;
         double solverMs = 8;     // GPU milliseconds per frame for physics
-        float renderScale = 0.5f;
+        float renderScale = 1.0f;
         float duty = 1;          // thermal share of the full solver budget
         bool halt = false;       // too hot to simulate at all
     };
@@ -30,11 +30,11 @@ public:
     const Plan& update(const Input& in);
     const Plan& plan() const { return plan_; }
 
-    static constexpr float kScales[] = {0.28f, 0.36f, 0.45f, 0.55f, 0.68f};
+    static constexpr float kScales[] = {0.36f, 0.45f, 0.55f, 0.68f, 0.84f, 1.0f};  // of the display's resolution
 
 private:
     Plan plan_;
-    int scale_ = 2;
+    int scale_ = 5;
     double heavy_ = 0, light_ = 0;  // seconds spent over / under the drawing budget
     double sinceChange_ = 0;
 };

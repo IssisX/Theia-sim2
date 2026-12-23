@@ -28,14 +28,14 @@ public:
     // The moment to show, counted in cycles from two before the latest one handed over: 0 to 2, so
     // it always lies on the known way of the particles.
     double shown() const { return clock_ + kSlack; }
-    double advance() const { return advance_; }  // cycles the picture moved on in the last frame
+    double capacity() const { return capacity_; }  // cycles per second the solver can deliver, -1 = not known yet
     // Temperatures and the like are handed over once per cycle. Moving the shown values this share
     // of the way to the newest ones in every frame gets them there when the next ones arrive.
     double fresh() const { return fresh_; }
 
 private:
     double clock_ = 1, advance_ = 0, dt_ = 0;
-    double capacity_ = -1;  // cycles per second the solver can deliver, -1 = not known yet
+    double capacity_ = -1;
     double lead_ = 0;       // cycles the solver is ahead of the picture, smoothed
     bool bound_ = false;    // the solver cannot deliver what the user asked for
     bool arrived_ = false;  // a cycle was handed over in this frame

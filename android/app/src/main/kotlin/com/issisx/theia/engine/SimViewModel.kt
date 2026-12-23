@@ -26,6 +26,7 @@ import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -268,8 +269,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun setSoftness(softness: Float) {
         ui.update { it.copy(softness = softness) }
         send(Command.SOFTNESS, softness.toDouble())
-        save { it.copy(softness = softness) }
+        // A drag brings many of these; only where it ends needs to be remembered.
+        softnessSave?.cancel()
+        softnessSave = viewModelScope.launch {
+            delay(400)
+            store.update { it.copy(softness = softness) }
+        }
     }
+
+    private var softnessSave: Job? = null
 
     override fun snapCamera(snap: CameraSnap) = tap { send(Command.SNAP, snap.ordinal.toDouble()) }
     override fun track(bodyId: Int) = tap { send(Command.TRACK, bodyId.toDouble()) }

@@ -62,11 +62,17 @@ class MappingTest {
     }
 
     @Test
-    fun paceSliderCoversItsStops() {
-        assertEquals(0.1f, paceFromFraction(0f), 1e-4f)
-        assertEquals(4f, paceFromFraction(1f), 1e-4f)
-        for (stop in PACE_STOPS) assertEquals(stop, paceFromFraction(paceFraction(stop)), 1e-4f)
-        assertEquals(1f, PACE_STOPS[paceIndex(1.04f)], 1e-4f)
+    fun everyStopOfThePaceSliderChangesThePace() {
+        for (reach in listOf(0.0, 0.01, 0.06, 0.5, 1.2, 4.0, 30.0)) {
+            val stops = paceStops(reach)
+            assertEquals("full speed at the end", FULL_PACE, paceFromFraction(1f, stops), 1e-4f)
+            for (stop in stops) assertEquals(stop, paceFromFraction(paceFraction(stop, stops), stops), 1e-4f)
+            // Nothing between the paces the phone holds and full speed: no dead zone.
+            if (reach > 0) assertTrue(stops.dropLast(1).all { it < reach })
+        }
+        assertTrue("slow motion stays on offer with many particles", paceStops(0.06).size > 2)
+        assertEquals("out of reach is full speed", 1f, paceFraction(2f, paceStops(1.2)), 1e-4f)
+        assertEquals("Max", paceText(FULL_PACE))
     }
 
     @Test

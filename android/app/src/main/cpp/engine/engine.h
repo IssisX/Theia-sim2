@@ -35,6 +35,7 @@ struct Telemetry {
     double maxSpeedKms = 0, vaporPct = 0, meltPct = 0;
     Outcome outcome;                  // at the shown moment
     double stepSeconds = 0, stepsPerSecond = 0, rate = 0;
+    double reach = 0;                 // the fastest pace this GPU manages with these particles, 1 = normal, 0 = not known yet
     float speed = 1;
     double fps = 0, gpuMs = 0, renderScale = 0;
     uint32_t particles = 0;
@@ -120,7 +121,7 @@ public:
     void stopReplay();
     void goLive();
     void branchHere();
-    void setSpeed(float speed);
+    void setSpeed(float speed);  // 1 = normal; anything above what the GPU can do = as fast as it goes
 
     void setViewMode(uint32_t mode);
     void setOverlays(uint32_t mask);
@@ -174,6 +175,7 @@ private:
     void drain();  // collects every submitted frame; the device is idle afterwards
     void applyStaging();
     void applyParticleCount(uint32_t n);
+    double staminaPace(double particles) const;
     void measureParticleCount();
     void beginRun();
     void prepareSolver();

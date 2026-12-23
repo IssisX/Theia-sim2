@@ -93,6 +93,8 @@ data class Telemetry(
     val stepsPerSecond: Double = 0.0,
     /** Simulated hours per real second, as achieved. */
     val rate: Double = 0.0,
+    /** The fastest pace the phone manages with these particles, 1 = normal; 0 = not known yet. */
+    val reach: Double = 0.0,
     val speed: Float = 1f,
     /** Replay is moving (false = parked on a frame). */
     val playing: Boolean = false,

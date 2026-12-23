@@ -78,8 +78,9 @@ internal fun shareText(fraction: Float) = "${(fraction * 100).roundToInt()} %"
 
 internal fun angleText(deg: Float) = "${deg.roundToInt()}°"
 
-/** Speed setting such as "0.1×", "1×", "2.5×". */
+/** Speed setting such as "0.1×", "1×", "2.5×", or "Max". */
 internal fun paceText(speed: Float): String {
+    if (speed >= FULL_PACE) return "Max"
     val hundredths = (speed * 100).roundToInt()
     val s = when {
         hundredths % 100 == 0 -> "${hundredths / 100}"

@@ -51,7 +51,7 @@ interface SimActions {
     fun goLive()
     /** Restarts live physics from the shown moment; the recording after it is discarded. */
     fun branchHere()
-    /** Pace of live physics, 0.1..4; the GPU may not reach the faster settings. */
+    /** Pace of live physics, 1 = normal. Anything the phone cannot reach runs as fast as it goes. */
     fun setSpeed(speed: Float)
 
     fun setViewMode(mode: ViewMode)

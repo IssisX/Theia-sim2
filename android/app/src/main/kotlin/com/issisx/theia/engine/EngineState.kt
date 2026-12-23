@@ -80,6 +80,7 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         stepSeconds = next(),
         stepsPerSecond = next(),
         rate = next(),
+        reach = next(),
         speed = float(),
         playing = playing,
         fps = next(),
