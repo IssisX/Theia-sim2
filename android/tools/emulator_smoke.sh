@@ -106,6 +106,18 @@ shot 1-staged
 alive "15 s after opening"
 seen+=("opened")
 
+# The seed is the one thing in the menu that is typed.
+tap Menu
+tap "Random seed"
+adb shell input keyevent KEYCODE_MOVE_END
+adb shell input text 7
+sleep 2
+shot 1-typing
+adb shell input keyevent KEYCODE_ENTER
+if locate 45277 > /dev/null; then seen+=("typing a seed"); fi
+shot 1-menu
+tap "Close menu"
+
 # The CPU driver takes minutes for what a phone does in seconds.
 tap START
 # The first run asks once whether the app may show how far it is while out of sight.
@@ -135,12 +147,12 @@ locate Saved > /dev/null
 seen+=("saving")
 tap Look
 tap Velocity
-tap TOP
+tap Top
 sleep 3
 shot 4-velocity-top
 tap Thermal
-tap AUTO
-tap Menu
+tap Auto
+tap "Close menu"
 tap Timeline
 sleep 6
 shot 5-replay

@@ -37,8 +37,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   the phone's GPU after every update and picks the most particles that play at normal pace with room to spare.
 - **Vibration** marks impacts as they happen, one buzz for each. Every page of the menu has the switch for it.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
-  rock in front of it. The softness setting blends that into a glowing volume. At 0, the default, nothing is blurred,
+  rock in front of it. The Fuzziness setting blends that into a glowing volume. At 0, the default, nothing is blurred,
   sorted or blended, which is also the cheapest way to draw.
+- **The menu** is one low sheet across the bottom, so the picture keeps its whole width. Dragging a slider sets it; in
+  the setup a tap on its left or right half moves it one step.
 - **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
   the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
 - **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It

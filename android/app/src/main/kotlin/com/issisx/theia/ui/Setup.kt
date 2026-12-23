@@ -4,12 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,23 +25,34 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.AimPlane
 import com.issisx.theia.model.AimTool
-import com.issisx.theia.model.ApproachPreview
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.Preset
+import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
+import com.issisx.theia.model.SimUiState
 import kotlin.random.Random
 
-/** The staged parameters, editable. */
+/** The course and the planets: editable before launch, read-only once a run exists. */
 @Composable
-internal fun SetupPanel(screen: Screen) {
+internal fun SetupPage(screen: Screen, wide: Boolean) {
+    if (screen.state.telemetry.mode == RunMode.STAGED) {
+        StagedSetup(screen)
+    } else {
+        ConfirmButton("New setup", screen.actions::reset, Modifier.fillMaxWidth())
+        LockedParams(screen.state, if (wide) 5 else 3)
+    }
+}
+
+@Composable
+private fun StagedSetup(screen: Screen) {
     val state = screen.state
     val params = state.params
     val preview = state.preview
@@ -53,8 +62,8 @@ internal fun SetupPanel(screen: Screen) {
     val angle = if (custom) preview.impactAngleDeg else params.angleDeg
     val speed = if (custom) preview.impactSpeedRatio else params.velocity
 
-    Presets(params, actions)
-    Column {
+    Starts(screen)
+    FitGrid(2, Modifier.fillMaxWidth()) {
         Parameter("Angle", angleText(angle), "Impact angle", ANGLE_SCALE, angle, custom) {
             actions.setParams(params.copy(angleDeg = it, velocity = VELOCITY_SCALE.snap(speed), custom = null))
         }
@@ -70,14 +79,13 @@ internal fun SetupPanel(screen: Screen) {
         Parameter("Cooling", coolingValue(params.coolingBoost), "Cooling, times the real rate", COOLING_SCALE, params.coolingBoost) {
             actions.setParams(params.copy(coolingBoost = it))
         }
+        Seed(params, actions)
     }
-    Preview(preview)
-    Switch("Slingshot", state.aiming, {
-        actions.setAiming(it)
-        // The picture has to be in reach to aim on it.
-        if (it) screen.memory.panel = Panel.NONE
-    })
-    Seed(params, actions)
+    Txt(
+        if (preview.hits) "Off center ${fixed(preview.impactParameter, 2)}, spin ${fixed(preview.angularMomentum, 2)}× today's"
+        else "Misses by ${fixed(preview.missDistance, 1)} R⊕",
+        Modifier.padding(horizontal = 4.dp), size = 11.sp, color = if (preview.hits) Ink.soft else Ink.red, maxLines = 1,
+    )
 }
 
 private fun matches(preset: Preset, p: ImpactParams): Boolean {
@@ -86,32 +94,29 @@ private fun matches(preset: Preset, p: ImpactParams): Boolean {
         p.massRatio == q.massRatio && p.coreFraction == q.coreFraction && p.coolingBoost == q.coolingBoost
 }
 
+/** Ready-made courses, and the slingshot for one's own. */
 @Composable
-private fun Presets(params: ImpactParams, actions: SimActions) {
-    FitGrid(3, Modifier.fillMaxWidth()) {
+private fun Starts(screen: Screen) {
+    val state = screen.state
+    val params = state.params
+    FitGrid(6, Modifier.fillMaxWidth()) {
         for (preset in PRESETS) {
             Chip(
                 preset.name, matches(preset, params),
                 // The seed and particle count are the user's own, not part of a scenario.
-                { actions.setParams(preset.params.copy(seed = params.seed, particles = params.particles)) },
+                { screen.actions.setParams(preset.params.copy(seed = params.seed, particles = params.particles)) },
                 role = Role.Button,
             )
         }
+        Chip("Slingshot", state.aiming || params.custom != null, {
+            screen.actions.setAiming(!state.aiming)
+            // The picture has to be in reach to aim on it.
+            if (!state.aiming) screen.memory.panel = Panel.NONE
+        }, role = Role.Button)
     }
 }
 
-/** What the staged approach leads to, updated as the sliders move. */
-@Composable
-private fun Preview(preview: ApproachPreview) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (preview.hits) Reading("Hits at", "${fixed(preview.impactSpeedKms, 1)} km/s", Modifier.weight(1f))
-        else Reading("Misses by", "${fixed(preview.missDistance, 1)} R⊕", Modifier.weight(1f), Ink.red)
-        Reading("Off center", fixed(preview.impactParameter, 2), Modifier.weight(1f))
-        Reading("Spin vs today", "${fixed(preview.angularMomentum, 2)}×", Modifier.weight(1f))
-    }
-}
-
-/** A slider with − and + for exact values. */
+/** A slider that a tap on either half moves by one exact step. */
 @Composable
 private fun Parameter(
     label: String,
@@ -122,7 +127,7 @@ private fun Parameter(
     muted: Boolean = false,
     onChange: (Float) -> Unit,
 ) {
-    LabeledSlider(
+    ValueBar(
         label, text, name, scale.fraction(value),
         onChange = {
             val next = scale.value(it)
@@ -130,12 +135,8 @@ private fun Parameter(
             if (next != value || muted) onChange(next)
         },
         muted = muted,
-        before = {
-            IconButton(Glyph.MINUS, "Lower $name", { onChange(scale.step(value, -1)) }, enabled = scale.canStep(value, -1), outlined = false)
-        },
-        after = {
-            IconButton(Glyph.PLUS, "Raise $name", { onChange(scale.step(value, 1)) }, enabled = scale.canStep(value, 1), outlined = false)
-        },
+        canStep = { scale.canStep(value, it) },
+        onStep = { onChange(scale.step(value, it)) },
     )
 }
 
@@ -159,51 +160,48 @@ private fun Seed(params: ImpactParams, actions: SimActions) {
     val focus = LocalFocusManager.current
     // While being typed the field may be empty or partial; otherwise it shows the real seed.
     var draft by remember { mutableStateOf<String?>(null) }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt("Seed", Modifier.width(72.dp), weight = FontWeight.Medium)
-        Box(
-            Modifier
+    Row(
+        Modifier.height(Cell).background(Ink.black, Corner).border(1.dp, Ink.edge, Corner),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = draft ?: params.seed.toString(),
+            onValueChange = { typed ->
+                val digits = typed.filter { it.isDigit() }.take(12)
+                draft = digits
+                digits.toLongOrNull()?.let { if (it != params.seed) actions.setParams(params.copy(seed = it)) }
+            },
+            singleLine = true,
+            textStyle = TextStyle(color = Ink.text, fontSize = 13.sp, fontFamily = LocalFonts.current.mono, textAlign = TextAlign.End),
+            cursorBrush = SolidColor(Ink.amber),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+            // The label and the whole height take the tap, not only the line of digits.
+            decorationBox = { field ->
+                Row(Modifier.height(Cell).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt("Seed", size = 11.sp, color = Ink.soft)
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { field() }
+                }
+            },
+            modifier = Modifier
                 .weight(1f)
-                .height(Touch)
-                .background(Ink.black, Corner)
-                .border(1.dp, Ink.edge, Corner)
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            BasicTextField(
-                value = draft ?: params.seed.toString(),
-                onValueChange = { typed ->
-                    val digits = typed.filter { it.isDigit() }.take(12)
-                    draft = digits
-                    digits.toLongOrNull()?.let { if (it != params.seed) actions.setParams(params.copy(seed = it)) }
-                },
-                singleLine = true,
-                textStyle = TextStyle(color = Ink.text, fontSize = 15.sp, fontFamily = LocalFonts.current.mono),
-                cursorBrush = SolidColor(Ink.amber),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Seed" }
-                    .onFocusChanged { if (!it.isFocused) draft = null },
-            )
-        }
+                .semantics { contentDescription = "Random seed" }
+                .onFocusChanged { if (!it.isFocused) draft = null },
+        )
         IconButton(Glyph.DICE, "New random seed", {
             focus.clearFocus()
             draft = null
             actions.setParams(params.copy(seed = Random.nextLong(1000, 10_000)))
-        })
+        }, outlined = false, width = Cell, height = Cell)
     }
 }
 
 /** The parameters of a run that exists: shown, not editable. */
 @Composable
-internal fun LockedParams(
-    params: ImpactParams,
-    preview: ApproachPreview,
-    branchedAtHours: Double,
-    modifier: Modifier = Modifier,
-) {
+private fun LockedParams(state: SimUiState, columns: Int) {
+    val params = state.params
+    val preview = state.preview
+    val branchedAtHours = state.telemetry.branchedAtHours
     val custom = params.custom != null
     val rows = buildList {
         add("Angle" to angleText(if (custom) preview.impactAngleDeg else params.angleDeg))
@@ -216,8 +214,5 @@ internal fun LockedParams(
         add("Seed" to params.seed.toString())
         if (branchedAtHours >= 0) add("Branched at" to formatHours(branchedAtHours))
     }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Heading("This run")
-        ChoiceGrid(rows, 3, gap = 8.dp) { (label, value), cell -> Reading(label, value, cell) }
-    }
+    ChoiceGrid(rows, columnsForWords(columns)) { (label, value), cell -> Reading(label, value, cell) }
 }

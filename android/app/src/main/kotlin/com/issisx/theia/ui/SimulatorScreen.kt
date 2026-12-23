@@ -98,6 +98,8 @@ internal class UiMemory {
     var stripHidden by mutableStateOf(false)
     var replaySpeed by mutableFloatStateOf(1f)
     var replayDirection by mutableIntStateOf(1)
+    /** The saved run whose details and buttons are open. */
+    var openRun by mutableStateOf<Long?>(null)
     /** Saved runs picked for comparison, at most two, oldest pick first. */
     var picked by mutableStateOf(listOf<Long>())
     var comparing by mutableStateOf(false)
