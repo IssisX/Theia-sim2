@@ -18,8 +18,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
-        // x86_64 is for emulators, so the APK that was tested is the APK that gets installed.
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        // Phones need only arm64-v8a. For an emulator on a PC, build with -Pabis=x86_64.
+        ndk { abiFilters += providers.gradleProperty("abis").getOrElse("arm64-v8a").split(",") }
         externalNativeBuild {
             // The solver is unusable without optimization, so debug builds get it too.
             cmake { arguments += "-DCMAKE_BUILD_TYPE=RelWithDebInfo" }
@@ -47,6 +47,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // lintDebug checks the same code, so the release build does not do it again.
+    lint { checkReleaseBuilds = false }
 
     buildFeatures {
         compose = true

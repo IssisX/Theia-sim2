@@ -1,16 +1,15 @@
 name: Android
 
+# Pushes only: pull requests come from branches of this repository, so their commits are already checked.
 on:
   push:
-    paths: ["android/**", ".github/workflows/android.yml", ".github/annotate.py"]
-  pull_request:
     paths: ["android/**", ".github/workflows/android.yml", ".github/annotate.py"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.event_name }}-${{ github.ref }}
+  group: android-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -42,6 +41,9 @@ jobs:
     name: App
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      # The phone's processor, and the emulator's when a commit asks for that.
+      ABIS: ${{ contains(github.event.head_commit.message, '[emulator]') && 'arm64-v8a,x86_64' || 'arm64-v8a' }}
     defaults:
       run:
         shell: bash
@@ -63,7 +65,7 @@ jobs:
             [ -d "$ANDROID_HOME/${package/;//}" ] || { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$package" > /dev/null
           done
       - name: Test, lint and build
-        run: ./gradlew --continue testDebugUnitTest lintDebug assembleRelease 2>&1 | tee gradle.log
+        run: ./gradlew --continue testDebugUnitTest lintDebug assembleRelease -Pabis=$ABIS 2>&1 | tee gradle.log
       - name: Show failures as annotations
         if: failure()
         run: python3 ../.github/annotate.py gradle.log app/build/test-results
@@ -82,7 +84,7 @@ jobs:
           fi
       - name: Check the APK
         if: ${{ !cancelled() }}
-        run: python3 tools/check_apk.py app/build/outputs/apk/release/app-release.apk
+        run: python3 tools/check_apk.py app/build/outputs/apk/release/app-release.apk "$ABIS"
       # For passing the APK on from places that reach GitHub's logs but not its artifact storage.
       - name: APK in the log
         if: contains(github.event.head_commit.message, '[apk in log]')

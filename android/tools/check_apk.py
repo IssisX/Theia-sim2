@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the finished APK: manifest, native libraries, 16 KB page alignment and signature.
 
-Usage: check_apk.py APK   (needs the Android SDK in ANDROID_HOME)
+Usage: check_apk.py APK [ABI,ABI]   (needs the Android SDK in ANDROID_HOME)
 """
 import os
 import pathlib
@@ -63,7 +63,7 @@ def check(apk, abis):
     expect(signed.returncode == 0, "signed")
 
 
-check(sys.argv[1], {"arm64-v8a", "x86_64"})
+check(sys.argv[1], set((sys.argv[2:] or ["arm64-v8a"])[0].split(",")))
 if problems:
     print(f"::error title=APK check::{'; '.join(problems)}")
     sys.exit(1)
