@@ -27,7 +27,7 @@ internal fun Menu(screen: Screen, wide: Boolean, modifier: Modifier = Modifier, 
     if (wide) {
         Row(modifier.panel().blockTouches().padding(Pad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Page(screen, wide = true, Modifier.weight(1f).fillMaxHeight())
-            Column(Modifier.width(64.dp), verticalArrangement = Arrangement.spacedBy(Gap)) {
+            Column(Modifier.width(64.dp.forWords), verticalArrangement = Arrangement.spacedBy(Gap)) {
                 Tabs(screen, Modifier.fillMaxWidth())
             }
         }

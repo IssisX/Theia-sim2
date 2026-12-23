@@ -76,7 +76,7 @@ internal fun RunsPage(screen: Screen, wide: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Txt("Deleted ${pending.name}", Modifier.weight(1f), size = 12.sp, maxLines = 1)
-            Button("Undo", { memory.pendingDelete = null }, Modifier.width(LoadWidth))
+            Button("Undo", { memory.pendingDelete = null }, Modifier.width(LoadWidth.forWords))
         }
     }
     if (shown.isEmpty()) Txt("No saved runs yet.", Modifier.padding(4.dp), size = 12.sp, color = Ink.soft)
@@ -156,7 +156,7 @@ private fun RunRow(run: Experiment, picked: Boolean, screen: Screen, modifier: M
             Txt(run.name, size = 12.sp, weight = FontWeight.Medium, maxLines = 1)
             Txt("${sizeText(run)} · ${savedAt(run.savedAtMillis)}", size = 10.sp, color = Ink.soft, maxLines = 1)
         }
-        LoadButton(if (run.fileBytes > 0) "Load" else "Load setup", run, screen, Modifier.width(LoadWidth))
+        LoadButton(if (run.fileBytes > 0) "Load" else "Load setup", run, screen, Modifier.width(LoadWidth.forWords))
     }
 }
 
@@ -219,7 +219,7 @@ private fun RunDetails(run: Experiment, picked: Boolean, screen: Screen, wide: B
             horizontalArrangement = Arrangement.spacedBy(Gap), verticalAlignment = Alignment.CenterVertically,
         ) {
             facts(Modifier.weight(1f))
-            buttons(Modifier.width(60.dp))
+            buttons(Modifier.width(60.dp.forWords))
         }
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(Gap)) {

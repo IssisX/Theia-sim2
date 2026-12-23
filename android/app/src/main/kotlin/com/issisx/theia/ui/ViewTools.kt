@@ -49,7 +49,11 @@ internal val CameraSnap.title: String
 internal fun LookPage(screen: Screen) {
     val state = screen.state
     val actions = screen.actions
-    Fuzziness(state.softness, actions::setSoftness)
+    Row(horizontalArrangement = Arrangement.spacedBy(Gap)) {
+        Fuzziness(state.softness, actions::setSoftness, Modifier.weight(1f))
+        Chip("Liquid skin", state.liquidSkin, { actions.setLiquidSkin(!state.liquidSkin) }, Modifier.width(72.dp.forWords), role = Role.Checkbox)
+        Chip("Cut open", state.cutOpen, { actions.setCutOpen(!state.cutOpen) }, Modifier.width(66.dp.forWords), role = Role.Checkbox)
+    }
     Choices("Color") {
         for (mode in ViewMode.values()) Chip(mode.title, mode == state.viewMode, { actions.setViewMode(mode) })
     }
@@ -70,7 +74,7 @@ internal fun LookPage(screen: Screen) {
 @Composable
 private fun Choices(name: String, content: @Composable () -> Unit) {
     Row {
-        Box(Modifier.width(44.dp).height(Cell), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.width(44.dp.forWords).height(Cell), contentAlignment = Alignment.CenterStart) {
             Txt(name, size = 11.sp, color = Ink.soft, maxLines = 1)
         }
         FitGrid(8, Modifier.weight(1f), content = content)
@@ -79,13 +83,13 @@ private fun Choices(name: String, content: @Composable () -> Unit) {
 
 /** How the particles are drawn, from solid balls to a glowing fluid. Follows the finger. */
 @Composable
-private fun Fuzziness(softness: Float, onChange: (Float) -> Unit) {
+private fun Fuzziness(softness: Float, onChange: (Float) -> Unit, modifier: Modifier) {
     val value = when (val percent = (softness * 100).roundToInt()) {
         0 -> "Hard balls"
         100 -> "Soft glow"
         else -> "$percent %"
     }
-    ValueBar("Fuzziness", value, "Fuzziness", softness, onChange, Modifier.fillMaxWidth())
+    ValueBar("Fuzziness", value, "Fuzziness", softness, onChange, modifier)
 }
 
 /** What the colors of the current view mean, in slim lines straight on the picture. */

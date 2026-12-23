@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,6 +65,14 @@ internal val Touch = 44.dp
 
 /** Height of a control inside a panel, where rows of them have to leave room for the picture. */
 internal val Cell = 34.dp
+
+/** A width that has to hold words, which grow with the text size set in Android. */
+internal val Dp.forWords: Dp
+    @Composable get() = this * LocalDensity.current.fontScale.coerceAtLeast(1f)
+
+/** As many of these columns as have room for their words. */
+@Composable
+internal fun columnsForWords(columns: Int): Int = (columns / LocalDensity.current.fontScale.coerceAtLeast(1f)).toInt().coerceAtLeast(1)
 
 /** Space between controls inside a panel. */
 internal val Gap = 4.dp

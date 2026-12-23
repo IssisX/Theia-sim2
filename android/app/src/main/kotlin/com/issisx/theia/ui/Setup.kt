@@ -63,39 +63,29 @@ private fun StagedSetup(screen: Screen) {
     val speed = if (custom) preview.impactSpeedRatio else params.velocity
 
     Starts(screen)
-    SideBySide {
-        Parameter("Angle", angleText(angle), "Impact angle", ANGLE_SCALE, angle, it, custom) { v ->
-            actions.setParams(params.copy(angleDeg = v, velocity = VELOCITY_SCALE.snap(speed), custom = null))
+    FitGrid(2, Modifier.fillMaxWidth()) {
+        Parameter("Angle", angleText(angle), "Impact angle", ANGLE_SCALE, angle, custom) {
+            actions.setParams(params.copy(angleDeg = it, velocity = VELOCITY_SCALE.snap(speed), custom = null))
         }
-        Parameter("Speed", "${fixed(speed, 2)}×", "Impact speed over escape speed", VELOCITY_SCALE, speed, it, custom) { v ->
-            actions.setParams(params.copy(velocity = v, angleDeg = ANGLE_SCALE.snap(angle), custom = null))
+        Parameter("Speed", "${fixed(speed, 2)}×", "Impact speed over escape speed", VELOCITY_SCALE, speed, custom) {
+            actions.setParams(params.copy(velocity = it, angleDeg = ANGLE_SCALE.snap(angle), custom = null))
         }
-    }
-    SideBySide {
-        Parameter("Theia's mass", shareText(params.massRatio), "Theia's share of the mass", MASS_SCALE, params.massRatio, it) { v ->
-            actions.setParams(params.copy(massRatio = v))
+        Parameter("Theia's mass", shareText(params.massRatio), "Theia's share of the mass", MASS_SCALE, params.massRatio) {
+            actions.setParams(params.copy(massRatio = it))
         }
-        Parameter("Iron core", shareText(params.coreFraction), "Iron core share", CORE_SCALE, params.coreFraction, it) { v ->
-            actions.setParams(params.copy(coreFraction = v))
+        Parameter("Iron core", shareText(params.coreFraction), "Iron core share", CORE_SCALE, params.coreFraction) {
+            actions.setParams(params.copy(coreFraction = it))
         }
-    }
-    SideBySide {
-        Parameter("Cooling", coolingValue(params.coolingBoost), "Cooling, times the real rate", COOLING_SCALE, params.coolingBoost, it) { v ->
-            actions.setParams(params.copy(coolingBoost = v))
+        Parameter("Cooling", coolingValue(params.coolingBoost), "Cooling, times the real rate", COOLING_SCALE, params.coolingBoost) {
+            actions.setParams(params.copy(coolingBoost = it))
         }
-        Seed(params, actions, it)
+        Seed(params, actions)
     }
     Txt(
         if (preview.hits) "Off center ${fixed(preview.impactParameter, 2)}, spin ${fixed(preview.angularMomentum, 2)}× today's"
         else "Misses by ${fixed(preview.missDistance, 1)} R⊕",
         Modifier.padding(horizontal = 4.dp), size = 11.sp, color = if (preview.hits) Ink.soft else Ink.red, maxLines = 1,
     )
-}
-
-/** Two controls side by side. */
-@Composable
-private fun SideBySide(content: @Composable (Modifier) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gap)) { content(Modifier.weight(1f)) }
 }
 
 private fun matches(preset: Preset, p: ImpactParams): Boolean {
@@ -134,7 +124,6 @@ private fun Parameter(
     name: String,
     scale: Scale,
     value: Float,
-    modifier: Modifier,
     muted: Boolean = false,
     onChange: (Float) -> Unit,
 ) {
@@ -145,7 +134,6 @@ private fun Parameter(
             // A slider set by the slingshot is taken over by any touch.
             if (next != value || muted) onChange(next)
         },
-        modifier = modifier,
         muted = muted,
         canStep = { scale.canStep(value, it) },
         onStep = { onChange(scale.step(value, it)) },
@@ -168,15 +156,14 @@ internal fun AimChoices(tool: AimTool, plane: AimPlane, actions: SimActions) {
 }
 
 @Composable
-private fun Seed(params: ImpactParams, actions: SimActions, modifier: Modifier) {
+private fun Seed(params: ImpactParams, actions: SimActions) {
     val focus = LocalFocusManager.current
     // While being typed the field may be empty or partial; otherwise it shows the real seed.
     var draft by remember { mutableStateOf<String?>(null) }
     Row(
-        modifier.height(Cell).background(Ink.black, Corner).border(1.dp, Ink.edge, Corner).padding(start = 10.dp),
+        Modifier.height(Cell).background(Ink.black, Corner).border(1.dp, Ink.edge, Corner),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Txt("Seed", size = 11.sp, color = Ink.soft)
         BasicTextField(
             value = draft ?: params.seed.toString(),
             onValueChange = { typed ->
@@ -189,11 +176,16 @@ private fun Seed(params: ImpactParams, actions: SimActions, modifier: Modifier) 
             cursorBrush = SolidColor(Ink.amber),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-            // The whole height takes the tap, not only the line of text.
-            decorationBox = { field -> Box(Modifier.height(Cell), contentAlignment = Alignment.CenterEnd) { field() } },
+            // The label and the whole height take the tap, not only the line of digits.
+            decorationBox = { field ->
+                Row(Modifier.height(Cell).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt("Seed", size = 11.sp, color = Ink.soft)
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { field() }
+                }
+            },
             modifier = Modifier
                 .weight(1f)
-                .semantics { contentDescription = "Seed" }
+                .semantics { contentDescription = "Random seed" }
                 .onFocusChanged { if (!it.isFocused) draft = null },
         )
         IconButton(Glyph.DICE, "New random seed", {
@@ -222,5 +214,5 @@ private fun LockedParams(state: SimUiState, columns: Int) {
         add("Seed" to params.seed.toString())
         if (branchedAtHours >= 0) add("Branched at" to formatHours(branchedAtHours))
     }
-    ChoiceGrid(rows, columns) { (label, value), cell -> Reading(label, value, cell) }
+    ChoiceGrid(rows, columnsForWords(columns)) { (label, value), cell -> Reading(label, value, cell) }
 }

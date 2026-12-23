@@ -47,7 +47,7 @@ private fun drifts(t: Telemetry) = listOf("Energy drift" to t.energyDriftPct, "S
 
 @Composable
 private fun Readings(items: List<Stat>, columns: Int, modifier: Modifier = Modifier) {
-    ChoiceGrid(items, columns, modifier) { stat, cell -> Reading(stat.label, stat.value, cell, stat.color) }
+    ChoiceGrid(items, columnsForWords(columns), modifier) { stat, cell -> Reading(stat.label, stat.value, cell, stat.color) }
 }
 
 @Composable
