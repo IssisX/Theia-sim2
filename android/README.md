@@ -17,9 +17,13 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them.
 - **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
   The setup panel can set it to the real rate or turn it off.
-- **Smoothness:** each physics step is cut into slices that fit between display frames. When frames run late or
-  Android reports heat, the app lowers render resolution and physics pace. With particles on "Auto", it measures the
-  phone's GPU once and picks the count from that.
+- **Smoothness:** each physics step is cut into slices that fit between display frames. The picture runs on its own
+  clock: exactly at the chosen pace while the GPU keeps up, otherwise at the even pace it can manage. Positions,
+  temperatures and sizes blend from one physics step to the next, so slow motion has no jumps.
+- **Load and heat:** when frames run late or Android reports heat, the app lowers render resolution and physics pace.
+  With particles on "Auto", it measures the phone's GPU once and picks the count from that.
+- **Nothing hidden:** glow only brightens what is there. Loose debris that is too thin to act as a fluid is drawn as
+  the ball of rock or iron each particle stands for.
 - **Replay:** the GPU writes 24 bytes per particle at regular simulated times into at most 384 MB. Playback reads
   those frames. "Branch from here" loads one back into the solver.
 
@@ -30,14 +34,27 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 
 | Checked | Result |
 | --- | --- |
-| 11 native test groups: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, quality control, engine | pass |
-| 46 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, saved runs, settings | pass |
+| 13 native test groups: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, quality control, display clock, framing and name tags, engine | pass |
+| 50 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact, 16,384 particles, 12 simulated hours | energy drift 0.013 %, angular momentum drift 0.11 % |
 | Same run, bodies at the end | one moon seed of 1.01 lunar masses outside the Roche limit (a 6.4 R⊕, e 0.11, 22.5 h), disk 1.53 lunar masses |
+| Canonical impact, 4,096 particles, 30 simulated hours | energy drift 0.04 %, angular momentum drift 1.3 % |
+| Canonical impact with 4,096 / 8,192 / 16,384 / 32,768 particles, 6 simulated hours | moon seed 0.63 / 1.24 / 0.96 / 0.95 lunar masses, disk 1.44 / 1.78 / 1.50 / 1.36, escaping 0.27 / 0.29 / 0.20 / 0.22 %, energy drift 0.020 / 0.018 / 0.013 / 0.013 % |
+| The other four presets, 4,096 particles, 4 to 5 simulated hours | energy drift at most 0.034 %, angular momentum drift at most 0.35 %; in "Hit and run" Theia survives and escapes |
+| Four impacts at the ends of the sliders, among them two halves head-on at 3 times escape speed, 4,096 particles | energy drift at most 0.063 %, angular momentum drift at most 0.22 % |
+| 131,072 particles | settles, starts and steps with 0 validation errors; no full impact run |
+| Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Same seed and settings twice, through the impact | all 39 recorded frames identical |
 | Branch from a scrubbed frame | the run continues, drift stays below 0.003 % |
+| Evenness at 60 frames per second: tenth of normal pace, tenth of normal replay speed, and a GPU far too slow for the chosen pace | no frame changes the picture more than 1.14 times as much as its neighbors do |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 | Kotlin bridge against the real engine with a stand-in for the screen | 26 of 26 steps, including fold size changes and losing the surface |
+
+**How far to trust the numbers:** use 16,384 particles or more. From 4,096 to 8,192 the mass of the moon seed
+doubles; from 16,384 to 32,768 it changes by 1 %. Higher counts have not been compared.
+[Published runs](https://www2.boulder.swri.edu/~robin/canup2004a.pdf) of this kind of impact with 20,000 to 120,000
+particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed survives in one piece is
+[only settled above three million particles](https://ar5iv.labs.arxiv.org/html/2210.01814), more than a phone can run.
 
 **Not checked yet, because no Galaxy Z Fold 6 was available:** that the app runs on the Adreno 750, frame rate and
 the particle count it settles at, heat behavior over a long run, how the haptics feel, touch, the switch between
@@ -90,8 +107,9 @@ From Termux on the phone itself, over wireless debugging:
 
 ### "App not installed" or `INSTALL_FAILED_UPDATE_INCOMPATIBLE`
 
-The APK is signed with the debug key that Gradle creates on each machine, and every workflow run is a new
-machine. Android only updates an app when the signature matches, so uninstall the old Theia Impact 3D first:
+The app is called **Theia Impact 3D** and has the id `com.issisx.theiaimpact3d`, so it installs next to any other
+Theia app. Only a copy of itself can be in the way: every workflow run signs its APK with a new throwaway key, and
+Android updates an app only when the key matches. Uninstall the old copy first:
 
 ```sh
 adb uninstall com.issisx.theiaimpact3d

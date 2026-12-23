@@ -102,6 +102,7 @@ internal fun SetupPanel(
                     )
                 }
             }
+            Txt("The Moon's mass settles from 16k up. Below that it is a rough guide.", size = 11.sp, color = Ink.soft)
         }
     }
 }

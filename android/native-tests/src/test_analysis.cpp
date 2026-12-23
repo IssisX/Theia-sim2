@@ -111,6 +111,32 @@ TEST("analysis/clumps have the right orbit, composition and kind") {
     CHECK_NEAR(b.outcome.moonSeedMassLunar, 0.060 / units::kLunarMass, 0.01);
 }
 
+TEST("analysis/a body that will touch the planet again is neither moon seed nor disk") {
+    // Its center clears the surface by 0.24 at the closest point, but it is 0.57 wide.
+    const double mass = 0.120, mu = 1.0 + 2 * mass, far = 5.0, close = 1.4;
+    Body survivor{{far, 0, 0}, {0, std::sqrt(mu * (2 / far - 2 / (far + close))), 0}, 120, 36};
+    World alone, w;
+    alone.add(planet(1120));
+    w.add(planet());
+    w.add(survivor);
+    ClumpFinder finder;
+    finder.reset(alone.material, kMass);
+    Analysis a;
+    finder.analyze(alone.frame, a);
+    finder.reset(w.material, kMass);
+    finder.restore(std::vector<uint8_t>(w.frame.size(), 0), a.clumps);
+    finder.analyze(w.frame, a);
+    const Clump* c = near(a, survivor.pos);
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(c->distance > a.outcome.rocheLimit && c->orbit.periapsis > a.outcome.planetRadius);
+    CHECK_LT(c->orbit.periapsis, a.outcome.planetRadius + c->radius);
+    CHECK(c->kind == ClumpKind::Clump);
+    CHECK_NEAR(a.outcome.diskMassLunar, 0.0, 1e-9);
+    CHECK_NEAR(a.outcome.moonSeedMassLunar, 0.0, 1e-9);
+    CHECK_NEAR(a.outcome.planetMass, 1.0 + mass, 1e-6);
+}
+
 TEST("analysis/theia on its way in is not counted as disk, debris or planet") {
     // Faster than escape speed, like every canonical approach.
     Body theia{{5.0, 1.0, 0}, {-0.75, 0, 0}, 150, 45};

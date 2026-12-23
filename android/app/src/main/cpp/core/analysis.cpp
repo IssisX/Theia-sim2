@@ -214,6 +214,8 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
 
     // Mass budget after Canup et al. (2001): matter whose periapsis clears the planet is disk,
     // unbound matter escapes, the rest falls back; iterate because fallback changes the mass.
+    // A body has to clear it with its own surface, or it will merge at its next pass.
+    const auto closest = [](const Clump& c) { return c.orbit.periapsis - c.radius; };
     o.planetMass = earth.mass;
     double disk = 0, diskIron = 0, escaping = 0;
     std::vector<uint8_t> leaving(n, 0);
@@ -232,7 +234,7 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
             double periapsis;
             if (slot) {
                 bound = out.clumps[slot - 1u].orbit.bound;
-                periapsis = out.clumps[slot - 1u].orbit.periapsis;
+                periapsis = closest(out.clumps[slot - 1u]);
             } else {
                 const OrbitalElements e =
                     elementsFromState(toDouble(f.pos[i]) - earth.pos, toDouble(f.vel[i]) - earth.vel, o.planetMass);
@@ -276,7 +278,7 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
         }
         if (c.id == 2 && separated_) c.kind = ClumpKind::Impactor;
         else if (!c.orbit.bound) c.kind = ClumpKind::Escaping;
-        else if (c.distance > o.rocheLimit && c.orbit.periapsis > o.planetRadius) c.kind = ClumpKind::MoonSeed;
+        else if (c.distance > o.rocheLimit && closest(c) > o.planetRadius) c.kind = ClumpKind::MoonSeed;
         else c.kind = ClumpKind::Clump;
         if (c.kind == ClumpKind::MoonSeed) seeds += c.mass;
     }
