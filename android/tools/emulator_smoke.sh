@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, waits for a real impact,
-# heats the phone, saves, replays, branches and goes through unfolded, tabletop and cover layout.
+# heats the phone, saves, replays, branches and goes through unfolded, tabletop and cover layout. Then it
+# leaves the app and comes back, closes it, and loads the saved run.
 # Records screenshots and logs on the way and reports only what it has seen.
 # Usage: emulator_smoke.sh APK OUTPUT_DIR
 set -euo pipefail
@@ -130,6 +131,8 @@ tap Pause
 tap Menu
 tap Runs
 tap "Save run"
+locate Saved > /dev/null
+seen+=("saving")
 tap Look
 tap Velocity
 tap Top
@@ -245,13 +248,46 @@ adb shell am start -W -n "$activity" > /dev/null
 locate Resume > /dev/null
 seen+=("Stop in the notification pauses the run")
 
-adb shell am force-stop "$app"
+# --- Closing the app ends the run ---
+# Nothing of it may still work: no service, no notification, no thread of the engine.
+ended() {
+    for _ in $(seq 12); do
+        pid=$(adb shell pidof "$app" || true)
+        [ -n "$pid" ] && engine=$(adb shell ps -T -p "$pid" | grep -c theia-render || true) || engine=0
+        service=$(adb shell dumpsys activity services "$app" | grep -c "ServiceRecord{" || true)
+        [ "$engine" = 0 ] && [ "$service" = 0 ] && [ -z "$(progress)" ] && seen+=("run ends $1") && return
+        sleep 5
+    done
+    echo "::error title=Emulator::the run does not end $1 (engine $engine, service $service, notification \"$(progress)\")"
+    shot not-ended
+    exit 1
+}
+tap Resume
+adb shell input keyevent KEYCODE_HOME
+moves_on "" > /dev/null
+task=$(adb shell am stack list | sed -n "s|.*taskId=\([0-9]*\): $app/.*|\1|p" | head -1)
+adb shell am stack remove "$task"
+ended "when the app is closed from the home screen"
+
 adb shell am start -W -n "$activity" > /dev/null
 sleep 15
 tap Menu
 tap Runs
-locate Load > /dev/null
-shot 12-saved-run
-alive "after a restart"
-seen+=("saved run still there after a restart")
+tap Load
+if opened=$(logged "Opened a run" 60); then echo "::notice title=Saved run::${opened##*: }"; else exit 1; fi
+locate Resume > /dev/null
+sleep 5
+shot 12-loaded
+alive "after loading"
+seen+=("loading the saved run after a restart")
+
+tap Resume
+sleep 10
+adb shell input keyevent KEYCODE_APP_SWITCH
+sleep 8
+shot 13-recent-apps
+adb shell input swipe 242 640 242 60 150
+sleep 3
+ended "when the app is swiped away"
+shot 14-swiped-away
 echo "::notice title=Emulator::seen without a crash: $(printf '%s; ' "${seen[@]}")"

@@ -85,12 +85,12 @@ class RunService : Service() {
             var shown = ""
             val ran = model.followAway { state ->
                 awake.acquire(60_000)  // renewed every second, so a mishap cannot keep the phone awake
-                val text = textOf(state)
-                if (text != shown) {
+                val news = "${titleOf(state, going = true)}, ${awayText(state.telemetry.hours)}"
+                if (news != shown) {
                     notices.notify(NOTICE, notice(state, going = true))
-                    Log.i("theia", "In the background: $text")
+                    Log.i("theia", "In the background: $news")
                 }
-                shown = text
+                shown = news
             }
             following = false
             awake.release()
@@ -105,8 +105,10 @@ class RunService : Service() {
         stopSelf()
     }
 
-    private fun textOf(state: SimUiState) =
-        (state.filing as? Filing.Saving)?.let { savingText(it.progress) } ?: awayText(state.telemetry.hours)
+    private fun titleOf(state: SimUiState, going: Boolean): String {
+        val filing = state.filing
+        return if (filing is Filing.Saving) savingText(filing.progress) else if (going) "Simulating" else "Simulation done"
+    }
 
     override fun onDestroy() {
         super.onDestroy()
@@ -119,9 +121,8 @@ class RunService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_run)
-            .setContentTitle(if (going) "Simulating" else "Simulation done")
-            .setContentText(textOf(state))
-            .setSubText(if (going) "Swipe the app away to end it" else "Tap to watch")
+            .setContentTitle(titleOf(state, going))
+            .setContentText(awayText(state.telemetry.hours) + if (going) ". Swipe the app away to end it." else ". Tap to watch.")
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setDeleteIntent(toSelf(WIPED))
             .setOnlyAlertOnce(true)
