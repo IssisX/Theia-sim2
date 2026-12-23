@@ -25,6 +25,9 @@ class ExperimentRepository(context: Context) {
     /** The file of a saved run. Ids are never used twice, so a file cannot end up with another run. */
     fun file(id: Long) = File(folder, "$id.run")
 
+    /** The run that was on screen and not saved when the app was left. */
+    val kept = File(folder, "kept.run")
+
     /** Where a run is written to until it is complete. */
     fun draft(): File {
         folder.mkdirs()
@@ -50,9 +53,9 @@ class ExperimentRepository(context: Context) {
     }
 
     /** Removes files that belong to no run, left behind when the app was ended in the middle of something. */
-    suspend fun tidy() {
+    suspend fun tidy(butKept: Boolean) {
         val found = folder.listFiles().orEmpty()
-        val known = dao.ids().map { file(it).name }
-        for (f in found) if (f.name !in known) f.delete()
+        val known = dao.ids().map { file(it) }
+        for (f in found) if (f !in known && !(butKept && f == kept)) f.delete()
     }
 }

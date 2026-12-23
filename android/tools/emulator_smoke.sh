@@ -225,6 +225,24 @@ ended "when the app is swiped away"
 shot 3-swiped-away
 
 load
+# Android may end an app that is out of sight and does nothing. A paused run must be back all the same.
+tap Resume
+sleep 5
+tap Pause
+go_home
+logged "Kept in case" 60
+adb shell am kill "$app"
+sleep 3
+if [ -n "$(adb shell pidof "$app" || true)" ]; then
+    echo "::warning title=Emulator::Android did not end the app"
+else
+    adb shell am start -W -n "$activity" > /dev/null
+    locate Resume > /dev/null
+    sleep 5
+    shot 3-back-after-the-end
+    seen+=("a paused run is back after Android ended the app")
+fi
+
 adb shell wm size 928x1080
 adb shell wm density 210
 sleep 10

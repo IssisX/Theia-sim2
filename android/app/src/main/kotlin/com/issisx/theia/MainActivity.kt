@@ -57,7 +57,8 @@ private val FONTS = TheiaFonts(
 )
 
 class MainActivity : ComponentActivity() {
-    private val model by lazy { (application as TheiaApp).model }
+    private val app get() = application as TheiaApp
+    private val model by lazy { app.model }
     private var asking = false
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { asking = false }
 
@@ -67,6 +68,8 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
         windows++
+        // Without a simulator but with something remembered, Android has ended the app since it was left.
+        if (app.running == null) model.begin(savedInstanceState?.takeIf { it.containsKey(LEFT) }?.getLong(LEFT))
         setContent {
             LaunchedEffect(Unit) {
                 repeatOnLifecycle(Lifecycle.State.STARTED) { model.follow { display?.fastestHz() ?: 60f } }
@@ -112,11 +115,16 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations && !isFinishing && model.leave()) RunService.start(this)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(LEFT, model.left)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         windows--
         // Leaving keeps the window or at least its place among the recent apps. This one was swiped away from there.
-        if (isFinishing && windows == 0) (application as TheiaApp).close()
+        if (isFinishing && windows == 0) app.close()
     }
 
     /** Once, with the first run: from then on leaving the app shows how the run is doing. It goes on either way. */
@@ -132,6 +140,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val ASKED = "asked_for_notifications"
+        const val LEFT = "left"
         var windows = 0  // Android may open a new one before it has taken the old one apart
     }
 

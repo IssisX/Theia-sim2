@@ -27,6 +27,7 @@ import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,9 @@ import kotlinx.coroutines.withContext
 
 /** Held by whoever works on the files of saved runs, also while a closed simulator is still writing and the next one starts. */
 private val files = Mutex()
+
+/** Stands for the run in [ExperimentRepository.kept]; saved runs have ids from 1 on. */
+private const val KEPT = 0L
 
 /**
  * Owns the native engine. Lives as long as the app's process and not only as long as its window, so that a run
@@ -108,8 +112,25 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch {
             runs.experiments.collect { list -> ui.update { it.copy(experiments = list) } }
         }
-        viewModelScope.launch(Dispatchers.IO) { files.withLock { runs.tidy() } }
     }
+
+    /**
+     * Call once after the start: with what [left] was when Android has ended the app out of sight since then, which
+     * brings its run back, and with null when the app starts afresh.
+     */
+    internal fun begin(left: Long?) {
+        viewModelScope.launch {
+            ready.await()
+            if (left != null) {
+                val file = if (left == KEPT) runs.kept else runs.file(left)
+                if (io { file.exists() }) open(file, left)
+            }
+            files.withLock { io { runs.tidy(butKept = left == KEPT) } }
+        }
+    }
+
+    /** Which run is on screen: the id of a saved one, or [KEPT] for one that is only [keep]ed. */
+    internal val left: Long get() = ui.value.currentExperimentId ?: KEPT
 
     override fun onCleared() {
         val closing = engine
@@ -117,7 +138,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         awayNow.value = false
         haptics.rest()
         // Waits for the GPU and for a run that is just being saved, which must not hold up the screen.
-        if (closing != 0L) CoroutineScope(Dispatchers.IO).launch { files.withLock { NativeEngine.destroy(closing) } }
+        if (closing != 0L) CoroutineScope(Dispatchers.IO).launch {
+            files.withLock {
+                NativeEngine.destroy(closing)
+                runs.kept.delete()
+            }
+        }
     }
 
     // --- The picture ----------------------------------------------------------------------------
@@ -180,7 +206,10 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     /** The app leaves the screen. False when there is nothing that should go on. */
     internal fun leave(): Boolean {
-        if (!goesOn() && ui.value.filing !is Filing.Saving) return false
+        if (!goesOn() && ui.value.filing !is Filing.Saving) {
+            keep()
+            return false
+        }
         NativeEngine.command(engine, Command.BACKGROUND.ordinal, 1.0)
         awayNow.value = true
         return true
@@ -208,6 +237,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             delay(1000)
         }
         heat.cancel()
+        if (ran) keep()
         ran
     }
 
@@ -303,6 +333,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private fun moveOn() {
         moves++
         ui.update { it.copy(currentExperimentId = null) }
+        if (!kept) return
+        kept = false
+        viewModelScope.launch { files.withLock { io { runs.kept.delete() } } }
     }
 
     private var moves = 0
@@ -328,6 +361,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal fun stop() {
         expect(false)
         send(Command.PAUSE)
+        if (awayNow.value) keep()
     }
 
     override fun resume() = tap {
@@ -458,19 +492,47 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             setParams(run.params.copy(particles = run.particles))
             return@tap
         }
-        filing(Filing.Loading(id)) { engine ->
-            expect(false)
-            val result = RunFile.entries[io { NativeEngine.openRun(engine, runs.file(id).path) }]
-            if (result == RunFile.OK) {
-                unconfirmed = null  // the settings are those of the opened run now
-                read()
-                moveOn()
-                ui.update { it.copy(currentExperimentId = id, aiming = false) }
-                watch()
+        open(runs.file(id), id)
+    }
+
+    private fun open(file: File, id: Long) = filing(Filing.Loading(id)) { engine ->
+        expect(false)
+        val result = RunFile.entries[io { NativeEngine.openRun(engine, file.path) }]
+        if (result == RunFile.OK) {
+            unconfirmed = null  // the settings are those of the opened run now
+            read()
+            moveOn()
+            kept = id == KEPT
+            ui.update { it.copy(currentExperimentId = id.takeIf { it != KEPT }, aiming = false) }
+            watch()
+        }
+        result
+    }
+
+    /**
+     * Android may end an app that is out of sight and does nothing. What is on screen then and not saved goes into a
+     * file of its own, so that [begin] can bring it back.
+     */
+    private fun keep() {
+        val e = engine
+        if (e == 0L || kept || ui.value.run { currentExperimentId != null || telemetry.mode == RunMode.STAGED || fatalError != null }) return
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                files.withLock {
+                    val now = moves
+                    val draft = io { runs.draft() }
+                    val captured = io { NativeEngine.captureRun(e) }
+                    if (captured == 0L) return@withLock
+                    val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path) }]
+                    kept = result == RunFile.OK && now == moves && io { draft.renameTo(runs.kept) }
+                    if (!kept) io { draft.delete() }
+                    Log.i("theia", "Kept in case Android ends the app: $result")
+                }
             }
-            result
         }
     }
+
+    private var kept = false
 
     /** Does [work] on the file of a run unless one is being worked on already, and shows for a while why it failed. */
     private fun filing(what: Filing, work: suspend (engine: Long) -> RunFile) {

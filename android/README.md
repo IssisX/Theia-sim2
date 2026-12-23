@@ -58,7 +58,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
   drawing. A silent notification shows how far it is and has a Stop button. **Swiping the app away from the recent apps
   ends the run.** At every full 24 simulated hours the run pauses by itself. Heat protection stays on. The run also
-  survives Android closing the app's window, but not Android ending the whole app.
+  survives Android closing the app's window.
+- **Paused and left:** Android may end an app that is out of sight and does nothing. A paused run is therefore written
+  to a file when you leave, and is back as you left it when Android had to do that. A run that is still going when that
+  happens is lost. Swiping the app away drops whatever is not saved.
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.
@@ -80,7 +83,7 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | Impacts at the ends of the sliders, 4 simulated hours | energy drift at most 0.22 %, angular momentum drift at most 0.55 % |
 | Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |
 | That 250,000 run saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
-| The app's own logic for saving, loading, deleting, leaving and closing, with stand-ins for Android | every step as described above, also with a damaged file, a full database and the app closed in the middle of a save |
+| The app's own logic for saving, loading, deleting, leaving and closing, with stand-ins for Android | every step as described above, also with a damaged file, a full database, the app closed in the middle of a save, and the app ended by Android while a run was paused |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
 | Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, bit for bit |
