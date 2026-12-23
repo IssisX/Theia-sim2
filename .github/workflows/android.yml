@@ -44,6 +44,7 @@ jobs:
     timeout-minutes: 40
     defaults:
       run:
+        shell: bash
         working-directory: android
     steps:
       - uses: actions/checkout@v7
@@ -58,7 +59,7 @@ jobs:
             android/gradle/wrapper/gradle-wrapper.properties
       - name: Install the NDK and CMake if the runner lacks them
         run: |
-          for package in "ndk;29.0.14206865" "cmake;3.31.5"; do
+          for package in "ndk;30.0.16248370" "cmake;3.31.5"; do
             [ -d "$ANDROID_HOME/${package/;//}" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$package" > /dev/null
           done
       - name: Test, lint and build

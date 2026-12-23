@@ -10,7 +10,7 @@ plugins {
 android {
     namespace = "com.issisx.theia"
     compileSdk = 36
-    ndkVersion = "29.0.14206865"
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "com.issisx.theia"
@@ -49,7 +49,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        // CMake compiles src/main/shaders into the library; Gradle must not package them again.
+        shaders = false
+    }
 }
 
 kotlin {
