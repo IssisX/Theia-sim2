@@ -44,6 +44,7 @@ The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Fo
 
 Every push runs the solver tests, the Kotlin tests, lint, the APK build and an APK check on GitHub. The solver
 and the renderer run there and on the development machine on Mesa's CPU Vulkan driver, not on a phone GPU.
+With `[emulator]` in its message, a commit also starts the app in an emulator there, which takes a quarter of an hour.
 
 | Checked | Result |
 | --- | --- |
