@@ -268,6 +268,12 @@ void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const
     resetState(cmd, at, nextSnapshot, 1.0f);
 }
 
+void GpuSim::recordSettleMode(VkCommandBuffer cmd) {
+    const float keep = kSettleKeep, noSnapshots = 0.0f;
+    updateState(cmd, offsetof(gpu::SimState, velocityKeep), &keep, 4);
+    updateState(cmd, offsetof(gpu::SimState, snapInterval), &noSnapshots, 4);
+}
+
 void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor) {
     vk::computeBarrier(cmd);
     SimPush push;
