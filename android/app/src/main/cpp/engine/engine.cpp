@@ -762,6 +762,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
 }
 
 void Engine::pause() {
+    launchPending_ = false;  // a run that waits for its planets to settle does not begin
     if (mode_ == RunMode::Running) mode_ = RunMode::Paused;
 }
 

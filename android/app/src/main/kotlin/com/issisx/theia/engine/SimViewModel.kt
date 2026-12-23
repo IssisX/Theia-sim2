@@ -194,9 +194,20 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         heat.cancel()
     }
 
-    private fun goingOn() = engine != 0L && ui.value.run {
-        fatalError == null && (telemetry.mode == RunMode.RUNNING || telemetry.launchPending)
+    private fun goingOn(): Boolean {
+        if (engine == 0L || ui.value.fatalError != null) return false
+        if (SystemClock.uptimeMillis() < expectedBy) return expected
+        return ui.value.telemetry.run { mode == RunMode.RUNNING || launchPending }
     }
+
+    /** What a button has just asked for. The engine reports it a moment later, maybe after the app has been left. */
+    private fun expect(going: Boolean) {
+        expected = going
+        expectedBy = SystemClock.uptimeMillis() + 500
+    }
+
+    private var expected = false
+    private var expectedBy = 0L
 
     private fun onFrame(now: Long) {
         if (engine == 0L) return
@@ -277,16 +288,28 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun start() {
         press()
         if (ui.value.aiming) setAiming(false)
+        expect(true)
         send(Command.START)
         save { it.copy(lastParams = ui.value.params) }
     }
 
-    override fun pause() = tap { send(Command.PAUSE) }
+    override fun pause() = tap { stop() }
+
+    /** Pauses without being felt, for the button in the notification. */
+    internal fun stop() {
+        expect(false)
+        send(Command.PAUSE)
+    }
+
     override fun resume() = tap {
         ui.update { it.copy(currentExperimentId = null) }  // from here on it is more than what was saved
+        expect(true)
         send(Command.RESUME)
     }
-    override fun reset() = tap { send(Command.RESET) }
+    override fun reset() = tap {
+        expect(false)
+        send(Command.RESET)
+    }
 
     override fun scrubTo(hours: Double) = send(Command.SCRUB, hours)
     override fun replay(speed: Float) = tap { send(Command.REPLAY, speed.toDouble()) }
@@ -294,6 +317,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun goLive() = tap { send(Command.GO_LIVE) }
     override fun branchHere() = tap {
         ui.update { it.copy(currentExperimentId = null) }
+        expect(true)
         send(Command.BRANCH)
     }
     override fun setSpeed(speed: Float) = send(Command.SPEED, speed.toDouble())

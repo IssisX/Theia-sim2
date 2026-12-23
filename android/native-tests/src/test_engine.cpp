@@ -359,12 +359,20 @@ TEST("engine/a run goes on bit for bit without a window, and the picture is ther
 }
 
 TEST("engine/a run in the background respects heat, pauses when told and ends by itself") {
-    Engine::Options o = Rig::options(0);
+    Engine::Options o = Rig::options(1e-3);  // one slice of work at a time, however fast this computer is
     o.renderScale = 0;
     o.backgroundHours = 0.6;
     WindowRig r(o);
     if (!r.ok) return;
     Engine& e = r.engine;
+    e.post([](Engine& g) { g.start(); });
+    r.step();
+    r.leave();
+    CHECK(r.step() && e.published().telemetry.launchPending);
+    e.post([](Engine& g) { g.pause(); });  // Stop, before the run has even begun
+    for (int i = 0; i < 20; ++i) CHECK(!r.step());
+    CHECK(e.mode() == RunMode::Staged && !e.published().telemetry.launchPending);
+    r.come();
     e.post([](Engine& g) { g.start(); });
     CHECK(r.until([&] { return e.mode() == RunMode::Running; }));
     r.leave();
