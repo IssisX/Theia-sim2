@@ -13,7 +13,7 @@ android {
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "com.issisx.theia"
+        applicationId = "com.issisx.theiaimpact3d"
         minSdk = 33
         targetSdk = 36
         versionCode = 1

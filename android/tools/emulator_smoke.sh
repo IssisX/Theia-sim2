@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, runs an impact and
-# goes through unfolded, tabletop and cover layout. Records screenshots and logs on the way.
+# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, waits for a real impact,
+# heats the phone, replays, taps controls and goes through unfolded, tabletop and cover layout.
+# Records screenshots and logs on the way and reports only what it has seen.
 # Usage: emulator_smoke.sh APK OUTPUT_DIR
 set -euo pipefail
 apk=$1
 out=$2
-app=com.issisx.theia
+app=com.issisx.theiaimpact3d
+activity=$app/com.issisx.theia.MainActivity
 mkdir -p "$out"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 
@@ -15,6 +17,7 @@ emulator -avd theia -no-window -no-audio -no-boot-anim -no-snapshot -gpu softwar
     > "$out/emulator.log" 2>&1 &
 emulator=$!
 
+seen=()
 section() { echo "::group::$1"; cat; echo "::endgroup::"; }
 
 finish() {
@@ -63,6 +66,9 @@ PY
     exit 1
 }
 
+# Waits for a line of the app's own log. Usage: logged PATTERN SECONDS
+logged() { timeout "$2" adb logcat -s theia:I -m 1 -e "$1" 2>/dev/null | grep -E "$1"; }
+
 # Number of the device state with this name, empty when the AVD has none.
 posture() { adb shell cmd device_state print-states | sed -n "s/.*identifier=\([0-9]*\), name='$1'.*/\1/p" | head -1; }
 
@@ -89,39 +95,71 @@ adb shell settings put system accelerometer_rotation 0
 
 adb install -r "$apk"
 adb logcat -c
-adb shell am start -W -n "$app/.MainActivity" | tee "$out/start.txt"
+adb shell am start -W -n "$activity" | tee "$out/start.txt"
 sleep 15
 shot 1-staged
 alive "15 s after opening"
+seen+=("opened")
 
+# The CPU driver takes minutes for what a phone does in seconds.
 tap START
-for second in 20 60 120; do
-    sleep $((second - ${before:-0}))
-    before=$second
-    shot "2-running-$second"
-    alive "$second s after START"
-done
+if logged "Impact at" 600; then
+    seen+=("impact")
+    sleep 15
+    shot 2-impact
+else
+    echo "::warning title=Emulator::no impact within 10 minutes"
+    shot 2-no-impact
+fi
+alive "around the impact"
 
+adb shell dumpsys thermalservice | head -60 | section "Heat before" || true
+adb shell cmd thermalservice override-status 3
+sleep 12
+shot 3-hot
+adb shell cmd thermalservice reset
+alive "while hot"
+
+tap Pause
+tap Velocity
+tap TOP
+sleep 3
+shot 4-velocity-top
+tap Thermal
+tap AUTO
+tap Timeline
+sleep 6
+shot 5-replay
+alive "after replaying and changing the view"
+seen+=("pause, view mode, camera and timeline taps")
+
+# The hinge is only reported while the screen has its own size.
 half=$(posture HALF_OPENED)
 if [ -n "$half" ]; then
-    adb shell cmd device_state state "$half"
+    adb shell wm size reset
+    adb shell wm density reset
     adb shell settings put system user_rotation 1  # turns the hinge horizontal
-    sleep 8
-    shot 3-tabletop
+    adb shell cmd device_state state "$half"
+    if logged "layout: Tabletop" 40; then seen+=("tabletop layout"); else echo "::warning title=Emulator::no tabletop layout"; fi
+    sleep 10
+    shot 6-tabletop
+    alive "half folded"
     adb shell cmd device_state state reset
     adb shell settings put system user_rotation 0
-    alive "half folded"
 fi
 
 adb shell wm size 484x1188
-sleep 8
-shot 4-cover
+adb shell wm density 210
+sleep 10
+shot 7-cover
 alive "on the cover screen"
+logged "layout: Cover" 5 && seen+=("cover layout")
 
 adb shell input keyevent KEYCODE_HOME
 sleep 3
-adb shell am start -W -n "$app/.MainActivity" > /dev/null
+adb shell am start -W -n "$activity" > /dev/null
 sleep 5
-shot 5-back
+shot 8-back
 alive "after leaving and coming back"
-echo "::notice title=Emulator::ran an impact, changed posture and size, left and came back without stopping"
+seen+=("left and came back")
+echo "::notice title=Emulator::seen without a crash: $(printf '%s; ' "${seen[@]}")"

@@ -3,6 +3,7 @@ package com.issisx.theia
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
             }
             val state by model.state.collectAsStateWithLifecycle()
             val posture = posture()
+            LaunchedEffect(posture) { Log.i("theia", "layout: $posture") }
             val view = LocalView.current
             SideEffect {
                 view.keepScreenOn = state.telemetry.mode == RunMode.RUNNING || state.telemetry.playing

@@ -1,6 +1,8 @@
 #version 460
-// Live solver state -> renderer. Positions interpolate across the step in progress so the
-// picture stays smooth when one physics step spans several display frames.
+// Live solver state -> renderer. Positions follow straight lines through the step in progress and
+// everything else eases toward the solver's latest results, so the picture stays smooth when one
+// physics step spans several display frames. The solver keeps re-sorting its particles, the
+// renderer's stay in id order.
 #include "publish_common.glsl"
 layout(local_size_x = 64) in;
 layout(std430, set = 1, binding = 0) readonly buffer PosBlock { vec4 pos[]; };
@@ -20,6 +22,6 @@ void main() {
     uvec2 m = meta[i];
     uint clump = (clumpOf[m.x >> 2] >> ((m.x & 3u) * 8u)) & 0x1Fu;
     float surface = length(surf[i].xyz);
-    publish(i, m.x, p, pred[i].w, vel[i].xyz, thermo[i].x, aux[i].y, aux[i].w, m.y & 3u, (m.y >> 8) & 7u, clump,
-            surf[i].xyz, surface);
+    publish(m.x, p, pred[i].w, vel[i].xyz, thermo[i].x, aux[i].y, aux[i].w, m.y & 3u, (m.y >> 8) & 7u, clump,
+            surf[i].xyz, surface, fr.replay.x);
 }

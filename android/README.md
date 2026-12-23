@@ -91,10 +91,10 @@ From Termux on the phone itself, over wireless debugging:
 ### "App not installed" or `INSTALL_FAILED_UPDATE_INCOMPATIBLE`
 
 The APK is signed with the debug key that Gradle creates on each machine, and every workflow run is a new
-machine. Android only updates an app when the signature matches, so uninstall the old Theia first:
+machine. Android only updates an app when the signature matches, so uninstall the old Theia Impact 3D first:
 
 ```sh
-adb uninstall com.issisx.theia
+adb uninstall com.issisx.theiaimpact3d
 ```
 
 or long-press the icon and choose Uninstall. **This deletes the saved runs and settings on the phone.**

@@ -153,7 +153,7 @@ internal fun Timeline(
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(
-                "${formatHours(shown)} / ${formatHours(endHours)}",
+                "${formatHours(shown)} / ${formatHours(maxOf(shown, endHours))}",
                 size = 13.sp, weight = FontWeight.Medium, color = Ink.amber, maxLines = 1,
             )
             Txt(

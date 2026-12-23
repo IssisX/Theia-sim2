@@ -13,6 +13,7 @@
 
 #include "engine/analyzer.h"
 #include "engine/governor.h"
+#include "engine/pacer.h"
 #include "engine/scene.h"
 #include "gpu/swapchain.h"
 
@@ -243,8 +244,9 @@ private:
     uint64_t runId_ = 1, stepsDone_ = 0;
     gpu::SimState live_{};
     double liveTime_ = 0;                    // end of the last completed step
-    double clock_ = 1;                       // shown moment inside the current step, 0..1
+    Pacer pacer_;                            // shown moment inside the current step
     double liveShown_ = 0;
+    uint64_t easingRun_ = 0;                 // run whose live picture the last frame showed, 0 = none
     double baseEnergy_ = 0, energyScale_ = 1, angularScale_ = 1, shockScale_ = 1;
     Vec3d baseAngular_{};
     uint32_t snapshotsTaken_ = 0;

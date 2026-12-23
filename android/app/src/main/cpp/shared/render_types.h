@@ -47,7 +47,8 @@ struct FrameUniforms {
     VEC4 roche;         // x: limit radius, y: tube radius, z: opacity, w: grid opacity
     UVEC4 mode;         // view mode, overlay flags, particle count, highlighted clump slot
     VEC4 range;         // near, far, 1 / log(far / near), live interpolation factor
-    VEC4 replay;        // x: segment fraction, y: segment duration, z: particle mass, w: eta
+    VEC4 replay;        // x: segment fraction (live: share of new results to show), y: segment duration,
+                        // z: particle mass, w: eta
     VEC4 quality;       // x: fraction of buried splats drawn (each then carries 1/x of the opacity)
     VEC4 shell[MAX_SHELLS];       // center, radius
     VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused)

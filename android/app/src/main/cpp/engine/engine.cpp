@@ -422,6 +422,8 @@ void Engine::takeAnalysis() {
     while (analyzer_.poll(r)) {
         if (r.event) {
             bookmarks_.push_back(*r.event);
+            THEIA_LOGI("%s at %.2f h, %.2f lunar masses", r.event->type == ImpactEvent::Type::PeakImpact ? "Impact" : "Collision",
+                       units::hours(r.event->time), r.event->massLunar);
             recorder_.pinNearest(r.event->time);
         }
         if (Snapshot* s = recorder_.find(r.serial)) {  // it may have been thinned away meanwhile
@@ -539,7 +541,7 @@ void Engine::beginRun() {
     stepsDone_ = 0;
     live_ = {};
     liveTime_ = liveShown_ = 0;
-    clock_ = 1;
+    pacer_.reset();
     branchedAt_ = -1;
     pulseArmed_ = true;
     const double reduced = s.target.mass * s.impactor.mass / (s.target.mass + s.impactor.mass);
@@ -618,20 +620,27 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         if (mode_ == RunMode::Staged) --settleLeft_;
     }
     if (mode_ == RunMode::Staged) {
-        clock_ = 1;
+        pacer_.reset();
         while (settleLeft_ > 0 && !drifted_ && roomForStep() && sim_->recordStep(cmd, admit, mark)) --settleLeft_;
     } else if (mode_ == RunMode::Running && !full) {
-        double want = clock_ + speed_ * kPace * dt / stepTime();
-        while (sim_->stepInProgress() ? budget > 0 : want >= 1.0 && roomForStep()) {
-            if (!sim_->stepInProgress()) want -= 1.0;
-            if (!sim_->recordStep(cmd, admit, mark)) break;
-            liveTime_ += stepTime();
+        const double h = stepTime();
+        auto phase = [&] { return double(stepsDone_) + (sim_->stepInProgress() ? sim_->stepProgress(passNs_) : 0.0); };
+        const double from = phase();
+        bool limited = false;
+        pacer_.begin(dt, speed_ * kPace / h);
+        while (!limited && (sim_->stepInProgress() || pacer_.wantsStep())) {
+            limited = sim_->stepInProgress() ? budget <= 0 : !roomForStep();
+            if (limited) break;
+            if (!sim_->stepInProgress()) pacer_.nextInterval();
+            if ((limited = !sim_->recordStep(cmd, admit, mark))) break;
+            pacer_.stepDone();
+            liveTime_ += h;
             ++stepsDone_;
             ++totalSteps_;
         }
-        clock_ = std::clamp(std::min(want, sim_->stepProgress(passNs_)), 0.0, 1.0);
-        const double end = liveTime_ + (sim_->stepInProgress() ? stepTime() : 0.0);
-        liveShown_ = std::max(liveShown_, end - (1.0 - clock_) * stepTime());
+        const bool open = sim_->stepInProgress();
+        pacer_.end(open ? sim_->stepProgress(passNs_) : 1.0, phase() - from, budget > 0 ? spent / budget : 0.0, limited);
+        liveShown_ = std::max(liveShown_, liveTime_ + (open ? h : 0.0) - (1.0 - pacer_.clock()) * h);
     }
 
     stamp();
@@ -748,7 +757,7 @@ void Engine::branchHere() {
     stepsDone_ = 0;
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
-    clock_ = 1;
+    pacer_.reset();
     pulseArmed_ = true;
     branchedAt_ = units::hours(at.time);
     mode_ = RunMode::Running;
@@ -869,12 +878,18 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 ? OVERLAY_GRID : 0u) |
                              (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
-    u.range = {kNear, kFar, 1.0f / std::log(kFar / kNear), float(clock_)};
+    u.range = {kNear, kFar, 1.0f / std::log(kFar / kNear), float(pacer_.clock())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
     if (mode_ == RunMode::Replay) {
         const Recorder::Bracket k = recorder_.bracket(playhead_);
         u.replay.x = float(k.fraction);
         u.replay.y = float(k.duration);
+        easingRun_ = 0;
+    } else {
+        // New results blend in over one step, unless the previous frame showed something else.
+        const bool same = easingRun_ == runId_ && mode_ != RunMode::Staged;
+        u.replay.x = !same ? 1.0f : mode_ == RunMode::Running ? float(pacer_.fresh()) : 0.0f;
+        easingRun_ = runId_;
     }
     u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), 0, 0, 0};
 

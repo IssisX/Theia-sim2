@@ -37,10 +37,11 @@ void Swapchain::release() {
 bool Swapchain::configure(uint32_t width, uint32_t height) {
     VkSurfaceCapabilitiesKHR caps{};
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device_.physical(), surface_, &caps) != VK_SUCCESS) return false;
-    VkExtent2D e = caps.currentExtent.width != ~0u ? caps.currentExtent : VkExtent2D{width, height};
-    e.width = std::clamp(e.width, caps.minImageExtent.width, caps.maxImageExtent.width);
-    e.height = std::clamp(e.height, caps.minImageExtent.height, caps.maxImageExtent.height);
-    if (!e.width || !e.height) return false;
+    if (!width || !height) return false;
+    // Not caps.currentExtent: on Android that is the size before the last rotation or fold until a
+    // frame of the new size has been queued, and the picture would stay stretched.
+    const VkExtent2D e{std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width),
+                       std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height)};
 
     release();
     VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
