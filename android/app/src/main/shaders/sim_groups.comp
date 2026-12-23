@@ -1,36 +1,51 @@
 #version 460
-// One tree walk for each group of 64 particles that lie next to each other in Hilbert order. It
-// lists what every member needs, so the force passes read straight through lists instead of
-// searching: cells far enough from the whole group to pull as one body, leaves whose particles pull
-// one by one, and leaves that may hold SPH neighbors before the lists are built again.
+// One tree walk for each group of 64 particles that lie next to each other in Hilbert order. What is far from
+// the whole group becomes one series. The rest goes into lists, from which each leaf then picks its own: cells
+// far enough from every member to pull as one body, leaves whose particles pull one by one, and leaves that
+// may hold SPH neighbors before the lists are built again.
 #define GROUP_ACCESS
 #include "sim_common.glsl"
+#include "sim_series.glsl"
 layout(local_size_x = 64) in;
 
 void main() {
     if (gl_GlobalInvocationID.x >= pc.count) return;
     uint g = pc.first + gl_GlobalInvocationID.x;
-    vec4 lo = boxMin(cfg.level[GROUP_LEVEL].x + g);
-    vec3 hi = boxMax(cfg.level[GROUP_LEVEL].x + g).xyz;
-    vec3 center = 0.5 * (lo.xyz + hi), extent = 0.5 * (hi - lo.xyz);
-    uint block = g * GROUP_ROWS;
+    uint self = cfg.level[GROUP_LEVEL].x + g;
+    vec4 lo = boxMin(self);
+    vec3 hi = boxMax(self).xyz;
+    vec3 middle = 0.5 * (lo.xyz + hi), extent = 0.5 * (hi - lo.xyz);
+    vec3 center = nodeA(self).xyz;
+    float radius = nodeC(self).w;
+    uint block = g * GROUP_ROWS, pool = block + GROUP_POOL;
     uvec4 head = uvec4(0u);
 
-    uvec4 cells = uvec4(cfg.nodeCount), leaves = uvec4(cfg.level[0].y);  // the void cell, a leaf past the end
-    uvec4 cellRow = cells, leafRow = leaves;
-    uint cellCount = 0u, leafCount = 0u;
+    Series far = noSeries();
+    uvec4 cells = uvec4(cfg.nodeCount), leafs = uvec4(cfg.level[0].y);  // the void cell, a leaf past the end
+    uvec4 farRow = cells, cellRow = cells, leafRow = leafs;
+    uint farCount = 0u, cellCount = 0u, leafCount = 0u;
+    uint front = 0u, back = GROUP_POOL_ROWS;
     int lvl = int(cfg.levels) - 1;
     uint idx = 0u;
     while (true) {
         uint k = cfg.level[lvl].x + idx;
         vec4 na = nodeA(k);
-        vec3 d = max(abs(na.xyz - center) - extent, vec3(0.0));
+        vec3 d = max(abs(na.xyz - middle) - extent, vec3(0.0));
         if (dot(d, d) > na.w * cfg.groupOpen) {
-            cellRow[cellCount & 3u] = k;
-            ++cellCount;
-            if ((cellCount & 3u) == 0u) {
-                if (cellCount <= 4u * GROUP_CELL_ROWS) group[block + (cellCount >> 2)] = cellRow;
-                cellRow = cells;
+            vec3 r = na.xyz - center;
+            float both = radius + sqrt(na.w) / cfg.invTheta;
+            if (both * both < GROUP_REACH * GROUP_REACH * dot(r, r)) {
+                farRow[farCount & 3u] = k;
+                if ((++farCount & 3u) == 0u) {
+                    addCells(far, loadCells(farRow), center, vec4(1.0));
+                    farRow = cells;
+                }
+            } else {
+                cellRow[cellCount & 3u] = k;
+                if ((++cellCount & 3u) == 0u) {
+                    group[pool + front++] = cellRow;
+                    cellRow = cells;
+                }
             }
         } else if (lvl > 0) {
             --lvl;
@@ -38,26 +53,25 @@ void main() {
             continue;
         } else {
             leafRow[leafCount & 3u] = idx;
-            ++leafCount;
-            if ((leafCount & 3u) == 0u) {
-                if (leafCount <= 4u * GROUP_LEAF_ROWS) group[block + GROUP_CELL_ROWS + (leafCount >> 2)] = leafRow;
-                leafRow = leaves;
-                if (leafCount > 4u * GROUP_LEAF_ROWS) break;  // too spread out for one walk
+            if ((++leafCount & 3u) == 0u) {
+                group[pool + --back] = leafRow;
+                leafRow = leafs;
             }
         }
-        if (!treeNext(lvl, idx)) break;
+        if (back - front < 2u || !treeNext(lvl, idx)) break;  // too spread out for one walk, or done
     }
-    head.x = (cellCount + 3u) >> 2;
-    head.y = (leafCount + 3u) >> 2;
-    if (head.x > GROUP_CELL_ROWS || head.y > GROUP_LEAF_ROWS) {
-        head.x = GROUP_NONE;
+    if (back - front < 2u) {
+        head.x = LISTS_NONE;
     } else {
-        if ((cellCount & 3u) != 0u) group[block + head.x] = cellRow;
-        if ((leafCount & 3u) != 0u) group[block + GROUP_CELL_ROWS + head.y] = leafRow;
+        if ((cellCount & 3u) != 0u) group[pool + front++] = cellRow;
+        if ((leafCount & 3u) != 0u) group[pool + --back] = leafRow;
+        if ((farCount & 3u) != 0u) addCells(far, loadCells(farRow), center, vec4(1.0));
+        head.xy = uvec2(front, GROUP_POOL_ROWS - back);
+        for (uint r = 0u; r < SERIES_ROWS; ++r) group[block + 1u + r] = floatBitsToUint(far.row[r]);
     }
 
     uint nearCount = 0u;
-    leafRow = leaves;
+    leafRow = leafs;
     lvl = int(cfg.levels) - 1;
     idx = 0u;
     while (true) {
@@ -72,17 +86,16 @@ void main() {
                 continue;
             }
             leafRow[nearCount & 3u] = idx;
-            ++nearCount;
-            if ((nearCount & 3u) == 0u) {
+            if ((++nearCount & 3u) == 0u) {
                 if (nearCount > 4u * GROUP_NEAR_ROWS) break;
-                group[block + GROUP_CELL_ROWS + GROUP_LEAF_ROWS + (nearCount >> 2)] = leafRow;
-                leafRow = leaves;
+                group[block + GROUP_NEAR + (nearCount >> 2) - 1u] = leafRow;
+                leafRow = leafs;
             }
         }
         if (!treeNext(lvl, idx)) break;
     }
     head.z = (nearCount + 3u) >> 2;
-    if (head.z > GROUP_NEAR_ROWS) head.z = GROUP_NONE;
-    else if ((nearCount & 3u) != 0u) group[block + GROUP_CELL_ROWS + GROUP_LEAF_ROWS + head.z] = leafRow;
+    if (head.z > GROUP_NEAR_ROWS) head.z = LISTS_NONE;
+    else if ((nearCount & 3u) != 0u) group[block + GROUP_NEAR + head.z - 1u] = leafRow;
     group[block] = head;
 }

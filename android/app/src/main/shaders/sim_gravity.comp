@@ -1,37 +1,31 @@
 #version 460
-// Barnes-Hut self-gravity with quadrupole moments. A group of 64 particles shares the list of cells
-// and leaves its walk found; members of a group too spread out for that walk the tree themselves.
+// Barnes-Hut self-gravity with quadrupole moments. A particle reads the pull of the far masses off its leaf's
+// series and adds the few cells and leaves near by. Where a leaf's lists ran over it goes through its group's,
+// and members of a group too spread out for a shared walk search the tree themselves.
 // Runs in the last step of a cycle and completes that step's predicted velocities with the gravity
 // kick they still lack, so pressure work and viscosity see the true motion and energy is conserved
 // across the kick.
 #define POS_ACCESS readonly
 #include "sim_common.glsl"
+#include "sim_series.glsl"
 layout(local_size_x = 64) in;
 
-vec3 xi, a = vec3(0.0);
-float phi = 0.0;
+vec3 xi;
+vec4 total = vec4(0.0);  // pull, potential
 
 void pullCells(uvec4 k) {
-    vec4 a0 = nodeA(k.x), a1 = nodeA(k.y), a2 = nodeA(k.z), a3 = nodeA(k.w);
-    vec4 b0 = nodeB(k.x), b1 = nodeB(k.y), b2 = nodeB(k.z), b3 = nodeB(k.w);
-    vec4 c0 = nodeC(k.x), c1 = nodeC(k.y), c2 = nodeC(k.z), c3 = nodeC(k.w);
-    vec4 dx = xi.x - vec4(a0.x, a1.x, a2.x, a3.x);
-    vec4 dy = xi.y - vec4(a0.y, a1.y, a2.y, a3.y);
-    vec4 dz = xi.z - vec4(a0.z, a1.z, a2.z, a3.z);
-    vec4 m = vec4(b0.x, b1.x, b2.x, b3.x);
-    vec4 qxx = vec4(b0.y, b1.y, b2.y, b3.y), qxy = vec4(b0.z, b1.z, b2.z, b3.z), qxz = vec4(b0.w, b1.w, b2.w, b3.w);
-    vec4 qyy = vec4(c0.x, c1.x, c2.x, c3.x), qyz = vec4(c0.y, c1.y, c2.y, c3.y), qzz = vec4(c0.z, c1.z, c2.z, c3.z);
+    Cells c = loadCells(k);
+    vec4 dx = xi.x - c.x, dy = xi.y - c.y, dz = xi.z - c.z;
     vec4 ir2 = 1.0 / (dx * dx + dy * dy + dz * dz + cfg.eps2);
     vec4 ir = sqrt(ir2);
     vec4 ir3 = ir * ir2;
     vec4 ir5 = ir3 * ir2;
-    vec4 qx = qxx * dx + qxy * dy + qxz * dz;
-    vec4 qy = qxy * dx + qyy * dy + qyz * dz;
-    vec4 qz = qxz * dx + qyz * dy + qzz * dz;
+    vec4 qx = c.xx * dx + c.xy * dy + c.xz * dz;
+    vec4 qy = c.xy * dx + c.yy * dy + c.yz * dz;
+    vec4 qz = c.xz * dx + c.yz * dy + c.zz * dz;
     vec4 dqd = dx * qx + dy * qy + dz * qz;
-    vec4 s = m * ir3 + 2.5 * dqd * ir5 * ir2;
-    phi -= dot(m * ir + 0.5 * dqd * ir5, vec4(1.0));
-    a += vec3(dot(qx * ir5 - dx * s, vec4(1.0)), dot(qy * ir5 - dy * s, vec4(1.0)), dot(qz * ir5 - dz * s, vec4(1.0)));
+    vec4 p = c.m * ir3 + 2.5 * dqd * ir5 * ir2;
+    total += vec4(sum(qx * ir5 - dx * p), sum(qy * ir5 - dy * p), sum(qz * ir5 - dz * p), -sum(c.m * ir + 0.5 * dqd * ir5));
 }
 
 void pullParticles(uvec4 j) {
@@ -42,11 +36,11 @@ void pullParticles(uvec4 j) {
     vec4 ir = inversesqrt(dx * dx + dy * dy + dz * dz + cfg.eps2);
     vec4 mir = vec4(p0.w, p1.w, p2.w, p3.w) * ir;
     vec4 s = mir * ir * ir;
-    phi -= dot(mir, vec4(1.0));
-    a -= vec3(dot(dx, s), dot(dy, s), dot(dz, s));
+    total -= vec4(dot(dx, s), dot(dy, s), dot(dz, s), sum(mir));
 }
 
 void pullLeaf(uint leaf) {
+    if (leaf >= cfg.level[0].y) return;  // the rest of a list's last row
     pullParticles(leafRow(leaf, 0u));
     pullParticles(leafRow(leaf, 1u));
 }
@@ -55,17 +49,35 @@ void main() {
     if (gl_GlobalInvocationID.x >= pc.count) return;
     uint i = pc.first + gl_GlobalInvocationID.x;
     xi = pos[i].xyz;
-    uint block = (i >> GROUP_SHIFT) * GROUP_ROWS;
-    uvec4 head = group[block];
-    if (head.x != GROUP_NONE) {
-        for (uint r = 1u; r <= head.x; ++r) pullCells(group[block + r]);
-        block += GROUP_CELL_ROWS;
-        for (uint r = 1u; r <= head.y; ++r) {
-            uvec4 leaf = group[block + r];
-            pullLeaf(leaf.x);
-            pullLeaf(leaf.y);
-            pullLeaf(leaf.z);
-            pullLeaf(leaf.w);
+    uint leaf = i >> LEAF_SHIFT, block = leaf * LEAF_ROWS;
+    uvec4 head = leaves[block];
+    Series far;
+    if (head.y != LISTS_NONE) {
+        for (uint r = 0u; r < SERIES_ROWS; ++r) far.row[r] = uintBitsToFloat(leaves[block + 1u + r]);
+        total += seriesAt(far, xi - nodeA(leaf).xyz);
+        block += LEAF_POOL;
+        for (uint r = head.w; r < head.w + head.y; ++r) {
+            uvec4 k = leaves[block + r];
+            pullCells(min(k & 0xFFFFu, uvec4(cfg.nodeCount)));
+            pullCells(min(k >> 16, uvec4(cfg.nodeCount)));
+        }
+        for (uint r = LEAF_POOL_ROWS - head.z; r < LEAF_POOL_ROWS; ++r) {
+            uvec4 k = leaves[block + r];
+            for (int s = 0; s < 4; ++s) {
+                pullLeaf(k[s] & 0xFFFFu);
+                pullLeaf(k[s] >> 16);
+            }
+        }
+    } else if (group[(i >> GROUP_SHIFT) * GROUP_ROWS].x != LISTS_NONE) {
+        block = (i >> GROUP_SHIFT) * GROUP_ROWS;
+        head = group[block];
+        for (uint r = 0u; r < SERIES_ROWS; ++r) far.row[r] = uintBitsToFloat(group[block + 1u + r]);
+        total += seriesAt(far, xi - nodeA(cfg.level[GROUP_LEVEL].x + (i >> GROUP_SHIFT)).xyz);
+        block += GROUP_POOL;
+        for (uint r = 0u; r < head.x; ++r) pullCells(group[block + r]);
+        for (uint r = GROUP_POOL_ROWS - head.y; r < GROUP_POOL_ROWS; ++r) {
+            uvec4 k = group[block + r];
+            for (int s = 0; s < 4; ++s) pullLeaf(k[s]);
         }
     } else {
         int lvl = int(cfg.levels) - 1;
@@ -86,7 +98,7 @@ void main() {
             if (!treeNext(lvl, idx)) break;
         }
     }
-    phi += pos[i].w * inversesqrt(cfg.eps2);  // remove the softened self-interaction
-    grav[i] = vec4(a, phi);
-    pred[i].xyz += (st.cycleTime + st.dt - st.openKick) * a;
+    total.w += pos[i].w * inversesqrt(cfg.eps2);  // remove the softened self-interaction
+    grav[i] = total;
+    pred[i].xyz += (st.cycleTime + st.dt - st.openKick) * total.xyz;
 }

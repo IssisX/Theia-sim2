@@ -87,7 +87,7 @@ bool Engine::init(const std::vector<const char*>& extensions, bool presentable) 
         autoMeasured_ = true;
     }
     if (!device_.hasTimestamps()) {  // nanoseconds per particle on a mid-range mobile GPU
-        passNs_ = {60, 3, 10, 40, 60, 3, 10, 60, 150, 3, 1, 4};
+        passNs_ = {60, 3, 10, 40, 60, 3, 10, 30, 40, 70, 3, 1, 4};
         passMeasured_ = true;
     }
     return true;

@@ -1,6 +1,8 @@
 #version 460
 // Propagates the largest smoothing length up the tree so the force pass can find neighbors j
-// whose kernel reaches particle i even when i's own kernel does not reach j.
+// whose kernel reaches particle i even when i's own kernel does not reach j. On the way it puts position
+// and smoothing length of each particle side by side, which is all the search for neighbors reads.
+#define POS_ACCESS readonly
 #define PRED_ACCESS readonly
 #define TREE_ACCESS
 #include "sim_common.glsl"
@@ -13,7 +15,11 @@ void main() {
     uint begin = k * TREE_ARITY;
     float h = 0.0;
     if (l == 0u) {
-        for (uint i = begin; i < min(begin + TREE_ARITY, cfg.n); ++i) h = max(h, pred[i].w);
+        for (uint i = begin; i < min(begin + TREE_ARITY, cfg.n); ++i) {
+            scratch[i] = vec4(pos[i].xyz, pred[i].w);
+            h = max(h, pred[i].w);
+        }
+        if (k == 0u) scratch[cfg.n] = vec4(pos[cfg.n].xyz, pred[cfg.n].w);  // the void particle
     } else {
         uint base = cfg.level[l - 1u].x;
         for (uint c = begin; c < min(begin + TREE_ARITY, cfg.level[l - 1u].y); ++c) h = max(h, boxMin(base + c).w);

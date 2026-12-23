@@ -226,20 +226,25 @@ TEST("solver/the lists have room for the largest particle count") {
     test::Sim s(test::Sim::defaults(250000));
     s.start(2);
     s.cycles(1);
-    const uint32_t groups = s.sim.config().level[GROUP_LEVEL].y;
+    const uint32_t groups = s.sim.config().level[GROUP_LEVEL].y, leaves = s.sim.config().level[0].y;
     const auto rows = test::download<gpu::UVec4>(*s.sim.arrays().group, size_t(groups) * GROUP_ROWS);
     uint32_t alone = 0, noNear = 0;
     for (uint32_t g = 0; g < groups; ++g) {
         const gpu::UVec4& used = rows[size_t(g) * GROUP_ROWS];
-        alone += used.x == GROUP_NONE;
-        noNear += used.z == GROUP_NONE;
+        alone += used.x == LISTS_NONE;
+        noNear += used.z == LISTS_NONE;
     }
+    const auto leafRows = test::download<gpu::UVec4>(*s.sim.arrays().leafLists, size_t(leaves) * LEAF_ROWS);
+    uint32_t noLeafLists = 0;
+    for (uint32_t l = 0; l < leaves; ++l) noLeafLists += leafRows[size_t(l) * LEAF_ROWS].y == LISTS_NONE;
     const auto heads = test::download<test::Meta>(*s.sim.arrays().listHead, s.sim.particles());
     const auto crowded = std::count_if(heads.begin(), heads.end(), [](const test::Meta& h) { return h.id > 4 * LIST_ROWS; });
-    std::printf("    of %u groups %u walk alone, %u look for neighbors alone; %zu particles with crowded lists\n", groups,
-                alone, noNear, size_t(crowded));
+    std::printf("    of %u groups %u walk alone, %u look for neighbors alone; of %u leaves %u use their group's lists; "
+                "%zu particles with crowded lists\n",
+                groups, alone, noNear, leaves, noLeafLists, size_t(crowded));
     CHECK_LT(alone, groups / 100);
     CHECK_LT(noNear, groups / 100);
+    CHECK_LT(noLeafLists, leaves / 100);
     CHECK_LT(size_t(crowded), heads.size() / 100);
     CHECK_VALIDATION();
 }

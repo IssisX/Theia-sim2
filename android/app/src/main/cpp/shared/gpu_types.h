@@ -37,18 +37,32 @@ using uint = std::uint32_t;
 #define LIST_QUEUED 0xFFFFFFFFu
 #define WALKER_SHARE 16u
 
-// Every node of level 1 is a group of 64 neighboring particles that shares one tree walk. Its block
-// holds a header row (rows in use: cells, leaves, near leaves) and three lists, four entries a row:
-// cells that pull as a whole, leaves whose particles pull one by one, leaves that may hold neighbors.
-// More particles make longer lists. These hold what 262,144 of them need, because a group that runs
-// over sends its 64 particles to walk the tree one by one, which costs many times as much.
+// Gravity and the search for neighbors narrow down in three stages, so that work many particles have in
+// common is done once.
+//
+// Every node of level 1 is a group of 64 neighboring particles that shares one tree walk. Its block holds a
+// header row (rows in use: cells, leaves, near leaves), the pull of everything far away as a series (see
+// sim_series.glsl), and three lists, four entries a row: cells that pull as a whole, from the front of a
+// pool of rows, leaves whose particles pull one by one, from its back, and leaves that may hold neighbors.
+// More particles make longer lists. These hold what 262,144 of them need, because a group that runs over
+// sends its 64 particles to walk the tree one by one.
+#define SERIES_ROWS 5u
 #define GROUP_LEVEL 1u
 #define GROUP_SHIFT 6u
-#define GROUP_CELL_ROWS 640u
-#define GROUP_LEAF_ROWS 192u
+#define GROUP_POOL_ROWS 704u
 #define GROUP_NEAR_ROWS 191u
-#define GROUP_ROWS (1u + GROUP_CELL_ROWS + GROUP_LEAF_ROWS + GROUP_NEAR_ROWS)
-#define GROUP_NONE 0xFFFFFFFFu     // the group is too spread out: its particles walk on their own
+#define GROUP_POOL (1u + SERIES_ROWS)  // where the lists start
+#define GROUP_NEAR (GROUP_POOL + GROUP_POOL_ROWS)
+#define GROUP_ROWS (GROUP_NEAR + GROUP_NEAR_ROWS)
+
+// Every leaf, eight particles, picks from its group's lists what concerns it. Its block holds a header row
+// (rows in use: near leaves, cells, leaves; the first row of cells), its own series, and one pool of rows for
+// the three lists, eight 16-bit entries a row: near leaves and then cells from the front, leaves from the back.
+#define LEAF_SHIFT 3u
+#define LEAF_POOL (1u + SERIES_ROWS)
+#define LEAF_POOL_ROWS 192u
+#define LEAF_ROWS (LEAF_POOL + LEAF_POOL_ROWS)
+#define LISTS_NONE 0xFFFFFFFFu     // in a header: the list ran over or was never made
 
 // What the picture knows of a particle. For the last three synchronized moments: position and time
 // since the moment before, velocity. Then density, temperature, shock heating and smoothing length
