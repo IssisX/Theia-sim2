@@ -26,7 +26,7 @@ float particleTempK(uint32_t material, float rho, float u) {
 void ClumpFinder::reset(std::span<const uint32_t> material, float particleMass) {
     material_.assign(material.begin(), material.end());
     mass_ = particleMass;
-    separated_ = true;
+    separated_ = incoming_ = true;
     prevMembership_.clear();
     prevIds_.clear();
 }
@@ -34,10 +34,11 @@ void ClumpFinder::reset(std::span<const uint32_t> material, float particleMass) 
 void ClumpFinder::restore(std::span<const uint8_t> membership, std::span<const Clump> clumps) {
     prevMembership_.assign(membership.begin(), membership.end());
     prevIds_.clear();
-    separated_ = false;
+    separated_ = incoming_ = false;
     for (const Clump& c : clumps) {
         prevIds_.push_back(c.id);
         separated_ = separated_ || c.kind == ClumpKind::Impactor;
+        incoming_ = incoming_ || c.incoming;
     }
 }
 
@@ -209,13 +210,23 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
         ids[g] = id;
         used[id] = true;
     }
-    // Theia on its way in is neither disk nor escaping nor part of Earth.
-    const bool incoming = separated_ && ids.size() > 1 && ids[1] == 2;
+
+    // A body has to clear the planet with its own surface, or it will merge at its next pass.
+    const auto closest = [](const Clump& c) { return c.orbit.periapsis - c.radius; };
+
+    // Theia on its way in is neither disk nor escaping nor part of Earth. When it flies away on a path that
+    // does not lead back into the planet, it has missed, and from then on it counts like any other body.
+    incoming_ = incoming_ && separated_ && ids.size() > 1 && ids[1] == 2;
+    if (incoming_) {
+        Clump& theia = out.clumps[1];
+        const Vec3d r = theia.pos - earth.pos, v = theia.vel - earth.vel;
+        theia.orbit = elementsFromState(r, v, earth.mass + theia.mass);
+        incoming_ = dot(r, v) <= 0 || (theia.orbit.bound && closest(theia) <= o.planetRadius);
+        theia.incoming = incoming_;
+    }
 
     // Mass budget after Canup et al. (2001): matter whose periapsis clears the planet is disk,
     // unbound matter escapes, the rest falls back; iterate because fallback changes the mass.
-    // A body has to clear it with its own surface, or it will merge at its next pass.
-    const auto closest = [](const Clump& c) { return c.orbit.periapsis - c.radius; };
     o.planetMass = earth.mass;
     double disk = 0, diskIron = 0, escaping = 0;
     std::vector<uint8_t> leaving(n, 0);
@@ -229,7 +240,7 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
         }
         for (uint32_t i = 0; i < n; ++i) {
             const uint8_t slot = out.membership[i];
-            if (slot == 1 || (slot == 2 && incoming)) continue;
+            if (slot == 1 || (slot == 2 && incoming_)) continue;
             bool bound;
             double periapsis;
             if (slot) {

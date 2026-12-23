@@ -156,6 +156,51 @@ TEST("analysis/theia on its way in is not counted as disk, debris or planet") {
     CHECK_NEAR(a.outcome.escapingPercent, 100.0 * 150 / 1150, 1e-3);
 }
 
+TEST("analysis/theia counts like any other body once it has missed") {
+    // The slingshot can send it anywhere. It keeps its name, because it never touched anything.
+    const auto at = [](const Vec3d& pos, const Vec3d& vel) {
+        World w;
+        for (const Body& b : {planet(), Body{pos, vel, 150, 45}}) w.add(b);
+        return w;
+    };
+    const double share = 100.0 * 150 / 1150, lunar = 0.150 / units::kLunarMass;
+    const World in = at({5.0, 1.0, 0}, {-0.75, 0, 0});
+    ClumpFinder finder;
+    Analysis a;
+    const auto see = [&](const World& w) {
+        finder.analyze(w.frame, a);
+        CHECK(a.clumps.size() == 2 && a.clumps[1].kind == ClumpKind::Impactor && a.clumps[1].id == 2);
+    };
+
+    // Past Earth and too fast to come back.
+    finder.reset(in.material, kMass);
+    see(in);
+    CHECK_NEAR(a.outcome.escapingPercent, 0.0, 1e-9);
+    see(at({-5.0, 1.0, 0}, {-0.75, 0, 0}));
+    CHECK_NEAR(a.outcome.escapingPercent, share, 1e-3);
+
+    // Caught in an orbit that clears the planet: in orbit on the way out and on the way back in,
+    // also when the run branches there.
+    finder.reset(in.material, kMass);
+    see(in);
+    see(at({0, 5.0, 0}, {-0.48, 0.05, 0}));
+    CHECK_NEAR(a.outcome.diskMassLunar, lunar, 0.01);
+    const World back = at({0, 5.0, 0}, {-0.48, -0.05, 0});
+    see(back);
+    CHECK_NEAR(a.outcome.diskMassLunar, lunar, 0.01);
+    const Analysis branch = a;
+    finder.reset(in.material, kMass);
+    finder.restore(branch.membership, branch.clumps);
+    see(back);
+    CHECK_NEAR(a.outcome.diskMassLunar, lunar, 0.01);
+
+    // Thrown away from Earth but bound to fall back onto it: its impact is still to come.
+    finder.reset(in.material, kMass);
+    see(at({5.0, 0, 0}, {0.3, 0.05, 0}));
+    CHECK(a.outcome.escapingPercent == 0 && a.outcome.diskMassLunar == 0);
+    CHECK_NEAR(a.outcome.planetMass, 1.0, 1e-6);
+}
+
 TEST("analysis/the view follows escaping debris only for a while") {
     const Body near{{0, 5.0, 0}, {std::sqrt(1.06 / 5.0), 0, 0}, 60, 0};
     for (const double away : {8.0, 20.0}) {

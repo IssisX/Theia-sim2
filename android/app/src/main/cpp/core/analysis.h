@@ -36,6 +36,7 @@ struct Clump {
     double meanTempK = 0;
     Vec3d pos, vel;         // absolute
     OrbitalElements orbit;  // about Earth
+    bool incoming = false;  // Theia before it has met or missed Earth
 };
 constexpr size_t kMaxClumps = 16;
 
@@ -71,6 +72,7 @@ private:
     std::vector<uint32_t> material_;
     float mass_ = 0;
     bool separated_ = true;               // impactor has not touched the target yet
+    bool incoming_ = true;                // and has not missed it either
     std::vector<uint32_t> parent_, cellStart_, cellItems_, cellOf_, members_;
     std::vector<uint8_t> prevMembership_;
     std::vector<uint32_t> prevIds_;
