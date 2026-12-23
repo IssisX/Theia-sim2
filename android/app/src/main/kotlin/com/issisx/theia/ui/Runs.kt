@@ -1,0 +1,267 @@
+package com.issisx.theia.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.Experiment
+import com.issisx.theia.model.SimActions
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun savedAt(millis: Long): String = SimpleDateFormat("d MMM, HH:mm", Locale.US).format(Date(millis))
+
+/** Saved runs: load, rename, delete with a way back, and pick two to compare. */
+@Composable
+internal fun RunsPanel(
+    experiments: List<Experiment>,
+    currentId: Long?,
+    haveRoomToSave: Boolean,
+    actions: SimActions,
+    memory: UiMemory,
+    modifier: Modifier = Modifier,
+) {
+    val shown = experiments.filter { it.id !in memory.deleted && it.id != memory.pendingDelete }
+    val picked = memory.picked.filter { id -> shown.any { it.id == id } }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val pending = experiments.firstOrNull { it.id == memory.pendingDelete }
+        if (pending != null) {
+            Row(
+                Modifier.fillMaxWidth().panel(Ink.raised).padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Txt("Deleted ${pending.name}", Modifier.weight(1f), size = 12.sp, maxLines = 2)
+                Button("Undo", { memory.pendingDelete = null }, Modifier.width(72.dp))
+            }
+        }
+        if (shown.isEmpty()) {
+            Txt("No saved runs yet.", size = 13.sp, weight = FontWeight.Medium)
+            Txt(
+                if (haveRoomToSave) "Press Save run to keep this one." else "Start a run, pause it, then press Save run.",
+                size = 12.sp, color = Ink.soft,
+            )
+        } else {
+            if (picked.size == 2) {
+                Button("Compare the two picked", { memory.comparing = true }, Modifier.fillMaxWidth(), ButtonKind.PRIMARY)
+            } else {
+                Txt(
+                    if (picked.isEmpty()) "Pick two runs to compare them." else "Pick one more run to compare.",
+                    size = 12.sp, color = Ink.soft,
+                )
+            }
+            for (run in shown.sortedByDescending { it.savedAtMillis }) {
+                key(run.id) { RunCard(run, run.id == currentId, run.id in picked, actions, memory) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunCard(run: Experiment, current: Boolean, picked: Boolean, actions: SimActions, memory: UiMemory) {
+    var draft by remember(run.id) { mutableStateOf<String?>(null) }
+    Column(
+        Modifier.fillMaxWidth().panel().border(1.dp, if (current) Ink.edge else Ink.line, Corner).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val editing = draft
+        if (editing != null) {
+            fun commit() {
+                val name = (draft ?: return).trim()
+                if (name.isNotEmpty() && name != run.name) actions.renameExperiment(run.id, name)
+                draft = null
+            }
+            Box(
+                Modifier.fillMaxWidth().height(Touch).background(Ink.black, Corner)
+                    .border(1.dp, Ink.amber, Corner).padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                BasicTextField(
+                    value = editing,
+                    onValueChange = { draft = it.take(60) },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Ink.text, fontSize = 14.sp, fontFamily = LocalFonts.current.sans),
+                    cursorBrush = SolidColor(Ink.amber),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { commit() }),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Run name" },
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button("Keep name", ::commit, Modifier.weight(1f))
+                Button("Cancel", { draft = null }, Modifier.weight(1f), ButtonKind.QUIET)
+            }
+        } else {
+            Txt(run.name, size = 14.sp, weight = FontWeight.SemiBold, maxLines = 2)
+        }
+        Txt(
+            savedAt(run.savedAtMillis) + if (current) " · open now" else "",
+            size = 11.sp, color = Ink.soft, maxLines = 1,
+        )
+        Txt(paramsSummary(run.params), size = 12.sp, color = Ink.soft)
+        Txt(
+            "Disk ${formatMass(run.outcome.diskMassLunar)} Moons, escaping ${formatPercent(run.outcome.escapingPct)}, " +
+                "after ${formatHours(run.hours)}",
+            size = 12.sp,
+        )
+        BoxWithConstraints {
+            val wide = maxWidth >= 300.dp
+            val load: @Composable (Modifier) -> Unit = {
+                Button("Load", { actions.loadExperiment(run.id) }, it)
+            }
+            val compare: @Composable (Modifier) -> Unit = {
+                if (picked) {
+                    Chip("Picked", true, { memory.pick(run.id) }, it, role = Role.Checkbox)
+                } else {
+                    Button("Compare", { memory.pick(run.id) }, it)
+                }
+            }
+            val edit: @Composable () -> Unit = {
+                IconButton(Glyph.PENCIL, "Rename ${run.name}", { draft = run.name })
+                IconButton(Glyph.TRASH, "Delete ${run.name}", { memory.delete(run.id, actions) })
+            }
+            if (wide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    load(Modifier.weight(1f))
+                    compare(Modifier.weight(1f))
+                    edit()
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        load(Modifier.weight(1f))
+                        edit()
+                    }
+                    compare(Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+/** Two saved runs side by side. Lines that differ are bright; lines that match are dimmed. */
+@Composable
+internal fun CompareScreen(
+    a: Experiment,
+    b: Experiment,
+    actions: SimActions,
+    memory: UiMemory,
+    modifier: Modifier,
+    safeArea: PaddingValues,
+    upperHalfOnly: Boolean,
+) {
+    Box(modifier.background(Ink.black), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .widthIn(max = 640.dp)
+                .padding(if (upperHalfOnly) PaddingValues(top = safeArea.calculateTopPadding()) else safeArea)
+                .padding(horizontal = 12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Txt("Compare runs", Modifier.weight(1f), size = 17.sp, weight = FontWeight.SemiBold)
+                IconButton(Glyph.CLOSE, "Close comparison", { memory.comparing = false })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.weight(1f))
+                for ((tag, run) in listOf("A" to a, "B" to b)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Txt("Run $tag", size = 11.sp, color = Ink.soft)
+                        Box(Modifier.height(36.dp)) {
+                            Txt(run.name, size = 13.sp, weight = FontWeight.SemiBold, maxLines = 2)
+                        }
+                        Button(
+                            "Load $tag",
+                            {
+                                actions.loadExperiment(run.id)
+                                memory.comparing = false
+                                memory.sheetOpen = false
+                            },
+                            Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            Column(Modifier.padding(top = 8.dp).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                Section("Inputs", inputRows(a, b))
+                Section("Outcomes", outcomeRows(a, b))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, rows: List<CompareRow>) {
+    Heading(title, Modifier.padding(top = 4.dp, bottom = 4.dp))
+    Hairline()
+    for (row in rows) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Txt(row.label, Modifier.weight(1f), size = 12.sp, color = if (row.differs) Ink.text else Ink.faint)
+            Value(row.a, row, row.bars?.first, row.badA, Modifier.weight(1f))
+            Value(row.b, row, row.bars?.second, row.badB, Modifier.weight(1f))
+        }
+        Hairline()
+    }
+}
+
+@Composable
+private fun Value(text: String, row: CompareRow, bar: Float?, bad: Boolean, modifier: Modifier) {
+    val tint: Color = when (row.tint) {
+        Tint.IRON -> Ink.cyan
+        Tint.ESCAPING -> Ink.blue
+        Tint.NONE -> Ink.soft
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Txt(
+            text,
+            size = 13.sp,
+            weight = if (row.differs) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (bad) Ink.red else if (row.differs) Ink.text else Ink.faint,
+            maxLines = 1,
+        )
+        if (bar != null) {
+            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                drawRect(Ink.line)
+                drawRect(if (row.differs) tint else Ink.edge, size = Size(size.width * bar, size.height))
+            }
+        }
+    }
+}

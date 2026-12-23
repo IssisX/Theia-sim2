@@ -1,0 +1,71 @@
+package com.issisx.theia.ui
+
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+
+internal object Ink {
+    val black = Color(0xFF000000)
+    val panel = Color(0xFF0B0F12)
+    /** A step above the panel, for pressed controls and inset fields. */
+    val raised = Color(0xFF141B20)
+    val line = Color(0xFF1F282F)
+    /** Control outlines, brighter than hairlines so a button reads as one. */
+    val edge = Color(0xFF33414B)
+    val text = Color(0xFFEAF0F3)
+    val soft = Color(0xFFA3B3BD)
+    val faint = Color(0xFF6E7F89)
+    val amber = Color(0xFFF4B63F)
+    val cyan = Color(0xFF67D6F5)
+    val blue = Color(0xFF6FA6FF)
+    val red = Color(0xFFF2694B)
+}
+
+internal val LocalFonts = staticCompositionLocalOf { TheiaFonts(FontFamily.SansSerif, FontFamily.Monospace) }
+
+/** All text in the interface. Numbers inside sans text are set in the fixed-width face. */
+@Composable
+internal fun Txt(
+    text: String,
+    modifier: Modifier = Modifier,
+    size: TextUnit = 13.sp,
+    color: Color = Ink.text,
+    weight: FontWeight = FontWeight.Normal,
+    mono: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
+    align: TextAlign = TextAlign.Start,
+) {
+    val fonts = LocalFonts.current
+    val styled = remember(text, mono, fonts, size) {
+        AnnotatedString.Builder(text).apply {
+            if (!mono) for (r in numberRanges(text)) addStyle(SpanStyle(fontFamily = fonts.mono), r.first, r.last + 1)
+            // The Earth symbol comes from a fallback font, where it is drawn oversized.
+            for (i in text.indices) if (text[i] == '⊕') addStyle(SpanStyle(fontSize = size * 0.7f), i, i + 1)
+        }.toAnnotatedString()
+    }
+    BasicText(
+        text = styled,
+        modifier = modifier,
+        style = TextStyle(
+            color = color,
+            fontSize = size,
+            fontWeight = weight,
+            fontFamily = if (mono) fonts.mono else fonts.sans,
+            textAlign = align,
+        ),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}

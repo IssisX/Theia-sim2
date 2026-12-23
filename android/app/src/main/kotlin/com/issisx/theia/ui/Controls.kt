@@ -1,0 +1,417 @@
+package com.issisx.theia.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+internal val Corner = RoundedCornerShape(6.dp)
+internal val Touch = 44.dp
+
+/** A dark panel with a hairline border. */
+internal fun Modifier.panel(color: Color = Ink.panel): Modifier =
+    this.clip(Corner).background(color, Corner).border(1.dp, Ink.line, Corner)
+
+/** Swallows touches so they do not reach the picture behind a panel. */
+internal fun Modifier.blockTouches(): Modifier = this.pointerInput(Unit) { detectTapGestures { } }
+
+/** A click with no ripple; [pressed] is drawn by the caller. */
+@Composable
+internal fun Modifier.press(
+    interaction: MutableInteractionSource,
+    enabled: Boolean = true,
+    role: Role = Role.Button,
+    onClick: () -> Unit,
+): Modifier = this.clickable(interaction, indication = null, enabled = enabled, role = role, onClick = onClick)
+
+internal enum class ButtonKind { PRIMARY, NORMAL, DANGER, QUIET }
+
+@Composable
+internal fun Button(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    kind: ButtonKind = ButtonKind.NORMAL,
+    enabled: Boolean = true,
+    height: Dp = Touch,
+    size: TextUnit = 13.sp,
+    icon: Glyph? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val fill = when (kind) {
+        ButtonKind.PRIMARY -> if (pressed) Color(0xFFD99F2C) else Ink.amber
+        ButtonKind.QUIET -> if (pressed) Ink.raised else Color.Transparent
+        else -> if (pressed) Ink.raised else Ink.panel
+    }
+    val content = when {
+        !enabled -> Ink.faint
+        kind == ButtonKind.PRIMARY -> Ink.black
+        kind == ButtonKind.DANGER -> Ink.red
+        kind == ButtonKind.QUIET -> Ink.soft
+        else -> Ink.text
+    }
+    val outline = when (kind) {
+        ButtonKind.PRIMARY -> fill
+        ButtonKind.DANGER -> Ink.red
+        ButtonKind.QUIET -> Color.Transparent
+        ButtonKind.NORMAL -> Ink.edge
+    }
+    Row(
+        modifier
+            .height(height)
+            .clip(Corner)
+            .background(fill, Corner)
+            .border(1.dp, outline, Corner)
+            .press(interaction, enabled, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, content, 14.dp)
+            Spacer(Modifier.width(6.dp))
+        }
+        Txt(label, size = size, color = content, weight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/** A square button that shows only a drawn symbol. */
+@Composable
+internal fun IconButton(
+    icon: Glyph,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    outlined: Boolean = true,
+    width: Dp = Touch,
+    height: Dp = Touch,
+    tint: Color? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val color = when {
+        !enabled -> Ink.edge
+        selected -> Ink.amber
+        else -> tint ?: Ink.text
+    }
+    Box(
+        modifier
+            .size(width, height)
+            .clip(Corner)
+            .background(if (pressed) Ink.raised else Color.Transparent, Corner)
+            .border(1.dp, if (selected) Ink.amber else if (outlined) Ink.edge else Color.Transparent, Corner)
+            .semantics {
+                contentDescription = description
+                this.selected = selected
+            }
+            .press(interaction, enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, color, 16.dp)
+    }
+}
+
+/**
+ * One choice in a row of choices. The selected one has an amber outline and amber text,
+ * so it is told apart by more than color.
+ */
+@Composable
+internal fun Chip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    mono: Boolean = false,
+    size: TextUnit = 13.sp,
+    height: Dp = Touch,
+    role: Role = Role.Tab,
+    fill: Color = Ink.panel,
+    inner: Dp = 4.dp,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier
+            .height(height)
+            .clip(Corner)
+            .background(if (pressed || selected) Ink.raised else fill, Corner)
+            .border(1.dp, if (selected) Ink.amber else Ink.line, Corner)
+            .semantics { this.selected = selected }
+            .press(interaction, role = role, onClick = onClick)
+            .padding(horizontal = inner),
+        contentAlignment = Alignment.Center,
+    ) {
+        Txt(
+            label,
+            size = size,
+            color = if (selected) Ink.amber else Ink.soft,
+            weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            mono = mono,
+            maxLines = 1,
+            align = TextAlign.Center,
+        )
+    }
+}
+
+/** Equal-width choices, wrapped to [columns] per row. */
+@Composable
+internal fun <T> ChoiceGrid(
+    items: List<T>,
+    columns: Int,
+    modifier: Modifier = Modifier,
+    gap: Dp = 4.dp,
+    cell: @Composable (T, Modifier) -> Unit,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
+        for (row in items.chunked(columns.coerceAtLeast(1))) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                for (item in row) cell(item, Modifier.weight(1f))
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** An on/off switch with its label; the whole row toggles. */
+@Composable
+internal fun Switch(label: String, on: Boolean, onToggle: (Boolean) -> Unit, modifier: Modifier = Modifier, note: String? = null) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(Corner)
+            .background(if (pressed) Ink.raised else Color.Transparent)
+            .semantics { stateDescription = if (on) "On" else "Off" }
+            .press(interaction, role = Role.Switch) { onToggle(!on) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Txt(label, size = 13.sp, weight = FontWeight.Medium)
+            if (note != null) Txt(note, size = 11.sp, color = Ink.soft)
+        }
+        Canvas(Modifier.size(40.dp, 36.dp)) {
+            val h = 22.dp.toPx()
+            val top = (size.height - h) / 2
+            val radius = CornerRadius(h / 2)
+            drawRoundRect(if (on) Ink.amber else Ink.raised, Offset(0f, top), Size(size.width, h), radius)
+            if (!on) drawRoundRect(Ink.faint, Offset(0f, top), Size(size.width, h), radius, style = Stroke(1.dp.toPx()))
+            drawCircle(
+                if (on) Ink.black else Ink.soft,
+                radius = 7.dp.toPx(),
+                center = Offset(if (on) size.width - h / 2 else h / 2, size.height / 2),
+            )
+        }
+    }
+}
+
+/**
+ * A horizontal slider over 0..1. Taps and sideways drags set it; vertical drags are left
+ * to the scrolling panel around it.
+ */
+@Composable
+internal fun Slider(
+    fraction: Float,
+    description: String,
+    valueText: String,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    onRelease: () -> Unit = {},
+    muted: Boolean = false,
+) {
+    val change by rememberUpdatedState(onChange)
+    val release by rememberUpdatedState(onRelease)
+    val inset = 10.dp
+    Canvas(
+        modifier
+            .height(Touch)
+            .semantics {
+                contentDescription = description
+                stateDescription = valueText
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress {
+                    change(it.coerceIn(0f, 1f))
+                    release()
+                    true
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { at ->
+                    val pad = inset.toPx()
+                    change(((at.x - pad) / (size.width - 2 * pad)).coerceIn(0f, 1f))
+                    release()
+                }
+            }
+            .pointerInput(Unit) {
+                fun at(x: Float) {
+                    val pad = inset.toPx()
+                    change(((x - pad) / (size.width - 2 * pad)).coerceIn(0f, 1f))
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = { at(it.x) },
+                    onDragEnd = { release() },
+                    onDragCancel = { release() },
+                ) { pointer, _ ->
+                    pointer.consume()
+                    at(pointer.position.x)
+                }
+            },
+    ) {
+        val pad = inset.toPx()
+        val y = size.height / 2
+        val x = pad + (size.width - 2 * pad) * fraction.coerceIn(0f, 1f)
+        val thick = 4.dp.toPx()
+        drawLine(Ink.edge, Offset(pad, y), Offset(size.width - pad, y), thick, StrokeCap.Round)
+        drawLine(if (muted) Ink.faint else Ink.amber, Offset(pad, y), Offset(x, y), thick, StrokeCap.Round)
+        drawCircle(if (muted) Ink.soft else Ink.amber, 9.dp.toPx(), Offset(x, y))
+        drawCircle(Ink.black, 3.dp.toPx(), Offset(x, y))
+    }
+}
+
+/** A small heading above a group of controls. */
+@Composable
+internal fun Heading(text: String, modifier: Modifier = Modifier, trailing: String? = null) {
+    Row(modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Txt(text, size = 12.sp, color = Ink.soft, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (trailing != null) Txt(trailing, size = 11.sp, color = Ink.soft, maxLines = 1)
+    }
+}
+
+@Composable
+internal fun Hairline(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(Ink.line))
+}
+
+// Symbols, drawn so they do not depend on what the fonts contain.
+
+internal enum class Glyph {
+    PLAY, PAUSE, BACKWARD, STOP, MINUS, PLUS, DICE, LEFT, RIGHT, UP, DOWN, CLOSE, PENCIL, TRASH, LAYERS,
+}
+
+@Composable
+internal fun Icon(glyph: Glyph, color: Color, size: Dp, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(size)) { draw(glyph, color) }
+}
+
+private fun DrawScope.draw(glyph: Glyph, color: Color) {
+    val w = size.width
+    val h = size.height
+    val t = w * 0.12f
+    fun line(x0: Float, y0: Float, x1: Float, y1: Float) =
+        drawLine(color, Offset(x0 * w, y0 * h), Offset(x1 * w, y1 * h), t, StrokeCap.Round)
+    fun shape(vararg p: Float) = drawPath(
+        Path().apply {
+            moveTo(p[0] * w, p[1] * h)
+            for (i in 2 until p.size step 2) lineTo(p[i] * w, p[i + 1] * h)
+            close()
+        },
+        color,
+    )
+    when (glyph) {
+        Glyph.PLAY -> shape(0.2f, 0.08f, 0.92f, 0.5f, 0.2f, 0.92f)
+        Glyph.BACKWARD -> shape(0.8f, 0.08f, 0.08f, 0.5f, 0.8f, 0.92f)
+        Glyph.PAUSE -> {
+            drawRect(color, Offset(0.18f * w, 0.1f * h), Size(0.22f * w, 0.8f * h))
+            drawRect(color, Offset(0.6f * w, 0.1f * h), Size(0.22f * w, 0.8f * h))
+        }
+        Glyph.STOP -> drawRect(color, Offset(0.16f * w, 0.16f * h), Size(0.68f * w, 0.68f * h))
+        Glyph.MINUS -> line(0.12f, 0.5f, 0.88f, 0.5f)
+        Glyph.PLUS -> {
+            line(0.12f, 0.5f, 0.88f, 0.5f)
+            line(0.5f, 0.12f, 0.5f, 0.88f)
+        }
+        Glyph.LEFT -> {
+            line(0.65f, 0.15f, 0.3f, 0.5f)
+            line(0.3f, 0.5f, 0.65f, 0.85f)
+        }
+        Glyph.RIGHT -> {
+            line(0.35f, 0.15f, 0.7f, 0.5f)
+            line(0.7f, 0.5f, 0.35f, 0.85f)
+        }
+        Glyph.UP -> {
+            line(0.15f, 0.65f, 0.5f, 0.3f)
+            line(0.5f, 0.3f, 0.85f, 0.65f)
+        }
+        Glyph.DOWN -> {
+            line(0.15f, 0.35f, 0.5f, 0.7f)
+            line(0.5f, 0.7f, 0.85f, 0.35f)
+        }
+        Glyph.CLOSE -> {
+            line(0.18f, 0.18f, 0.82f, 0.82f)
+            line(0.82f, 0.18f, 0.18f, 0.82f)
+        }
+        Glyph.DICE -> {
+            drawRoundRect(color, Offset(0.06f * w, 0.06f * h), Size(0.88f * w, 0.88f * h), CornerRadius(w * 0.18f), style = Stroke(t))
+            for ((x, y) in listOf(0.32f to 0.32f, 0.68f to 0.68f, 0.5f to 0.5f, 0.68f to 0.32f, 0.32f to 0.68f)) {
+                drawCircle(color, w * 0.07f, Offset(x * w, y * h))
+            }
+        }
+        Glyph.PENCIL -> {
+            line(0.2f, 0.8f, 0.78f, 0.22f)
+            line(0.12f, 0.9f, 0.2f, 0.8f)
+        }
+        Glyph.TRASH -> {
+            line(0.1f, 0.22f, 0.9f, 0.22f)
+            line(0.38f, 0.08f, 0.62f, 0.08f)
+            line(0.22f, 0.24f, 0.28f, 0.92f)
+            line(0.28f, 0.92f, 0.72f, 0.92f)
+            line(0.72f, 0.92f, 0.78f, 0.24f)
+        }
+        Glyph.LAYERS -> {
+            shape(0.5f, 0.02f, 1f, 0.28f, 0.5f, 0.54f, 0f, 0.28f)
+            for (y in listOf(0.5f, 0.74f)) {
+                line(0.06f, y, 0.5f, y + 0.22f)
+                line(0.5f, y + 0.22f, 0.94f, y)
+            }
+        }
+    }
+}

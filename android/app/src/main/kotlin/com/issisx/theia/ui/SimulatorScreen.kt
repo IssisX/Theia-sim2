@@ -1,0 +1,227 @@
+package com.issisx.theia.ui
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.Posture
+import com.issisx.theia.model.SimActions
+import com.issisx.theia.model.SimUiState
+import com.issisx.theia.model.ViewMode
+import kotlinx.coroutines.delay
+
+data class TheiaFonts(val sans: FontFamily, val mono: FontFamily)
+
+data class LegendBand(val title: String, val colors: List<Color>, val labels: List<String>)
+
+/**
+ * The whole interface around the 3D surface.
+ *
+ * [playhead] is the shown time over endHours. It changes every frame, so it is only
+ * ever read while drawing or placing.
+ */
+@Composable
+fun SimulatorScreen(
+    state: SimUiState,
+    actions: SimActions,
+    posture: Posture,
+    fonts: TheiaFonts,
+    safeArea: PaddingValues,
+    playhead: () -> Float,
+    legend: (ViewMode) -> List<LegendBand>,
+    viewport: @Composable (Modifier) -> Unit,
+) {
+    val memory = rememberSaveable(saver = UiMemory.Saver) { UiMemory() }
+    SimulatorContent(state, actions, posture, fonts, safeArea, playhead, legend, memory, viewport)
+}
+
+internal enum class Tab(val title: String) { SETUP("Setup"), VIEW("View"), DATA("Data"), RUNS("Runs") }
+
+/** What the interface remembers on its own, kept across folding and unfolding. */
+internal class UiMemory {
+    var tab by mutableStateOf(Tab.SETUP)
+    val scrolls = List(Tab.values().size) { ScrollState(0) }
+    var sheetOpen by mutableStateOf(false)
+    var leftRailOpen by mutableStateOf(true)
+    var rightRailOpen by mutableStateOf(true)
+    var overlaysOpen by mutableStateOf(false)
+    var replaySpeed by mutableFloatStateOf(1f)
+    var replayDirection by mutableIntStateOf(1)
+    /** Saved runs picked for comparison, at most two, oldest pick first. */
+    var picked by mutableStateOf(listOf<Long>())
+    var comparing by mutableStateOf(false)
+    /** A deleted run that can still be brought back, and runs already handed to the app. */
+    var pendingDelete by mutableStateOf<Long?>(null)
+    var deleted by mutableStateOf(setOf<Long>())
+
+    fun pick(id: Long) {
+        picked = if (id in picked) picked - id else (picked + id).takeLast(2)
+    }
+
+    fun delete(id: Long, actions: SimActions) {
+        commitDelete(actions)
+        pendingDelete = id
+        picked = picked - id
+    }
+
+    fun commitDelete(actions: SimActions) {
+        val id = pendingDelete ?: return
+        pendingDelete = null
+        deleted = deleted + id
+        actions.deleteExperiment(id)
+    }
+
+    companion object {
+        val Saver: Saver<UiMemory, Any> = listSaver<UiMemory, Any>(
+            save = {
+                listOf(
+                    it.tab.ordinal, it.sheetOpen, it.leftRailOpen, it.rightRailOpen,
+                    it.replaySpeed, it.replayDirection, it.picked.toLongArray(), it.comparing,
+                )
+            },
+            restore = { v ->
+                UiMemory().apply {
+                    tab = Tab.values()[v[0] as Int]
+                    sheetOpen = v[1] as Boolean
+                    leftRailOpen = v[2] as Boolean
+                    rightRailOpen = v[3] as Boolean
+                    replaySpeed = v[4] as Float
+                    replayDirection = v[5] as Int
+                    picked = (v[6] as LongArray).toList()
+                    comparing = v[7] as Boolean
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun SimulatorContent(
+    state: SimUiState,
+    actions: SimActions,
+    posture: Posture,
+    fonts: TheiaFonts,
+    safeArea: PaddingValues,
+    playhead: () -> Float,
+    legend: (ViewMode) -> List<LegendBand>,
+    memory: UiMemory,
+    viewport: @Composable (Modifier) -> Unit,
+) {
+    CompositionLocalProvider(LocalFonts provides fonts) {
+        val density = LocalDensity.current
+        val tabletop = posture as? Posture.Tabletop
+        // Where the picture and full-screen messages go: all of it, or the half above the hinge.
+        val upper = if (tabletop == null) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier.fillMaxWidth().height(with(density) { tabletop.hingeTop.toDp() })
+        }
+
+        // A delete becomes final a few seconds later, or when the interface goes away.
+        val currentActions by rememberUpdatedState(actions)
+        LaunchedEffect(memory.pendingDelete) {
+            if (memory.pendingDelete != null) {
+                delay(5000)
+                memory.commitDelete(currentActions)
+            }
+        }
+        DisposableEffect(memory) { onDispose { memory.commitDelete(currentActions) } }
+        LaunchedEffect(state.experiments) {
+            memory.deleted = memory.deleted.filter { id -> state.experiments.any { it.id == id } }.toSet()
+        }
+
+        Box(Modifier.fillMaxSize().background(Ink.black)) {
+            val fatal = state.fatalError
+            if (fatal != null) {
+                FatalMessage(fatal, upper.padding(safeArea))
+            } else {
+                // One call site in every posture, so folding does not recreate the 3D surface.
+                viewport(upper)
+                val screen = Screen(state, actions, safeArea, playhead, legend, memory)
+                when (posture) {
+                    is Posture.Cover -> CoverLayout(screen)
+                    is Posture.Unfolded -> UnfoldedLayout(screen)
+                    is Posture.Tabletop -> TabletopLayout(screen, posture)
+                }
+                if (memory.comparing) {
+                    val pair = memory.picked.mapNotNull { id -> state.experiments.firstOrNull { it.id == id } }
+                    if (pair.size == 2) {
+                        CompareScreen(pair[0], pair[1], actions, memory, upper.blockTouches(), safeArea, tabletop != null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** What every layout is built from. */
+internal class Screen(
+    val state: SimUiState,
+    val actions: SimActions,
+    val safeArea: PaddingValues,
+    val playhead: () -> Float,
+    val legend: (ViewMode) -> List<LegendBand>,
+    val memory: UiMemory,
+)
+
+/** Tells the renderer how much of the picture is covered, when that changes. */
+@Composable
+internal fun ReportInsets(actions: SimActions, left: Int, top: Int, right: Int, bottom: Int) {
+    LaunchedEffect(left, top, right, bottom) { actions.setViewportInsets(left, top, right, bottom) }
+}
+
+@Composable
+private fun FatalMessage(error: String, modifier: Modifier) {
+    Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Txt("The simulation cannot run", size = 20.sp, color = Ink.red, weight = FontWeight.SemiBold, align = TextAlign.Center)
+            Txt(
+                "The 3D engine reported a problem it cannot recover from:",
+                size = 14.sp, color = Ink.soft, align = TextAlign.Center,
+            )
+            Box(Modifier.fillMaxWidth().panel().padding(12.dp)) {
+                Txt(error, size = 12.sp, mono = true)
+            }
+            Txt(
+                "Close Theia completely and open it again. If the message comes back, " +
+                    "this device's graphics driver cannot run the physics.",
+                size = 14.sp, color = Ink.soft, align = TextAlign.Center,
+            )
+        }
+    }
+}
