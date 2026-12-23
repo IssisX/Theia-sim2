@@ -102,10 +102,12 @@ void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tra
     const float w = std::max(d.textWidth(name, size), d.textWidth(detail, small)) + d.dp(12), h = d.dp(earth ? 15 : 27);
     const float outward = x >= awayFrom ? 1.0f : -1.0f;
 
+    // The leader starts on the limb, or outside the corner brackets of a tracked body.
+    const float limb = tracked ? r + d.dp(9) : r * 0.7071f;
     struct Place { float side, ax, ay, ex, ey; };
     auto place = [&](int k) {
         const float side = k & 1 ? -outward : outward, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(k & 4 ? 30 : 12);
-        const float ax = x + side * r * 0.7071f, ay = y + up * r * 0.7071f;
+        const float ax = x + side * limb, ay = y + up * limb;
         return Place{side, ax, ay, ax + side * reach, ay + up * reach};
     };
     auto boxOf = [&](const Place& p) {
