@@ -5,6 +5,23 @@ Needs Android 13 or newer and a GPU with Vulkan 1.3. Made for the Galaxy Z Fold 
 
 Steps marked **not tried** follow the tools' documentation but have not been run for this project.
 
+## How it works
+
+- **Engine:** Vulkan 1.3 directly, without a rendering library, because solver and renderer share the same GPU
+  buffers and one queue. Kotlin and Compose only draw the controls.
+- **Physics, all on the GPU:** self-gravity with an 8-way tree (Barnes-Hut, opening angle 0.55), smoothed-particle
+  hydrodynamics with variable smoothing length, the Tillotson equation of state for iron and silicate, artificial
+  viscosity, shock heating and radiative cooling. A leapfrog integrator picks its step from the current
+  sound-crossing time and acceleration, so steps shrink during core impacts.
+- **Particles:** 8,192 to 131,072, all of equal mass. Each quantity has its own packed buffer.
+- **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
+  The setup panel can set it to the real rate or turn it off.
+- **Smoothness:** each physics step is cut into slices that fit between display frames. When frames run late or
+  Android reports heat, the app lowers render resolution and physics pace. With particles on "Auto", it measures the
+  phone's GPU once and picks the count from that.
+- **Replay:** the GPU writes 24 bytes per particle at regular simulated times into at most 384 MB. Playback reads
+  those frames. "Branch from here" loads one back into the solver.
+
 ## What has been checked
 
 Every push runs the solver tests, the Kotlin tests, lint, the APK build and an APK check on GitHub. The solver
