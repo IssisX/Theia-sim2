@@ -77,9 +77,10 @@ internal fun Strip(screen: Screen, narrow: Boolean, line: Boolean, modifier: Mod
             // A replay has more buttons than the narrow strip has room for, and its count cannot change.
             if (!(narrow && replay)) CountButton(screen) { memory.toggle(Panel.PARTICLES) }
             if (replay) ReplayExits(screen)
+            val open = memory.panel == Panel.MENU
             IconButton(
-                Glyph.MENU, "Menu", { memory.toggle(Panel.MENU) },
-                selected = memory.panel == Panel.MENU, outlined = false,
+                if (open) Glyph.CLOSE else Glyph.MENU, if (open) "Close menu" else "Menu", { memory.toggle(Panel.MENU) },
+                selected = open, outlined = false,
             )
         }
     }
@@ -284,9 +285,9 @@ private fun LivePace(screen: Screen, modifier: Modifier) {
     // The end of the scale follows what the phone can do, but holds still under the finger.
     var stops by remember { mutableStateOf(paceStops(t.reach)) }
     if (dragged == null) stops = paceStops(t.reach)
-    LabeledSlider(
+    ValueBar(
         label = "Pace", value = paceText(speed), description = "Pace of the simulation",
-        fraction = paceFraction(speed, stops), modifier = modifier,
+        fraction = paceFraction(speed, stops), modifier = modifier.fillMaxWidth(), height = Touch,
         onChange = {
             val next = paceFromFraction(it, stops)
             if (next != speed) {
@@ -307,8 +308,8 @@ private fun ReplaySpeeds(screen: Screen, modifier: Modifier) {
         screen.actions.replay(dir * memory.replaySpeed)
     }
     FitGrid(8, modifier.fillMaxWidth()) {
-        IconButton(Glyph.BACKWARD, "Play backward", { play(-1) }, selected = direction < 0, fill = true)
-        IconButton(Glyph.PLAY, "Play forward", { play(1) }, selected = direction > 0, fill = true)
+        IconButton(Glyph.BACKWARD, "Play backward", { play(-1) }, selected = direction < 0, outlined = false, height = Cell, fill = true)
+        IconButton(Glyph.PLAY, "Play forward", { play(1) }, selected = direction > 0, outlined = false, height = Cell, fill = true)
         for (speed in REPLAY_SPEEDS) {
             Chip(
                 paceText(speed), memory.replaySpeed == speed,
@@ -332,10 +333,10 @@ internal fun ParticleControl(screen: Screen, modifier: Modifier = Modifier) {
     val staged = screen.state.telemetry.mode == RunMode.STAGED
     var choice by remember(params.particles, staged) { mutableStateOf(params.particles) }
     Column(modifier) {
-        LabeledSlider(
+        ValueBar(
             label = "Particles", description = "Number of particles",
             value = if (choice == 0 && params.particles == 0) "Auto ${particlesInUse(screen)}".removeSuffix(" Auto") else particleLabel(choice),
-            fraction = particleFraction(choice), stops = ImpactParams.PARTICLE_CHOICES.size,
+            modifier = Modifier.fillMaxWidth(), height = Touch, fraction = particleFraction(choice), stops = ImpactParams.PARTICLE_CHOICES.size,
             onChange = { choice = particlesFromFraction(it) },
             onRelease = { if (staged && choice != params.particles) screen.actions.setParams(params.copy(particles = choice)) },
         )

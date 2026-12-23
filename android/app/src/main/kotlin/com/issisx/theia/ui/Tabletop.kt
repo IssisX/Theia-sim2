@@ -21,7 +21,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +33,6 @@ import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Covered
 import com.issisx.theia.model.Posture
 import com.issisx.theia.model.RunMode
-import kotlinx.coroutines.launch
 
 /** Half folded on a table: the picture stands above the hinge, every control lies below it. */
 @Composable
@@ -46,7 +44,6 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
     val direction = LocalLayoutDirection.current
     val start = screen.safeArea.calculateStartPadding(direction) + 8.dp
     val end = screen.safeArea.calculateEndPadding(direction) + 8.dp
-    val scope = rememberCoroutineScope()
     var corner by remember { mutableStateOf(IntOffset.Zero) }
 
     Box(Modifier.fillMaxSize()) {
@@ -87,18 +84,15 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
                     val reached = if (t.mode == RunMode.RUNNING) reachedPace(t.rate, t.speed) else null
                     if (reached != null) Txt(reachedText(reached), size = 14.sp, color = reachedColor(t.speed), weight = FontWeight.Medium)
                     if (t.mode == RunMode.REPLAY) ReplayExits(screen)
-                    CountButton(screen) {
-                        // The slider comes first in the setup beside it.
-                        memory.tab = Tab.SETUP
-                        scope.launch { memory.scrolls[Tab.SETUP.ordinal].animateScrollTo(0) }
-                    }
+                    CountButton(screen) { memory.toggle(Panel.PARTICLES) }
                 }
+                if (memory.panel == Panel.PARTICLES) ParticleControl(screen)
                 Timeline(screen)
                 PaceControl(screen)
                 if (staged && state.aiming) AimBar(screen)
-                if (t.mode == RunMode.RUNNING || t.mode == RunMode.PAUSED) Conservation(t.energyDriftPct, t.angularMomentumDriftPct)
+                if (t.mode == RunMode.RUNNING || t.mode == RunMode.PAUSED) Conservation(t)
             }
-            Menu(screen, Modifier.weight(1f).fillMaxHeight())
+            Menu(screen, wide = false, Modifier.weight(1f).fillMaxHeight(), tall = true)
         }
     }
     ReportCovered(screen.actions, Covered(cornerRight = corner.x, cornerBottom = corner.y))

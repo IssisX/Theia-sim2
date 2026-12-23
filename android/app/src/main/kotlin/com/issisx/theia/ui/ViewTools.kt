@@ -2,23 +2,24 @@ package com.issisx.theia.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.Overlay
-import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.ViewMode
 import kotlin.math.roundToInt
 
@@ -40,39 +41,51 @@ internal val Overlay.title: String
         Overlay.SHOCKS -> "Shock waves"
     }
 
+internal val CameraSnap.title: String
+    get() = name.lowercase().replaceFirstChar { it.uppercase() }
+
+/** Everything about the picture, on one page without scrolling. */
 @Composable
-internal fun ViewTabs(mode: ViewMode, actions: SimActions, modifier: Modifier = Modifier) {
-    FitGrid(4, modifier.fillMaxWidth()) {
-        for (m in ViewMode.values()) Chip(m.title, m == mode, { actions.setViewMode(m) })
+internal fun LookPage(screen: Screen) {
+    val state = screen.state
+    val actions = screen.actions
+    Fuzziness(state.softness, actions::setSoftness)
+    Choices("Color") {
+        for (mode in ViewMode.values()) Chip(mode.title, mode == state.viewMode, { actions.setViewMode(mode) })
+    }
+    Choices("Show") {
+        for (overlay in Overlay.values()) {
+            val on = overlay in state.overlays
+            Chip(overlay.title, on, { actions.setOverlay(overlay, !on) }, role = Role.Checkbox)
+        }
+    }
+    Choices("Camera") {
+        for (snap in CameraSnap.values()) {
+            Chip(snap.title, snap == state.camera, { actions.snapCamera(snap) }, role = Role.Button, inner = 2.dp)
+        }
     }
 }
 
+/** Choices with their name in front, in as few rows as hold them. */
 @Composable
-internal fun CameraChip(snap: CameraSnap, selected: Boolean, actions: SimActions, modifier: Modifier = Modifier) {
-    Chip(snap.name, selected, { actions.snapCamera(snap) }, modifier, mono = true, size = 11.sp, role = Role.Button, inner = 1.dp)
-}
-
-@Composable
-internal fun OverlayToggles(overlays: Set<Overlay>, actions: SimActions, columns: Int, modifier: Modifier = Modifier) {
-    FitGrid(columns, modifier.fillMaxWidth()) {
-        for (overlay in Overlay.values()) {
-            val on = overlay in overlays
-            Chip(overlay.title, on, { actions.setOverlay(overlay, !on) }, role = Role.Checkbox)
+private fun Choices(name: String, content: @Composable () -> Unit) {
+    Row {
+        Box(Modifier.width(44.dp).height(Cell), contentAlignment = Alignment.CenterStart) {
+            Txt(name, size = 11.sp, color = Ink.soft, maxLines = 1)
         }
+        FitGrid(8, Modifier.weight(1f), content = content)
     }
 }
 
 /** How the particles are drawn, from solid balls to a glowing fluid. Follows the finger. */
 @Composable
-internal fun Fuzziness(softness: Float, onChange: (Float) -> Unit) {
-    Column {
-        Txt("Fuzziness", size = 13.sp, weight = FontWeight.Medium)
-        Slider(softness, "Fuzziness", "${(softness * 100).roundToInt()} %", onChange, Modifier.fillMaxWidth())
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Txt("Hard balls", size = 11.sp, color = Ink.soft)
-            Txt("Soft glow", size = 11.sp, color = Ink.soft)
-        }
+private fun Fuzziness(softness: Float, onChange: (Float) -> Unit) {
+    val value = when (val percent = (softness * 100).roundToInt()) {
+        0 -> "Hard balls"
+        100 -> "Soft glow"
+        else -> "$percent %"
     }
+    ValueBar("Fuzziness", value, "Fuzziness", softness, onChange, Modifier.fillMaxWidth())
 }
 
 /** What the colors of the current view mean, in slim lines straight on the picture. */

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -58,7 +59,14 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 internal val Corner = RoundedCornerShape(6.dp)
+/** Height of the controls that stay on the picture. */
 internal val Touch = 44.dp
+
+/** Height of a control inside a panel, where rows of them have to leave room for the picture. */
+internal val Cell = 34.dp
+
+/** Space between controls inside a panel. */
+internal val Gap = 4.dp
 
 /** A dark panel with a hairline border. */
 internal fun Modifier.panel(color: Color = Ink.panel): Modifier =
@@ -85,8 +93,8 @@ internal fun Button(
     modifier: Modifier = Modifier,
     kind: ButtonKind = ButtonKind.NORMAL,
     enabled: Boolean = true,
-    height: Dp = Touch,
-    size: TextUnit = 13.sp,
+    height: Dp = Cell,
+    size: TextUnit = 12.sp,
     icon: Glyph? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -200,11 +208,10 @@ internal fun Chip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     mono: Boolean = false,
-    size: TextUnit = 13.sp,
-    height: Dp = Touch,
+    size: TextUnit = 12.sp,
+    height: Dp = Cell,
     role: Role = Role.Tab,
-    fill: Color = Ink.panel,
-    inner: Dp = 4.dp,
+    inner: Dp = 3.dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -212,8 +219,8 @@ internal fun Chip(
         modifier
             .height(height)
             .clip(Corner)
-            .background(if (pressed || selected) Ink.raised else fill, Corner)
-            .border(1.dp, if (selected) Ink.amber else Ink.line, Corner)
+            .background(if (pressed) Ink.line else Ink.raised, Corner)
+            .border(1.dp, if (selected) Ink.amber else Color.Transparent, Corner)
             .semantics { this.selected = selected }
             .press(interaction, role = role, onClick = onClick)
             .padding(horizontal = inner),
@@ -236,7 +243,7 @@ internal fun Chip(
  * width to long ones, and when that is not enough the choices wrap into more rows.
  */
 @Composable
-internal fun FitGrid(columns: Int, modifier: Modifier = Modifier, gap: Dp = 4.dp, content: @Composable () -> Unit) {
+internal fun FitGrid(columns: Int, modifier: Modifier = Modifier, gap: Dp = Gap, content: @Composable () -> Unit) {
     Layout(content, modifier) { cells, constraints ->
         val space = gap.roundToPx()
         val need = cells.map { it.maxIntrinsicWidth(Constraints.Infinity) }
@@ -282,7 +289,7 @@ internal fun <T> ChoiceGrid(
     items: List<T>,
     columns: Int,
     modifier: Modifier = Modifier,
-    gap: Dp = 4.dp,
+    gap: Dp = Gap,
     cell: @Composable (T, Modifier) -> Unit,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -295,65 +302,38 @@ internal fun <T> ChoiceGrid(
     }
 }
 
-/** An on/off switch with its label; the whole row toggles. */
-@Composable
-internal fun Switch(label: String, on: Boolean, onToggle: (Boolean) -> Unit, modifier: Modifier = Modifier, note: String? = null) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(Corner)
-            .background(if (pressed) Ink.raised else Color.Transparent)
-            .semantics { stateDescription = if (on) "On" else "Off" }
-            .press(interaction, role = Role.Switch) { onToggle(!on) }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Txt(label, size = 13.sp, weight = FontWeight.Medium)
-            if (note != null) Txt(note, size = 11.sp, color = Ink.soft)
-        }
-        Canvas(Modifier.size(40.dp, 36.dp)) {
-            val h = 22.dp.toPx()
-            val top = (size.height - h) / 2
-            val radius = CornerRadius(h / 2)
-            drawRoundRect(if (on) Ink.amber else Ink.raised, Offset(0f, top), Size(size.width, h), radius)
-            if (!on) drawRoundRect(Ink.faint, Offset(0f, top), Size(size.width, h), radius, style = Stroke(1.dp.toPx()))
-            drawCircle(
-                if (on) Ink.black else Ink.soft,
-                radius = 7.dp.toPx(),
-                center = Offset(if (on) size.width - h / 2 else h / 2, size.height / 2),
-            )
-        }
-    }
-}
-
 /**
- * A horizontal slider over 0..1. Taps and sideways drags set it; vertical drags are left
- * to the scrolling panel around it.
+ * A slider in one flat cell: name and value on top of the track. Sideways drags set it, vertical ones are
+ * left to the scrolling panel around it. A tap sets it too, or, with [onStep], moves it one step: down on
+ * the left half, up on the right half.
  */
 @Composable
-internal fun Slider(
-    fraction: Float,
+internal fun ValueBar(
+    label: String,
+    value: String,
     description: String,
-    valueText: String,
+    fraction: Float,
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     onRelease: () -> Unit = {},
     muted: Boolean = false,
     /** Marks this many evenly spaced choices. */
     stops: Int = 0,
+    height: Dp = Cell,
+    canStep: (Int) -> Boolean = { true },
+    onStep: ((Int) -> Unit)? = null,
 ) {
     val change by rememberUpdatedState(onChange)
     val release by rememberUpdatedState(onRelease)
     val inset = 10.dp
-    Canvas(
+    Box(
         modifier
-            .height(Touch)
+            .height(height)
+            .clip(Corner)
+            .background(Ink.raised, Corner)
             .semantics {
                 contentDescription = description
-                stateDescription = valueText
+                stateDescription = value
                 progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                 setProgress {
                     change(it.coerceIn(0f, 1f))
@@ -361,8 +341,8 @@ internal fun Slider(
                     true
                 }
             }
-            .pointerInput(Unit) {
-                detectTapGestures { at ->
+            .pointerInput(onStep == null) {
+                if (onStep == null) detectTapGestures { at ->
                     val pad = inset.toPx()
                     change(((at.x - pad) / (size.width - 2 * pad)).coerceIn(0f, 1f))
                     release()
@@ -383,44 +363,66 @@ internal fun Slider(
                 }
             },
     ) {
-        val pad = inset.toPx()
-        val y = size.height / 2
-        val x = pad + (size.width - 2 * pad) * fraction.coerceIn(0f, 1f)
-        val thick = 4.dp.toPx()
-        drawLine(Ink.edge, Offset(pad, y), Offset(size.width - pad, y), thick, StrokeCap.Round)
-        drawLine(if (muted) Ink.faint else Ink.amber, Offset(pad, y), Offset(x, y), thick, StrokeCap.Round)
-        for (i in 0 until stops) {
-            val at = pad + (size.width - 2 * pad) * i / (stops - 1)
-            drawCircle(if (at <= x) Ink.amber else Ink.edge, 4.dp.toPx(), Offset(at, y))
+        if (onStep != null) {
+            Row(Modifier.matchParentSize()) {
+                for (step in listOf(-1, 1)) {
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val enabled = canStep(step)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(if (pressed) Ink.line else Color.Transparent)
+                            .semantics { contentDescription = (if (step < 0) "Lower " else "Raise ") + description }
+                            .press(interaction, enabled) { onStep(step) }
+                            .padding(start = 7.dp, end = 7.dp, bottom = 8.dp),
+                        contentAlignment = if (step < 0) Alignment.CenterStart else Alignment.CenterEnd,
+                    ) {
+                        Icon(if (step < 0) Glyph.MINUS else Glyph.PLUS, if (enabled) Ink.soft else Ink.edge, 9.dp)
+                    }
+                }
+            }
         }
-        drawCircle(if (muted) Ink.soft else Ink.amber, 9.dp.toPx(), Offset(x, y))
-        drawCircle(Ink.black, 3.dp.toPx(), Offset(x, y))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = if (onStep != null) 21.dp else 10.dp).padding(top = (height - 30.dp) / 2),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Txt(label, Modifier.weight(1f), size = 11.sp, color = Ink.soft, maxLines = 1)
+            Txt(value, size = 13.sp, weight = FontWeight.Medium, maxLines = 1)
+        }
+        Canvas(Modifier.matchParentSize()) {
+            val pad = inset.toPx()
+            val y = size.height - 8.dp.toPx()
+            val x = pad + (size.width - 2 * pad) * fraction.coerceIn(0f, 1f)
+            val thick = 2.dp.toPx()
+            val color = if (muted) Ink.soft else Ink.amber
+            drawLine(Ink.edge, Offset(pad, y), Offset(size.width - pad, y), thick, StrokeCap.Round)
+            drawLine(color, Offset(pad, y), Offset(x, y), thick, StrokeCap.Round)
+            for (i in 0 until stops) {
+                val at = pad + (size.width - 2 * pad) * i / (stops - 1)
+                drawCircle(if (at <= x) color else Ink.edge, 2.5.dp.toPx(), Offset(at, y))
+            }
+            drawCircle(color, 5.dp.toPx(), Offset(x, y))
+        }
     }
 }
 
-/** A slider in one row: its name and value on the left, and [ends] such as steppers around the track. */
+/** Items in [columns], with more about the one that is [open] right below its row, over the full width. */
 @Composable
-internal fun LabeledSlider(
-    label: String,
-    value: String,
-    description: String,
-    fraction: Float,
-    onChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    onRelease: () -> Unit = {},
-    muted: Boolean = false,
-    stops: Int = 0,
-    before: @Composable () -> Unit = {},
-    after: @Composable () -> Unit = {},
+internal fun <T> OpeningList(
+    items: List<T>,
+    columns: Int,
+    open: T?,
+    cell: @Composable (T, Modifier) -> Unit,
+    more: @Composable (T) -> Unit,
 ) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(76.dp)) {
-            Txt(label, size = 11.sp, color = Ink.soft, maxLines = 1)
-            Txt(value, size = 14.sp, weight = FontWeight.Medium, maxLines = 1)
+    Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
+        for (row in items.chunked(columns)) {
+            ChoiceGrid(row, columns, cell = cell)
+            if (open != null && open in row) more(open)
         }
-        before()
-        Slider(fraction, description, value, onChange, Modifier.weight(1f), onRelease, muted, stops)
-        after()
     }
 }
 
@@ -428,7 +430,7 @@ internal fun LabeledSlider(
 @Composable
 internal fun Heading(text: String, modifier: Modifier = Modifier, trailing: String? = null) {
     Row(modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt(text, size = 12.sp, color = Ink.soft, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Txt(text, size = 11.sp, color = Ink.soft, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         if (trailing != null) Txt(trailing, size = 11.sp, color = Ink.soft, maxLines = 1)
     }
 }
@@ -441,7 +443,7 @@ internal fun Hairline(modifier: Modifier = Modifier) {
 // Symbols, drawn so they do not depend on what the fonts contain.
 
 internal enum class Glyph {
-    PLAY, PAUSE, BACKWARD, MINUS, PLUS, DICE, CLOSE, PENCIL, TRASH, MENU, VIBRATION, STILL,
+    PLAY, PAUSE, BACKWARD, MINUS, PLUS, DICE, CLOSE, MENU, VIBRATION, STILL, DOWN, UP,
 }
 
 @Composable
@@ -485,16 +487,13 @@ private fun DrawScope.draw(glyph: Glyph, color: Color) {
                 drawCircle(color, w * 0.07f, Offset(x * w, y * h))
             }
         }
-        Glyph.PENCIL -> {
-            line(0.2f, 0.8f, 0.78f, 0.22f)
-            line(0.12f, 0.9f, 0.2f, 0.8f)
+        Glyph.DOWN -> {
+            line(0.1f, 0.3f, 0.5f, 0.7f)
+            line(0.5f, 0.7f, 0.9f, 0.3f)
         }
-        Glyph.TRASH -> {
-            line(0.1f, 0.22f, 0.9f, 0.22f)
-            line(0.38f, 0.08f, 0.62f, 0.08f)
-            line(0.22f, 0.24f, 0.28f, 0.92f)
-            line(0.28f, 0.92f, 0.72f, 0.92f)
-            line(0.72f, 0.92f, 0.78f, 0.24f)
+        Glyph.UP -> {
+            line(0.1f, 0.7f, 0.5f, 0.3f)
+            line(0.5f, 0.3f, 0.9f, 0.7f)
         }
         Glyph.MENU -> for (y in listOf(0.18f, 0.5f, 0.82f)) line(0.06f, y, 0.94f, y)
         Glyph.VIBRATION, Glyph.STILL -> {

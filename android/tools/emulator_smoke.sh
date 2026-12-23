@@ -132,12 +132,12 @@ tap Runs
 tap "Save run"
 tap Look
 tap Velocity
-tap TOP
+tap Top
 sleep 3
 shot 4-velocity-top
 tap Thermal
-tap AUTO
-tap Menu
+tap Auto
+tap "Close menu"
 tap Timeline
 sleep 6
 shot 5-replay
@@ -250,7 +250,7 @@ adb shell am start -W -n "$activity" > /dev/null
 sleep 15
 tap Menu
 tap Runs
-locate "Pick two runs to compare them." > /dev/null
+locate Load > /dev/null
 shot 12-saved-run
 alive "after a restart"
 seen+=("saved run still there after a restart")

@@ -7,9 +7,9 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,8 +32,8 @@ import com.issisx.theia.model.RunMode
 private val Edge = 6.dp
 
 /**
- * The picture fills the window with one thin strip at the bottom. The menu opens from there: at the side
- * where there is width for it, as a low sheet in the [narrow] layout. A tap on the picture closes it, and
+ * The picture fills the window with one thin strip at the bottom. The menu opens from there as a
+ * low sheet, so that the picture keeps its whole width. A tap on the picture closes it, and
  * with nothing open hides the strip as well.
  */
 @Composable
@@ -58,9 +58,8 @@ internal fun PictureLayout(screen: Screen, narrow: Boolean) {
     var corner by remember { mutableStateOf(IntOffset.Zero) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val menuWidth = min(300.dp, maxWidth / 2)
         val above = maxHeight - top - bottom - StripHeight - Edge
-        val menuHeight = if (narrow) min(maxHeight * 0.45f - StripHeight, above) else above
+        val menuHeight = if (narrow) min(maxHeight * 0.45f - StripHeight, above) else min(WideMenuHeight, above)
         // The narrow strip carries its timeline on top; panels take its place.
         val line = narrow && state.telemetry.run { mode != RunMode.STAGED && endHours > 0 } && memory.panel == Panel.NONE
 
@@ -80,9 +79,11 @@ internal fun PictureLayout(screen: Screen, narrow: Boolean) {
         ) {
             when (memory.panel) {
                 Panel.MENU -> Menu(
-                    screen,
-                    (if (narrow) Modifier.fillMaxWidth() else Modifier.width(menuWidth))
-                        .heightIn(max = menuHeight)
+                    screen, wide = !narrow,
+                    Modifier
+                        .fillMaxWidth()
+                        // The same on every page in the wide layout, so that the picture stays put.
+                        .then(if (narrow) Modifier.heightIn(max = menuHeight) else Modifier.height(menuHeight))
                         .onSizeChanged { sheetPx = it.height },
                 )
                 Panel.PACE -> PaceControl(screen, popover)
@@ -96,8 +97,7 @@ internal fun PictureLayout(screen: Screen, narrow: Boolean) {
         val covered = with(density) {
             val strip = (bottom + StripHeight + if (line) TimelineLine else 0.dp).roundToPx()
             Covered(
-                right = if (menu && !narrow) (menuWidth + end).roundToPx() else 0,
-                bottom = strip + if (menu && narrow) sheetPx else if (aiming) aimPx else 0,
+                bottom = strip + if (menu) sheetPx else if (aiming) aimPx else 0,
                 cornerRight = corner.x,
                 cornerBottom = corner.y,
             )
@@ -106,4 +106,4 @@ internal fun PictureLayout(screen: Screen, narrow: Boolean) {
     }
 }
 
-private val popover = Modifier.widthIn(max = 460.dp).panel().blockTouches().padding(horizontal = 8.dp, vertical = 2.dp)
+private val popover = Modifier.widthIn(max = 460.dp).panel().blockTouches().padding(4.dp)
