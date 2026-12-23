@@ -14,10 +14,11 @@ constexpr double kPace = 0.2 * 3600.0 / units::kTimeS;  // 1x: 0.2 simulated hou
 constexpr double kFirstInterval = 0.1;    // code time between snapshots until the recorder thins them
 constexpr double kEditPause = 0.25;       // seconds without edits before the bodies settle again
 constexpr double kPublishEvery = 0.1;
-constexpr double kStepTargetMs = 20.0;    // cost of one physics step the automatic particle count aims at
-constexpr int kMeasureSteps = 4;          // settling steps, and seconds, before that cost is trusted
+constexpr int kMeasureCycles = 2;         // settling cycles, and seconds, before their cost is trusted
 constexpr double kMeasureAfter = 1.5;
-constexpr uint32_t kTiers[] = {8192, 16384, 32768, 65536, 131072};
+constexpr double kPhysicsShare = 0.65;    // of the GPU's time while a run is on, for the automatic particle count
+constexpr double kImpactStep = 0.7;       // steps during an impact are this much shorter than before it
+constexpr uint32_t kTiers[] = {8192, 16384, 32768, 65536, 131072, 262144};
 constexpr float kNear = 0.05f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
@@ -378,6 +379,7 @@ void Engine::collect(Slot& s) {
 
     device_.invalidate(s.state);
     const gpu::SimState st = *s.state.as<gpu::SimState>();
+    if (st.dt > 0) stepSize_ = st.dt;
     if (s.runId != runId_) {  // a run that no longer exists: its snapshots are only acknowledged
         ackPending_ |= snapshotsTaken_ != st.snapCount;
         snapshotsTaken_ = st.snapCount;
@@ -385,7 +387,8 @@ void Engine::collect(Slot& s) {
     }
     if (!s.running) return;
     live_ = st;
-    liveTime_ = clockOf(st) + double(stepsDone_ - s.stepsDone) * st.dt;
+    // The clock may already be inside the next cycle, and a finished one may still wait for its hand-over.
+    liveTime_ = clockOf(st) - st.cycleTime - (s.ready ? st.lastCycle : 0.0f) + double(cyclesDone_ - s.cyclesDone) * cycleTime();
     if (s.launched) {
         baseEnergy_ = totalEnergy(st);
         energyScale_ = std::max(std::abs(baseEnergy_), 0.1 * std::abs(double(st.potential)));
@@ -493,14 +496,17 @@ void Engine::applyParticleCount(uint32_t n) {
 void Engine::measureParticleCount() {
     if (autoMeasured_ || params_.particleCount || !passMeasured_ || work_ != Work::None || drifted_) return;
     // A few steps are enough once the GPU has had time to reach its working clock.
-    const bool warmedUp = options_.settleSteps - settleLeft_ >= kMeasureSteps && now_ - settleBegan_ > kMeasureAfter;
+    const bool warmedUp = options_.settleCycles - settleLeft_ >= kMeasureCycles && now_ - settleBegan_ > kMeasureAfter;
     if (settleLeft_ > 0 && !warmedUp) return;
     autoMeasured_ = true;
-    const double nsPerParticle = GpuSim::stepCost(passNs_);
-    const double here = sim_->particles();
+    const double nsPerParticle = GpuSim::stepCost(passNs_), here = sim_->particles();
+    auto pace = [&](double n) {  // simulated hours per second this GPU can reach with n particles
+        const double stepSeconds = nsPerParticle * 1e-9 * n * std::log2(n) / std::log2(here);
+        return kPhysicsShare / stepSeconds * units::hours(stepSize_ * kImpactStep * std::cbrt(here / n));
+    };
     uint32_t best = kTiers[0];
     for (uint32_t n : kTiers)
-        if (nsPerParticle * 1e-6 * n * std::log2(double(n)) / std::log2(here) <= kStepTargetMs) best = n;
+        if (pace(n) >= kPace) best = n;  // the most detail that still plays at normal pace
     stageDirty_ |= best != sim_->particles();
     autoParticles_ = best;
 }
@@ -523,7 +529,7 @@ void Engine::prepareSolver() {
         materials_.resize(particles_.size());
         for (size_t i = 0; i < particles_.size(); ++i) materials_[i] = particles_[i].material;
     }
-    if (launchPending_ && work_ == Work::None && !drifted_ && settleLeft_ == 0 && !sim_->stepInProgress()) beginRun();
+    if (launchPending_ && work_ == Work::None && !drifted_ && settleLeft_ == 0 && !sim_->cycleInProgress()) beginRun();
 }
 
 void Engine::beginRun() {
@@ -538,7 +544,7 @@ void Engine::beginRun() {
     ++membershipVersion_;
     outcome_ = {};
     ++runId_;
-    stepsDone_ = 0;
+    cyclesDone_ = 0;
     live_ = {};
     liveTime_ = liveShown_ = 0;
     pacer_.reset();
@@ -567,16 +573,16 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     if (intervalPending_) sim_->recordSnapshotInterval(cmd, recorder_.interval());
     ackPending_ = intervalPending_ = false;
 
-    bool full = true;  // a new arrangement needs one complete step before it can be shown
+    bool full = true;  // a new arrangement needs one complete cycle before it can be shown
     switch (work_) {
         case Work::Upload:
             sim_->recordUpload(cmd, s.staging, particles_);
-            settleLeft_ = options_.settleSteps;
+            settleLeft_ = options_.settleCycles;
             settleBegan_ = now_;
             drifted_ = false;
             break;
         case Work::Translate:
-            if (sim_->stepInProgress()) sim_->recordFullStep(cmd);  // its passes must agree on the positions
+            if (sim_->cycleInProgress()) sim_->recordFullCycle(cmd);  // its passes must agree on the positions
             sim_->recordTranslate(cmd, toFloat(builder_.staging().target.pos - placedTarget_),
                                   toFloat(builder_.staging().impactor.pos - placedImpactor_));
             drifted_ = true;
@@ -608,39 +614,39 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         stamp();
     };
     const GpuSim::Admit admit = [&](const GpuSim::Slice& slice) {
-        // The picture interpolates across the drift, so a step never pauses before it.
-        if (slice.pass <= GpuSim::Pass::Drift) return true;
         const double cost = passNs_[size_t(slice.pass)] * slice.count;
         return s.marks.size() < kMaxMarks && (spent <= 0 || spent + cost <= budget);
     };
-    auto roomForStep = [&] { return passMeasured_ && spent < budget && s.marks.size() + 2 < kMaxMarks; };
+    auto room = [&] { return passMeasured_ && spent < budget && s.marks.size() + 2 < kMaxMarks; };
 
     if (full) {
-        sim_->recordStep(cmd, nullptr, mark);
+        sim_->recordCycle(cmd, nullptr, mark);
+        sim_->recordHandover(cmd);
         if (mode_ == RunMode::Staged) --settleLeft_;
     }
     if (mode_ == RunMode::Staged) {
         pacer_.reset();
-        while (settleLeft_ > 0 && !drifted_ && roomForStep() && sim_->recordStep(cmd, admit, mark)) --settleLeft_;
+        while (settleLeft_ > 0 && !drifted_ && room() && sim_->recordCycle(cmd, admit, mark)) {
+            sim_->recordHandover(cmd);
+            --settleLeft_;
+        }
     } else if (mode_ == RunMode::Running && !full) {
-        const double h = stepTime();
-        auto phase = [&] { return double(stepsDone_) + (sim_->stepInProgress() ? sim_->stepProgress(passNs_) : 0.0); };
+        const double h = cycleTime();
+        auto phase = [&] { return double(cyclesDone_) + sim_->progress(passNs_); };
         const double from = phase();
         bool limited = false;
         pacer_.begin(dt, speed_ * kPace / h);
-        while (!limited && (sim_->stepInProgress() || pacer_.wantsStep())) {
-            limited = sim_->stepInProgress() ? budget <= 0 : !roomForStep();
-            if (limited) break;
-            if (!sim_->stepInProgress()) pacer_.nextInterval();
-            if ((limited = !sim_->recordStep(cmd, admit, mark))) break;
-            pacer_.stepDone();
+        while (true) {  // the solver stays one cycle ahead, so the way goes on when the picture gets there
+            if (!sim_->cycleReady() && (limited = !room() || !sim_->recordCycle(cmd, admit, mark))) break;
+            if (!pacer_.wantsCycle()) break;
+            sim_->recordHandover(cmd);
+            pacer_.handOver();
             liveTime_ += h;
-            ++stepsDone_;
-            ++totalSteps_;
+            ++cyclesDone_;
+            totalSteps_ += GpuSim::kCycle;
         }
-        const bool open = sim_->stepInProgress();
-        pacer_.end(open ? sim_->stepProgress(passNs_) : 1.0, phase() - from, budget > 0 ? spent / budget : 0.0, limited);
-        liveShown_ = std::max(liveShown_, liveTime_ + (open ? h : 0.0) - (1.0 - pacer_.clock()) * h);
+        pacer_.end(sim_->progress(passNs_), phase() - from, budget > 0 ? spent / budget : 0.0, limited);
+        liveShown_ = std::max(liveShown_, liveTime_ - (2.0 - pacer_.shown()) * h);
     }
 
     stamp();
@@ -652,7 +658,8 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
                 VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
                 VK_ACCESS_2_HOST_READ_BIT);
     s.runId = runId_;
-    s.stepsDone = stepsDone_;
+    s.cyclesDone = cyclesDone_;
+    s.ready = sim_->cycleReady();
     s.running = mode_ != RunMode::Staged;
 }
 
@@ -755,7 +762,7 @@ void Engine::branchHere() {
     analyzedAt_ = at.time;
     ++membershipVersion_;
     ++runId_;
-    stepsDone_ = 0;
+    cyclesDone_ = 0;
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
     pacer_.reset();
@@ -879,7 +886,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 ? OVERLAY_GRID : 0u) |
                              (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
-    u.range = {kNear, kFar, 1.0f / std::log(kFar / kNear), float(pacer_.clock())};
+    u.range = {kNear, kFar, 1.0f / std::log(kFar / kNear), float(pacer_.shown())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
     if (mode_ == RunMode::Replay) {
         const Recorder::Bracket k = recorder_.bracket(playhead_);
@@ -887,7 +894,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         u.replay.y = float(k.duration);
         easingRun_ = 0;
     } else {
-        // New results blend in over one step, unless the previous frame showed something else.
+        // New results blend in over one cycle, unless the previous frame showed something else.
         const bool same = easingRun_ == runId_ && mode_ != RunMode::Staged;
         u.replay.x = !same ? 1.0f : mode_ == RunMode::Running ? float(pacer_.fresh()) : 0.0f;
         easingRun_ = runId_;
@@ -1145,7 +1152,7 @@ void Engine::publish() {
     t.hours = units::hours(shownTime());
     t.endHours = units::hours(recorder_.endTime());
     t.settling = drifted_ || rebuild_ || stageDirty_ || work_ != Work::None
-                     ? 0.0 : 1.0 - double(settleLeft_) / std::max(1, options_.settleSteps);
+                     ? 0.0 : 1.0 - double(settleLeft_) / std::max(1, options_.settleCycles);
     t.launchPending = launchPending_;
     t.playing = playing_;
     t.speed = mode_ == RunMode::Replay ? replaySpeed_ : speed_;

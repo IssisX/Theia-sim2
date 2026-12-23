@@ -35,5 +35,5 @@ void main() {
         radiated = max(du, 0.0);
     }
     vel[i] = v;
-    posPrev[i].w += radiated - added;
+    ledger[i] += radiated - added;
 }

@@ -1,41 +1,45 @@
 // Display clock for live physics. The solver advances in uneven chunks, the picture must not: it
-// moves at an even pace and may run up to half a step past either end of the interval being
-// computed, where straight lines still describe the motion to well under a pixel. Pure logic.
+// moves at an even pace through the cycles that are finished while the solver works on the next one.
+// Pure logic.
 #pragma once
 
 namespace theia {
 
 class Pacer {
 public:
-    static constexpr double kSlack = 0.5;  // steps
+    static constexpr double kSlack = 0.5;  // cycles picture and solver may drift apart, either way
 
-    // Shows the end of the last completed step.
+    // Shows the latest finished cycle.
     void reset() { *this = Pacer{}; }
 
-    // Once per frame, before the solver runs. `asked`: the pace the user wants, in steps per second.
+    // Once per frame, before the solver runs. `asked`: the pace the user wants, in cycles per second.
     void begin(double dt, double asked);
-    // Whether the interval after the current, finished one is due in this frame.
-    bool wantsStep() const { return clock_ + advance_ >= 1.0 - (bound_ ? kSlack : 0.0); }
-    void nextInterval() { clock_ -= 1.0; }
-    void stepDone() { arrived_ = true; }
-    // After the solver ran. `progress`: finished share of the current interval's step. `made`: steps
-    // of progress in this frame, for which `load` of the frame's budget was spent. `limited`: the
+    // Whether the picture needs the cycle that has just been finished in this frame.
+    bool wantsCycle() const { return clock_ + advance_ >= 1.0 - (bound_ ? kSlack : 0.0); }
+    void handOver();
+    // After the solver ran. `progress`: finished share of the cycle it works on. `made`: cycles of
+    // progress in this frame, for which `load` of the frame's budget was spent. `limited`: the
     // budget is what stopped the solver.
     void end(double progress, double made, double load, bool limited);
 
-    double clock() const { return clock_; }      // shown moment: 0 = start of the interval, 1 = its end
-    double advance() const { return advance_; }  // steps the picture moved on in the last frame
-    // Temperatures and the like are only known at the end of a step. Moving the shown values this
-    // share of the way to the newest ones in every frame gets them there when the next ones arrive.
+    // Where the picture is: 0 = the last hand-over was due now, 1 = the next one is. Between
+    // -kSlack and 1 + kSlack.
+    double clock() const { return clock_; }
+    // The moment to show, counted in cycles from two before the latest one handed over: 0 to 2, so
+    // it always lies on the known way of the particles.
+    double shown() const { return clock_ + kSlack; }
+    double advance() const { return advance_; }  // cycles the picture moved on in the last frame
+    // Temperatures and the like are handed over once per cycle. Moving the shown values this share
+    // of the way to the newest ones in every frame gets them there when the next ones arrive.
     double fresh() const { return fresh_; }
 
 private:
     double clock_ = 1, advance_ = 0, dt_ = 0;
-    double capacity_ = -1;  // steps per second the solver can deliver, -1 = not known yet
-    double lead_ = 0;       // steps the solver is ahead of the picture, smoothed
+    double capacity_ = -1;  // cycles per second the solver can deliver, -1 = not known yet
+    double lead_ = 0;       // cycles the solver is ahead of the picture, smoothed
     bool bound_ = false;    // the solver cannot deliver what the user asked for
-    bool arrived_ = false;  // a step was finished in this frame
-    double since_ = 0;      // steps shown since the last one was finished
+    bool arrived_ = false;  // a cycle was handed over in this frame
+    double since_ = 0;      // cycles shown since then
     double fresh_ = 1;
 };
 

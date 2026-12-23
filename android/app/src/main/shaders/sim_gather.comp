@@ -10,9 +10,8 @@ void main() {
     uint s = order[i];
     scratch[i] = pos[s];
     scratch[n + i] = vel[s];
-    scratch[2u * n + i] = posPrev[s];
-    scratch[3u * n + i] = pred[s];
-    scratch[4u * n + i] = thermo[s];
-    scratch[5u * n + i] = aux[s];
-    scratch[6u * n + i] = surf[s];
+    scratch[2u * n + i] = pred[s];
+    scratch[3u * n + i] = thermo[s];
+    scratch[4u * n + i] = aux[s];
+    scratch[5u * n + i] = surf[s];
 }

@@ -9,7 +9,6 @@ void main() {
     vec3 v = (meta[i].y & 2u) != 0u ? pc.v1.xyz : pc.v0.xyz;
     if (pc.a == 1u) {
         pos[i].xyz += v;
-        posPrev[i].xyz += v;
         return;
     }
     vel[i].xyz = v;

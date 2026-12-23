@@ -13,11 +13,11 @@ struct Taken {
     std::vector<uint32_t> words;
 };
 
-// Steps until the last completed step is the one that wrote a snapshot.
+// Runs until the last cycle is the one that wrote a snapshot.
 bool takeSnapshot(test::Sim& s, Taken& out) {
     vk::Device& dev = test::gpu().device;
     for (int i = 0; i < 400; ++i) {
-        s.steps(1);
+        s.cycles(1);
         const gpu::SimState st = s.state();
         if (st.snapCount == 0) continue;
         const uint32_t slot = (st.snapCount - 1) % SNAPSHOT_SLOTS;
@@ -40,7 +40,7 @@ bool halfClose(float decoded, float live) { return std::abs(decoded - live) <= s
 
 TEST("snapshot/decoded data matches the live buffers") {
     test::Sim s(test::Sim::defaults(4096), 0.05);
-    s.start(8);
+    s.start(2);
     Taken snap;
     CHECK(takeSnapshot(s, snap));
     if (snap.words.empty()) return;
@@ -81,20 +81,20 @@ TEST("snapshot/decoded data matches the live buffers") {
 }
 
 TEST("snapshot/the ring stops when unread and resumes on acknowledge") {
-    test::Sim s(test::Sim::defaults(2048), 1e-4);  // a snapshot wanted every step
+    test::Sim s(test::Sim::defaults(2048), 1e-4);  // a snapshot wanted every cycle
     s.start(0);
-    s.steps(20);
+    s.cycles(20);
     CHECK(s.state().snapCount - s.state().snapAck == SNAPSHOT_SLOTS);
     const uint32_t count = s.state().snapCount;
     test::gpu().device.immediate([&](VkCommandBuffer cmd) { s.sim.recordSnapshotAck(cmd, count); });
-    s.steps(3);
+    s.cycles(3);
     CHECK(s.state().snapCount == count + 3);
     CHECK_VALIDATION();
 }
 
 TEST("snapshot/restore keeps total energy and stays stable") {
     test::Sim s(test::Sim::defaults(4096), 0.05);
-    s.start(8);
+    s.start(2);
     Taken snap;
     CHECK(takeSnapshot(s, snap));
     if (snap.words.empty()) return;
@@ -117,7 +117,7 @@ TEST("snapshot/restore keeps total energy and stays stable") {
     test::gpu().device.immediate([&](VkCommandBuffer cmd) {
         r.sim.recordRestore(cmd, r.upload, state, snap.state, test::simTime(snap.state) + 0.05);
     });
-    r.steps(1);  // force evaluation, dt = 0
+    r.cycles(1);  // force evaluation, dt = 0
     const gpu::SimState a = r.state();
     const double e0 = test::totalEnergy(snap.state);
     const double error = std::abs(test::totalEnergy(a) - e0) / std::abs(e0);
@@ -125,8 +125,8 @@ TEST("snapshot/restore keeps total energy and stays stable") {
     CHECK(a.step == snap.state.step);
     CHECK_LT(error, 1e-3);
     double worst = 0;
-    for (int i = 0; i < 100; ++i) {
-        r.steps(1);
+    for (int i = 0; i < 25; ++i) {
+        r.cycles(1);
         worst = std::max(worst, std::abs(test::totalEnergy(r.state()) - e0) / std::abs(e0));
     }
     std::printf("    restore energy error %.4f%%, worst over 100 more steps %.4f%%\n", 100 * error, 100 * worst);

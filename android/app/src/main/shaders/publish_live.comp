@@ -1,27 +1,30 @@
 #version 460
-// Live solver state -> renderer. Positions follow straight lines through the step in progress and
-// everything else eases toward the solver's latest results, so the picture stays smooth when one
-// physics step spans several display frames. The solver keeps re-sorting its particles, the
-// renderer's stay in id order.
+// Live solver state -> renderer. Particles follow smooth curves through the last three synchronized
+// moments and everything else eases toward the latest one, so the picture stays smooth when one
+// cycle of physics spans several display frames.
 #include "publish_common.glsl"
 layout(local_size_x = 64) in;
-layout(std430, set = 1, binding = 0) readonly buffer PosBlock { vec4 pos[]; };
-layout(std430, set = 1, binding = 1) readonly buffer PrevBlock { vec4 posPrev[]; };
-layout(std430, set = 1, binding = 2) readonly buffer VelBlock { vec4 vel[]; };
-layout(std430, set = 1, binding = 3) readonly buffer PredBlock { vec4 pred[]; };
-layout(std430, set = 1, binding = 4) readonly buffer ThermoBlock { vec4 thermo[]; };
-layout(std430, set = 1, binding = 5) readonly buffer AuxBlock { vec4 aux[]; };
-layout(std430, set = 1, binding = 6) readonly buffer SurfBlock { vec4 surf[]; };
-layout(std430, set = 1, binding = 7) readonly buffer MetaBlock { uvec2 meta[]; };
-layout(std430, set = 1, binding = 8) readonly buffer ClumpBlock { uint clumpOf[]; };  // four 8-bit slots per word
+layout(std430, set = 1, binding = 0) readonly buffer PathBlock { vec4 path[]; };  // see sim_path.comp
+layout(std430, set = 1, binding = 1) readonly buffer ClumpBlock { uint clumpOf[]; };  // four 8-bit slots per word
+
+// A cubic through two moments, positions and velocities given.
+vec3 between(uint o, float t, out vec3 v) {
+    vec4 pa = path[o], pb = path[o + 2u];
+    vec3 va = path[o + 1u].xyz, vb = path[o + 3u].xyz;
+    float t2 = t * t, t3 = t2 * t;
+    v = mix(va, vb, t);
+    return (2.0 * t3 - 3.0 * t2 + 1.0) * pa.xyz + (3.0 * t2 - 2.0 * t3) * pb.xyz +
+           pb.w * ((t3 - 2.0 * t2 + t) * va + (t3 - t2) * vb);
+}
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= fr.mode.z) return;
-    vec3 p = mix(posPrev[i].xyz, pos[i].xyz, fr.range.w);
-    uvec2 m = meta[i];
-    uint clump = (clumpOf[m.x >> 2] >> ((m.x & 3u) * 8u)) & 0x1Fu;
-    float surface = length(surf[i].xyz);
-    publish(m.x, p, pred[i].w, vel[i].xyz, thermo[i].x, aux[i].y, aux[i].w, m.y & 3u, (m.y >> 8) & 7u, clump,
-            surf[i].xyz, surface, fr.replay.x);
+    uint o = PATH_VEC4S * i;
+    vec3 v, p = fr.range.w < 1.0 ? between(o, fr.range.w, v) : between(o + 2u, fr.range.w - 1.0, v);
+    vec4 now = path[o + 6u], surface = path[o + 7u];
+    uint flags = floatBitsToUint(surface.w);
+    uint clump = (clumpOf[i >> 2] >> ((i & 3u) * 8u)) & 0x1Fu;
+    publish(i, p, now.w, v, now.x, now.y, now.z, flags & 3u, (flags >> 8) & 7u, clump, surface.xyz, length(surface.xyz),
+            fr.replay.x);
 }

@@ -43,6 +43,11 @@ using uint = std::uint32_t;
 #define GROUP_ROWS (1u + GROUP_CELL_ROWS + GROUP_LEAF_ROWS + GROUP_NEAR_ROWS)
 #define GROUP_NONE 0xFFFFFFFFu     // the group is too spread out: its particles walk on their own
 
+// What the picture knows of a particle. For the last three synchronized moments: position and time
+// since the moment before, velocity. Then density, temperature, shock heating and smoothing length
+// at the latest one, and its surface normal and flags.
+#define PATH_VEC4S 8u
+
 #define RADIX_BITS 6u
 #define RADIX_BINS 64u
 #define SORT_BLOCK 256u
@@ -105,7 +110,7 @@ struct SimState {
     float radiatedLo, maxSpeed, vaporMass, meltMass;
     float dissipated, dissipatedLo;  // time integral of shockPower
     float cycleTime;      // since the last gravity evaluation
-    float reserved;
+    float lastCycle;      // time the last complete cycle covered
 };
 
 // What the renderer consumes, whether it came from the live solver or from the recorder.

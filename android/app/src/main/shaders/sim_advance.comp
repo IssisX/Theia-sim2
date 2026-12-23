@@ -60,6 +60,7 @@ void main() {
 
     accumulate(st.dissipated, st.dissipatedLo, l.w * (st.cycleTime + st.dt));
     nextStep(true);
+    st.lastCycle = st.cycleTime;
     st.cycleTime = 0.0;
     st.openKick = 0.5 * cfg.substeps * st.dt;
 

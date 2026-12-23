@@ -25,6 +25,11 @@ void Pacer::begin(double dt, double asked) {
     advance_ = rate * dt;
 }
 
+void Pacer::handOver() {
+    clock_ -= 1.0;
+    arrived_ = true;
+}
+
 void Pacer::end(double progress, double made, double load, bool limited) {
     clock_ = std::clamp(clock_ + advance_, -kSlack, 1.0 + kSlack);
     since_ = arrived_ ? std::clamp(clock_, 0.0, advance_) : since_ + advance_;

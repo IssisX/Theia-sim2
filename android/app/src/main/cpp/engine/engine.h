@@ -78,7 +78,7 @@ public:
     struct Options {
         bool validation = false;
         size_t recorderBytes = size_t(384) << 20;
-        int settleSteps = 60;
+        int settleCycles = 15;
         uint32_t autoParticles = 0;   // from an earlier measurement on this device, 0 = measure
         double solverMs = 0;          // headless runs: fixed physics budget per frame, 0 = governed
         float renderScale = 0;        // headless runs: fixed resolution, 0 = governed
@@ -161,7 +161,8 @@ private:
         vk::Buffer state, staging;
         std::vector<GpuSim::Slice> marks;
         bool pending = false, launched = false, running = false;
-        uint64_t runId = 0, stepsDone = 0;
+        uint64_t runId = 0, cyclesDone = 0;
+        bool ready = false;  // a finished cycle was waiting for its hand-over
         uint64_t snapA = 0, snapB = 0, membership = 0;  // what the renderer's inputs hold
     };
     enum class Work : uint8_t { None, Upload, Translate, Restore };
@@ -189,7 +190,7 @@ private:
     void publish();
     bool animating() const;
 
-    double stepTime() const { return live_.dt > 0 ? live_.dt : 0.01; }
+    double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
     double shownTime() const;
     const gpu::SimState& shownState() const;
     double energyDrift(const gpu::SimState& s) const;
@@ -237,12 +238,13 @@ private:
     double lastEdit_ = -1;
     int settleLeft_ = 0;
     double settleBegan_ = 0;
+    float stepSize_ = 0.01f;  // the solver's latest
     bool launchPending_ = false, launchNow_ = false;
 
     // Live run.
     ParticleState restoreState_;
     gpu::SimState restoreAt_{};
-    uint64_t runId_ = 1, stepsDone_ = 0;
+    uint64_t runId_ = 1, cyclesDone_ = 0;
     gpu::SimState live_{};
     double liveTime_ = 0;                    // end of the last completed step
     Pacer pacer_;                            // shown moment inside the current step

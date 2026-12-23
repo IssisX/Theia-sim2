@@ -84,8 +84,8 @@ void checkSame(const test::Particles& a, const test::Particles& b) {
 // One impact serves both the force comparison and the conservation budget.
 TEST("solver/conservation and brute force through a 45 degree impact") {
     test::Sim s(test::Sim::defaults(4096));
-    s.start(24);
-    s.steps(1);
+    s.start(6);
+    s.cycles(1);
     const gpu::SimState first = s.state();
     const double e0 = test::totalEnergy(first);
     const Vec3d l0{first.angX, first.angY, first.angZ};
@@ -95,15 +95,15 @@ TEST("solver/conservation and brute force through a 45 degree impact") {
     const double contact = s.staging.approach.contactTime;
     const double end = contact + units::fromHours(1.5);
     double worstE = 0, worstL = 0, worstP = 0, peakDensity = 0, minDt = 1e9;
-    int steps = 0, pinned = 0, pinnedRun = 0, longestPinned = 0;
+    int cycles = 0, pinned = 0, pinnedRun = 0, longestPinned = 0;
     bool compared = false;
     gpu::SimState st = first;
     vk::Device& dev = test::gpu().device;
     vk::Buffer readback =
         dev.createBuffer(sizeof st, VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
-    while (test::simTime(st) < end && steps < 4000) {
+    while (test::simTime(st) < end && cycles < 1000) {
         dev.immediate([&](VkCommandBuffer cmd) {
-            s.sim.recordFullStep(cmd);
+            s.sim.recordFullCycle(cmd);
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
             const VkBufferCopy region{0, 0, sizeof st};
@@ -111,28 +111,26 @@ TEST("solver/conservation and brute force through a 45 degree impact") {
         });
         dev.invalidate(readback);
         st = *readback.as<gpu::SimState>();
-        ++steps;
-        if (!std::isfinite(st.dt)) break;
+        ++cycles;
         minDt = std::min(minDt, double(st.dt));
         const bool atMin = st.dt <= 1.01f * s.sim.config().dtMin;
         pinned += atMin;
         pinnedRun = atMin ? pinnedRun + 1 : 0;
         longestPinned = std::max(longestPinned, pinnedRun);
-        if (s.sim.stepsToSync() != 0) continue;  // the sums are taken once per gravity cycle
         const double e = test::totalEnergy(st);
         worstE = std::max(worstE, std::abs(e - e0) / std::abs(e0));
         worstL = std::max(worstL, length(Vec3d{st.angX, st.angY, st.angZ} - l0) / length(l0));
         worstP = std::max(worstP, length(Vec3d{st.momX, st.momY, st.momZ}) / impactorMomentum);
         peakDensity = std::max(peakDensity, double(st.peakDensity));
-        if (!std::isfinite(e)) break;
-        if (!compared && test::simTime(st) > contact + 0.6 && s.sim.stepsToSync() == 0) {
+        if (!std::isfinite(e) || !std::isfinite(st.dt)) break;
+        if (!compared && test::simTime(st) > contact + 0.6) {
             compareForces(s, s.particles(), "during impact");
             compared = true;
         }
     }
     dev.destroy(readback);
     const test::Particles p = s.particles();
-    std::printf("    %d steps to t=%.2f (contact %.2f), min dt %.4f, at dtMin %d\n", steps, test::simTime(st), contact,
+    std::printf("    %d cycles to t=%.2f (contact %.2f), min dt %.4f, at dtMin %d\n", cycles, test::simTime(st), contact,
                 minDt, pinned);
     std::printf("    drift: energy %.4f%%, angular momentum %.4f%%, momentum %.2e of the impactor's\n", 100 * worstE,
                 100 * worstL, worstP);
@@ -145,7 +143,7 @@ TEST("solver/conservation and brute force through a 45 degree impact") {
     CHECK_LT(worstE, 0.002);
     CHECK_LT(worstL, 0.005);
     CHECK_LT(worstP, 5e-3);
-    CHECK_LT(longestPinned, 20);
+    CHECK_LT(longestPinned, 5);
     CHECK(finite(p.pos) && finite(p.vel) && finite(p.thermo));
     int crushed = 0;
     for (size_t i = 0; i < p.pos.size(); ++i)
@@ -159,8 +157,8 @@ TEST("solver/same seed gives the same bits") {
     test::Particles runs[2];
     for (test::Particles& r : runs) {
         test::Sim s(test::Sim::defaults(4096));
-        s.start(8);
-        s.steps(240);  // well past first contact, many re-sorts
+        s.start(2);
+        s.cycles(60);  // well past first contact, many re-sorts
         CHECK(test::simTime(s.state()) > s.staging.approach.contactTime);
         r = s.particles();
     }
@@ -168,33 +166,33 @@ TEST("solver/same seed gives the same bits") {
     CHECK_VALIDATION();
 }
 
-TEST("solver/sliced steps give the same bits as full steps") {
-    // More than one traversal slice per pass, so a step can stop inside a pass.
-    constexpr int kSteps = 18;
+TEST("solver/sliced cycles give the same bits as full cycles") {
+    // More than one traversal slice per pass, so a cycle can stop inside a pass.
+    constexpr int kCycles = 5;
     test::Sim whole(test::Sim::defaults(10000)), sliced(test::Sim::defaults(10000));
-    whole.start(4);
-    sliced.start(4);
-    whole.steps(kSteps);
+    whole.start(1);
+    sliced.start(1);
+    whole.cycles(kCycles);
     Prng rng(99);
-    int done = 0, submissions = 0, stops = 0, midStep = 0;
-    while (done < kSteps && submissions < 2000) {
+    int done = 0, submissions = 0, stops = 0, midCycle = 0;
+    while (done < kCycles && submissions < 2000) {
         test::gpu().device.immediate([&](VkCommandBuffer cmd) {
-            const bool complete = sliced.sim.recordStep(
+            const bool complete = sliced.sim.recordCycle(
                 cmd,
                 [&](const GpuSim::Slice&) {
                     const bool go = rng.uniform() < 0.6;
                     stops += !go;
                     return go;
-                },
-                nullptr);
+                });
+            if (complete) sliced.sim.recordHandover(cmd);
             done += complete;
         });
-        midStep += sliced.sim.stepInProgress();
+        midCycle += sliced.sim.cycleInProgress();
         ++submissions;
     }
-    std::printf("    %d submissions, %d stops, %d left a step in progress\n", submissions, stops, midStep);
-    CHECK(done == kSteps);
-    CHECK(midStep > kSteps);
+    std::printf("    %d submissions, %d stops, %d left a cycle in progress\n", submissions, stops, midCycle);
+    CHECK(done == kCycles);
+    CHECK(midCycle > kCycles);
     checkSame(whole.particles(), sliced.particles());
     CHECK(whole.state().step == sliced.state().step);
     CHECK_VALIDATION();
@@ -202,7 +200,7 @@ TEST("solver/sliced steps give the same bits as full steps") {
 
 TEST("solver/translate and settle mode move nothing but what they say") {
     test::Sim s(test::Sim::defaults(2048));
-    s.start(4);
+    s.start(1);
     const test::Particles a = s.particles();
     test::gpu().device.immediate(
         [&](VkCommandBuffer cmd) { s.sim.recordTranslate(cmd, {1, 2, 3}, {-1, 0, 0}); });

@@ -14,7 +14,7 @@ void main() {
             vec4 v = vel[i];
             float m = q.w;
             float heat = m * max(aux[i].w, 0.0);
-            e += m * vec4(0.5 * dot(v.xyz, v.xyz), v.w, 0.5 * grav[i].w, posPrev[i].w);
+            e += m * vec4(0.5 * dot(v.xyz, v.xyz), v.w, 0.5 * grav[i].w, ledger[i]);
             l += vec4(m * cross(q.xyz, v.xyz), heat);
             p.xyz += m * v.xyz;
             p.w = max(p.w, aux[i].y);

@@ -96,23 +96,23 @@ public:
     }
     ~Sim() { gpu().device.destroy(upload); }
 
-    void start(int settleSteps) {
+    void start(int settleCycles) {
         theia::ScenarioBuilder builder;
         staging = builder.stage(params);
         std::vector<theia::ParticleInit> init;
         builder.particles(init);
         gpu().device.immediate([&](VkCommandBuffer cmd) { sim.recordUpload(cmd, upload, init); });
-        steps(settleSteps);
+        cycles(settleCycles);
         gpu().device.immediate([&](VkCommandBuffer cmd) {
             sim.recordLaunch(cmd, theia::toFloat(staging.target.vel), theia::toFloat(staging.impactor.vel));
         });
     }
 
-    void steps(int count) {
+    void cycles(int count) {
         while (count > 0) {
-            const int batch = std::min(count, 8);
+            const int batch = std::min(count, 2);
             gpu().device.immediate([&](VkCommandBuffer cmd) {
-                for (int i = 0; i < batch; ++i) sim.recordFullStep(cmd);
+                for (int i = 0; i < batch; ++i) sim.recordFullCycle(cmd);
             });
             count -= batch;
         }
@@ -122,11 +122,11 @@ public:
 
     Particles particles() const {
         const size_t n = sim.particles();
-        const theia::GpuSim::View v = sim.view();
+        const theia::GpuSim::Arrays v = sim.arrays();
         return {download<theia::Vec4f>(*v.pos, n),    download<theia::Vec4f>(*v.vel, n),
                 download<theia::Vec4f>(*v.pred, n),   download<theia::Vec4f>(*v.thermo, n),
-                download<theia::Vec4f>(*v.aux, n),    download<theia::Vec4f>(sim.gravityBuffer(), n),
-                download<theia::Vec4f>(sim.accelerationBuffer(), n), download<Meta>(*v.meta, n)};
+                download<theia::Vec4f>(*v.aux, n),    download<theia::Vec4f>(*v.grav, n),
+                download<theia::Vec4f>(*v.acc, n),    download<Meta>(*v.meta, n)};
     }
 };
 

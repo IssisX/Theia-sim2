@@ -13,7 +13,7 @@ void main() {
     vec4 v = vel[i] + 0.5 * dt * a;
     if (opens) v.xyz += st.openKick * grav[i].xyz;
     v.w = max(v.w, 0.0);
-    posPrev[i] = vec4(pos[i].xyz, opens ? 0.0 : posPrev[i].w);
+    if (opens) ledger[i] = 0.0;
     pos[i].xyz += dt * v.xyz;
     vel[i] = v;
 

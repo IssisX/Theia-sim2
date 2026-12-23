@@ -10,42 +10,41 @@ struct Run {
     gpu::SimState st;
 };
 
-Run run(float boost, int steps) {
+Run run(float boost, int cycles) {
     ImpactParams params = test::Sim::defaults(4096);
     params.coolingBoost = boost;
     test::Sim s(params);
     s.start(0);
-    s.steps(steps);
+    s.cycles(cycles);
     return {s.particles(), s.state()};
 }
 
 }  // namespace
 
 TEST("cooling/internal energy lost equals radiated") {
-    // The first step only evaluates forces (dt = 0); the second is the first real one, taken
-    // from identical states, so the two runs differ by exactly what was radiated.
+    // The first cycle only evaluates forces (dt = 0); the second is the first real one, taken from
+    // identical states and too short for the motion to differ, so what was radiated is the difference.
     const Run off = run(0.0f, 2), on = run(500.0f, 2);
     // The ledger is (radiated) - (energy added by the floor u >= u_cold + cv * 150 K). With no
     // cooling only the floor contributes, so it can never be positive.
     CHECK(off.st.radiated <= 0.0f);
     const double removed = double(on.st.radiated) + on.st.radiatedLo - off.st.radiated - off.st.radiatedLo;
     CHECK(removed > 0.0);
-    double lost = 0;
-    int warmed = 0;
+    double lost = 0, gained = 0;
     for (size_t i = 0; i < on.p.pos.size(); ++i) {
         const double d = double(off.p.vel[i].w) - on.p.vel[i].w;
         lost += on.p.pos[i].w * d;
-        warmed += d < 0;
+        gained += on.p.pos[i].w * std::max(-d, 0.0);  // only through cooler neighbors, within four steps
     }
     std::printf("    floor ledger %.6e, radiated %.6e, internal energy lost %.6e\n", double(off.st.radiated),
                 removed, lost);
-    CHECK(warmed == 0);
+    CHECK_LT(gained / removed, 0.01);
     CHECK_NEAR(lost / removed, 1.0, 2e-3);
     CHECK_NEAR(double(off.st.internal) - on.st.internal, lost, 1e-7);
 }
 
 TEST("cooling/ledger over many steps") {
-    const Run off = run(0.0f, 60), on = run(500.0f, 60);
+    const Run off = run(0.0f, 15), on = run(500.0f, 15);
     CHECK(off.st.radiated <= 0.0f);
     CHECK(on.st.radiated > off.st.radiated);
     // Over many steps the runs' dynamics differ (cooler gas does less work), so internal energy

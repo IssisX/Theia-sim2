@@ -53,7 +53,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     constexpr VkShaderStageFlags CS = VK_SHADER_STAGE_COMPUTE_BIT, FS = VK_SHADER_STAGE_FRAGMENT_BIT,
                                  VS = VK_SHADER_STAGE_VERTEX_BIT;
     publishLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
-    liveLayout_ = layout({STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
+    liveLayout_ = layout({STORAGE, STORAGE}, CS);
     replayLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
     frameLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE}, VS | FS);
     imageLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE}, FS);
@@ -188,9 +188,7 @@ void Renderer::bindSim(const GpuSim& sim) {
                                  {4, STORAGE, &visible_}, {5, STORAGE, &drawArgs_}};
         device_.write(s.publish, p);
         s.live = device_.allocateSet(particlePool_, liveLayout_);
-        const vk::Binding l[] = {{0, STORAGE, v.pos}, {1, STORAGE, v.posPrev}, {2, STORAGE, v.vel}, {3, STORAGE, v.pred},
-                                 {4, STORAGE, v.thermo}, {5, STORAGE, v.aux}, {6, STORAGE, v.surf}, {7, STORAGE, v.meta},
-                                 {8, STORAGE, &s.clumps}};
+        const vk::Binding l[] = {{0, STORAGE, v.path}, {1, STORAGE, &s.clumps}};
         device_.write(s.live, l);
         s.replay = device_.allocateSet(particlePool_, replayLayout_);
         const vk::Binding r[] = {{0, UNIFORM, v.config}, {1, STORAGE, &s.snapA}, {2, STORAGE, &s.snapB},

@@ -1,9 +1,13 @@
 #version 460
+// The two small arrays that travel with a particle, see sim_gather.comp.
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 layout(std430, set = 1, binding = 0) writeonly buffer MetaOut { uvec2 metaOut[]; };
+layout(std430, set = 1, binding = 1) writeonly buffer LedgerOut { float ledgerOut[]; };
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
-    if (i < cfg.n) metaOut[i] = meta[order[i]];
+    if (i >= cfg.n) return;
+    metaOut[i] = meta[order[i]];
+    ledgerOut[i] = ledger[order[i]];
 }

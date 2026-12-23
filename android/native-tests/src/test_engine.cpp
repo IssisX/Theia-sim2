@@ -28,7 +28,7 @@ public:
         Engine::Options o;
         o.validation = true;
         o.autoParticles = kParticles;
-        o.settleSteps = 20;
+        o.settleCycles = 5;
         o.solverMs = solverMs;
         o.renderScale = 0.28f;
         return o;

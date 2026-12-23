@@ -43,6 +43,7 @@ class GpuSim {
 public:
     enum class Pass : uint8_t { Sort, Drift, Tree, Density, Hydro, Reach, Groups, Lists, Gravity, Kick, Clock, Finish, Count };
     static constexpr int kPassCount = int(Pass::Count);
+    static constexpr uint32_t kCycle = 4;  // steps per gravity evaluation
     static const char* passName(Pass p);
     // Average cost of a step per particle, given each pass's cost per particle.
     static double stepCost(const std::array<double, kPassCount>& pass);
@@ -72,23 +73,26 @@ public:
     void recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed);
     void recordSnapshotInterval(VkCommandBuffer cmd, double interval);
 
-    // Work is divided into slices so a step can span several display frames. `admit` is asked
-    // before each slice and may stop recording; the next call resumes where this one ended.
+    // The solver advances in cycles of kCycle steps. Positions, velocities, gravity, diagnostics and
+    // the picture belong to one moment at the end of a cycle. Its work is divided into slices so a
+    // cycle can span several display frames. `admit` is asked before each slice and may stop
+    // recording; the next call resumes where this one ended.
     struct Slice {
         Pass pass;
         uint32_t first, count;
+        bool flag;  // drift: opens a cycle, density: searches the tree, kick: closes a cycle
     };
     using Admit = std::function<bool(const Slice&)>;
     using Mark = std::function<void(const Slice&)>;
-    // Records up to one step. Returns true when that step is complete.
-    bool recordStep(VkCommandBuffer cmd, const Admit& admit, const Mark& mark);
-    void recordFullStep(VkCommandBuffer cmd);
-    // Steps until positions, velocities, gravity and the diagnostics belong to the same moment again.
-    uint32_t stepsToSync() const;
-    bool stepInProgress() const { return cursor_ != 0; }
-    // Fraction of the step in progress that is done, given each pass's cost per particle.
-    // 1 when idle, and until the drift has moved the particles to their next positions.
-    double stepProgress(const std::array<double, kPassCount>& cost) const;
+    // Records up to one cycle. Returns true when it is complete and waits for the hand-over, which
+    // gives it to the picture and lets the next one begin.
+    bool recordCycle(VkCommandBuffer cmd, const Admit& admit = nullptr, const Mark& mark = nullptr);
+    void recordHandover(VkCommandBuffer cmd);
+    void recordFullCycle(VkCommandBuffer cmd);  // both
+    bool cycleInProgress() const { return cursor_ != 0; }
+    bool cycleReady() const { return cursor_ == plan_.size(); }
+    // Fraction of the cycle in progress that is done, given each pass's cost per particle.
+    double progress(const std::array<double, kPassCount>& cost) const;
 
     const vk::Buffer& stateBuffer() const { return state_; }
     const vk::Buffer& snapshotData() const { return snapData_; }
@@ -96,15 +100,19 @@ public:
 
     // Buffers the renderer reads.
     struct View {
-        const vk::Buffer *config, *pos, *posPrev, *vel, *pred, *thermo, *aux, *surf, *meta, *cold, *state;
+        const vk::Buffer *config, *path, *cold;
     };
     View view() const;
-    const vk::Buffer& gravityBuffer() const { return grav_; }  // tests
-    const vk::Buffer& accelerationBuffer() const { return acc_; }
+    // Solver state in its own order, for tests.
+    struct Arrays {
+        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *meta;
+    };
+    Arrays arrays() const { return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &meta_}; }
 
 private:
     void release();
-    void planStep();
+    void planCycle();
+    void recordPath(VkCommandBuffer cmd, bool still);  // where the particles are, for the picture
     void recordSlice(VkCommandBuffer cmd, const Slice& s);
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
@@ -120,17 +128,17 @@ private:
     VkDescriptorSetLayout setLayout_, auxLayout_;
     VkPipelineLayout layout_;
     VkPipeline kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, groups_, lists_, density_, gravity_, hydro_,
-        kick_, diag_, advance_, snapshot_, launch_;
+        kick_, diag_, advance_, snapshot_, launch_, path_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
-    VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE;
+    VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
+                    pathSet_ = VK_NULL_HANDLE;
 
-    vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, prev_, nodes_,
-        boxes_, cold_, scratch_, list_, listHead_, group_, snapData_, snapHeaders_;
+    vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, ledger_,
+        ledgerTmp_, paths_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, snapData_, snapHeaders_;
 
-    std::vector<Slice> plan_;  // of the next step
-    size_t cursor_ = 0, driftIndex_ = 0;
-    uint64_t steps_ = 0;       // since the last upload or launch
-    bool primes_ = false, opens_ = false, closes_ = false;  // what the next step does besides stepping
+    std::vector<Slice> plan_;  // of the next cycle
+    size_t cursor_ = 0;
+    uint64_t cycles_ = 0;      // since the last upload or launch
 };
 
 }  // namespace theia
