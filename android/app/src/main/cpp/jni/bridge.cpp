@@ -67,7 +67,7 @@ void write(Writer& w, const Published& p) {
 // Kotlin's Command enum, in the same order.
 enum class Command : int {
     Start, Pause, Resume, Reset, Scrub, Replay, StopReplay, GoLive, Branch, Speed, ViewMode, Overlays, Snap, Track, Aiming,
-    AimTool, AimPlane, Softness
+    AimTool, AimPlane, Softness, Background
 };
 
 void execute(Engine& e, Command c, double v) {
@@ -90,6 +90,7 @@ void execute(Engine& e, Command c, double v) {
         case Command::AimTool: e.setAimTool(AimTool(int(v))); break;
         case Command::AimPlane: e.setAimPlane(AimPlane(int(v))); break;
         case Command::Softness: e.setSoftness(float(v)); break;
+        case Command::Background: e.setBackground(v != 0); break;
     }
 }
 
@@ -102,8 +103,11 @@ using namespace theia;
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) { return JNI_VERSION_1_6; }
 
-NATIVE(jlong, create)(JNIEnv*, jobject, jint autoParticles) {
+NATIVE(jlong, create)(JNIEnv* env, jobject, jint autoParticles, jstring cacheFolder) {
     Engine::Options o;
+    const char* folder = env->GetStringUTFChars(cacheFolder, nullptr);
+    o.recorder.folder = folder;
+    env->ReleaseStringUTFChars(cacheFolder, folder);
     o.autoParticles = uint32_t(std::max(autoParticles, 0));
     return reinterpret_cast<jlong>(new Host(o));
 }

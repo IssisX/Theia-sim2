@@ -4,9 +4,14 @@
 #include <sys/resource.h>
 #include <vulkan/vulkan_android.h>
 
+#include <algorithm>
+#include <chrono>
+
 #include "core/log.h"
 
 namespace theia {
+
+using Clock = std::chrono::steady_clock;  // the same clock Choreographer counts by
 
 Host::Host(const Engine::Options& options) : engine_(options) {
     std::promise<void> started;
@@ -62,6 +67,7 @@ void Host::retarget() {
     retarget_ = false;
     if (!same) window_ = t.window;
     lock.unlock();
+    if (!t.window) woken_ = true;  // a run may go on without one
     if (!t.window || !usable_) return;
     if (same) {
         engine_.resize(t.width, t.height, t.pxPerDp);
@@ -98,8 +104,18 @@ void Host::run(std::promise<void> started) {
     }
     while (!quit_) {
         retarget();
-        if (woken_.exchange(false)) schedule();
-        ALooper_pollOnce(-1, nullptr, nullptr, nullptr);  // also runs onVsync()
+        const bool woken = woken_.exchange(false);
+        int waitMs = -1;
+        if (window_) {
+            if (woken) schedule();
+        } else if (usable_ && (woken || working_)) {
+            // No display to keep up with: the engine paces itself by waiting for the GPU.
+            const auto began = Clock::now();
+            working_ = engine_.frame(std::chrono::duration<double>(began.time_since_epoch()).count());
+            const auto left = std::chrono::duration<double>(engine_.rest()) - (Clock::now() - began);
+            if (working_) waitMs = std::max(0, int(std::chrono::duration<double, std::milli>(left).count()));
+        }
+        ALooper_pollOnce(waitMs, nullptr, nullptr, nullptr);  // also runs onVsync()
     }
     std::unique_lock lock(mutex_);
     letGo(lock);

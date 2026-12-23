@@ -1,10 +1,12 @@
-// In-memory flight recorder. Keeps evenly spaced snapshots inside a fixed memory budget: when
+// Flight recorder. Keeps evenly spaced snapshots inside a fixed budget of storage or memory: when
 // it fills up, every other snapshot is dropped and the recording interval doubles.
 #pragma once
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "core/analysis.h"
+#include "core/block_store.h"
 #include "shared/gpu_types.h"
 
 namespace theia {
@@ -16,13 +18,19 @@ struct Snapshot {
     uint64_t serial = 0;               // unique for the recorder's lifetime
     bool pinned = false;               // bookmarked: survives thinning
     bool analyzed = false;
+    bool spilled = false;              // lives in RAM because the storage had no block for it
     std::vector<Clump> clumps;
     Outcome outcome;
 };
 
 class Recorder {
 public:
-    void reset(uint32_t particles, size_t budgetBytes, double interval);
+    struct Budget {
+        size_t memory = 0;    // bytes
+        std::string folder;   // where the recording may use storage instead, empty = nowhere
+        size_t storage = 0;   // bytes; less when little is free, and never less than `memory` allows
+    };
+    void reset(uint32_t particles, const Budget& budget, double interval);
 
     // Copies one snapshot. Returns true when the history was thinned, which doubles interval().
     bool append(double time, const gpu::SimState& state, const uint32_t* words);
@@ -39,6 +47,7 @@ public:
     double endTime() const { return items_.empty() ? 0.0 : items_.back().time; }
     size_t bytesPerSnapshot() const { return size_t(particles_) * SNAPSHOT_WORDS * 4; }
     size_t bytes() const { return items_.size() * bytesPerSnapshot(); }
+    bool onDisk() const { return store_ && store_->onDisk(); }
     Snapshot* find(uint64_t serial);
 
     // Index of the last snapshot at or before `time` (0 when `time` precedes the recording).
@@ -50,16 +59,20 @@ public:
     };
     Bracket bracket(double time) const;
 
+    // Hints for snapshots kept in storage: about to be read, or done with for now.
+    void prefetch(size_t i) const { if (i < items_.size() && ours(items_[i])) store_->prefetch(items_[i].words.get()); }
+    void rest(const Snapshot& s) const { if (ours(s)) store_->rest(s.words.get()); }
+
 private:
-    std::shared_ptr<uint32_t[]> takeBlock();
-    void recycle(Snapshot& s);
+    bool thin();
+    bool ours(const Snapshot& s) const { return !s.spilled && onDisk(); }
 
     uint32_t particles_ = 0;
     size_t capacity_ = 0;
     double interval_ = 0;
     uint64_t nextSerial_ = 1;
     std::vector<Snapshot> items_;
-    std::vector<std::shared_ptr<uint32_t[]>> spare_;  // recycled blocks, so recording never allocates once warm
+    std::shared_ptr<BlockStore> store_;
 };
 
 }  // namespace theia

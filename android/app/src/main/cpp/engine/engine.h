@@ -77,10 +77,11 @@ class Engine {
 public:
     struct Options {
         bool validation = false;
-        size_t recorderBytes = size_t(384) << 20;
+        Recorder::Budget recorder{size_t(384) << 20, {}, size_t(4) << 30};  // the folder decides which one counts
         int settleCycles = 15;
         uint32_t autoParticles = 0;   // from an earlier measurement on this device, 0 = measure
         double solverMs = 0;          // headless runs: fixed physics budget per frame, 0 = governed
+        double backgroundHours = 24;  // a run nobody watches pauses at every multiple of this, in simulated time
         float renderScale = 0;        // headless runs: fixed resolution, 0 = governed
     };
     explicit Engine(const Options& options);
@@ -106,7 +107,9 @@ public:
     std::vector<uint8_t> readPixels();  // RGBA of the last offscreen frame
 
     // Advances by one display frame. False when nothing moves: sleep until the wake callback.
+    // Without an output it only does physics, and only in the background.
     bool frame(double now);
+    double rest() const { return rest_; }  // seconds to leave the GPU alone before the next frame() in the background
     float targetFps() const { return governor_.plan().targetFps; }
 
     // --- Render thread: commands --------------------------------------------------------------
@@ -121,6 +124,8 @@ public:
     void goLive();
     void branchHere();
     void setSpeed(float speed);  // 1 = normal; anything above what the GPU can do = as fast as it goes
+    // On: a run goes on at full speed while there is nothing to draw into, and pauses at the next full day.
+    void setBackground(bool on);
 
     void setViewMode(uint32_t mode);
     void setOverlays(uint32_t mask);
@@ -161,6 +166,7 @@ private:
         vk::Buffer state, staging;
         std::vector<GpuSim::Slice> marks;
         bool pending = false, launched = false, running = false;
+        bool drawn = false;  // also holds a picture, not only physics
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
         uint64_t snapA = 0, snapB = 0, membership = 0;  // what the renderer's inputs hold
@@ -178,6 +184,9 @@ private:
     void measureParticleCount();
     void beginRun();
     void prepareSolver();
+    bool hidden() const { return !swapchain_ && !offscreen_.handle; }
+    bool workHidden(Slot& s, double dt);
+    bool submit(Slot& s, const vk::Swapchain::Frame* output);
     void recordSolver(VkCommandBuffer cmd, Slot& s, double dt);
     void advanceReplay(double dt);
     void updateScene(double dt);
@@ -257,6 +266,9 @@ private:
     bool ackPending_ = false, intervalPending_ = false;
     float speed_ = 1;
     double branchedAt_ = -1;
+    bool background_ = false, wasHidden_ = false;
+    double backgroundEnd_ = 0;               // code time
+    double rest_ = 0, hiddenMs_ = 10;        // hiddenMs_: measured GPU time of one portion
 
     // Recording.
     Recorder recorder_;

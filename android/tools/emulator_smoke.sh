@@ -107,6 +107,8 @@ seen+=("opened")
 
 # The CPU driver takes minutes for what a phone does in seconds.
 tap START
+# The first run asks once whether the app may show how far it is while out of sight.
+if tap Allow; then seen+=("asked for notifications"); fi
 if logged "Impact at" 780; then
     seen+=("impact")
     sleep 15
@@ -178,13 +180,70 @@ shot 8-cover
 alive "on the cover screen"
 logged "layout: Cover" 5 && seen+=("cover layout")
 
-adb shell input keyevent KEYCODE_HOME
+# --- A run goes on while the app is out of sight ---
+# The one line of its notification, such as "3.2 h simulated".
+progress() { adb shell dumpsys notification --noredact | sed -n 's/.*android.text=String (\(.* simulated.*\))/\1/p' | head -1; }
+# Waits until the notification shows something else than $1.
+moves_on() {
+    for _ in $(seq 60); do
+        now=$(progress)
+        [ -n "$now" ] && [ "$now" != "$1" ] && echo "$now" && return
+        sleep 5
+    done
+    { echo "::error title=Emulator::the background run stands still at \"$1\""; shot stuck; } >&2
+    return 1
+}
+tap Resume
 sleep 3
+adb shell input keyevent KEYCODE_HOME
+first=$(moves_on "")
+second=$(moves_on "$first")
+echo "::notice title=Background run::$first, then $second"
+adb shell cmd statusbar expand-notifications
+sleep 3
+shot 9-background
+adb shell dumpsys power | grep -F theia:run | section "Kept awake by" || true
+seen+=("run goes on at the home screen")
+adb shell cmd statusbar collapse
+
+# Same with the screen off.
+adb shell input keyevent KEYCODE_SLEEP
+dark=$(progress)
+later=$(moves_on "$dark")
+echo "::notice title=Background run, screen off::$dark, then $later"
+seen+=("run goes on with the screen off")
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+
+# Android may take the window apart meanwhile; the run and its picture must still be there.
+adb shell settings put global always_finish_activities 1
 adb shell am start -W -n "$activity" > /dev/null
+sleep 10
+[ -z "$(progress)" ] || { echo "::error title=Emulator::the notification stays while the app is on screen"; exit 1; }
+shot 10-back
+alive "after coming back to the run"
+adb shell input keyevent KEYCODE_HOME
+first=$(moves_on "")
+moves_on "$first"
+adb shell am start -W -n "$activity" > /dev/null
+sleep 10
+shot 11-new-window
+alive "with a new window"
+locate Pause > /dev/null
+adb shell settings put global always_finish_activities 0
+seen+=("same run in a new window")
+
+adb shell input keyevent KEYCODE_HOME
+moves_on "" > /dev/null
+adb shell cmd statusbar expand-notifications
+sleep 3
+tap Stop
 sleep 5
-shot 9-back
-alive "after leaving and coming back"
-seen+=("left and came back")
+[ -z "$(progress)" ] || { echo "::error title=Emulator::Stop does not end the background run"; shot not-stopped; exit 1; }
+adb shell cmd statusbar collapse
+adb shell am start -W -n "$activity" > /dev/null
+locate Resume > /dev/null
+seen+=("Stop in the notification pauses the run")
 
 adb shell am force-stop "$app"
 adb shell am start -W -n "$activity" > /dev/null
@@ -192,7 +251,7 @@ sleep 15
 tap Menu
 tap Runs
 locate "Pick two runs to compare them." > /dev/null
-shot 10-saved-run
+shot 12-saved-run
 alive "after a restart"
 seen+=("saved run still there after a restart")
 echo "::notice title=Emulator::seen without a crash: $(printf '%s; ' "${seen[@]}")"

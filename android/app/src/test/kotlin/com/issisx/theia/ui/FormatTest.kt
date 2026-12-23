@@ -19,6 +19,13 @@ class FormatTest {
     }
 
     @Test
+    fun progressOutOfSightHasOneDecimal() {
+        assertEquals("0.0 h simulated", awayText(0.0))
+        assertEquals("3.2 h simulated", awayText(3.21))
+        assertEquals("24.0 h simulated", awayText(24.004))
+    }
+
+    @Test
     fun driftKeepsItsSignAndFlagsAboveOnePercent() {
         assertEquals("+0.34 %", formatDrift(0.34))
         assertEquals("−0.05 %", formatDrift(-0.05))

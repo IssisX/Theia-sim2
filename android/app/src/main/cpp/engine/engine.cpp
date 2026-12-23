@@ -14,6 +14,11 @@ constexpr double kPace = 0.2 * 3600.0 / units::kTimeS;  // 1x: 0.2 simulated hou
 constexpr double kFirstInterval = 0.1;    // code time between snapshots until the recorder thins them
 constexpr double kEditPause = 0.25;       // seconds without edits before the bodies settle again
 constexpr double kPublishEvery = 0.1;
+// Physics in the background is handed over in portions this long. Phones let apps take turns on the GPU
+// between portions, so a long one would make whatever is on the screen stutter.
+constexpr double kBackgroundMs = 10;
+constexpr size_t kReplayAhead = 4;         // recorded moments
+constexpr double kTooHotRest = 1.0;        // seconds between looks at the temperature
 constexpr double kClockNews = 5.0;         // per second, how fast the shown time takes in measured cycle lengths
 constexpr int kMeasureCycles = 2;         // settling cycles, and seconds, before their cost is trusted
 constexpr double kMeasureAfter = 1.5;
@@ -219,10 +224,16 @@ bool Engine::frame(double now) {
     if (s.pending) collect(s);
     takeAnalysis();
     runCommands();
-    if (!renderer_ || (!swapchain_ && !offscreen_.handle)) {
-        publish();
-        asleep_ = true;
-        return false;
+    if (!renderer_ || hidden()) {
+        const bool more = renderer_ && workHidden(s, dt);
+        asleep_ = !more;
+        if (asleep_ || now - lastPublish_ >= kPublishEvery) publish();
+        return more;
+    }
+    if (wasHidden_) {  // the world has moved on: no sliding there from where it was left
+        wasHidden_ = false;
+        cameraReady_ = false;
+        newsFade_ = 1;
     }
 
     Governor::Input gov;
@@ -280,29 +291,8 @@ bool Engine::frame(double now) {
     vkCmdWriteTimestamp2(s.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, uint32_t(s.marks.size()) + 2);
     vkEndCommandBuffer(s.cmd);
 
-    VkCommandBufferSubmitInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
-    ci.commandBuffer = s.cmd;
-    VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-    VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-    si.commandBufferInfoCount = 1;
-    si.pCommandBufferInfos = &ci;
-    if (output) {
-        wait.semaphore = output->acquired;
-        wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        signal.semaphore = output->rendered;
-        signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        si.waitSemaphoreInfoCount = si.signalSemaphoreInfoCount = 1;
-        si.pWaitSemaphoreInfos = &wait;
-        si.pSignalSemaphoreInfos = &signal;
-    }
-    if (const VkResult r = vkQueueSubmit2(device_.queue(), 1, &si, s.fence); r != VK_SUCCESS) {
-        THEIA_LOGE("vkQueueSubmit2 failed: %d", int(r));
-        std::lock_guard lock(publishMutex_);
-        published_.failure = "The graphics driver stopped responding. Restart the app to continue.";
-        asleep_ = true;
-        return false;
-    }
-    s.pending = true;
+    if (!submit(s, output ? &*output : nullptr)) return false;
+    s.drawn = true;
     if (output && !swapchain_->present(*output)) reconfigure_ = true;
     ++frame_;
 
@@ -337,6 +327,84 @@ bool Engine::frame(double now) {
     return !asleep_;
 }
 
+bool Engine::submit(Slot& s, const vk::Swapchain::Frame* output) {
+    VkCommandBufferSubmitInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    ci.commandBuffer = s.cmd;
+    VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    si.commandBufferInfoCount = 1;
+    si.pCommandBufferInfos = &ci;
+    if (output) {
+        wait.semaphore = output->acquired;
+        wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        signal.semaphore = output->rendered;
+        signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        si.waitSemaphoreInfoCount = si.signalSemaphoreInfoCount = 1;
+        si.pWaitSemaphoreInfos = &wait;
+        si.pSignalSemaphoreInfos = &signal;
+    }
+    if (const VkResult r = vkQueueSubmit2(device_.queue(), 1, &si, s.fence); r != VK_SUCCESS) {
+        THEIA_LOGE("vkQueueSubmit2 failed: %d", int(r));
+        std::lock_guard lock(publishMutex_);
+        published_.failure = "The graphics driver stopped responding. Restart the app to continue.";
+        asleep_ = true;
+        return false;
+    }
+    s.pending = true;
+    return true;
+}
+
+// Physics without a picture, one portion per call. False when there is nothing left to do.
+bool Engine::workHidden(Slot& s, double dt) {
+    rest_ = 0;
+    if (background_ && mode_ == RunMode::Running && liveTime_ >= backgroundEnd_) {
+        THEIA_LOGI("Background run paused at %.2f h", units::hours(liveTime_));
+        mode_ = RunMode::Paused;
+    }
+    if (!background_ || (mode_ != RunMode::Running && !launchPending_)) {
+        drain();
+        takeAnalysis();
+        return false;
+    }
+    wasHidden_ = true;
+    Governor::Input gov;  // only for the heat: nothing is drawn, so there is nothing to learn about drawing
+    gov.dt = dt;
+    gov.simulating = true;
+    gov.displayHz = displayHz_;
+    gov.thermalStatus = thermalStatus_;
+    const Governor::Plan& plan = governor_.update(gov);
+    if (plan.halt || plan.duty < 0.02f) {
+        rest_ = kTooHotRest;
+        return true;
+    }
+    rest_ = plan.duty < 0.98f ? hiddenMs_ * 1e-3 / plan.duty : 0.0;  // counted from here, while the GPU works
+    prepareSolver();
+
+    vkResetCommandPool(device_.handle(), s.pool, 0);
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(s.cmd, &bi);
+    recordSolver(s.cmd, s, dt);
+    vkEndCommandBuffer(s.cmd);
+    s.drawn = false;
+    if (!submit(s, nullptr)) return false;
+    ++frame_;
+    easingRun_ = 0;
+    clockNow_.hours = units::hours(shownTime());
+    clockNow_.endHours = units::hours(recorder_.endTime());
+    std::lock_guard lock(publishMutex_);
+    publishedClock_ = clockNow_;
+    return true;
+}
+
+void Engine::setBackground(bool on) {
+    if (on && !background_) {
+        const double day = options_.backgroundHours;
+        backgroundEnd_ = units::fromHours((std::floor(units::hours(liveTime_) / day + 0.01) + 1) * day);
+    }
+    background_ = on;
+}
+
 bool Engine::animating() const {
     return mode_ == RunMode::Running || playing_ || stageDirty_ || drifted_ || work_ != Work::None || launchPending_ ||
            (mode_ == RunMode::Staged && settleLeft_ > 0) || grabbing_ || reconfigure_ || !camera_.settled() ||
@@ -359,7 +427,7 @@ void Engine::collect(Slot& s) {
     s.pending = false;
 
     std::array<uint64_t, kMaxMarks + 3> t;
-    const uint32_t marks = uint32_t(s.marks.size()), stamps = marks + 3;
+    const uint32_t marks = uint32_t(s.marks.size()), stamps = marks + (s.drawn ? 3 : 2);
     if (device_.hasTimestamps() &&
         vkGetQueryPoolResults(device_.handle(), s.queries, 0, stamps, stamps * sizeof(uint64_t), t.data(),
                               sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
@@ -374,9 +442,13 @@ void Engine::collect(Slot& s) {
         for (size_t p = 0; p < passNs_.size(); ++p)
             if (count[p] > 0) passNs_[p] += (time[p] / count[p] - passNs_[p]) * (passMeasured_ ? 0.25 : 1.0);
         passMeasured_ |= marks > 0;
-        const double draw = ns(marks + 1, marks + 2) * 1e-6, total = ns(0, marks + 2) * 1e-6;
-        drawMs_ += (draw - drawMs_) * (drawMs_ > 0 ? 0.15 : 1.0);
-        gpuMs_ += (total - gpuMs_) * (gpuMs_ > 0 ? 0.15 : 1.0);
+        if (s.drawn) {
+            const double draw = ns(marks + 1, marks + 2) * 1e-6, total = ns(0, marks + 2) * 1e-6;
+            drawMs_ += (draw - drawMs_) * (drawMs_ > 0 ? 0.15 : 1.0);
+            gpuMs_ += (total - gpuMs_) * (gpuMs_ > 0 ? 0.15 : 1.0);
+        } else {
+            hiddenMs_ += (ns(0, marks + 1) * 1e-6 - hiddenMs_) * 0.25;
+        }
     }
 
     device_.invalidate(s.state);
@@ -438,6 +510,7 @@ void Engine::takeAnalysis() {
             s->outcome = r.analysis.outcome;
             s->analyzed = true;
             writeMembership({s->words.get(), size_t(sim_->particles()) * SNAPSHOT_WORDS}, r.analysis.membership);
+            recorder_.rest(*s);
         }
         clumps_ = std::move(r.analysis.clumps);
         outcome_ = r.analysis.outcome;
@@ -489,7 +562,7 @@ void Engine::applyParticleCount(uint32_t n) {
         s.staging = device_.createBuffer(sim_->stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
         s.snapA = s.snapB = s.membership = 0;
     }
-    recorder_.reset(n, options_.recorderBytes, kFirstInterval);
+    recorder_.reset(n, options_.recorder, kFirstInterval);
     membership_.clear();
     renderer_->bindSim(*sim_);
     rebuild_ = true;
@@ -541,7 +614,7 @@ void Engine::beginRun() {
     drain();
     const Staging& s = builder_.staging();
     renderer_->setMaterials(materials_);
-    recorder_.reset(sim_->particles(), options_.recorderBytes, kFirstInterval);
+    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
     analyzer_.reset(materials_, sim_->config().particleMass);
     bookmarks_.clear();
     clumps_.clear();
@@ -614,7 +687,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
 
     stamp();
     double spent = 0;  // nanoseconds
-    const double budget = (options_.solverMs > 0 ? options_.solverMs : governor_.plan().solverMs) * 1e6;
+    const double budget = (options_.solverMs > 0 ? options_.solverMs : hidden() ? kBackgroundMs : governor_.plan().solverMs) * 1e6;
     const GpuSim::Mark mark = [&](const GpuSim::Slice& slice) {
         s.marks.push_back(slice);
         spent += passNs_[size_t(slice.pass)] * slice.count;
@@ -640,6 +713,16 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
             sim_->recordHandover(cmd);
             --settleLeft_;
         }
+    } else if (mode_ == RunMode::Running && !full && hidden()) {
+        // No picture to keep an even pace for: every finished cycle is handed over at once.
+        while (sim_->cycleReady() || (room() && sim_->recordCycle(cmd, admit, mark))) {
+            sim_->recordHandover(cmd);
+            liveTime_ += cycleTime();
+            ++cyclesDone_;
+            totalSteps_ += GpuSim::kCycle;
+        }
+        pacer_.reset();
+        liveShown_ = std::max(liveShown_, liveTime_ - (2.0 - pacer_.shown()) * cycleTime());
     } else if (mode_ == RunMode::Running && !full) {
         const double h = cycleTime();
         auto phase = [&] { return double(cyclesDone_) + sim_->progress(passNs_); };
@@ -679,6 +762,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
 }
 
 void Engine::pause() {
+    launchPending_ = false;  // a run that waits for its planets to settle does not begin
     if (mode_ == RunMode::Running) mode_ = RunMode::Paused;
 }
 
@@ -693,7 +777,7 @@ void Engine::reset() {
     mode_ = RunMode::Staged;
     ++runId_;
     launchPending_ = launchNow_ = playing_ = false;
-    recorder_.reset(sim_->particles(), options_.recorderBytes, kFirstInterval);
+    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
     analyzer_.reset(materials_, sim_->config().particleMass);
     bookmarks_.clear();
     clumps_.clear();
@@ -740,6 +824,11 @@ void Engine::advanceReplay(double dt) {
     if (mode_ != RunMode::Replay || !playing_) return;
     const double from = playhead_;
     playhead_ = std::clamp(from + replaySpeed_ * kPace * dt, recorder_.startTime(), recorder_.endTime());
+    // Frames that come back from storage are asked for a few ahead, so none has to be waited for.
+    const size_t was = recorder_.indexAt(from), at = recorder_.indexAt(playhead_);
+    for (size_t i = was; i < at; ++i) recorder_.prefetch(i + 1 + kReplayAhead);
+    for (size_t i = was; i > at; --i)
+        if (i > kReplayAhead) recorder_.prefetch(i - 1 - kReplayAhead);
     for (const ImpactEvent& e : bookmarks_)
         if ((from < e.time) != (playhead_ < e.time)) feel(eventStrength(e));
     if (playhead_ == (replaySpeed_ > 0 ? recorder_.endTime() : recorder_.startTime())) playing_ = false;
@@ -796,6 +885,8 @@ void Engine::loadReplayFrame(Slot& s, uint32_t index) {
         std::memcpy(out, snap.words.get(), recorder_.bytesPerSnapshot());
         held = key;
     };
+    if (recorder_[k.a].serial * 2 + 1 != s.snapA) recorder_.prefetch(k.a);  // both at once, and as a whole
+    if (recorder_[k.b].serial * 2 + 1 != s.snapB) recorder_.prefetch(k.b);
     load(recorder_[k.a], s.snapA, in.snapA);
     load(recorder_[k.b], s.snapB, in.snapB);
 }

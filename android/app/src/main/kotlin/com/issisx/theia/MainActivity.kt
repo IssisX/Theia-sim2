@@ -1,6 +1,8 @@
 package com.issisx.theia
 
+import android.Manifest
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
@@ -9,7 +11,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.safeDrawing
@@ -33,7 +35,6 @@ import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.issisx.theia.engine.Legends
 import com.issisx.theia.engine.SimSurface
-import com.issisx.theia.engine.SimViewModel
 import com.issisx.theia.engine.fastestHz
 import com.issisx.theia.model.Posture
 import com.issisx.theia.model.RunMode
@@ -55,19 +56,23 @@ private val FONTS = TheiaFonts(
 )
 
 class MainActivity : ComponentActivity() {
-    private val model: SimViewModel by viewModels()
+    private val model by lazy { (application as TheiaApp).model }
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
+        windows++
         setContent {
             LaunchedEffect(Unit) {
                 repeatOnLifecycle(Lifecycle.State.STARTED) { model.follow { display?.fastestHz() ?: 60f } }
             }
             val state by model.state.collectAsStateWithLifecycle()
             val posture = posture()
+            val underWay = state.telemetry.launchPending || state.telemetry.mode == RunMode.RUNNING
+            LaunchedEffect(underWay) { if (underWay) askForNotifications() }
             LaunchedEffect(posture) { Log.i("theia", "layout: $posture") }
             val view = LocalView.current
             SideEffect {
@@ -87,6 +92,37 @@ class MainActivity : ComponentActivity() {
                 back = { enabled, onBack -> BackHandler(enabled, onBack) },
             ) { modifier, onTap -> AndroidView({ SimSurface(it, model) }, modifier, update = { it.onTap = onTap }) }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.comeBack()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && model.leave()) RunService.start(this)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        windows--
+        // Closed for good with no run going on: give the memory back.
+        if (isFinishing && windows == 0 && !model.away.value) (application as TheiaApp).viewModelStore.clear()
+    }
+
+    /** Once, with the first run: from then on leaving the app shows how the run is doing. It goes on either way. */
+    private fun askForNotifications() {
+        val asked = getPreferences(MODE_PRIVATE)
+        if (asked.getBoolean(ASKED, false)) return
+        asked.edit().putBoolean(ASKED, true).apply()
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private companion object {
+        const val ASKED = "asked_for_notifications"
+        var windows = 0  // Android may open a new one before it has taken the old one apart
     }
 
     @Composable
