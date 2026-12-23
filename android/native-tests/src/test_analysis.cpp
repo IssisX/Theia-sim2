@@ -130,6 +130,22 @@ TEST("analysis/theia on its way in is not counted as disk, debris or planet") {
     CHECK_NEAR(a.outcome.escapingPercent, 100.0 * 150 / 1150, 1e-3);
 }
 
+TEST("analysis/the view follows escaping debris only for a while") {
+    const Body near{{0, 5.0, 0}, {std::sqrt(1.06 / 5.0), 0, 0}, 60, 0};
+    for (const double away : {8.0, 20.0}) {
+        World w;
+        for (const Body& b : {planet(), near, Body{{-away, 0, 0}, {-1.5, 0, 0}, 40, 0}}) w.add(b);
+        ClumpFinder finder;
+        finder.reset(w.material, kMass);
+        Analysis a;
+        finder.analyze(w.frame, a);
+        finder.restore(a.membership, std::vector<Clump>{});  // after the impact
+        finder.analyze(w.frame, a);
+        CHECK_NEAR(a.outcome.escapingPercent, 100.0 * 40 / 1100, 1e-3);
+        CHECK_NEAR(a.outcome.extent, away < 10 ? away : 5.0, 0.6);
+    }
+}
+
 TEST("analysis/identities survive motion and a swap of mass order") {
     World first, second;
     first.add(planet(1000));

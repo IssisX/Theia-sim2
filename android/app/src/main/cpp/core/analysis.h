@@ -47,7 +47,7 @@ struct Outcome {
     double moonSeedMassLunar = 0;     // everything bound in moon-seeds
     double peakTempK = 0;             // hottest 0.1 % of the mass
     double escapeSpeed = 0;           // at the planet's surface
-    double extent = 0;                // distance from Earth that holds all but 0.6 % of the mass
+    double extent = 0;                // distance from Earth that holds almost all of the mass, not counting what has left
 };
 
 struct Analysis {

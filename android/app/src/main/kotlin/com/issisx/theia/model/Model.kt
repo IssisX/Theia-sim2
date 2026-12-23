@@ -161,8 +161,8 @@ data class Preset(val name: String, val summary: String, val params: ImpactParam
 
 val PRESETS = listOf(
     Preset("Canonical", "Mars-size impactor, grazing at escape speed", ImpactParams()),
-    Preset("Fast spin", "Small fast impactor", ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
+    Preset("Small and fast", "5 % of the mass at twice escape speed", ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
     Preset("Hit and run", "Steep and fast; Theia survives", ImpactParams(angleDeg = 60f, velocity = 1.35f, massRatio = 0.18f)),
-    Preset("Head-on", "No angular momentum, almost no disk", ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
+    Preset("Head-on", "Almost no spin, almost no disk", ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
     Preset("Equal halves", "Two half-Earths merge", ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f)),
 )

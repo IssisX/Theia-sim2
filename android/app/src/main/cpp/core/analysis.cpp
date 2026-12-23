@@ -11,6 +11,7 @@ namespace {
 constexpr uint32_t kMinMembers = 12;
 constexpr double kRocheMoonDensity = 3300.0 / units::kDensityKgM3;
 constexpr double kMinEventMassLunar = 0.2;
+constexpr float kFarewell = 10.0f;   // R_earth; the camera follows escaping matter this far
 constexpr double kContactGap = 0.8;  // R_earth; farther out, a vanished clump dispersed instead of hitting
 
 }  // namespace
@@ -165,11 +166,6 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     const size_t r98 = size_t(double(radii.size() - 1) * 0.98);
     std::nth_element(radii.begin(), radii.begin() + std::ptrdiff_t(r98), radii.end());
     o.planetRadius = radii[r98];
-    radii.resize(n);
-    for (uint32_t i = 0; i < n; ++i) radii[i] = length(f.pos[i] - ec);
-    const size_t outer = size_t(double(n - 1) * 0.994);
-    std::nth_element(radii.begin(), radii.begin() + std::ptrdiff_t(outer), radii.end());
-    o.extent = radii[outer];
 
     // Persistent identities: inherit the id that most members carried in the previous snapshot.
     std::vector<uint32_t> ids(out.clumps.size(), 0);
@@ -218,6 +214,7 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     // unbound matter escapes, the rest falls back; iterate because fallback changes the mass.
     o.planetMass = earth.mass;
     double disk = 0, diskIron = 0, escaping = 0;
+    std::vector<uint8_t> leaving(n, 0);
     for (int pass = 0; pass < 4; ++pass) {
         double fallback = 0;
         disk = diskIron = escaping = 0;
@@ -240,6 +237,7 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
                 bound = e.bound;
                 periapsis = e.periapsis;
             }
+            leaving[i] = !bound;
             if (!bound) escaping += mass_;
             else if (periapsis > o.planetRadius) {
                 disk += mass_;
@@ -256,6 +254,15 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     o.diskIronFraction = disk > 0 ? diskIron / disk : 0;
     o.escapingPercent = totalMass > 0 ? 100.0 * escaping / totalMass : 0;
     o.escapeSpeed = std::sqrt(2.0 * o.planetMass / o.planetRadius);
+
+    radii.clear();
+    for (uint32_t i = 0; i < n; ++i) {
+        const float d = length(f.pos[i] - ec);
+        if (!leaving[i] || d < kFarewell) radii.push_back(d);
+    }
+    const size_t outer = size_t(double(radii.size() - 1) * 0.994);
+    std::nth_element(radii.begin(), radii.begin() + std::ptrdiff_t(outer), radii.end());
+    o.extent = radii[outer];
 
     double seeds = 0;
     for (size_t g = 0; g < out.clumps.size(); ++g) {
