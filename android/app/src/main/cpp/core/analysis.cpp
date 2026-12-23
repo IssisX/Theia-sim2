@@ -9,6 +9,7 @@ namespace theia {
 namespace {
 
 constexpr uint32_t kMinMembers = 12;
+constexpr double kMinClumpLunar = 0.1;  // smaller pieces are debris, however many particles they have
 constexpr double kRocheMoonDensity = 3300.0 / units::kDensityKgM3;
 constexpr double kMinEventMassLunar = 0.2;
 constexpr float kFarewell = 10.0f;   // R_earth; the camera follows escaping matter this far
@@ -106,8 +107,9 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
         if (cellOf_[i] != ~0u) ++count[find(i)];
     struct Group { uint32_t root, count; };
     std::vector<Group> groups;
+    const uint32_t least = std::max(kMinMembers, uint32_t(std::ceil(kMinClumpLunar * units::kLunarMass / mass_)));
     for (uint32_t i = 0; i < n; ++i)
-        if (count[i] >= kMinMembers) groups.push_back({i, count[i]});
+        if (count[i] >= least) groups.push_back({i, count[i]});
     std::sort(groups.begin(), groups.end(),
               [](const Group& a, const Group& b) { return a.count != b.count ? a.count > b.count : a.root < b.root; });
     if (groups.size() > kMaxClumps) groups.resize(kMaxClumps);

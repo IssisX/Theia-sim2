@@ -75,6 +75,14 @@ public:
     }
     void take(const Box& b) { taken_.push_back(b); }
 
+    // Tags cover neither bodies nor each other as long as there is room elsewhere.
+    void addBody(float x, float y, float r) { bodies_.push_back({x, y, r}); }
+    bool clear(const Box& b) const {
+        return fits(b) && std::none_of(bodies_.begin(), bodies_.end(), [&](const Vec3f& c) {
+                   return std::hypot(c.x - std::clamp(c.x, b.x0, b.x1), c.y - std::clamp(c.y, b.y0, b.y1)) < c.z;
+               });
+    }
+
     // Centers the text on the first wish that is free, otherwise on the first one, pushed inside.
     void put(std::initializer_list<Vec3f> wishes, const std::string& s, float size, const Color& c) {
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
@@ -94,11 +102,11 @@ public:
 private:
     DrawList& d_;
     std::vector<Box> taken_;
+    std::vector<Vec3f> bodies_;  // center and radius in pixels
 };
 
-// Name tag tied to the body's limb by a short leader. Eight places are tried, starting with the
-// one used last, so tags do not hop around while bodies pass each other. With no place left, the
-// tag is pushed back into view.
+// Name tag tied to the body's limb by a short leader. It stays where it was in the previous frame
+// for as long as it covers nothing there, so tags do not hop around while bodies pass each other.
 void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory) {
     float x, y, depth;
     const CameraMatrices& cam = d.camera();
@@ -124,18 +132,26 @@ void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tra
     auto boxOf = [&](const Place& p) {
         return Box{p.side > 0 ? p.ex : p.ex - w, p.ey - line, p.side > 0 ? p.ex + w : p.ex, p.ey - line + h};
     };
+    // Close to the edge a tag is pushed back into view.
+    auto pushed = [&](int k) {
+        Place p = place(k);
+        const Vec3f push = tags.inward(boxOf(p));
+        p.ex += push.x;
+        p.ey += push.y;
+        return p;
+    };
+    auto cost = [&](int k) {
+        return tags.clear(boxOf(place(k))) ? 0 : tags.clear(boxOf(pushed(k))) ? 1 : tags.fits(boxOf(place(k))) ? 2 : 3;
+    };
     int pick = memory ? *memory & 7 : 0;
-    if (!tags.fits(boxOf(place(pick))))
+    if (int best = cost(pick); best > 1)
         for (int k = 0; k < 8; ++k)
-            if (tags.fits(boxOf(place(k)))) {
+            if (const int c = cost(k); c < best) {
+                best = c;
                 pick = k;
-                break;
             }
     if (memory) *memory = uint8_t(pick);
-    Place p = place(pick);
-    const Vec3f push = tags.inward(boxOf(p));
-    p.ex += push.x;
-    p.ey += push.y;
+    const Place p = pushed(pick);
     tags.take(boxOf(p));
     d.line2d(p.ax, p.ay, p.ex, p.ey, c.withAlpha(0.8f), 1.0f);
     d.line2d(p.ex, p.ey, p.ex + p.side * d.dp(5), p.ey, c.withAlpha(0.8f), 1.0f);
@@ -390,6 +406,8 @@ void paintScene(DrawList& d, const ScenePaint& p) {
     // Tags lean away from Earth; Earth's own sits on the left, where the next blow does not come from.
     float x, y, depth, earthX = 0;
     d.camera().project(s.earth().pos, earthX, y, depth);
+    for (const SceneBody& b : s.bodies)
+        if (float bx, by, bz; d.camera().project(b.pos, bx, by, bz)) tags.addBody(bx, by, b.radius / d.camera().pixelSize(bz));
     size_t shown = 0;
     for (const SceneBody& b : s.bodies)
         if (shown++ < 8)

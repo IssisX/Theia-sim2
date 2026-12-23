@@ -1,4 +1,4 @@
-// Framing and labels: the picture has to stay clear of the interface panels.
+// Framing and labels: the picture has to stay clear of the interface panels, and tags of the planets.
 #include "check.h"
 #include "engine/scene.h"
 
@@ -90,4 +90,41 @@ TEST("camera/labels stay out from under the panels") {
                 }
             }
     }
+}
+
+TEST("camera/name tags do not cover the planets") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    ScenarioBuilder builder;
+    Scene scene = sceneFromStaging(builder.stage(ImpactParams{}));
+    const Vec3f earth = scene.earth().pos;
+    std::array<uint8_t, 64> memory{};  // tags keep their place from step to step, like in the app
+    int covered = 0, apart = 0;
+    for (int step = 0; step < 360; ++step) {
+        const float a = float(step) * float(kPi) / 180.0f;
+        SceneBody& moon = scene.bodies[1];
+        moon.radius = 0.3f;
+        moon.pos = earth + Vec3f{2.4f * std::cos(a), 2.4f * std::sin(a), 0};
+        const CameraMatrices m = cameraFor(kLayouts[0], 4.0).matrices();
+        DrawList d;
+        d.begin(lines.data(), glyphs.data(), m, 2.625f);
+        ScenePaint paint{scene};
+        paint.overlays = OVERLAY_LABELS;
+        paint.labelMemory = &memory;
+        paintScene(d, paint);
+        struct Disc { float x, y, r; } disc[2];
+        for (int i = 0; i < 2; ++i) {
+            float depth;
+            CHECK(m.project(scene.bodies[i].pos, disc[i].x, disc[i].y, depth));
+            disc[i].r = scene.bodies[i].radius / m.pixelSize(depth);
+        }
+        // In front of Earth there is no other place for the smaller body's tag.
+        if (std::hypot(disc[1].x - disc[0].x, disc[1].y - disc[0].y) < disc[0].r + disc[1].r) continue;
+        ++apart;
+        for (const Disc& b : disc)
+            for (uint32_t i = 0; i < d.glyphCount(); ++i)
+                covered += std::hypot(glyphs[i].rect.x + glyphs[i].rect.z / 2 - b.x, glyphs[i].rect.y + glyphs[i].rect.w / 2 - b.y) < b.r;
+    }
+    CHECK(apart > 180);
+    CHECK_NEAR(covered, 0, 0.5);
 }

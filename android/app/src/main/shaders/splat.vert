@@ -86,19 +86,30 @@ void main() {
     if (escaping && (fr.mode.y & OVERLAY_ESCAPE) != 0u) emission = emission * 0.5 + vec3(0.10, 0.42, 0.62);
     if (fr.mode.w != 0u && clump == fr.mode.w) emission = emission * 1.25 + vec3(0.03, 0.05, 0.05);
 
+    // Loose rock and iron have too few neighbors to act as a fluid, and their kernels would smear
+    // them over several Earth radii until nothing can be seen. Such a particle is drawn as the ball
+    // it condenses to, with a soft edge, so no debris goes missing.
+    float loose = (1.0 - smoothstep(0.01, 0.045, rho)) * (1.0 - smoothstep(3600.0, 5000.0, tempK));
+    float radius = 2.0 * h, tau = kappa * column;
+    if (loose > 0.0) {
+        float ball = 1.4 * pow(mass / (4.189 * (iron ? 0.338 : 0.152)), 1.0 / 3.0);
+        radius *= pow(ball / radius, loose);
+        tau *= pow(4.0 / tau, loose);
+        if (mode == VIEW_THERMAL) albedo = mix(albedo, vec3(0.034, 0.027, 0.023), loose);  // cold slag stays visible
+    }
+
     // Sub-pixel particles keep their total light by growing to one pixel and thinning out.
-    float radius = 2.0 * h;
     float pixel = z * 2.0 / (fr.camPos.w * fr.target.y);
     float grown = max(radius, 1.1 * pixel);
-    float tau = kappa * column * (radius * radius) / (grown * grown);
+    tau *= (radius * radius) / (grown * grown);
     tau = max(tau, 0.02 * condensed) / keep;
     // The fragment stage drops opacity below SPLAT_CUTOFF; end the quad exactly there.
     float inner = sqrt(max(1.0 - pow(SPLAT_CUTOFF / tau, 1.0 / 6.0), 0.0));
     vUv = corner * inner;
 
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
-    vNormal = vec4(dot(n, fr.camRight.xyz), dot(n, fr.camUp.xyz), -dot(n, fr.camForward.xyz),
-                   smoothstep(0.06, 0.3, surface) * condensed);
+    vNormal = vec4(vec3(dot(n, fr.camRight.xyz), dot(n, fr.camUp.xyz), -dot(n, fr.camForward.xyz)) * (1.0 - loose),
+                   max(smoothstep(0.06, 0.3, surface) * condensed, loose));
     vEmission = vec4(emission, tau);
     vAlbedo = vec4(albedo, z);
     vec3 world = p.posH.xyz + (fr.camRight.xyz * vUv.x + fr.camUp.xyz * vUv.y) * grown;
