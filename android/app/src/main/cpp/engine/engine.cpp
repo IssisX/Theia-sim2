@@ -20,7 +20,7 @@ constexpr double kMeasureAfter = 1.5;
 constexpr uint32_t kTiers[] = {8192, 16384, 32768, 65536, 131072};
 constexpr float kNear = 0.05f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
-constexpr float kCoreShine = 0.85f;  // share of the iron core seen through a thin layer of rock
+constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
 constexpr double kEscapeKms = 5.0;        // the escape shell marks where this speed is just enough
 constexpr double kShockLife = 3.2;        // code time a shock shell stays visible
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull

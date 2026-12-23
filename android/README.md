@@ -22,6 +22,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   temperatures and sizes blend from one physics step to the next, so slow motion has no jumps.
 - **Load and heat:** when frames run late or Android reports heat, the app lowers render resolution and physics pace.
   With particles on "Auto", it measures the phone's GPU once and picks the count from that.
+- **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
+  rock in front of it. The softness setting blends that into a glowing volume. At 0, the default, nothing is blurred,
+  sorted or blended, which is also the cheapest way to draw.
 - **Nothing hidden:** glow only brightens what is there. Loose debris that is too thin to act as a fluid is drawn as
   the ball of rock or iron each particle stands for.
 - **Replay:** the GPU writes 24 bytes per particle at regular simulated times into at most 384 MB. Playback reads

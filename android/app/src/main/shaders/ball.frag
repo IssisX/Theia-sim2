@@ -18,11 +18,11 @@ void main() {
     // Contact shading: the part of a ball that points into its body lies in the gap between neighbors.
     float gap = mix(1.0, smoothstep(-0.25, 0.85, dot(n, vBody.xyz)), 0.72 * vBody.w);
     float lit = max(dot(n, sun), 0.0) * mix(1.0, smoothstep(-0.25, 0.45, dot(vBody.xyz, sun)), vBody.w);
-    gap *= mix(1.0, 0.50 + 0.55 * max(vBody.z, 0.0), vBody.w);  // rounds the body as a whole
+    gap *= mix(1.0, 0.62 + 0.42 * max(vBody.z, 0.0), vBody.w);  // rounds the body as a whole
     vec3 c;
     if (fr.mode.x == VIEW_THERMAL) {
         float sheen = pow(max(dot(n, normalize(sun + vec3(0.0, 0.0, 1.0))), 0.0), 40.0);
-        c = vGlow.rgb * (0.30 + 0.80 * n.z * n.z) + vCrust.rgb * (0.10 + 1.5 * lit + 0.9 * sheen * lit);
+        c = vGlow.rgb * (0.30 + 0.80 * n.z * n.z) + vCrust.rgb * (0.22 + 1.4 * lit + 0.9 * sheen * lit);
     } else {
         c = vGlow.rgb * (0.34 + 0.72 * lit);
     }

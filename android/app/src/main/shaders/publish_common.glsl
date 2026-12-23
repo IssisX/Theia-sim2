@@ -22,9 +22,10 @@ void listBall(uint i, vec3 rel, float z, float rho, float surface, vec3 normal, 
     vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;  // tangent of the half angles
     vec2 at = vec2(dot(rel, fr.camRight.xyz), -dot(rel, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * z;
     if (any(greaterThan(abs(at), half_ * z + 1.5 * r))) return;
-    if (condensedShare(rho) > 0.5) {
+    // Iron only knows the way out of its core, so a lone drop in the rock looks buried. It always stays.
+    if (!iron && condensedShare(rho) > 0.5) {
         if (surface < 0.05) return;
-        if (surface > 0.15 && dot(normal, rel) > 0.5 * length(normal) * length(rel)) return;  // far side
+        if (surface > 0.15 && dot(normal, rel) > 0.7 * length(normal) * length(rel)) return;  // far side
     }
     uint layer = iron && fr.quality.w > 0.0 ? 1u : 0u;
     visible[layer * fr.mode.z + atomicAdd(drawArgs[layer * 5u], 6u) / 6u] = i;

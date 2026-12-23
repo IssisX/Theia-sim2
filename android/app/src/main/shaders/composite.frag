@@ -87,6 +87,10 @@ void main() {
         }
     }
 
+    if (color == vec3(0.0)) {  // most of the picture is empty space
+        outColor = vec4(0.0, 0.0, 0.0, soft < 1.0 ? 0.0 : 1.0);
+        return;
+    }
     if (fr.mode.x == VIEW_THERMAL) {
         float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
         color = max(mix(vec3(luma), color, 1.18), 0.0);  // offset the desaturation of the filmic curve

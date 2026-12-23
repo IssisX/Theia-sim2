@@ -13,7 +13,7 @@ vec4 ballLayers(vec2 uv) {
     vec3 iron = textureLod(ironTex, uv, 0.0).rgb;
     if (d >= rock.a) return vec4(iron, d);
     float cover = fr.range.x / d - fr.range.x / rock.a;  // rock in front, in Earth radii
-    return vec4(mix(rock.rgb, iron, fr.quality.w * exp(-0.55 * cover)), rock.a);
+    return vec4(mix(rock.rgb, iron, fr.quality.w * exp(-0.35 * cover)), rock.a);
 }
 float ballDepth(vec2 uv) {
     float d = textureLod(rockDepthTex, uv, 0.0).r;
