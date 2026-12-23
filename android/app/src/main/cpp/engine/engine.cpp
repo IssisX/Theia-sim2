@@ -729,6 +729,7 @@ void Engine::branchHere() {
     const Recorder::Bracket k = recorder_.bracket(playhead_);
     recorder_.truncate(recorder_[k.fraction < 0.5 ? k.a : k.b].time);
     const Snapshot& at = recorder_.back();
+    THEIA_LOGI("Branched at %.2f h", units::hours(at.time));
 
     const size_t n = sim_->particles();
     ParticleFrame f;

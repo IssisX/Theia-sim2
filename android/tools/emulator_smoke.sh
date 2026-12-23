@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, waits for a real impact,
-# heats the phone, replays, taps controls and goes through unfolded, tabletop and cover layout.
+# heats the phone, saves, replays, branches and goes through unfolded, tabletop and cover layout.
 # Records screenshots and logs on the way and reports only what it has seen.
 # Usage: emulator_smoke.sh APK OUTPUT_DIR
 set -euo pipefail
@@ -44,8 +44,8 @@ alive() {
     exit 1
 }
 
-# Taps the control with this text. The dump fails while the screen keeps changing, so it is retried.
-tap() {
+# Prints the center of the control with this text. The dump fails while the screen keeps changing, so it is retried.
+locate() {
     for _ in $(seq 12); do
         adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" > /dev/null 2>&1 || true
         adb shell cat /sdcard/ui.xml > "$out/ui.xml" 2>/dev/null || true
@@ -58,12 +58,16 @@ if m:
     print((x0 + x1) // 2, (y0 + y1) // 2)
 PY
 )
-        [ -n "$at" ] && adb shell input tap $at && return
+        [ -n "$at" ] && echo "$at" && return
         sleep 5
     done
-    echo "::error title=Emulator::no \"$1\" on the screen"
-    shot missing
-    exit 1
+    { echo "::error title=Emulator::no \"$1\" on the screen"; shot missing; } >&2
+    return 1
+}
+
+tap() {
+    spot=$(locate "$1")
+    adb shell input tap $spot
 }
 
 # Waits for a line of the app's own log. Usage: logged PATTERN SECONDS
@@ -121,6 +125,7 @@ adb shell cmd thermalservice reset
 alive "while hot"
 
 tap Pause
+tap "Save run"
 tap Velocity
 tap TOP
 sleep 3
@@ -132,6 +137,17 @@ sleep 6
 shot 5-replay
 alive "after replaying and changing the view"
 seen+=("pause, view mode, camera and timeline taps")
+
+tap "Branch from here"
+if logged "Branched at" 60; then
+    sleep 20
+    seen+=("branching from the replay")
+else
+    echo "::warning title=Emulator::did not branch"
+fi
+shot 6-branched
+alive "after branching"
+tap Pause
 
 # Android takes the place of the hinge from this setting. It is an upright line in the middle of the
 # standing screen, at the screen's own size, and lies flat across it after the turn.
@@ -145,7 +161,7 @@ half=$(posture HALF_OPENED)
 adb shell settings put system user_rotation 1
 if logged "layout: Tabletop" 40; then seen+=("tabletop layout"); else echo "::warning title=Emulator::no tabletop layout"; fi
 sleep 10
-shot 6-tabletop
+shot 7-tabletop
 alive "half folded"
 [ -z "$half" ] || adb shell cmd device_state state reset
 adb shell settings delete global display_features
@@ -154,7 +170,7 @@ adb shell settings put system user_rotation 0
 adb shell wm size 484x1188
 adb shell wm density 210
 sleep 10
-shot 7-cover
+shot 8-cover
 alive "on the cover screen"
 logged "layout: Cover" 5 && seen+=("cover layout")
 
@@ -162,7 +178,16 @@ adb shell input keyevent KEYCODE_HOME
 sleep 3
 adb shell am start -W -n "$activity" > /dev/null
 sleep 5
-shot 8-back
+shot 9-back
 alive "after leaving and coming back"
 seen+=("left and came back")
+
+adb shell am force-stop "$app"
+adb shell am start -W -n "$activity" > /dev/null
+sleep 15
+tap Runs
+locate "Pick two runs to compare them." > /dev/null
+shot 10-saved-run
+alive "after a restart"
+seen+=("saved run still there after a restart")
 echo "::notice title=Emulator::seen without a crash: $(printf '%s; ' "${seen[@]}")"
