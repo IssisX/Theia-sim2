@@ -39,7 +39,7 @@ def check(apk, abis):
     print(apk)
     run = lambda *cmd: subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
     badging = run(newest_tool("aapt2"), "dump", "badging", apk).stdout
-    expect("package: name='com.issisx.theia'" in badging, "application id")
+    expect("package: name='com.issisx.theiaimpact3d'" in badging, "application id")
     expect("dkVersion:'33'" in badging, "minimum Android 13 (API 33)")
     expect("targetSdkVersion:'36'" in badging, "targets API 36")
     expect("launchable-activity: name='com.issisx.theia.MainActivity'" in badging, "launcher entry")
