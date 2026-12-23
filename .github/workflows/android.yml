@@ -60,7 +60,7 @@ jobs:
       - name: Install the NDK and CMake if the runner lacks them
         run: |
           for package in "ndk;30.0.16248370" "cmake;3.31.5"; do
-            [ -d "$ANDROID_HOME/${package/;//}" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$package" > /dev/null
+            [ -d "$ANDROID_HOME/${package/;//}" ] || { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$package" > /dev/null
           done
       - name: Test, lint and build
         run: ./gradlew --continue testDebugUnitTest lintDebug assembleDebug assembleRelease 2>&1 | tee gradle.log
@@ -122,7 +122,9 @@ jobs:
       - name: Install the emulator
         run: |
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          yes | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          "$tools/sdkmanager" --list 2> /dev/null | grep -oE 'system-images;android-3[6-9][^ ]*x86_64' | sort -u || true
+          { yes || true; } | "$tools/sdkmanager" emulator platform-tools "$IMAGE" | tail -5
+          "$tools/avdmanager" list device -c
           echo no | "$tools/avdmanager" create avd --name theia --package "$IMAGE" --device pixel_fold
       - name: Start the app and look at it
         run: bash android/tools/emulator_smoke.sh app-debug.apk smoke
