@@ -66,10 +66,10 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | Kotlin bridge against the real engine with a stand-in for the screen | 26 of 26 steps, including fold size changes and losing the surface |
 
 **How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the
-largest fragment falls back, and that changes with every detail: the same
-impact with six random arrangements of 8,192 particles leaves a disk of 1.3 to 1.9 lunar masses and a largest moon
-seed of 0.4 to 1.3. The first solver scatters just as widely, so the faster one did not change the physics: disk 1.2
-to 1.8, seed 0.3 to 1.2 in three runs.
+largest fragment falls back, and that changes with every detail: at five angles between 44.6° and 45.4° (8,192
+particles, 6 hours) the disk holds 1.0 to 2.0 lunar masses and the largest moon seed 0.1 to 1.1. The first, slower
+solver left more in the same five runs: 1.3 to 2.0 and 0.8 to 1.4. **Whether that is chance or a flaw of the faster
+solver is still open.**
 [Published runs](https://www2.boulder.swri.edu/~robin/canup2004a.pdf) of this kind of impact with 20,000 to 120,000
 particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed survives in one piece is
 [only settled above three million particles](https://ar5iv.labs.arxiv.org/html/2210.01814), more than a phone can run.
