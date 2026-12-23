@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +46,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -201,7 +203,52 @@ internal fun Chip(
     }
 }
 
-/** Equal-width choices, wrapped to [columns] per row. */
+/**
+ * Choices side by side, at most [columns] in a row. Before a word would be cut, short choices give
+ * width to long ones, and when that is not enough the choices wrap into more rows.
+ */
+@Composable
+internal fun FitGrid(columns: Int, modifier: Modifier = Modifier, gap: Dp = 4.dp, content: @Composable () -> Unit) {
+    Layout(content, modifier) { cells, constraints ->
+        val space = gap.roundToPx()
+        val need = cells.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val rows = fitRows(need, columns, constraints.maxWidth, space)
+        var next = 0
+        val lines = rows.map { widths -> widths.map { cells[next++].measure(Constraints.fixedWidth(it)) } }
+        layout(constraints.maxWidth, lines.sumOf { line -> line.maxOf { it.height } } + space * maxOf(lines.size - 1, 0)) {
+            var y = 0
+            for (line in lines) {
+                var x = 0
+                for (cell in line) {
+                    cell.placeRelative(x, y)
+                    x += cell.width + space
+                }
+                y += line.maxOf { it.height } + space
+            }
+        }
+    }
+}
+
+/** The cell widths of every row, for cells that [need] these widths: the fewest rows that hold them all. */
+internal fun fitRows(need: List<Int>, columns: Int, width: Int, space: Int): List<List<Int>> {
+    if (need.isEmpty()) return emptyList()
+    fun inRow(rows: Int) = (need.size + rows - 1) / rows
+    var rows = inRow(columns.coerceAtLeast(1))
+    while (rows < need.size && need.chunked(inRow(rows)).any { it.sum() + space * (it.size - 1) > width }) rows++
+    val slots = inRow(rows)
+    val free = width - space * (slots - 1)
+    val even = List(slots) { free * (it + 1) / slots - free * it / slots }
+    return need.chunked(slots).map { row ->
+        if (need.max() <= even.min()) {
+            even.take(row.size)
+        } else {
+            val spare = width - space * (row.size - 1) - row.sum()
+            row.mapIndexed { i, w -> (w + spare * (i + 1) / row.size - spare * i / row.size).coerceIn(0, width) }
+        }
+    }
+}
+
+/** Equal-width cells, wrapped to [columns] per row. */
 @Composable
 internal fun <T> ChoiceGrid(
     items: List<T>,

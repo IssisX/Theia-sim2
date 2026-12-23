@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -44,8 +45,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.Covered
 import com.issisx.theia.model.RunMode
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -68,6 +71,8 @@ internal fun CoverLayout(screen: Screen) {
     var chromePx by remember { mutableIntStateOf(0) }
     var pillPx by remember { mutableIntStateOf(0) }
     var aimPx by remember { mutableIntStateOf(0) }
+    var cameraPx by remember { mutableIntStateOf(0) }
+    var corner by remember { mutableStateOf(IntOffset.Zero) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenPx = constraints.maxHeight
@@ -106,7 +111,7 @@ internal fun CoverLayout(screen: Screen) {
                     }
                 }
             } else if (!memory.sheetOpen) {
-                Legend(screen.legend(state.viewMode), Modifier.padding(start = 8.dp).width(200.dp))
+                Legend(screen.legend(state.viewMode), Modifier.padding(start = 8.dp).onCorner { corner = it }.width(200.dp))
             }
         }
 
@@ -118,7 +123,8 @@ internal fun CoverLayout(screen: Screen) {
                         // Two columns in a short window, such as split screen.
                         val room = screenPx - topPx - chromePx - pillPx
                         CameraColumn(
-                            state.camera, screen.actions, Modifier.align(Alignment.End).padding(bottom = 6.dp),
+                            state.camera, screen.actions,
+                            Modifier.align(Alignment.End).padding(bottom = 6.dp).onSizeChanged { cameraPx = it.width },
                             columns = if (room < with(density) { 340.dp.roundToPx() }) 2 else 1,
                         )
                     }
@@ -130,8 +136,20 @@ internal fun CoverLayout(screen: Screen) {
             }
             Dock(screen, progress, contentPx, start.value, end.value) { chromePx = it }
         }
-        val aimCover = if (aiming && !memory.sheetOpen) aimPx + with(density) { 6.dp.roundToPx() } else 0
-        ReportInsets(screen.actions, 0, topPx + aimCover, 0, pillPx + chromePx + if (memory.sheetOpen) contentPx else 0)
+        val covered = with(density) {
+            if (memory.sheetOpen) {
+                Covered(top = topPx, bottom = pillPx + chromePx + contentPx)
+            } else {
+                Covered(
+                    top = topPx + if (aiming) aimPx + 6.dp.roundToPx() else 0,
+                    right = cameraPx + (end + 8.dp).roundToPx(),
+                    bottom = pillPx + chromePx,
+                    cornerRight = if (aiming) 0 else corner.x,
+                    cornerBottom = if (aiming) 0 else corner.y,
+                )
+            }
+        }
+        ReportCovered(screen.actions, covered)
     }
 }
 

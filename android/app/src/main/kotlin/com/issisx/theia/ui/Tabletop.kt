@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,6 +31,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.issisx.theia.model.Covered
 import com.issisx.theia.model.Posture
 
 /** Half folded on a table: the picture stands above the hinge, every control lies below it. */
@@ -44,6 +46,7 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
     val end = screen.safeArea.calculateEndPadding(direction)
     var topPx by remember { mutableIntStateOf(0) }
     var bottomPx by remember { mutableIntStateOf(0) }
+    var corner by remember { mutableStateOf(IntOffset.Zero) }
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(with(density) { posture.hingeTop.toDp() }).clipToBounds()) {
@@ -60,7 +63,7 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
                         .widthIn(max = 460.dp),
                 )
                 Box(Modifier.fillMaxWidth().padding(start = 8.dp)) {
-                    Legend(screen.legend(state.viewMode), Modifier.width(200.dp))
+                    Legend(screen.legend(state.viewMode), Modifier.onCorner { corner = it }.width(200.dp))
                 }
             }
             CameraRow(
@@ -121,7 +124,7 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
             }
         }
     }
-    ReportInsets(screen.actions, 0, topPx, 0, bottomPx)
+    ReportCovered(screen.actions, Covered(top = topPx, bottom = bottomPx, cornerRight = corner.x, cornerBottom = corner.y))
 }
 
 /** Fills from [top] pixels down to the bottom of the window. */

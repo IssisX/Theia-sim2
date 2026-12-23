@@ -15,6 +15,8 @@ constexpr double kFirstInterval = 0.1;    // code time between snapshots until t
 constexpr double kEditPause = 0.25;       // seconds without edits before the bodies settle again
 constexpr double kPublishEvery = 0.1;
 constexpr double kStepTargetMs = 20.0;    // cost of one physics step the automatic particle count aims at
+constexpr int kMeasureSteps = 4;          // settling steps, and seconds, before that cost is trusted
+constexpr double kMeasureAfter = 1.5;
 constexpr uint32_t kTiers[] = {8192, 16384, 32768, 65536, 131072};
 constexpr float kNear = 0.05f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
@@ -486,7 +488,10 @@ void Engine::applyParticleCount(uint32_t n) {
 
 // Picks the particle count this GPU can move at a good pace, from the cost of the settling steps.
 void Engine::measureParticleCount() {
-    if (autoMeasured_ || params_.particleCount || !passMeasured_ || settleLeft_ > 0 || work_ != Work::None || drifted_) return;
+    if (autoMeasured_ || params_.particleCount || !passMeasured_ || work_ != Work::None || drifted_) return;
+    // A few steps are enough once the GPU has had time to reach its working clock.
+    const bool warmedUp = options_.settleSteps - settleLeft_ >= kMeasureSteps && now_ - settleBegan_ > kMeasureAfter;
+    if (settleLeft_ > 0 && !warmedUp) return;
     autoMeasured_ = true;
     double nsPerParticle = 0;
     for (double c : passNs_) nsPerParticle += c;
@@ -565,6 +570,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         case Work::Upload:
             sim_->recordUpload(cmd, s.staging, particles_);
             settleLeft_ = options_.settleSteps;
+            settleBegan_ = now_;
             drifted_ = false;
             break;
         case Work::Translate:
@@ -916,7 +922,9 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) 
 
 void Engine::setViewMode(uint32_t mode) { viewMode_ = std::min(mode, uint32_t(VIEW_PHASE)); }
 void Engine::setOverlays(uint32_t mask) { overlays_ = mask; }
-void Engine::setInsets(float l, float t, float r, float b) { camera_.setInsets(l, t, r, b); }
+void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
+    camera_.setInsets(l, t, r, b, cornerX, cornerY);
+}
 
 // --- Camera and touch -----------------------------------------------------------------------------
 

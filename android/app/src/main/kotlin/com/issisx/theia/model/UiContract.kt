@@ -65,9 +65,19 @@ interface SimActions {
     fun renameExperiment(id: Long, name: String)
     fun deleteExperiment(id: Long)
 
-    /** Pixels of the viewport covered by panels, so the scene can center in what is left. */
-    fun setViewportInsets(left: Int, top: Int, right: Int, bottom: Int)
+    /** What panels cover, so the scene centers in the rest and its labels stay readable. */
+    fun setCovered(area: Covered)
 }
+
+/** Pixels of the picture under panels: along each edge, and how far the one in the top left corner reaches. */
+data class Covered(
+    val left: Int = 0,
+    val top: Int = 0,
+    val right: Int = 0,
+    val bottom: Int = 0,
+    val cornerRight: Int = 0,
+    val cornerBottom: Int = 0,
+)
 
 /** How the window is laid out. */
 sealed interface Posture {

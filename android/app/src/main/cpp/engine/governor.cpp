@@ -42,7 +42,9 @@ const Governor::Plan& Governor::update(const Input& in) {
 
     const double frameMs = 1000.0 / plan_.targetFps;
     const double available = frameMs * kGpuUtilization - in.drawMs;
-    plan_.solverMs = plan_.halt ? 0.0 : std::max(available, frameMs * 0.25) * plan_.duty;
+    // Physics keeps a quarter of the frame, also when drawing alone takes longer than planned.
+    const double quarter = std::max(frameMs * 0.25, in.drawMs / 3.0);
+    plan_.solverMs = plan_.halt ? 0.0 : std::max(available, quarter) * plan_.duty;
 
     // Resolution follows the drawing cost, one notch at a time and never flapping.
     const double allowed = frameMs * (in.simulating ? 0.36 : 0.70);

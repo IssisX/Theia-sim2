@@ -1,0 +1,93 @@
+// Framing and labels: the picture has to stay clear of the interface panels.
+#include "check.h"
+#include "engine/scene.h"
+
+using namespace theia;
+
+namespace {
+
+struct Panels { float width, height, left, top, right, bottom, cornerX, cornerY; };
+
+// The screens of a Galaxy Z Fold 6, some with panels folded away, and windows with hardly any room.
+constexpr Panels kLayouts[] = {
+    {1856, 2160, 0, 0, 0, 0, 0, 0},           {1856, 2160, 472, 194, 588, 450, 1012, 494},
+    {1856, 2160, 0, 194, 0, 450, 672, 640},   {2160, 1856, 525, 194, 630, 450, 1064, 494},
+    {968, 2376, 0, 194, 152, 690, 546, 480},  {968, 2376, 0, 194, 0, 1600, 0, 0},
+    {2160, 1856, 0, 182, 0, 131, 546, 440},   {900, 900, 400, 300, 400, 400, 600, 450},
+    {900, 500, 500, 300, 500, 300, 700, 400},
+};
+
+Camera cameraFor(const Panels& p, double radius) {
+    Camera c;
+    c.setViewport(p.width, p.height);
+    c.setInsets(p.left, p.top, p.right, p.bottom, p.cornerX, p.cornerY);
+    c.jumpTo({{0.4, -0.2, 0}, c.framingDistance(radius, 1.0), -1.1, 0.45});
+    for (int i = 0; i < 200; ++i) c.update(0.05);
+    return c;
+}
+
+}  // namespace
+
+TEST("camera/the framed sphere stays clear of every panel") {
+    const double radius = 3.0;
+    for (const Panels& p : kLayouts) {
+        const Camera camera = cameraFor(p, radius);
+        CHECK(camera.settled());
+        const CameraMatrices m = camera.matrices();
+        const bool room = p.width - p.left - p.right > 0 && p.height - p.top - p.bottom > 0;
+        // Its outline, seen from the eye, is a circle of half angle asin(radius / distance).
+        const double d = camera.pose().distance, outline = radius / std::sqrt(1 - radius * radius / (d * d));
+        for (int i = 0; i < 64; ++i) {
+            const float a = float(2 * kPi * i / 64);
+            const Vec3f at = toFloat(camera.pose().target) + (m.right * std::cos(a) + m.up * std::sin(a)) * float(outline);
+            float x, y, depth;
+            CHECK(m.project(at, x, y, depth));
+            CHECK(std::isfinite(x) && std::isfinite(y));
+            if (!room) continue;
+            CHECK(x > p.left - 1 && x < p.width - p.right + 1 && y > p.top - 1 && y < p.height - p.bottom + 1);
+            CHECK(x > p.cornerX - 1 || y > p.cornerY - 1);
+        }
+    }
+    // Without a corner panel nothing is given away: the circle touches the nearer edges.
+    const CameraMatrices all = cameraFor(kLayouts[0], radius).matrices();
+    CHECK_NEAR(all.offsetX, 0.0, 1e-3);
+    CHECK_NEAR(all.offsetY, 0.0, 1e-3);
+    CHECK_NEAR(all.projScale * std::tan(17.0 * kPi / 180.0), 1856.0 / 2160.0, 1e-3);
+}
+
+TEST("camera/labels stay out from under the panels") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    ScenarioBuilder builder;
+    const Staging& staging = builder.stage(ImpactParams{});
+    const Scene staged = sceneFromStaging(staging);
+    // Bodies all around, some of them behind panels.
+    Scene crowded = staged;
+    for (uint32_t i = 0; i < 6; ++i) {
+        SceneBody b = staged.bodies[1];
+        b.id = 3 + i;
+        b.kind = i % 2 ? ClumpKind::MoonSeed : ClumpKind::Clump;
+        b.ordinal = i / 2 + 1;
+        b.radius = 0.2f;
+        b.pos = {4.5f * std::cos(float(i)), 4.5f * std::sin(float(i)), 0};
+        crowded.bodies.push_back(b);
+    }
+    for (const Panels& p : kLayouts) {
+        if (p.width - p.left - p.right < 300 || p.height - p.top - p.bottom < 300) continue;
+        for (double radius : {1.5, 4.0, 9.0})
+            for (const Scene* scene : {&staged, static_cast<const Scene*>(&crowded)}) {
+                const Camera camera = cameraFor(p, radius);
+                DrawList d;
+                d.begin(lines.data(), glyphs.data(), camera.matrices(), 2.625f);
+                ScenePaint paint{*scene};
+                paint.overlays = OVERLAY_LABELS;
+                paint.staging = scene == &staged ? &staging : nullptr;
+                paintScene(d, paint);
+                CHECK(radius < 4.0 || d.glyphCount() > 10);
+                for (uint32_t i = 0; i < d.glyphCount(); ++i) {
+                    const float x = glyphs[i].rect.x + glyphs[i].rect.z / 2, y = glyphs[i].rect.y + glyphs[i].rect.w / 2;
+                    CHECK(x > p.left && x < p.width - p.right && y > p.top && y < p.height - p.bottom);
+                }
+            }
+    }
+}

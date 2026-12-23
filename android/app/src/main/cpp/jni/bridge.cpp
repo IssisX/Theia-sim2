@@ -157,8 +157,9 @@ NATIVE(void, command)(JNIEnv*, jobject, jlong handle, jint code, jdouble value) 
     host(handle).engine().post([=](Engine& e) { execute(e, Command(code), value); });
 }
 
-NATIVE(void, setInsets)(JNIEnv*, jobject, jlong handle, jfloat left, jfloat top, jfloat right, jfloat bottom) {
-    host(handle).engine().post([=](Engine& e) { e.setInsets(left, top, right, bottom); });
+NATIVE(void, setInsets)(JNIEnv*, jobject, jlong handle, jfloat left, jfloat top, jfloat right, jfloat bottom,
+                        jfloat cornerRight, jfloat cornerBottom) {
+    host(handle).engine().post([=](Engine& e) { e.setInsets(left, top, right, bottom, cornerRight, cornerBottom); });
 }
 
 NATIVE(void, touchDown)(JNIEnv*, jobject, jlong handle, jfloat x, jfloat y) {

@@ -39,7 +39,9 @@ internal object NativeEngine {
     )
 
     external fun command(engine: Long, code: Int, value: Double)
-    external fun setInsets(engine: Long, left: Float, top: Float, right: Float, bottom: Float)
+    external fun setInsets(
+        engine: Long, left: Float, top: Float, right: Float, bottom: Float, cornerRight: Float, cornerBottom: Float,
+    )
     external fun touchDown(engine: Long, x: Float, y: Float)
     external fun touchMove(engine: Long, x: Float, y: Float)
 

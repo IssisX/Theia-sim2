@@ -123,7 +123,7 @@ public:
 
     void setViewMode(uint32_t mode);
     void setOverlays(uint32_t mask);
-    void setInsets(float left, float top, float right, float bottom);
+    void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
     void snap(CameraSnap s);
     void track(uint32_t id);  // 0 stops following
     void setAiming(bool on);
@@ -234,6 +234,7 @@ private:
     bool drifted_ = false;                   // bodies were moved after settling began
     double lastEdit_ = -1;
     int settleLeft_ = 0;
+    double settleBegan_ = 0;
     bool launchPending_ = false, launchNow_ = false;
 
     // Live run.

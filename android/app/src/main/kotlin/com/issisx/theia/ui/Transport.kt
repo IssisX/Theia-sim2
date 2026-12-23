@@ -115,9 +115,9 @@ private fun Running(screen: Screen, wide: Boolean) {
         }
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pause(Modifier.weight(1.6f))
-                setup(Modifier.weight(1f))
+            FitGrid(2, Modifier.fillMaxWidth(), gap = 8.dp) {
+                pause(Modifier)
+                setup(Modifier)
             }
             Pace(screen, Modifier.fillMaxWidth())
         }
@@ -171,8 +171,8 @@ private fun Paused(screen: Screen) {
             saved = false
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button("Resume", screen.actions::resume, Modifier.weight(1.4f), ButtonKind.PRIMARY, icon = Glyph.PLAY)
+    FitGrid(3, Modifier.fillMaxWidth(), gap = 8.dp) {
+        Button("Resume", screen.actions::resume, kind = ButtonKind.PRIMARY, icon = Glyph.PLAY)
         Button(
             if (saved) "Saved" else "Save run",
             {
@@ -180,10 +180,9 @@ private fun Paused(screen: Screen) {
                 screen.actions.saveExperiment(defaultRunName(screen.state.params, names))
                 saved = true
             },
-            Modifier.weight(1f),
             enabled = !saved,
         )
-        ConfirmButton("New setup", screen.actions::reset, Modifier.weight(1f))
+        ConfirmButton("New setup", screen.actions::reset)
     }
 }
 
@@ -202,7 +201,7 @@ private fun Replay(screen: Screen, wide: Boolean) {
         IconButton(Glyph.PLAY, "Play forward", { play(1) }, selected = direction > 0, width = width)
     }
     val speeds: @Composable (Modifier) -> Unit = { modifier ->
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        FitGrid(REPLAY_SPEEDS.size, modifier, gap = 3.dp) {
             for (speed in REPLAY_SPEEDS) {
                 Chip(
                     paceText(speed), memory.replaySpeed == speed,
@@ -210,7 +209,7 @@ private fun Replay(screen: Screen, wide: Boolean) {
                         memory.replaySpeed = speed
                         if (direction != 0) screen.actions.replay(direction * speed)
                     },
-                    Modifier.weight(1f), mono = true, size = 12.sp,
+                    mono = true, size = 12.sp,
                 )
             }
         }
@@ -233,8 +232,10 @@ private fun Replay(screen: Screen, wide: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         buttons(44.dp)
-                        branch(Modifier.weight(1.35f))
-                        live(Modifier.weight(1f))
+                        FitGrid(2, Modifier.weight(1f), gap = 6.dp) {
+                            branch(Modifier)
+                            live(Modifier)
+                        }
                     }
                     speeds(Modifier.fillMaxWidth())
                 }
@@ -244,9 +245,9 @@ private fun Replay(screen: Screen, wide: Boolean) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons(48.dp) }
                     }
                     speeds(Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        branch(Modifier.weight(1.4f))
-                        live(Modifier.weight(1f))
+                    FitGrid(2, Modifier.fillMaxWidth(), gap = 8.dp) {
+                        branch(Modifier)
+                        live(Modifier)
                     }
                 }
             }

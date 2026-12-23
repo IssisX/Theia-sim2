@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,8 +32,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.Covered
 import com.issisx.theia.model.RunMode
 
 /**
@@ -51,14 +54,18 @@ internal fun UnfoldedLayout(screen: Screen) {
 
     var topPx by remember { mutableIntStateOf(0) }
     var bottomPx by remember { mutableIntStateOf(0) }
+    var corner by remember { mutableStateOf(IntOffset.Zero) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val narrow = maxWidth < 800.dp
+        // With a large screen zoom both rails would leave no room for the picture.
+        val oneRail = maxWidth < 660.dp
+        val leftOpen = memory.leftRailOpen && !(oneRail && memory.rightRailOpen)
         val leftWidth = (if (narrow) 180.dp else 200.dp) + start
         val rightWidth = (if (narrow) 224.dp else 240.dp) + end
 
         Row(Modifier.fillMaxSize()) {
-            if (memory.leftRailOpen) {
+            if (leftOpen) {
                 Rail(screen, leftWidth, start, 0.dp) {
                     RailHeader("Telemetry", Glyph.LEFT, "Hide telemetry") { memory.leftRailOpen = false }
                     Conservation(t.energyDriftPct, t.angularMomentumDriftPct, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp))
@@ -79,7 +86,7 @@ internal fun UnfoldedLayout(screen: Screen) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     // A collapsed rail leaves its handle at the edge, so the tabs move inward.
-                    val leftGap = if (memory.leftRailOpen) 6.dp else 6.dp + Touch + start
+                    val leftGap = if (leftOpen) 6.dp else 6.dp + Touch + start
                     val rightGap = if (memory.rightRailOpen) 6.dp else 6.dp + Touch + end
                     Row(
                         Modifier
@@ -94,15 +101,19 @@ internal fun UnfoldedLayout(screen: Screen) {
                             selected = memory.overlaysOpen,
                         )
                     }
-                    val edge = Modifier.align(Alignment.Start).padding(start = leftGap)
-                    if (memory.overlaysOpen) {
-                        Column(edge.widthIn(max = 300.dp).panel().blockTouches().padding(8.dp)) {
-                            OverlayToggles(state.overlays, screen.actions, 2)
+                    Column(
+                        Modifier.align(Alignment.Start).padding(start = leftGap).onCorner { corner = it },
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (memory.overlaysOpen) {
+                            Column(Modifier.widthIn(max = 300.dp).panel().blockTouches().padding(8.dp)) {
+                                OverlayToggles(state.overlays, screen.actions, 2)
+                            }
+                        } else {
+                            Legend(screen.legend(state.viewMode), Modifier.width(200.dp))
                         }
-                    } else {
-                        Legend(screen.legend(state.viewMode), edge.width(200.dp))
+                        if (!leftOpen) DriftBadge(t.energyDriftPct, t.angularMomentumDriftPct)
                     }
-                    if (!memory.leftRailOpen) DriftBadge(t.energyDriftPct, t.angularMomentumDriftPct, edge)
                 }
                 Column(
                     Modifier
@@ -151,16 +162,27 @@ internal fun UnfoldedLayout(screen: Screen) {
             }
         }
 
-        if (!memory.leftRailOpen) {
-            Handle(Glyph.RIGHT, "Show telemetry", Alignment.TopStart, screen, start, 0.dp) { memory.leftRailOpen = true }
+        if (!leftOpen) {
+            Handle(Glyph.RIGHT, "Show telemetry", Alignment.TopStart, screen, start, 0.dp) {
+                memory.leftRailOpen = true
+                if (oneRail) memory.rightRailOpen = false
+            }
         }
         if (!memory.rightRailOpen) {
             Handle(Glyph.LEFT, "Show settings", Alignment.TopEnd, screen, 0.dp, end) { memory.rightRailOpen = true }
         }
 
-        val leftPx = if (memory.leftRailOpen) with(density) { leftWidth.roundToPx() } else 0
-        val rightPx = if (memory.rightRailOpen) with(density) { rightWidth.roundToPx() } else 0
-        ReportInsets(screen.actions, leftPx, topPx + with(density) { screen.safeArea.calculateTopPadding().roundToPx() }, rightPx, bottomPx)
+        val covered = with(density) {
+            Covered(
+                left = if (leftOpen) leftWidth.roundToPx() else 0,
+                top = topPx + screen.safeArea.calculateTopPadding().roundToPx(),
+                right = if (memory.rightRailOpen) rightWidth.roundToPx() else 0,
+                bottom = bottomPx,
+                cornerRight = corner.x,
+                cornerBottom = corner.y,
+            )
+        }
+        ReportCovered(screen.actions, covered)
     }
 }
 
@@ -211,8 +233,8 @@ private fun BoxScope.Handle(
 
 /** Keeps the conservation numbers in view while the telemetry rail is hidden. */
 @Composable
-private fun DriftBadge(energyPct: Double, momentumPct: Double, modifier: Modifier) {
-    Row(modifier.panel().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+private fun DriftBadge(energyPct: Double, momentumPct: Double) {
+    Row(Modifier.panel().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         for ((label, value) in listOf("Energy drift" to energyPct, "Momentum drift" to momentumPct)) {
             Column(Modifier.width(96.dp)) {
                 Txt(label, size = 11.sp, color = Ink.soft, maxLines = 1)

@@ -42,10 +42,8 @@ internal val Overlay.title: String
 
 @Composable
 internal fun ViewTabs(mode: ViewMode, actions: SimActions, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (m in ViewMode.values()) {
-            Chip(m.title, m == mode, { actions.setViewMode(m) }, Modifier.weight(1f))
-        }
+    FitGrid(4, modifier.fillMaxWidth()) {
+        for (m in ViewMode.values()) Chip(m.title, m == mode, { actions.setViewMode(m) })
     }
 }
 
@@ -57,25 +55,25 @@ internal fun CameraChip(snap: CameraSnap, selected: Boolean, actions: SimActions
 /** The seven camera snaps in one row, for places with width to spare. */
 @Composable
 internal fun CameraRow(camera: CameraSnap?, actions: SimActions, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        for (snap in CameraSnap.values()) CameraChip(snap, snap == camera, actions, Modifier.weight(1f))
+    FitGrid(7, modifier.fillMaxWidth(), gap = 2.dp) {
+        for (snap in CameraSnap.values()) CameraChip(snap, snap == camera, actions)
     }
 }
 
 @Composable
 internal fun CameraColumn(camera: CameraSnap?, actions: SimActions, modifier: Modifier = Modifier, columns: Int = 1) {
-    Box(modifier.width(56.dp * columns)) {
-        ChoiceGrid(CameraSnap.values().toList(), columns, gap = 3.dp) { snap, cell ->
-            CameraChip(snap, snap == camera, actions, cell)
-        }
+    FitGrid(columns, modifier.width(56.dp * columns), gap = 3.dp) {
+        for (snap in CameraSnap.values()) CameraChip(snap, snap == camera, actions)
     }
 }
 
 @Composable
 internal fun OverlayToggles(overlays: Set<Overlay>, actions: SimActions, columns: Int, modifier: Modifier = Modifier) {
-    ChoiceGrid(Overlay.values().toList(), columns, modifier) { overlay, cell ->
-        val on = overlay in overlays
-        Chip(overlay.title, on, { actions.setOverlay(overlay, !on) }, cell, role = Role.Checkbox)
+    FitGrid(columns, modifier.fillMaxWidth()) {
+        for (overlay in Overlay.values()) {
+            val on = overlay in overlays
+            Chip(overlay.title, on, { actions.setOverlay(overlay, !on) }, role = Role.Checkbox)
+        }
     }
 }
 

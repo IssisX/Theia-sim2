@@ -32,6 +32,10 @@ TEST("governor/load cuts resolution and solver budget") {
     CHECK(heavy.renderScale == Governor::kScales[0]);
     CHECK(heavy.solverMs < light.solverMs);
     CHECK(heavy.solverMs > 0);  // physics never starves
+    // Also not where one frame takes far longer than planned: a quarter of it stays with physics.
+    Governor slow;
+    const double crawl = run(slow, frame(300.0, true), 30).solverMs;
+    CHECK_NEAR(crawl / (crawl + 300.0), 0.25, 1e-6);
     CHECK(run(g, frame(1.0, true), 3).renderScale <= Governor::kScales[1]);  // recovers one notch at a time
     CHECK(run(g, frame(1.0, true), 60).renderScale == light.renderScale);
 }

@@ -93,12 +93,14 @@ internal fun SetupPanel(
             Hairline()
             Seed(params, actions)
             Heading("Particles", trailing = "More is finer and slower")
-            ChoiceGrid(ImpactParams.PARTICLE_CHOICES, if (wide) 6 else 3) { count, cell ->
-                Chip(
-                    particleLabel(count), params.particles == count,
-                    { actions.setParams(params.copy(particles = count)) },
-                    cell, mono = count != 0, role = Role.RadioButton,
-                )
+            FitGrid(if (wide) 6 else 3, Modifier.fillMaxWidth()) {
+                for (count in ImpactParams.PARTICLE_CHOICES) {
+                    Chip(
+                        particleLabel(count), params.particles == count,
+                        { actions.setParams(params.copy(particles = count)) },
+                        mono = count != 0, role = Role.RadioButton,
+                    )
+                }
             }
         }
     }
@@ -114,13 +116,15 @@ private fun matches(preset: Preset, p: ImpactParams): Boolean {
 private fun Presets(params: ImpactParams, actions: SimActions, columns: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Heading("Presets")
-        ChoiceGrid(PRESETS, columns) { preset, cell ->
-            Chip(
-                preset.name, matches(preset, params),
-                // The seed and particle count are the user's own, not part of a scenario.
-                { actions.setParams(preset.params.copy(seed = params.seed, particles = params.particles)) },
-                cell, role = Role.Button,
-            )
+        FitGrid(columns, Modifier.fillMaxWidth()) {
+            for (preset in PRESETS) {
+                Chip(
+                    preset.name, matches(preset, params),
+                    // The seed and particle count are the user's own, not part of a scenario.
+                    { actions.setParams(preset.params.copy(seed = params.seed, particles = params.particles)) },
+                    role = Role.Button,
+                )
+            }
         }
         val current = PRESETS.firstOrNull { matches(it, params) }
         Txt(current?.summary ?: "Your own settings", size = 11.sp, color = Ink.soft)
@@ -216,13 +220,13 @@ internal fun aimInstruction(tool: AimTool, plane: AimPlane): String {
 
 @Composable
 internal fun AimChoices(tool: AimTool, plane: AimPlane, actions: SimActions) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Chip("Pull to aim", tool == AimTool.PULL, { actions.setAimTool(AimTool.PULL) }, Modifier.weight(1f), role = Role.RadioButton)
-        Chip("Move Theia", tool == AimTool.MOVE, { actions.setAimTool(AimTool.MOVE) }, Modifier.weight(1f), role = Role.RadioButton)
+    FitGrid(2, Modifier.fillMaxWidth()) {
+        Chip("Pull to aim", tool == AimTool.PULL, { actions.setAimTool(AimTool.PULL) }, role = Role.RadioButton)
+        Chip("Move Theia", tool == AimTool.MOVE, { actions.setAimTool(AimTool.MOVE) }, role = Role.RadioButton)
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Chip("Orbital plane", plane == AimPlane.ORBITAL, { actions.setAimPlane(AimPlane.ORBITAL) }, Modifier.weight(1f), role = Role.RadioButton)
-        Chip("Screen plane", plane == AimPlane.SCREEN, { actions.setAimPlane(AimPlane.SCREEN) }, Modifier.weight(1f), role = Role.RadioButton)
+    FitGrid(2, Modifier.fillMaxWidth()) {
+        Chip("Orbital plane", plane == AimPlane.ORBITAL, { actions.setAimPlane(AimPlane.ORBITAL) }, role = Role.RadioButton)
+        Chip("Screen plane", plane == AimPlane.SCREEN, { actions.setAimPlane(AimPlane.SCREEN) }, role = Role.RadioButton)
     }
 }
 

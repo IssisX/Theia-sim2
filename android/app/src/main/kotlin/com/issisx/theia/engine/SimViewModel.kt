@@ -16,6 +16,7 @@ import com.issisx.theia.engine.NativeEngine.Command
 import com.issisx.theia.model.AimPlane
 import com.issisx.theia.model.AimTool
 import com.issisx.theia.model.CameraSnap
+import com.issisx.theia.model.Covered
 import com.issisx.theia.model.Experiment
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Overlay
@@ -46,7 +47,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private var engine = 0L
     private val ready = CompletableDeferred<Unit>()
     private var window: Window? = null
-    private var insets = FloatArray(4)
+    private var covered = Covered()
 
     private val values = DoubleArray(4096)  // as many as the bridge ever writes
     private val clock = DoubleArray(5)
@@ -78,7 +79,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             send(Command.VIEW_MODE, saved.viewMode.ordinal.toDouble())
             send(Command.OVERLAYS, maskOf(saved.overlays))
             push(saved.lastParams)
-            NativeEngine.setInsets(engine, insets[0], insets[1], insets[2], insets[3])
+            pushCovered()
             window?.run { NativeEngine.setSurface(engine, surface, width, height, pxPerDp) }
             ready.complete(Unit)
         }
@@ -320,9 +321,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch { runs.delete(id) }
     }
 
-    override fun setViewportInsets(left: Int, top: Int, right: Int, bottom: Int) {
-        insets = floatArrayOf(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
-        if (engine != 0L) NativeEngine.setInsets(engine, insets[0], insets[1], insets[2], insets[3])
+    override fun setCovered(area: Covered) {
+        covered = area
+        if (engine != 0L) pushCovered()
+    }
+
+    private fun pushCovered() = covered.run {
+        NativeEngine.setInsets(
+            engine, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(), cornerRight.toFloat(), cornerBottom.toFloat(),
+        )
     }
 
     private inline fun tap(action: () -> Unit) {

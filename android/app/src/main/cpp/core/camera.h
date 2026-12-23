@@ -17,6 +17,9 @@ struct CameraMatrices {
     float projScale = 1, aspect = 1;
     float offsetX = 0, offsetY = 0;  // principal point in NDC
     float width = 1, height = 1;     // display pixels
+    // Interface panels leave this part free, except for one that covers its top left corner.
+    float freeL = 0, freeT = 0, freeR = 1, freeB = 1;
+    float cornerX = 0, cornerY = 0;
 
     // Display-pixel position and view depth of a world point; false when behind the eye.
     bool project(const Vec3f& world, float& x, float& y, float& depth) const;
@@ -29,9 +32,10 @@ class Camera {
 public:
     static constexpr double kMinDistance = 0.6, kMaxDistance = 320.0;
 
-    void setViewport(float width, float height) { width_ = width; height_ = height; }
-    // Part of the viewport hidden under interface panels, in pixels; the scene centers in the rest.
-    void setInsets(float left, float top, float right, float bottom);
+    void setViewport(float width, float height);
+    // Pixels of the viewport under interface panels: along each edge, and how far one in the top
+    // left corner reaches. The scene is framed in the largest circle they leave free.
+    void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
 
     void orbit(float dx, float dy);           // display pixels
     void pan(float dx, float dy);
@@ -56,12 +60,13 @@ public:
     double framingDistance(double radius, double fill = 0.86) const;
 
 private:
-    double projScale() const;
+    void findFrame();
     CameraPose pose_, goal_;
     double flingYaw_ = 0, flingPitch_ = 0;
     float width_ = 1, height_ = 1;
-    float insetL_ = 0, insetT_ = 0, insetR_ = 0, insetB_ = 0;
-    float shownX_ = 0, shownY_ = 0;  // eased principal point
+    float insetL_ = 0, insetT_ = 0, insetR_ = 0, insetB_ = 0, cornerX_ = 0, cornerY_ = 0;
+    // The circle the scene is framed in: center in NDC, diameter over the viewport height.
+    struct Frame { float x = 0, y = 0, size = 0; } frame_, shown_;
 };
 
 }  // namespace theia

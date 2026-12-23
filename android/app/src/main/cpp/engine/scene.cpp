@@ -50,15 +50,26 @@ void applyOutcome(Scene& s, const Outcome& o) {
 
 struct Box { float x0, y0, x1, y1; };
 
-// Text laid out around what is already there. Everything stays inside the picture.
+// Text laid out around what is already there, in the part of the picture no panel covers.
 class Tags {
 public:
-    explicit Tags(DrawList& d) : d_(d) {}
+    explicit Tags(DrawList& d) : d_(d), taken_{{0, 0, d.camera().cornerX, d.camera().cornerY}} {}
 
+    // Whether a point is in that part, or at most `margin` pixels outside it.
+    bool sees(float x, float y, float marginX, float marginY) const {
+        const CameraMatrices& c = d_.camera();
+        return x >= c.freeL - marginX && x <= c.freeR + marginX && y >= c.freeT - marginY && y <= c.freeB + marginY;
+    }
+    // The way a box has to move to lie in it.
+    Vec3f inward(const Box& b) const {
+        const CameraMatrices& c = d_.camera();
+        const float m = d_.dp(4);
+        return {std::max(c.freeL + m - b.x0, std::min(0.0f, c.freeR - m - b.x1)),
+                std::max(c.freeT + m - b.y0, std::min(0.0f, c.freeB - m - b.y1)), 0};
+    }
     bool fits(const Box& b) const {
-        const float m = d_.dp(4), w = d_.camera().width, h = d_.camera().height;
-        return b.x0 >= m && b.y0 >= m && b.x1 <= w - m && b.y1 <= h - m &&
-               std::none_of(taken_.begin(), taken_.end(), [&](const Box& t) {
+        const Vec3f out = inward(b);
+        return out.x == 0 && out.y == 0 && std::none_of(taken_.begin(), taken_.end(), [&](const Box& t) {
                    return b.x0 < t.x1 && b.x1 > t.x0 && b.y0 < t.y1 && b.y1 > t.y0;
                });
     }
@@ -69,14 +80,13 @@ public:
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
         auto box = [&](const Vec3f& p) { return Box{p.x - w, p.y - h, p.x + w, p.y + h}; };
         Vec3f at = *wishes.begin();
-        if (at.x < -w || at.y < -h || at.x > d_.camera().width + w || at.y > d_.camera().height + h) return;
+        if (!sees(at.x, at.y, w, h)) return;
         for (const Vec3f& p : wishes)
             if (fits(box(p))) {
                 at = p;
                 break;
             }
-        at.x = std::clamp(at.x, w + d_.dp(4), std::max(w + d_.dp(4), d_.camera().width - w - d_.dp(4)));
-        at.y = std::clamp(at.y, h + d_.dp(4), std::max(h + d_.dp(4), d_.camera().height - h - d_.dp(4)));
+        at = at + inward(box(at));
         take(box(at));
         d_.text(at.x, at.y, s, size, c, Align::Center);
     }
@@ -87,12 +97,13 @@ private:
 };
 
 // Name tag tied to the body's limb by a short leader. Eight places are tried, starting with the
-// one used last, so tags do not hop around while bodies pass each other.
+// one used last, so tags do not hop around while bodies pass each other. With no place left, the
+// tag is pushed back into view.
 void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory) {
     float x, y, depth;
     const CameraMatrices& cam = d.camera();
     if (!cam.project(b.pos, x, y, depth)) return;
-    if (x < -d.dp(40) || y < -d.dp(40) || x > cam.width + d.dp(40) || y > cam.height + d.dp(40)) return;
+    if (!tags.sees(x, y, d.dp(40), d.dp(40))) return;
     const float r = std::min(b.radius / cam.pixelSize(depth), cam.height);
     const Color c = bodyColor(b.kind);
     const std::string name = bodyName(b.kind, b.ordinal);
@@ -121,7 +132,10 @@ void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tra
                 break;
             }
     if (memory) *memory = uint8_t(pick);
-    const Place p = place(pick);
+    Place p = place(pick);
+    const Vec3f push = tags.inward(boxOf(p));
+    p.ex += push.x;
+    p.ey += push.y;
     tags.take(boxOf(p));
     d.line2d(p.ax, p.ay, p.ex, p.ey, c.withAlpha(0.8f), 1.0f);
     d.line2d(p.ex, p.ey, p.ex + p.side * d.dp(5), p.ey, c.withAlpha(0.8f), 1.0f);

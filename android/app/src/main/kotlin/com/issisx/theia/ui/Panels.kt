@@ -38,8 +38,8 @@ internal fun ViewPanel(screen: Screen, overlayColumns: Int, cameraColumns: Int =
         OverlayToggles(state.overlays, screen.actions, overlayColumns)
         if (cameraColumns > 0) {
             Heading("Camera")
-            ChoiceGrid(CameraSnap.values().toList(), cameraColumns) { snap, cell ->
-                CameraChip(snap, snap == state.camera, screen.actions, cell)
+            FitGrid(cameraColumns, Modifier.fillMaxWidth()) {
+                for (snap in CameraSnap.values()) CameraChip(snap, snap == state.camera, screen.actions)
             }
         }
         Hairline()

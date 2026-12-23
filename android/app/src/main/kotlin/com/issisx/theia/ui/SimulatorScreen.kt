@@ -29,18 +29,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.Covered
 import com.issisx.theia.model.Posture
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 data class TheiaFonts(val sans: FontFamily, val mono: FontFamily)
 
@@ -208,8 +213,14 @@ internal class Screen(
 
 /** Tells the renderer how much of the picture is covered, when that changes. */
 @Composable
-internal fun ReportInsets(actions: SimActions, left: Int, top: Int, right: Int, bottom: Int) {
-    LaunchedEffect(left, top, right, bottom) { actions.setViewportInsets(left, top, right, bottom) }
+internal fun ReportCovered(actions: SimActions, area: Covered) {
+    LaunchedEffect(area) { actions.setCovered(area) }
+}
+
+/** Reports the lower right corner of a panel, in pixels of the picture. */
+internal fun Modifier.onCorner(report: (IntOffset) -> Unit): Modifier = onGloballyPositioned {
+    val bounds = it.boundsInRoot()
+    report(IntOffset(bounds.right.roundToInt(), bounds.bottom.roundToInt()))
 }
 
 @Composable

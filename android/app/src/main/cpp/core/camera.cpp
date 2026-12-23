@@ -20,16 +20,50 @@ Vec3f CameraMatrices::rayThrough(float px, float py) const {
     return normalize(forward + right * (nx * aspect / projScale) - up * (ny / projScale));
 }
 
-void Camera::setInsets(float l, float t, float r, float b) {
+void Camera::setViewport(float width, float height) {
+    width_ = width;
+    height_ = height;
+    findFrame();
+}
+
+void Camera::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     insetL_ = l;
     insetT_ = t;
     insetR_ = r;
     insetB_ = b;
+    cornerX_ = cornerX;
+    cornerY_ = cornerY;
+    findFrame();
 }
 
-double Camera::projScale() const {
-    const double fw = std::max(1.0f, width_ - insetL_ - insetR_), fh = std::max(1.0f, height_ - insetT_ - insetB_);
-    return std::min(fw, fh) / height_ / std::tan(kHalfFov);
+// Fits the largest circle between the panels, as close to the middle of the free part as it can be.
+void Camera::findFrame() {
+    const float left = insetL_, right = std::max(width_ - insetR_, left + 1);
+    const float top = insetT_, bottom = std::max(height_ - insetB_, top + 1);
+    auto clear = [&](float x, float y, float radius) {
+        return std::hypot(std::max(x - cornerX_, 0.0f), std::max(y - cornerY_, 0.0f)) >= radius;
+    };
+    float radius = std::min(right - left, bottom - top) / 2;
+    if (!clear(right - radius, bottom - radius, radius)) {
+        float low = 0;
+        for (int i = 0; i < 20; ++i) {
+            const float middle = (low + radius) / 2;
+            (clear(right - middle, bottom - middle, middle) ? low : radius) = middle;
+        }
+        radius = std::max(low, 1.0f);
+    }
+    float x = (left + right) / 2, y = (top + bottom) / 2;
+    if (!clear(x, y, radius)) {
+        // Slide out from under the corner panel, down or to the right.
+        const float dx = std::max(x - cornerX_, 0.0f), dy = std::max(y - cornerY_, 0.0f);
+        const float down = cornerY_ + std::sqrt(radius * radius - dx * dx), across = cornerX_ + std::sqrt(radius * radius - dy * dy);
+        const bool canDown = down <= bottom - radius, canAcross = across <= right - radius;
+        if (canDown && (!canAcross || down - y <= across - x)) y = down;
+        else if (canAcross) x = across;
+        else x = right - radius, y = bottom - radius;
+    }
+    frame_ = {x / width_ * 2 - 1, y / height_ * 2 - 1, radius * 2 / height_};
+    if (shown_.size <= 0) shown_.size = frame_.size;
 }
 
 double Camera::framingDistance(double radius, double fill) const { return radius / (fill * std::sin(kHalfFov)); }
@@ -79,17 +113,16 @@ void Camera::update(double dt) {
     pose_.yaw += (goal_.yaw - pose_.yaw) * k;
     pose_.pitch += (goal_.pitch - pose_.pitch) * k;
     pose_.distance *= std::pow(goal_.distance / pose_.distance, k);
-    const float gx = (insetL_ - insetR_) / width_, gy = (insetT_ - insetB_) / height_;
-    shownX_ += (gx - shownX_) * float(k);
-    shownY_ += (gy - shownY_) * float(k);
+    shown_.x += (frame_.x - shown_.x) * float(k);
+    shown_.y += (frame_.y - shown_.y) * float(k);
+    shown_.size += (frame_.size - shown_.size) * float(k);
 }
 
 bool Camera::settled() const {
-    const float gx = (insetL_ - insetR_) / width_, gy = (insetT_ - insetB_) / height_;
     return flingYaw_ == 0 && flingPitch_ == 0 && length(goal_.target - pose_.target) < 2e-4 * pose_.distance &&
            std::abs(goal_.yaw - pose_.yaw) < 2e-4 && std::abs(goal_.pitch - pose_.pitch) < 2e-4 &&
-           std::abs(std::log(goal_.distance / pose_.distance)) < 2e-4 && std::abs(gx - shownX_) < 5e-4f &&
-           std::abs(gy - shownY_) < 5e-4f;
+           std::abs(std::log(goal_.distance / pose_.distance)) < 2e-4 && std::abs(frame_.x - shown_.x) < 5e-4f &&
+           std::abs(frame_.y - shown_.y) < 5e-4f && std::abs(frame_.size - shown_.size) < 5e-4f;
 }
 
 CameraMatrices Camera::matrices() const {
@@ -104,10 +137,16 @@ CameraMatrices Camera::matrices() const {
     m.forward = toFloat(-back);
     m.width = width_;
     m.height = height_;
+    m.freeL = insetL_;
+    m.freeT = insetT_;
+    m.freeR = width_ - insetR_;
+    m.freeB = height_ - insetB_;
+    m.cornerX = cornerX_;
+    m.cornerY = cornerY_;
     m.aspect = width_ / height_;
-    m.projScale = float(projScale());
-    m.offsetX = shownX_;
-    m.offsetY = shownY_;
+    m.projScale = float(shown_.size / std::tan(kHalfFov));
+    m.offsetX = shown_.x;
+    m.offsetY = shown_.y;
 
     Mat4& v = m.view;
     const Vec3f r = m.right, u = m.up, f = m.forward;
