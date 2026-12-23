@@ -1,53 +1,92 @@
 #version 460
-// Barnes-Hut self-gravity with quadrupole moments over the implicit tree.
+// Barnes-Hut self-gravity with quadrupole moments. A group of 64 particles shares the list of cells
+// and leaves its walk found; members of a group too spread out for that walk the tree themselves.
+// Runs in the last step of a cycle and completes that step's predicted velocities with the gravity
+// kick they still lack, so pressure work and viscosity see the true motion and energy is conserved
+// across the kick.
+#define POS_ACCESS readonly
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
+vec3 xi, a = vec3(0.0);
+float phi = 0.0;
+
+void pullCells(uvec4 k) {
+    vec4 a0 = nodeA(k.x), a1 = nodeA(k.y), a2 = nodeA(k.z), a3 = nodeA(k.w);
+    vec4 b0 = nodeB(k.x), b1 = nodeB(k.y), b2 = nodeB(k.z), b3 = nodeB(k.w);
+    vec4 c0 = nodeC(k.x), c1 = nodeC(k.y), c2 = nodeC(k.z), c3 = nodeC(k.w);
+    vec4 dx = xi.x - vec4(a0.x, a1.x, a2.x, a3.x);
+    vec4 dy = xi.y - vec4(a0.y, a1.y, a2.y, a3.y);
+    vec4 dz = xi.z - vec4(a0.z, a1.z, a2.z, a3.z);
+    vec4 m = vec4(b0.x, b1.x, b2.x, b3.x);
+    vec4 qxx = vec4(b0.y, b1.y, b2.y, b3.y), qxy = vec4(b0.z, b1.z, b2.z, b3.z), qxz = vec4(b0.w, b1.w, b2.w, b3.w);
+    vec4 qyy = vec4(c0.x, c1.x, c2.x, c3.x), qyz = vec4(c0.y, c1.y, c2.y, c3.y), qzz = vec4(c0.z, c1.z, c2.z, c3.z);
+    vec4 ir2 = 1.0 / (dx * dx + dy * dy + dz * dz + cfg.eps2);
+    vec4 ir = sqrt(ir2);
+    vec4 ir3 = ir * ir2;
+    vec4 ir5 = ir3 * ir2;
+    vec4 qx = qxx * dx + qxy * dy + qxz * dz;
+    vec4 qy = qxy * dx + qyy * dy + qyz * dz;
+    vec4 qz = qxz * dx + qyz * dy + qzz * dz;
+    vec4 dqd = dx * qx + dy * qy + dz * qz;
+    vec4 s = m * ir3 + 2.5 * dqd * ir5 * ir2;
+    phi -= dot(m * ir + 0.5 * dqd * ir5, vec4(1.0));
+    a += vec3(dot(qx * ir5 - dx * s, vec4(1.0)), dot(qy * ir5 - dy * s, vec4(1.0)), dot(qz * ir5 - dz * s, vec4(1.0)));
+}
+
+void pullParticles(uvec4 j) {
+    vec4 p0 = pos[j.x], p1 = pos[j.y], p2 = pos[j.z], p3 = pos[j.w];
+    vec4 dx = xi.x - vec4(p0.x, p1.x, p2.x, p3.x);
+    vec4 dy = xi.y - vec4(p0.y, p1.y, p2.y, p3.y);
+    vec4 dz = xi.z - vec4(p0.z, p1.z, p2.z, p3.z);
+    vec4 ir = inversesqrt(dx * dx + dy * dy + dz * dz + cfg.eps2);
+    vec4 mir = vec4(p0.w, p1.w, p2.w, p3.w) * ir;
+    vec4 s = mir * ir * ir;
+    phi -= dot(mir, vec4(1.0));
+    a -= vec3(dot(dx, s), dot(dy, s), dot(dz, s));
+}
+
+void pullLeaf(uint leaf) {
+    pullParticles(leafRow(leaf, 0u));
+    pullParticles(leafRow(leaf, 1u));
+}
+
 void main() {
-    uint i = pc.first + gl_GlobalInvocationID.x;
     if (gl_GlobalInvocationID.x >= pc.count) return;
-    vec3 xi = pos[i].xyz;
-    vec3 a = vec3(0.0);
-    float phi = 0.0;
-    int lvl = int(cfg.levels) - 1;
-    uint idx = 0u;
-    while (true) {
-        uint node = cfg.level[lvl].x + idx;
-        vec4 na = nodeA[node];
-        vec3 d = xi - na.xyz;
-        float r2 = dot(d, d);
-        if (r2 <= na.w) {
-            if (lvl > 0) {
+    uint i = pc.first + gl_GlobalInvocationID.x;
+    xi = pos[i].xyz;
+    uint block = (i >> GROUP_SHIFT) * GROUP_ROWS;
+    uvec4 head = group[block];
+    if (head.x != GROUP_NONE) {
+        for (uint r = 1u; r <= head.x; ++r) pullCells(group[block + r]);
+        block += GROUP_CELL_ROWS;
+        for (uint r = 1u; r <= head.y; ++r) {
+            uvec4 leaf = group[block + r];
+            pullLeaf(leaf.x);
+            pullLeaf(leaf.y);
+            pullLeaf(leaf.z);
+            pullLeaf(leaf.w);
+        }
+    } else {
+        int lvl = int(cfg.levels) - 1;
+        uint idx = 0u;
+        while (true) {
+            uint k = cfg.level[lvl].x + idx;
+            vec4 na = nodeA(k);
+            vec3 d = xi - na.xyz;
+            if (dot(d, d) > na.w) {
+                pullCells(uvec4(k, uvec3(cfg.nodeCount)));
+            } else if (lvl > 0) {
                 --lvl;
                 idx *= TREE_ARITY;
                 continue;
+            } else {
+                pullLeaf(idx);
             }
-            uint begin = idx * TREE_ARITY;
-            uint end = min(begin + TREE_ARITY, cfg.n);
-            for (uint j = begin; j < end; ++j) {
-                vec4 pj = pos[j];
-                vec3 dx = xi - pj.xyz;
-                float ir = inversesqrt(dot(dx, dx) + cfg.eps2);
-                float mir = pj.w * ir;
-                phi -= mir;
-                a -= dx * (mir * ir * ir);
-            }
-        } else {
-            vec4 b = nodeB[node];
-            vec4 c = nodeC[node];
-            float ir2 = 1.0 / (r2 + cfg.eps2);
-            float ir = sqrt(ir2);
-            float ir3 = ir * ir2;
-            float ir5 = ir3 * ir2;
-            vec3 qd = vec3(b.y * d.x + b.z * d.y + b.w * d.z,
-                           b.z * d.x + c.x * d.y + c.y * d.z,
-                           b.w * d.x + c.y * d.y + c.z * d.z);
-            float dqd = dot(d, qd);
-            phi -= b.x * ir + 0.5 * dqd * ir5;
-            a += qd * ir5 - d * (b.x * ir3 + 2.5 * dqd * ir5 * ir2);
+            if (!treeNext(lvl, idx)) break;
         }
-        if (!treeNext(lvl, idx)) break;
     }
     phi += pos[i].w * inversesqrt(cfg.eps2);  // remove the softened self-interaction
     grav[i] = vec4(a, phi);
+    pred[i].xyz += (st.cycleTime + st.dt - st.openKick) * a;
 }

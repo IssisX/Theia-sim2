@@ -78,7 +78,7 @@ bool Engine::init(const std::vector<const char*>& extensions, bool presentable) 
         autoMeasured_ = true;
     }
     if (!device_.hasTimestamps()) {  // nanoseconds per particle on a mid-range mobile GPU
-        passNs_ = {60, 3, 10, 150, 5, 300, 150, 3, 4};
+        passNs_ = {60, 3, 10, 40, 60, 3, 10, 60, 150, 3, 1, 4};
         passMeasured_ = true;
     }
     return true;
@@ -495,8 +495,7 @@ void Engine::measureParticleCount() {
     const bool warmedUp = options_.settleSteps - settleLeft_ >= kMeasureSteps && now_ - settleBegan_ > kMeasureAfter;
     if (settleLeft_ > 0 && !warmedUp) return;
     autoMeasured_ = true;
-    double nsPerParticle = 0;
-    for (double c : passNs_) nsPerParticle += c;
+    const double nsPerParticle = GpuSim::stepCost(passNs_);
     const double here = sim_->particles();
     uint32_t best = kTiers[0];
     for (uint32_t n : kTiers)

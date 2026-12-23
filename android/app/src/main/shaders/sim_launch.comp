@@ -14,5 +14,4 @@ void main() {
     }
     vel[i].xyz = v;
     pred[i].xyz = v;
-    surf[i].w = 0.0;
 }

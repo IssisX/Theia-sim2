@@ -29,6 +29,20 @@ using uint = std::uint32_t;
 #define TREE_ARITY 8u
 #define MAX_LEVELS 8
 
+// Neighbor lists: rows of four particle indices, interleaved over the 64 particles of a workgroup.
+#define LIST_ROWS 28u
+
+// Every node of level 1 is a group of 64 neighboring particles that shares one tree walk. Its block
+// holds a header row (rows in use: cells, leaves, near leaves) and three lists, four entries a row:
+// cells that pull as a whole, leaves whose particles pull one by one, leaves that may hold neighbors.
+#define GROUP_LEVEL 1u
+#define GROUP_SHIFT 6u
+#define GROUP_CELL_ROWS 256u
+#define GROUP_LEAF_ROWS 160u
+#define GROUP_NEAR_ROWS 95u
+#define GROUP_ROWS (1u + GROUP_CELL_ROWS + GROUP_LEAF_ROWS + GROUP_NEAR_ROWS)
+#define GROUP_NONE 0xFFFFFFFFu     // the group is too spread out: its particles walk on their own
+
 #define RADIX_BITS 6u
 #define RADIX_BINS 64u
 #define SORT_BLOCK 256u
@@ -60,8 +74,10 @@ struct SimConfig {
     float minK;           // floor temperature
     float particleMass;
     float hFloor;
-    float pad0;
-    float pad1;
+    float listReach;      // neighbor lists cover this many times the kernel support
+    float substeps;       // steps per gravity evaluation
+    float groupOpen;      // scales a cell's squared opening radius for walks shared by a group
+    float pad0, pad1, pad2;
     Material mat[2];
 };
 
@@ -72,7 +88,7 @@ struct SimState {
     float dtPrev;
     uint step;
     uint dtCandidate;     // atomicMin target, bit pattern of a positive float
-    float reserved;
+    float openKick;       // time span of gravity already applied ahead, half of the planned cycle
     float velocityKeep;   // 1 = dynamics, < 1 = damped relaxation
 
     float snapNext, snapInterval;
@@ -87,7 +103,9 @@ struct SimState {
     float momX, momY, momZ, peakTempK;
     float shockX, shockY, shockZ, peakDensity;
     float radiatedLo, maxSpeed, vaporMass, meltMass;
-    float dissipated, dissipatedLo, reserved0, reserved1;  // time integral of shockPower
+    float dissipated, dissipatedLo;  // time integral of shockPower
+    float cycleTime;      // since the last gravity evaluation
+    float reserved;
 };
 
 // What the renderer consumes, whether it came from the live solver or from the recorder.
@@ -98,7 +116,7 @@ struct RenderParticle {
 
 #ifdef __cplusplus
 static_assert(sizeof(Material) == 64);
-static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 64 + 128);
+static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 80 + 128);
 static_assert(sizeof(SimState) == 160);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu

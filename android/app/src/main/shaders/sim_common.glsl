@@ -2,29 +2,56 @@
 #extension GL_GOOGLE_include_directive : require
 #include "gpu_types.h"
 
+// A pass that only reads one of these defines it as `readonly` before including this file. Phone
+// GPUs then fetch it through their texture cache, which matters in the neighbor loops.
+#ifndef POS_ACCESS
+#define POS_ACCESS
+#endif
+#ifndef PRED_ACCESS
+#define PRED_ACCESS
+#endif
+#ifndef THERMO_ACCESS
+#define THERMO_ACCESS
+#endif
+#ifndef TREE_ACCESS
+#define TREE_ACCESS readonly
+#endif
+#ifndef LIST_ACCESS
+#define LIST_ACCESS readonly
+#endif
+#ifndef GROUP_ACCESS
+#define GROUP_ACCESS readonly
+#endif
+
 layout(std140, set = 0, binding = 0) uniform ConfigBlock { SimConfig cfg; };
-layout(std430, set = 0, binding = 1) buffer StateBlock { SimState st; };
-layout(std430, set = 0, binding = 2) buffer PosBlock { vec4 pos[]; };          // xyz, mass
-layout(std430, set = 0, binding = 3) buffer VelBlock { vec4 vel[]; };          // velocity, internal energy
-layout(std430, set = 0, binding = 4) buffer AccBlock { vec4 acc[]; };          // acceleration, du/dt
-layout(std430, set = 0, binding = 5) buffer PredBlock { vec4 pred[]; };        // predicted velocity, smoothing length
-layout(std430, set = 0, binding = 6) buffer ThermoBlock { vec4 thermo[]; };    // density, P/(Omega rho^2), sound speed, shear switch
-layout(std430, set = 0, binding = 7) buffer AuxBlock { vec4 aux[]; };          // predicted u, temperature, div v, shock heating
-layout(std430, set = 0, binding = 8) buffer GravBlock { vec4 grav[]; };        // gravity, potential
-layout(std430, set = 0, binding = 9) buffer SurfBlock { vec4 surf[]; };        // outward normal * surface weight, exposure then energy radiated this step
-layout(std430, set = 0, binding = 10) buffer MetaBlock { uvec2 meta[]; };      // particle id, material | phase << 8
-layout(std430, set = 0, binding = 11) buffer PrevBlock { vec4 posPrev[]; };
-layout(std430, set = 0, binding = 12) buffer NodeABlock { vec4 nodeA[]; };     // center of mass, squared opening radius
-layout(std430, set = 0, binding = 13) buffer NodeBBlock { vec4 nodeB[]; };     // mass, Qxx, Qxy, Qxz
-layout(std430, set = 0, binding = 14) buffer NodeCBlock { vec4 nodeC[]; };     // Qyy, Qyz, Qzz, bounding radius
-layout(std430, set = 0, binding = 15) buffer BoxMinBlock { vec4 boxMin[]; };   // xyz, largest smoothing length
-layout(std430, set = 0, binding = 16) buffer BoxMaxBlock { vec4 boxMax[]; };
-layout(std430, set = 0, binding = 17) readonly buffer ColdBlock { float cold[]; };
-layout(std430, set = 0, binding = 18) buffer ScratchBlock { vec4 scratch[]; };
-layout(std430, set = 0, binding = 19) readonly buffer OrderBlock { uint order[]; };
-layout(std430, set = 0, binding = 20) buffer KeyBlock { uint keys[]; };
-layout(std430, set = 0, binding = 21) buffer SnapBlock { uint snapData[]; };
-layout(std430, set = 0, binding = 22) buffer SnapHeaderBlock { SimState snapHeader[]; };
+layout(std430, set = 0, binding = 1) restrict buffer StateBlock { SimState st; };
+layout(std430, set = 0, binding = 2) restrict POS_ACCESS buffer PosBlock { vec4 pos[]; };  // xyz, mass
+layout(std430, set = 0, binding = 3) restrict buffer VelBlock { vec4 vel[]; };        // velocity, internal energy
+layout(std430, set = 0, binding = 4) restrict buffer AccBlock { vec4 acc[]; };        // pressure and viscosity force per mass, du/dt
+layout(std430, set = 0, binding = 5) PRED_ACCESS buffer PredBlock { vec4 pred[]; };   // predicted velocity, smoothing length
+layout(std430, set = 0, binding = 6) restrict THERMO_ACCESS buffer ThermoBlock { vec4 thermo[]; };  // density, P/(Omega rho^2), sound speed (negative: iron), shear switch
+layout(std430, set = 0, binding = 7) restrict buffer AuxBlock { vec4 aux[]; };        // predicted u, temperature, div v, shock heating
+layout(std430, set = 0, binding = 8) restrict buffer GravBlock { vec4 grav[]; };      // gravity, potential
+layout(std430, set = 0, binding = 9) restrict buffer SurfBlock { vec4 surf[]; };      // outward normal * surface weight, exposure
+layout(std430, set = 0, binding = 10) restrict buffer MetaBlock { uvec2 meta[]; };    // particle id, material | phase << 8
+layout(std430, set = 0, binding = 11) restrict buffer PrevBlock { vec4 posPrev[]; };  // xyz, energy radiated in this cycle
+layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { vec4 node[]; };  // see nodeA, nodeB, nodeC
+layout(std430, set = 0, binding = 13) restrict TREE_ACCESS buffer BoxBlock { vec4 box[]; };    // see boxMin, boxMax
+layout(std430, set = 0, binding = 14) restrict readonly buffer ColdBlock { float cold[]; };
+layout(std430, set = 0, binding = 15) restrict buffer ScratchBlock { vec4 scratch[]; };
+layout(std430, set = 0, binding = 16) restrict readonly buffer OrderBlock { uint order[]; };
+layout(std430, set = 0, binding = 17) restrict buffer SnapBlock { uint snapData[]; };
+layout(std430, set = 0, binding = 18) restrict buffer SnapHeaderBlock { SimState snapHeader[]; };
+layout(std430, set = 0, binding = 19) restrict LIST_ACCESS buffer ListBlock { uvec4 list[]; };
+layout(std430, set = 0, binding = 20) restrict LIST_ACCESS buffer ListHeadBlock { uvec2 listHead[]; };  // entries, longest h they serve
+layout(std430, set = 0, binding = 21) writeonly buffer PredOutBlock { vec4 predOut[]; };  // `pred` again, for the pass that updates h
+layout(std430, set = 0, binding = 22) restrict GROUP_ACCESS buffer GroupBlock { uvec4 group[]; };  // see GROUP_ROWS
+
+#define nodeA(k) node[3u * (k)]        // center of mass, squared opening radius
+#define nodeB(k) node[3u * (k) + 1u]   // mass, Qxx, Qxy, Qxz
+#define nodeC(k) node[3u * (k) + 2u]   // Qyy, Qyz, Qzz, bounding radius
+#define boxMin(k) box[2u * (k)]        // xyz, largest smoothing length
+#define boxMax(k) box[2u * (k) + 1u]
 
 layout(push_constant) uniform Push {
     uint first;   // first particle, node level or pass index
@@ -46,6 +73,9 @@ float coldEnergy(uint m, float rho) {
     return mix(cold[o], cold[o + 1], x - float(i));
 }
 
+// Where row `r` of particle i's neighbor list is. The rows of a workgroup's 64 particles sit side by side.
+uint listRow(uint i, uint r) { return ((i >> 6) * LIST_ROWS + r) * 64u + (i & 63u); }
+
 // Stackless depth-first walk over the implicit tree: step past the current subtree.
 // Returns false when the walk is complete.
 bool treeNext(inout int lvl, inout uint idx) {
@@ -55,4 +85,10 @@ bool treeNext(inout int lvl, inout uint idx) {
     idx >>= uint(3 * up);
     lvl += up;
     return true;
+}
+
+// The eight particles of a leaf in two rows. Slots past the end point at the void particle n,
+// which is out of everyone's reach.
+uvec4 leafRow(uint leaf, uint r) {
+    return min(uvec4(leaf * TREE_ARITY + 4u * r) + uvec4(0u, 1u, 2u, 3u), uvec4(cfg.n));
 }

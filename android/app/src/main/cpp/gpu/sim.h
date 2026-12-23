@@ -1,5 +1,9 @@
-// The GPU solver: Hilbert-sorted particles, implicit 8-ary tree, Barnes-Hut gravity and
-// grad-h SPH, integrated with kick-drift-kick leapfrog and a global adaptive step.
+// The GPU solver: Hilbert-sorted particles, implicit 8-ary tree, Barnes-Hut gravity and grad-h SPH
+// over neighbor lists, integrated with kick-drift-kick leapfrog and a global adaptive step.
+//
+// Steps come in cycles. Pressure acts on the scale of one particle and needs every step; gravity
+// changes slowly, so it is evaluated once per cycle and applied as kicks at the cycle's two ends
+// (r-RESPA). The tree and the neighbor lists are rebuilt at the same moment.
 #pragma once
 #include <array>
 #include <functional>
@@ -37,9 +41,11 @@ struct ParticleState {
 
 class GpuSim {
 public:
-    enum class Pass : uint8_t { Sort, Drift, Tree, Density, Reach, Gravity, Hydro, Kick, Finish, Count };
+    enum class Pass : uint8_t { Sort, Drift, Tree, Density, Hydro, Reach, Groups, Lists, Gravity, Kick, Clock, Finish, Count };
     static constexpr int kPassCount = int(Pass::Count);
     static const char* passName(Pass p);
+    // Average cost of a step per particle, given each pass's cost per particle.
+    static double stepCost(const std::array<double, kPassCount>& pass);
 
     GpuSim(vk::Device& device, const RadixSortPipelines& sort);
     ~GpuSim();
@@ -77,6 +83,8 @@ public:
     // Records up to one step. Returns true when that step is complete.
     bool recordStep(VkCommandBuffer cmd, const Admit& admit, const Mark& mark);
     void recordFullStep(VkCommandBuffer cmd);
+    // Steps until positions, velocities, gravity and the diagnostics belong to the same moment again.
+    uint32_t stepsToSync() const;
     bool stepInProgress() const { return cursor_ != 0; }
     // Fraction of the step in progress that is done, given each pass's cost per particle.
     // 1 when idle, and until the drift has moved the particles to their next positions.
@@ -111,17 +119,18 @@ private:
 
     VkDescriptorSetLayout setLayout_, auxLayout_;
     VkPipelineLayout layout_;
-    VkPipeline kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, density_, gravity_, hydro_, kick_,
-        diag_, advance_, snapshot_, launch_;
+    VkPipeline kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, groups_, lists_, density_, gravity_, hydro_,
+        kick_, diag_, advance_, snapshot_, launch_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE;
 
-    vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, prev_, nodeA_,
-        nodeB_, nodeC_, boxMin_, boxMax_, cold_, scratch_, snapData_, snapHeaders_;
+    vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, prev_, nodes_,
+        boxes_, cold_, scratch_, list_, listHead_, group_, snapData_, snapHeaders_;
 
-    std::vector<Slice> plan_;
+    std::vector<Slice> plan_;  // of the next step
     size_t cursor_ = 0, driftIndex_ = 0;
-    uint64_t steps_ = 0;       // since the last upload or launch; decides when to re-sort
+    uint64_t steps_ = 0;       // since the last upload or launch
+    bool primes_ = false, opens_ = false, closes_ = false;  // what the next step does besides stepping
 };
 
 }  // namespace theia

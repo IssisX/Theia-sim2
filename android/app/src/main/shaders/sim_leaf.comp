@@ -1,5 +1,7 @@
 #version 460
 // Tree leaves: bounds and multipole moments of each run of eight particles.
+#define POS_ACCESS readonly
+#define TREE_ACCESS
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
@@ -35,9 +37,9 @@ void main() {
     }
     float r = sqrt(r2max) * 1.00001 + 1e-6;
     float open = r * cfg.invTheta;
-    nodeA[k] = vec4(com, open * open);
-    nodeB[k] = vec4(m, qxx, qxy, qxz);
-    nodeC[k] = vec4(qyy, qyz, qzz, r);
-    boxMin[k] = vec4(lo, 0.0);
-    boxMax[k] = vec4(hi, 0.0);
+    nodeA(k) = vec4(com, open * open);
+    nodeB(k) = vec4(m, qxx, qxy, qxz);
+    nodeC(k) = vec4(qyy, qyz, qzz, r);
+    boxMin(k) = vec4(lo, 0.0);
+    boxMax(k) = vec4(hi, 0.0);
 }

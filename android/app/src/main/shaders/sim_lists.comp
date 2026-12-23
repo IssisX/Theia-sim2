@@ -1,0 +1,76 @@
+#version 460
+// Collects for every particle the neighbors it can touch before the lists are built again, from the
+// leaves its group found nearby. A particle with more neighbors than a list holds walks the tree in
+// the force passes instead.
+#define POS_ACCESS readonly
+#define PRED_ACCESS readonly
+#define LIST_ACCESS
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+uint i, found = 0u;
+vec3 xi;
+float grow, ri;
+uvec4 row;
+
+void test(uvec4 j) {
+    vec3 d0 = xi - pos[j.x].xyz, d1 = xi - pos[j.y].xyz, d2 = xi - pos[j.z].xyz, d3 = xi - pos[j.w].xyz;
+    vec4 rj = max(vec4(ri), grow * vec4(pred[j.x].w, pred[j.y].w, pred[j.z].w, pred[j.w].w));
+    bvec4 near = lessThan(vec4(dot(d0, d0), dot(d1, d1), dot(d2, d2), dot(d3, d3)), rj * rj);
+    if (!any(near)) return;
+    for (int s = 0; s < 4; ++s) {
+        if (!near[s]) continue;
+        row[found & 3u] = j[s];
+        ++found;
+        if ((found & 3u) == 0u) {
+            if (found <= 4u * LIST_ROWS) list[listRow(i, (found >> 2) - 1u)] = row;
+            row = uvec4(cfg.n);
+        }
+    }
+}
+
+bool reaches(uint k) {
+    vec4 lo = boxMin(k);
+    vec3 d = max(max(lo.xyz - xi, xi - boxMax(k).xyz), vec3(0.0));
+    float reach = max(ri, grow * lo.w);
+    return dot(d, d) < reach * reach;
+}
+
+void main() {
+    if (gl_GlobalInvocationID.x >= pc.count) return;
+    i = pc.first + gl_GlobalInvocationID.x;
+    xi = pos[i].xyz;
+    grow = 2.0 * cfg.listReach;
+    ri = grow * pred[i].w;
+    row = uvec4(cfg.n);
+    uint block = (i >> GROUP_SHIFT) * GROUP_ROWS;
+    uint rows = group[block].z;
+    if (rows != GROUP_NONE) {
+        block += GROUP_CELL_ROWS + GROUP_LEAF_ROWS;
+        for (uint r = 1u; r <= rows; ++r) {
+            uvec4 leaf = group[block + r];
+            for (int s = 0; s < 4; ++s) {
+                if (!reaches(leaf[s])) continue;  // level 0 starts at node 0
+                test(leafRow(leaf[s], 0u));
+                test(leafRow(leaf[s], 1u));
+            }
+        }
+    } else {
+        int lvl = int(cfg.levels) - 1;
+        uint idx = 0u;
+        while (true) {
+            if (reaches(cfg.level[lvl].x + idx)) {
+                if (lvl > 0) {
+                    --lvl;
+                    idx *= TREE_ARITY;
+                    continue;
+                }
+                test(leafRow(idx, 0u));
+                test(leafRow(idx, 1u));
+            }
+            if (!treeNext(lvl, idx)) break;
+        }
+    }
+    if ((found & 3u) != 0u && found <= 4u * LIST_ROWS) list[listRow(i, found >> 2)] = row;
+    listHead[i] = uvec2(found, floatBitsToUint(cfg.listReach * pred[i].w));
+}

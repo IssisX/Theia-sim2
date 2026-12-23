@@ -1,75 +1,87 @@
 #version 460
 // SPH density with a self-consistent smoothing length, velocity divergence and curl, then the EOS.
+#define POS_ACCESS readonly
+#define PRED_ACCESS readonly
+#define THERMO_ACCESS writeonly
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
 const int MAX_ITER = 4;
 
-void main() {
-    uint i = pc.first + gl_GlobalInvocationID.x;
-    if (gl_GlobalInvocationID.x >= pc.count) return;
-    vec3 xi = pos[i].xyz;
-    float mi = pos[i].w;
-    vec3 vi = pred[i].xyz;
-    float h = pred[i].w;
+vec3 xi, vi;
+float invH;
+float rho, dRhoDh, div;  // sums for unit particle mass
+vec3 curl;
 
-    float rho = 0.0, dRhoDh = 0.0, div = 0.0;
-    vec3 curl = vec3(0.0);
+// Four neighbors at once: their loads overlap, and the kernel vanishes by itself out of reach.
+void gather(uvec4 j) {
+    vec3 d0 = xi - pos[j.x].xyz, d1 = xi - pos[j.y].xyz, d2 = xi - pos[j.z].xyz, d3 = xi - pos[j.w].xyz;
+    vec3 v0 = vi - pred[j.x].xyz, v1 = vi - pred[j.y].xyz, v2 = vi - pred[j.z].xyz, v3 = vi - pred[j.w].xyz;
+    vec4 q = sqrt(vec4(dot(d0, d0), dot(d1, d1), dot(d2, d2), dot(d3, d3))) * invH;
+    vec4 w = max(1.0 - 0.5 * q, 0.0);
+    vec4 w3 = w * w * w;
+    vec4 kernel = w3 * w * (2.0 * q + 1.0);
+    vec4 grad = -5.0 * w3;  // (dW/dq) / q
+    rho += dot(kernel, vec4(1.0));
+    dRhoDh -= dot(3.0 * kernel + q * q * grad, vec4(1.0));
+    div -= dot(grad, vec4(dot(v0, d0), dot(v1, d1), dot(v2, d2), dot(v3, d3)));
+    curl += grad.x * cross(v0, d0) + grad.y * cross(v1, d1) + grad.z * cross(v2, d2) + grad.w * cross(v3, d3);
+}
+
+void main() {
+    if (gl_GlobalInvocationID.x >= pc.count) return;
+    uint i = pc.first + gl_GlobalInvocationID.x;
+    xi = pos[i].xyz;
+    vi = pred[i].xyz;
+    float mi = pos[i].w;
+    float h = pred[i].w;
+    uvec2 head = listHead[i];
+    bool walk = pc.a == 1u || head.x > 4u * LIST_ROWS;
+    uint rows = (head.x + 3u) >> 2;
+    float hMost = walk ? cfg.hMax : min(cfg.hMax, uintBitsToFloat(head.y));
+    h = min(h, hMost);
+
     float omega = 1.0;
     for (int iter = 0; iter < MAX_ITER; ++iter) {
-        float support2 = 4.0 * h * h;
-        float invH = 1.0 / h;
-        rho = 0.0;
-        dRhoDh = 0.0;
-        div = 0.0;
+        invH = 1.0 / h;
+        rho = dRhoDh = div = 0.0;
         curl = vec3(0.0);
-        int lvl = int(cfg.levels) - 1;
-        uint idx = 0u;
-        while (true) {
-            uint node = cfg.level[lvl].x + idx;
-            vec3 d = max(max(boxMin[node].xyz - xi, xi - boxMax[node].xyz), vec3(0.0));
-            if (dot(d, d) < support2) {
-                if (lvl > 0) {
-                    --lvl;
-                    idx *= TREE_ARITY;
-                    continue;
+        if (walk) {
+            float support = 2.0 * cfg.listReach * h;  // the tree may be a few steps old
+            int lvl = int(cfg.levels) - 1;
+            uint idx = 0u;
+            while (true) {
+                uint k = cfg.level[lvl].x + idx;
+                vec3 d = max(max(boxMin(k).xyz - xi, xi - boxMax(k).xyz), vec3(0.0));
+                if (dot(d, d) < support * support) {
+                    if (lvl > 0) {
+                        --lvl;
+                        idx *= TREE_ARITY;
+                        continue;
+                    }
+                    gather(leafRow(idx, 0u));
+                    gather(leafRow(idx, 1u));
                 }
-                uint begin = idx * TREE_ARITY;
-                uint end = min(begin + TREE_ARITY, cfg.n);
-                for (uint j = begin; j < end; ++j) {
-                    vec4 pj = pos[j];
-                    vec3 dx = xi - pj.xyz;
-                    float r2 = dot(dx, dx);
-                    if (r2 >= support2) continue;
-                    float q = sqrt(r2) * invH;
-                    float w = 1.0 - 0.5 * q;
-                    float w3 = w * w * w;
-                    float kernel = w3 * w * (2.0 * q + 1.0);
-                    float grad = -5.0 * w3;  // (dW/dq) / q
-                    rho += pj.w * kernel;
-                    dRhoDh -= pj.w * (3.0 * kernel + q * q * grad);
-                    vec3 dv = vi - pred[j].xyz;
-                    div -= pj.w * grad * dot(dv, dx);
-                    curl += pj.w * grad * cross(dv, dx);
-                }
+                if (!treeNext(lvl, idx)) break;
             }
-            if (!treeNext(lvl, idx)) break;
+        } else {
+            for (uint r = 0u; r < rows; ++r) gather(list[listRow(i, r)]);
         }
-        float norm = WENDLAND * invH * invH * invH;
-        rho *= norm;
+        float norm = mi * WENDLAND * invH * invH * invH;
+        rho = max(rho, 1.0) * norm;  // never less than the particle itself
         dRhoDh *= norm * invH;
         float g = norm * invH * invH / rho;
         div *= g;
         curl *= g;
         float target = mi * pow(cfg.eta * invH, 3.0);
         omega = clamp(1.0 + h * dRhoDh / (3.0 * rho), 0.2, 4.0);
-        float next = h * clamp(1.0 + (target - rho) / (3.0 * target * omega) , 0.7, 1.4);
-        next = clamp(next, cfg.hFloor, cfg.hMax);
+        float next = h * clamp(1.0 + (target - rho) / (3.0 * target * omega), 0.7, 1.4);
+        next = clamp(next, cfg.hFloor, hMost);
         float change = abs(next - h) / h;
         if (change < 2e-3 || iter == MAX_ITER - 1) break;
         h = next;
     }
-    if (h >= 0.999 * cfg.hMax) omega = 1.0;
+    if (h >= 0.999 * hMost) omega = 1.0;
 
     uint mat = meta[i].y & 1u;
     Material m = cfg.mat[mat];
@@ -81,8 +93,8 @@ void main() {
     float curlMag = length(curl);
     float shear = abs(div) / (abs(div) + curlMag + 1e-4 * e.soundSpeed / h);
 
-    pred[i].w = h;
-    thermo[i] = vec4(rho, e.pressure / (omega * rho * rho), e.soundSpeed, shear);
+    predOut[i].w = h;
+    thermo[i] = vec4(rho, e.pressure / (omega * rho * rho), mat == 1u ? -e.soundSpeed : e.soundSpeed, shear);
     aux[i] = vec4(u, tempK, div, aux[i].w);
     meta[i].y = (meta[i].y & 0xFFFF00FFu) | (phaseOf(m, rho, uTh, tempK, e.pressure) << 8);
 }

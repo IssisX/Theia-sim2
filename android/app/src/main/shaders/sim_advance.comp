@@ -1,6 +1,7 @@
 #version 460
-// Finishes a step: folds the last partial sums into the state, advances the clock, picks the
-// next step size and arms the snapshot pass. pc.a = number of partial sums, pc.b = their offset.
+// Finishes a step: advances the clock and picks the next step size. After the last step of a cycle
+// (pc.first = 1) positions, velocities and gravity belong to the same moment: it then also folds
+// the last partial sums into the state (pc.a of them at pc.b) and arms the snapshot pass.
 #include "sim_common.glsl"
 layout(local_size_x = 1) in;
 
@@ -14,7 +15,25 @@ void accumulate(inout float hi, inout float lo, float x) {
     lo = err;
 }
 
+// The next step size. A cycle keeps the size it began with unless the limit drops by a tenth:
+// equal steps make the work done around the gravity kicks cancel, so energy does not drift.
+void nextStep(bool lastOfCycle) {
+    accumulate(st.timeHi, st.timeLo, st.dt);
+    if (st.dt > 0.0) st.step += 1u;
+    st.cycleTime += st.dt;
+    float next = clamp(uintBitsToFloat(st.dtCandidate), cfg.dtMin, cfg.dtMax);
+    if (!lastOfCycle) next = next < 0.9 * st.dt ? next : st.dt;
+    else if (st.dt > 0.0) next = min(next, 1.3 * st.dt);
+    st.dtPrev = st.dt;
+    st.dt = next;
+    st.dtCandidate = 0x7F7FFFFFu;
+}
+
 void main() {
+    if (pc.first == 0u) {
+        nextStep(false);
+        return;
+    }
     vec4 e = vec4(0.0), l = vec4(0.0), p = vec4(0.0), s = vec4(0.0), x = vec4(0.0);
     for (uint k = 0u; k < pc.a; ++k) {
         uint o = pc.b + k * 5u;
@@ -39,14 +58,10 @@ void main() {
     st.vaporMass = x.y;
     st.meltMass = x.z;
 
-    accumulate(st.dissipated, st.dissipatedLo, l.w * st.dt);
-    accumulate(st.timeHi, st.timeLo, st.dt);
-    if (st.dt > 0.0) st.step += 1u;
-    float next = clamp(uintBitsToFloat(st.dtCandidate), cfg.dtMin, cfg.dtMax);
-    if (st.dt > 0.0) next = min(next, 1.2 * st.dt);
-    st.dtPrev = st.dt;
-    st.dt = next;
-    st.dtCandidate = 0x7F7FFFFFu;
+    accumulate(st.dissipated, st.dissipatedLo, l.w * (st.cycleTime + st.dt));
+    nextStep(true);
+    st.cycleTime = 0.0;
+    st.openKick = 0.5 * cfg.substeps * st.dt;
 
     st.dispatchX = 0u;
     st.dispatchY = 1u;

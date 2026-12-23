@@ -1,6 +1,8 @@
 #version 460
 // Propagates the largest smoothing length up the tree so the force pass can find neighbors j
 // whose kernel reaches particle i even when i's own kernel does not reach j.
+#define PRED_ACCESS readonly
+#define TREE_ACCESS
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
@@ -14,7 +16,7 @@ void main() {
         for (uint i = begin; i < min(begin + TREE_ARITY, cfg.n); ++i) h = max(h, pred[i].w);
     } else {
         uint base = cfg.level[l - 1u].x;
-        for (uint c = begin; c < min(begin + TREE_ARITY, cfg.level[l - 1u].y); ++c) h = max(h, boxMin[base + c].w);
+        for (uint c = begin; c < min(begin + TREE_ARITY, cfg.level[l - 1u].y); ++c) h = max(h, boxMin(base + c).w);
     }
-    boxMin[cfg.level[l].x + k].w = h;
+    boxMin(cfg.level[l].x + k).w = h;
 }

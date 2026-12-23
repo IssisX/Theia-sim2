@@ -1,5 +1,6 @@
 #version 460
-// Second half-kick, radiative cooling of exposed matter, and per-chunk conservation sums.
+// Second half-kick and radiative cooling of exposed matter. The last step of a cycle (pc.a = 1)
+// also applies the rest of the gravity kick, over the time the cycle really took.
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
@@ -8,6 +9,7 @@ void main() {
     if (i >= cfg.n) return;
     float dt = st.dt;
     vec4 v = vel[i] + 0.5 * dt * acc[i];
+    if (pc.a == 1u) v.xyz += (st.cycleTime + dt - st.openKick) * grav[i].xyz;
     v.xyz *= st.velocityKeep;
 
     uint mat = meta[i].y & 1u;
@@ -33,5 +35,5 @@ void main() {
         radiated = max(du, 0.0);
     }
     vel[i] = v;
-    surf[i].w = radiated - added;
+    posPrev[i].w += radiated - added;
 }
