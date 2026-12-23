@@ -60,6 +60,14 @@ internal val COOLING_SCALE = Scale(ImpactParams.COOLING, curve = 3f) { v ->
     }
 }
 
+/**
+ * Whether a window gets the open layout. Shape decides, not size: the open Fold is nearly square and the
+ * cover screen is tall and narrow at every screen zoom. Large tall windows, such as a tablet's, have the
+ * room as well.
+ */
+internal fun isOpenShape(width: Int, height: Int, pxPerDp: Float): Boolean =
+    width >= 0.7f * height || minOf(width, height) >= 600 * pxPerDp
+
 /** Live pace settings offered by the slider, 0.1× to 4×. */
 internal val PACE_STOPS = listOf(
     0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 3.5f, 4f,
@@ -74,6 +82,25 @@ internal fun paceFraction(speed: Float): Float = paceIndex(speed) / (PACE_STOPS.
 
 internal fun paceFromFraction(fraction: Float): Float =
     PACE_STOPS[(fraction.coerceIn(0f, 1f) * (PACE_STOPS.size - 1)).roundToInt()]
+
+/** Simulated hours per real second at a pace of 1×. */
+private const val HOURS_PER_SECOND = 0.2
+
+/** The pace the phone reaches, when that is clearly less than [asked]; null while it keeps up. */
+internal fun reachedPace(rate: Double, asked: Float): Float? =
+    (rate / HOURS_PER_SECOND).toFloat().takeIf { it > 0f && it < 0.9f * abs(asked) }
+
+// Particle slider: the choices, evenly spaced.
+
+internal fun particleFraction(count: Int): Float =
+    ImpactParams.PARTICLE_CHOICES.run { (indexOf(count).takeIf { it >= 0 } ?: nearestChoice(count)) / (size - 1f) }
+
+internal fun particlesFromFraction(fraction: Float): Int =
+    ImpactParams.PARTICLE_CHOICES.run { this[(fraction.coerceIn(0f, 1f) * (size - 1)).roundToInt()] }
+
+/** For counts that are not on the list, as an old saved run may have. */
+private fun nearestChoice(count: Int): Int =
+    ImpactParams.PARTICLE_CHOICES.run { indices.drop(1).minByOrNull { abs(this[it] - count) } ?: 0 }
 
 // Timeline
 

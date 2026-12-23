@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -40,26 +41,25 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Experiment
+import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private fun savedAt(millis: Long): String = SimpleDateFormat("d MMM, HH:mm", Locale.US).format(Date(millis))
 
-/** Saved runs: load, rename, delete with a way back, and pick two to compare. */
+/** Save this run; and the saved ones: load, rename, delete with a way back, and pick two to compare. */
 @Composable
-internal fun RunsPanel(
-    experiments: List<Experiment>,
-    currentId: Long?,
-    haveRoomToSave: Boolean,
-    actions: SimActions,
-    memory: UiMemory,
-    modifier: Modifier = Modifier,
-) {
+internal fun RunsPanel(screen: Screen, modifier: Modifier = Modifier) {
+    val experiments = screen.state.experiments
+    val actions = screen.actions
+    val memory = screen.memory
     val shown = experiments.filter { it.id !in memory.deleted && it.id != memory.pendingDelete }
     val picked = memory.picked.filter { id -> shown.any { it.id == id } }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (screen.state.telemetry.mode != RunMode.STAGED) SaveButton(screen)
         val pending = experiments.firstOrNull { it.id == memory.pendingDelete }
         if (pending != null) {
             Row(
@@ -71,11 +71,7 @@ internal fun RunsPanel(
             }
         }
         if (shown.isEmpty()) {
-            Txt("No saved runs yet.", size = 13.sp, weight = FontWeight.Medium)
-            Txt(
-                if (haveRoomToSave) "Press Save run to keep this one." else "Start a run, pause it, then press Save run.",
-                size = 12.sp, color = Ink.soft,
-            )
+            Txt("No saved runs yet.", color = Ink.soft)
         } else {
             if (picked.size == 2) {
                 Button("Compare the two picked", { memory.comparing = true }, Modifier.fillMaxWidth(), ButtonKind.PRIMARY)
@@ -86,10 +82,32 @@ internal fun RunsPanel(
                 )
             }
             for (run in shown.sortedByDescending { it.savedAtMillis }) {
-                key(run.id) { RunCard(run, run.id == currentId, run.id in picked, actions, memory) }
+                key(run.id) { RunCard(run, run.id == screen.state.currentExperimentId, run.id in picked, actions, memory) }
             }
         }
     }
+}
+
+/** Saves the whole run so far. A running one is paused first, so that what is saved is what is on screen. */
+@Composable
+private fun SaveButton(screen: Screen) {
+    var saved by remember { mutableStateOf(false) }
+    LaunchedEffect(saved) {
+        if (saved) {
+            delay(2000)
+            saved = false
+        }
+    }
+    val running = screen.state.telemetry.mode == RunMode.RUNNING
+    Button(
+        if (saved) "Saved" else if (running) "Pause and save" else "Save run",
+        {
+            if (running) screen.actions.pause()
+            screen.actions.saveExperiment(defaultRunName(screen.state.params, screen.state.experiments.map { it.name }))
+            saved = true
+        },
+        Modifier.fillMaxWidth(), enabled = !saved,
+    )
 }
 
 @Composable
@@ -140,7 +158,7 @@ private fun RunCard(run: Experiment, current: Boolean, picked: Boolean, actions:
             size = 12.sp,
         )
         BoxWithConstraints {
-            val wide = maxWidth >= 300.dp
+            val wide = maxWidth >= 250.dp
             val load: @Composable (Modifier) -> Unit = {
                 Button("Load", { actions.loadExperiment(run.id) }, it)
             }
@@ -209,7 +227,7 @@ internal fun CompareScreen(
                             {
                                 actions.loadExperiment(run.id)
                                 memory.comparing = false
-                                memory.sheetOpen = false
+                                memory.panel = Panel.NONE
                             },
                             Modifier.fillMaxWidth(),
                         )

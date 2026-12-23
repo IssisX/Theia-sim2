@@ -55,7 +55,8 @@ data class LegendBand(val title: String, val colors: List<Color>, val labels: Li
  * The whole interface around the 3D surface.
  *
  * [playhead] is the shown time over endHours. It changes every frame, so it is only
- * ever read while drawing or placing. [back] is the system's back gesture.
+ * ever read while drawing or placing. [back] is the system's back gesture. [viewport] calls its
+ * onTap for a tap on the picture that was neither a drag nor a pinch.
  */
 @Composable
 fun SimulatorScreen(
@@ -67,31 +68,34 @@ fun SimulatorScreen(
     playhead: () -> Float,
     legend: (ViewMode) -> List<LegendBand>,
     back: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit,
-    viewport: @Composable (Modifier) -> Unit,
+    viewport: @Composable (Modifier, onTap: () -> Unit) -> Unit,
 ) {
     val memory = rememberSaveable(saver = UiMemory.Saver) { UiMemory() }
-    val sheet = posture is Posture.Cover && memory.sheetOpen
+    val flat = posture !is Posture.Tabletop
     val aiming = state.aiming && state.telemetry.mode == RunMode.STAGED
-    back(memory.comparing || sheet || aiming) {
+    back(memory.comparing || aiming || flat && (memory.stripHidden || memory.panel != Panel.NONE)) {
         when {
             memory.comparing -> memory.comparing = false
-            sheet -> memory.sheetOpen = false
+            flat && memory.stripHidden -> memory.stripHidden = false
+            flat && memory.panel != Panel.NONE -> memory.panel = Panel.NONE
             else -> actions.setAiming(false)
         }
     }
     SimulatorContent(state, actions, posture, fonts, safeArea, playhead, legend, memory, viewport)
 }
 
-internal enum class Tab(val title: String) { SETUP("Setup"), VIEW("View"), DATA("Data"), RUNS("Runs") }
+internal enum class Tab(val title: String) { SETUP("Setup"), LOOK("Look"), DATA("Data"), RUNS("Runs") }
+
+/** What is open above the strip; one thing at a time. */
+internal enum class Panel { NONE, MENU, PACE, PARTICLES }
 
 /** What the interface remembers on its own, kept across folding and unfolding. */
 internal class UiMemory {
     var tab by mutableStateOf(Tab.SETUP)
     val scrolls = List(Tab.values().size) { ScrollState(0) }
-    var sheetOpen by mutableStateOf(false)
-    var leftRailOpen by mutableStateOf(true)
-    var rightRailOpen by mutableStateOf(true)
-    var overlaysOpen by mutableStateOf(false)
+    var panel by mutableStateOf(Panel.NONE)
+    /** Nothing but the picture. */
+    var stripHidden by mutableStateOf(false)
     var replaySpeed by mutableFloatStateOf(1f)
     var replayDirection by mutableIntStateOf(1)
     /** Saved runs picked for comparison, at most two, oldest pick first. */
@@ -100,6 +104,15 @@ internal class UiMemory {
     /** A deleted run that can still be brought back, and runs already handed to the app. */
     var pendingDelete by mutableStateOf<Long?>(null)
     var deleted by mutableStateOf(setOf<Long>())
+
+    fun toggle(which: Panel) {
+        panel = if (panel == which) Panel.NONE else which
+    }
+
+    /** A tap on the picture closes what is open, then hides the strip, then brings it back. */
+    fun tapPicture(tabletop: Boolean) {
+        if (panel != Panel.NONE && !tabletop) panel = Panel.NONE else stripHidden = !stripHidden
+    }
 
     fun pick(id: Long) {
         picked = if (id in picked) picked - id else (picked + id).takeLast(2)
@@ -122,20 +135,19 @@ internal class UiMemory {
         val Saver: Saver<UiMemory, Any> = listSaver<UiMemory, Any>(
             save = {
                 listOf(
-                    it.tab.ordinal, it.sheetOpen, it.leftRailOpen, it.rightRailOpen,
-                    it.replaySpeed, it.replayDirection, it.picked.toLongArray(), it.comparing,
+                    it.tab.ordinal, it.panel.ordinal, it.stripHidden, it.replaySpeed,
+                    it.replayDirection, it.picked.toLongArray(), it.comparing,
                 )
             },
             restore = { v ->
                 UiMemory().apply {
                     tab = Tab.values()[v[0] as Int]
-                    sheetOpen = v[1] as Boolean
-                    leftRailOpen = v[2] as Boolean
-                    rightRailOpen = v[3] as Boolean
-                    replaySpeed = v[4] as Float
-                    replayDirection = v[5] as Int
-                    picked = (v[6] as LongArray).toList()
-                    comparing = v[7] as Boolean
+                    panel = Panel.values()[v[1] as Int]
+                    stripHidden = v[2] as Boolean
+                    replaySpeed = v[3] as Float
+                    replayDirection = v[4] as Int
+                    picked = (v[5] as LongArray).toList()
+                    comparing = v[6] as Boolean
                 }
             },
         )
@@ -152,7 +164,7 @@ internal fun SimulatorContent(
     playhead: () -> Float,
     legend: (ViewMode) -> List<LegendBand>,
     memory: UiMemory,
-    viewport: @Composable (Modifier) -> Unit,
+    viewport: @Composable (Modifier, onTap: () -> Unit) -> Unit,
 ) {
     CompositionLocalProvider(LocalFonts provides fonts) {
         val density = LocalDensity.current
@@ -183,11 +195,11 @@ internal fun SimulatorContent(
                 FatalMessage(fatal, upper.padding(safeArea))
             } else {
                 // One call site in every posture, so folding does not recreate the 3D surface.
-                viewport(upper)
+                viewport(upper) { memory.tapPicture(tabletop != null) }
                 val screen = Screen(state, actions, safeArea, playhead, legend, memory)
                 when (posture) {
-                    is Posture.Cover -> CoverLayout(screen)
-                    is Posture.Unfolded -> UnfoldedLayout(screen)
+                    is Posture.Cover -> PictureLayout(screen, narrow = true)
+                    is Posture.Unfolded -> PictureLayout(screen, narrow = false)
                     is Posture.Tabletop -> TabletopLayout(screen, posture)
                 }
                 if (memory.comparing) {

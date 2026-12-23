@@ -70,6 +70,52 @@ class MappingTest {
     }
 
     @Test
+    fun theOpenFoldGetsTheOpenLayoutAtEveryScreenZoom() {
+        for (pxPerDp in listOf(2f, 2.625f, 3.1f, 3.5f, 4.5f)) {
+            assertTrue(isOpenShape(1856, 2160, pxPerDp))
+            assertTrue(isOpenShape(2160, 1856, pxPerDp))
+            assertFalse(isOpenShape(968, 2376, pxPerDp))
+            // Half of the open screen, beside another app.
+            assertFalse(isOpenShape(920, 2160, pxPerDp))
+            assertTrue(isOpenShape(1856, 1070, pxPerDp))
+        }
+        assertTrue("a tablet held upright", isOpenShape(1200, 1920, 2f))
+        assertFalse("an ordinary phone", isOpenShape(1080, 2340, 2.625f))
+    }
+
+    @Test
+    fun reachedPaceShowsOnlyWhenThePhoneFallsShort() {
+        assertEquals(0.3f, reachedPace(0.06, 4f)!!, 1e-4f)
+        assertEquals(null, reachedPace(0.2, 1f))
+        assertEquals(null, reachedPace(0.19, 1f))
+        assertEquals("nothing measured yet", null, reachedPace(0.0, 1f))
+    }
+
+    @Test
+    fun particleSliderStopsAtEveryChoice() {
+        for (count in ImpactParams.PARTICLE_CHOICES) assertEquals(count, particlesFromFraction(particleFraction(count)))
+        assertEquals(0, particlesFromFraction(-1f))
+        assertEquals(ImpactParams.PARTICLE_CHOICES.last(), particlesFromFraction(2f))
+        assertEquals("not on the list", 65_536, particlesFromFraction(particleFraction(60_000)))
+    }
+
+    @Test
+    fun aTapOnThePictureClosesThenHidesThenShows() {
+        val memory = UiMemory()
+        memory.toggle(Panel.MENU)
+        memory.tapPicture(tabletop = false)
+        assertEquals(Panel.NONE to false, memory.panel to memory.stripHidden)
+        memory.tapPicture(tabletop = false)
+        assertTrue(memory.stripHidden)
+        memory.tapPicture(tabletop = false)
+        assertFalse(memory.stripHidden)
+        // Half folded the controls lie below the hinge and nothing covers the picture but its key.
+        memory.toggle(Panel.MENU)
+        memory.tapPicture(tabletop = true)
+        assertEquals(Panel.MENU to true, memory.panel to memory.stripHidden)
+    }
+
+    @Test
     fun timelineMapsPixelsToHours() {
         assertEquals(0.0, hoursAt(-5f, 100f, 8.0), 1e-9)
         assertEquals(4.0, hoursAt(50f, 100f, 8.0), 1e-9)

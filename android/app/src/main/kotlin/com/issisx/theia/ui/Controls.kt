@@ -18,11 +18,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 internal val Corner = RoundedCornerShape(6.dp)
 internal val Touch = 44.dp
@@ -123,6 +128,27 @@ internal fun Button(
     }
 }
 
+/** A button that only acts on a second press, for things that cannot be undone. */
+@Composable
+internal fun ConfirmButton(label: String, onConfirm: () -> Unit, modifier: Modifier = Modifier) {
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(armed) {
+        if (armed) {
+            delay(3000)
+            armed = false
+        }
+    }
+    Button(
+        if (armed) "Tap again" else label,
+        {
+            if (armed) onConfirm()
+            armed = !armed
+        },
+        modifier,
+        kind = if (armed) ButtonKind.DANGER else ButtonKind.NORMAL,
+    )
+}
+
 /** A square button that shows only a drawn symbol. */
 @Composable
 internal fun IconButton(
@@ -136,6 +162,8 @@ internal fun IconButton(
     width: Dp = Touch,
     height: Dp = Touch,
     tint: Color? = null,
+    /** Take the width offered instead of [width], which stays the least. */
+    fill: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -146,7 +174,7 @@ internal fun IconButton(
     }
     Box(
         modifier
-            .size(width, height)
+            .then(if (fill) Modifier.widthIn(min = width).height(height) else Modifier.size(width, height))
             .clip(Corner)
             .background(if (pressed) Ink.raised else Color.Transparent, Corner)
             .border(1.dp, if (selected) Ink.amber else if (outlined) Ink.edge else Color.Transparent, Corner)
@@ -314,6 +342,8 @@ internal fun Slider(
     modifier: Modifier = Modifier,
     onRelease: () -> Unit = {},
     muted: Boolean = false,
+    /** Marks this many evenly spaced choices. */
+    stops: Int = 0,
 ) {
     val change by rememberUpdatedState(onChange)
     val release by rememberUpdatedState(onRelease)
@@ -359,8 +389,38 @@ internal fun Slider(
         val thick = 4.dp.toPx()
         drawLine(Ink.edge, Offset(pad, y), Offset(size.width - pad, y), thick, StrokeCap.Round)
         drawLine(if (muted) Ink.faint else Ink.amber, Offset(pad, y), Offset(x, y), thick, StrokeCap.Round)
+        for (i in 0 until stops) {
+            val at = pad + (size.width - 2 * pad) * i / (stops - 1)
+            drawCircle(if (at <= x) Ink.amber else Ink.edge, 4.dp.toPx(), Offset(at, y))
+        }
         drawCircle(if (muted) Ink.soft else Ink.amber, 9.dp.toPx(), Offset(x, y))
         drawCircle(Ink.black, 3.dp.toPx(), Offset(x, y))
+    }
+}
+
+/** A slider in one row: its name and value on the left, and [ends] such as steppers around the track. */
+@Composable
+internal fun LabeledSlider(
+    label: String,
+    value: String,
+    description: String,
+    fraction: Float,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    onRelease: () -> Unit = {},
+    muted: Boolean = false,
+    stops: Int = 0,
+    before: @Composable () -> Unit = {},
+    after: @Composable () -> Unit = {},
+) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.width(76.dp)) {
+            Txt(label, size = 11.sp, color = Ink.soft, maxLines = 1)
+            Txt(value, size = 14.sp, weight = FontWeight.Medium, maxLines = 1)
+        }
+        before()
+        Slider(fraction, description, value, onChange, Modifier.weight(1f), onRelease, muted, stops)
+        after()
     }
 }
 
@@ -381,7 +441,7 @@ internal fun Hairline(modifier: Modifier = Modifier) {
 // Symbols, drawn so they do not depend on what the fonts contain.
 
 internal enum class Glyph {
-    PLAY, PAUSE, BACKWARD, STOP, MINUS, PLUS, DICE, LEFT, RIGHT, UP, DOWN, CLOSE, PENCIL, TRASH, LAYERS,
+    PLAY, PAUSE, BACKWARD, MINUS, PLUS, DICE, CLOSE, PENCIL, TRASH, MENU,
 }
 
 @Composable
@@ -410,27 +470,10 @@ private fun DrawScope.draw(glyph: Glyph, color: Color) {
             drawRect(color, Offset(0.18f * w, 0.1f * h), Size(0.22f * w, 0.8f * h))
             drawRect(color, Offset(0.6f * w, 0.1f * h), Size(0.22f * w, 0.8f * h))
         }
-        Glyph.STOP -> drawRect(color, Offset(0.16f * w, 0.16f * h), Size(0.68f * w, 0.68f * h))
         Glyph.MINUS -> line(0.12f, 0.5f, 0.88f, 0.5f)
         Glyph.PLUS -> {
             line(0.12f, 0.5f, 0.88f, 0.5f)
             line(0.5f, 0.12f, 0.5f, 0.88f)
-        }
-        Glyph.LEFT -> {
-            line(0.65f, 0.15f, 0.3f, 0.5f)
-            line(0.3f, 0.5f, 0.65f, 0.85f)
-        }
-        Glyph.RIGHT -> {
-            line(0.35f, 0.15f, 0.7f, 0.5f)
-            line(0.7f, 0.5f, 0.35f, 0.85f)
-        }
-        Glyph.UP -> {
-            line(0.15f, 0.65f, 0.5f, 0.3f)
-            line(0.5f, 0.3f, 0.85f, 0.65f)
-        }
-        Glyph.DOWN -> {
-            line(0.15f, 0.35f, 0.5f, 0.7f)
-            line(0.5f, 0.7f, 0.85f, 0.35f)
         }
         Glyph.CLOSE -> {
             line(0.18f, 0.18f, 0.82f, 0.82f)
@@ -453,12 +496,6 @@ private fun DrawScope.draw(glyph: Glyph, color: Color) {
             line(0.28f, 0.92f, 0.72f, 0.92f)
             line(0.72f, 0.92f, 0.78f, 0.24f)
         }
-        Glyph.LAYERS -> {
-            shape(0.5f, 0.02f, 1f, 0.28f, 0.5f, 0.54f, 0f, 0.28f)
-            for (y in listOf(0.5f, 0.74f)) {
-                line(0.06f, y, 0.5f, y + 0.22f)
-                line(0.5f, y + 0.22f, 0.94f, y)
-            }
-        }
+        Glyph.MENU -> for (y in listOf(0.18f, 0.5f, 0.82f)) line(0.06f, y, 0.94f, y)
     }
 }

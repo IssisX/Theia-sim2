@@ -5,8 +5,9 @@ import kotlin.math.hypot
 /**
  * Turns fingers into camera and slingshot input: one finger orbits or aims, two or more zoom and
  * pan. After a pinch the last finger does nothing, so lifting two fingers never spins the view.
+ * A finger that leaves soon and has stayed within [slop] pixels was a tap.
  */
-internal class Gestures(private val output: Output) {
+internal class Gestures(private val output: Output, private val slop: Float = 0f, private val onTap: () -> Unit = {}) {
     interface Output {
         fun down(x: Float, y: Float)
         fun move(x: Float, y: Float)
@@ -21,9 +22,17 @@ internal class Gestures(private val output: Output) {
     private var centerX = 0f
     private var centerY = 0f
     private var span = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var downAt = 0L
+    private var still = false
 
-    fun firstDown(x: Float, y: Float) {
+    fun firstDown(x: Float, y: Float, atMillis: Long = 0) {
         phase = Phase.SINGLE
+        downX = x
+        downY = y
+        downAt = atMillis
+        still = true
         output.down(x, y)
     }
 
@@ -40,7 +49,10 @@ internal class Gestures(private val output: Output) {
 
     fun moved(xs: FloatArray, ys: FloatArray) {
         when (phase) {
-            Phase.SINGLE -> output.move(xs[0], ys[0])
+            Phase.SINGLE -> {
+                if (hypot(xs[0] - downX, ys[0] - downY) > slop) still = false
+                output.move(xs[0], ys[0])
+            }
             Phase.MULTI -> {
                 val x = centerX
                 val y = centerY
@@ -52,8 +64,17 @@ internal class Gestures(private val output: Output) {
         }
     }
 
-    fun lastUp(vx: Float, vy: Float) {
-        if (phase == Phase.SINGLE) output.up(vx, vy)
+    fun lastUp(vx: Float, vy: Float, atMillis: Long = Long.MAX_VALUE) {
+        val tapped = phase == Phase.SINGLE && still && atMillis - downAt <= TAP_MILLIS
+        // A tap must not set the view spinning.
+        if (phase == Phase.SINGLE) output.up(if (tapped) 0f else vx, if (tapped) 0f else vy)
+        phase = Phase.NONE
+        if (tapped) onTap()
+    }
+
+    /** The system took the touch away. */
+    fun canceled() {
+        if (phase == Phase.SINGLE) output.up(0f, 0f)
         phase = Phase.NONE
     }
 
@@ -66,5 +87,6 @@ internal class Gestures(private val output: Output) {
     private companion object {
         /** Pixels; below this the ratio of two spans is noise. */
         const val MIN_SPAN = 8f
+        const val TAP_MILLIS = 300L
     }
 }
