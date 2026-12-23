@@ -12,6 +12,10 @@ export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 emulator -version | head -1
 emulator -avd theia -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -memory 4096 -cores 4 \
     > "$out/emulator.log" 2>&1 &
+emulator_pid=$!
+
+# Without a device most adb commands wait forever.
+adb() { timeout 60 "$ANDROID_HOME/platform-tools/adb" "$@"; }
 
 section() { echo "::group::$1"; cat; echo "::endgroup::"; }
 
@@ -38,8 +42,12 @@ alive() {
     exit 1
 }
 
-timeout 180 adb wait-for-device
-timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+for _ in $(seq 150); do
+    kill -0 "$emulator_pid" || { echo "::error title=Emulator::it exited while starting"; exit 1; }
+    [ "$(adb shell getprop sys.boot_completed 2>/dev/null)" = 1 ] && break
+    sleep 2
+done
+[ "$(adb shell getprop sys.boot_completed)" = 1 ] || { echo "::error title=Emulator::Android did not boot in 5 minutes"; exit 1; }
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 
@@ -74,6 +82,16 @@ if [ -n "$at" ]; then
     sleep 45
     shot running
     alive "45 s after START"
+    adb shell cmd device_state print-states | tee "$out/states.txt" || true
+    for posture in HALF CLOSED; do
+        id=$(grep "$posture" "$out/states.txt" | grep -oE 'identifier=[0-9]+' | head -1 | cut -d= -f2) || true
+        [ -n "$id" ] || continue
+        adb shell cmd device_state state "$id" || continue
+        adb shell input keyevent KEYCODE_WAKEUP
+        sleep 6
+        shot "$posture"
+        alive "after folding to $posture"
+    done
     echo "::notice title=Emulator::the app opened, START was pressed, and it was still running 45 s later"
 else
     echo "::warning title=Emulator::the app opened and stayed open, but no START button was found on the screen"

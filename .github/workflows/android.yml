@@ -109,6 +109,8 @@ jobs:
     continue-on-error: true
     env:
       IMAGE: system-images;android-36;google_apis;x86_64
+      # avdmanager and the emulator otherwise look in different folders on this runner.
+      ANDROID_AVD_HOME: ${{ github.workspace }}/avd
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -124,10 +126,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libpulse0 libnss3 libxkbfile1 libxcb-cursor0 libxdamage1 libxcomposite1 libxcursor1 libxi6 libxtst6 libgl1 libasound2t64 imagemagick > /dev/null
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          mkdir -p "$ANDROID_AVD_HOME"
           { yes || true; } | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$tools/avdmanager" create avd --name theia --package "$IMAGE" --device "7.6in Foldable"
-          LD_LIBRARY_PATH="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib" \
-            ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64-headless" | grep "not found" || true
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x theia
       - name: Start the app and look at it
         run: bash android/tools/emulator_smoke.sh app-debug.apk smoke
       - uses: actions/upload-artifact@v7
