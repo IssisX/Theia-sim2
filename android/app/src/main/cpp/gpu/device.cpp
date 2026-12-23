@@ -106,7 +106,7 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
         error_ = "No GPU with Vulkan 1.3 graphics and compute was found.";
         return false;
     }
-    if (props_.limits.maxPerStageDescriptorStorageBuffers < 24 || props_.limits.maxComputeWorkGroupInvocations < 256) {
+    if (props_.limits.maxPerStageDescriptorStorageBuffers < kStageBuffers || props_.limits.maxComputeWorkGroupInvocations < 256) {
         error_ = "This GPU's compute limits are too small for the solver.";
         return false;
     }

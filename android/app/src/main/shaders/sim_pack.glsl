@@ -1,8 +1,9 @@
 // The eight particles of a leaf in three rows of `scratch`, for passes that look at all of them. Row 0: the
 // leaf's lowest corner, then its extent along x, y, z and its largest smoothing length, 8 bits each, rounded
 // up. Rows 1, 2: 32 bits a particle, 9 for each coordinate as a share of the extent, 5 for its smoothing
-// length: how many 64ths of the largest it lacks. The rounding, a thousandth of the leaf, is far below what
-// gravity between neighbors is softened over, and the search for neighbors allows for it.
+// length: the square root of the share it lacks of the largest, which is fine where they are alike and still
+// tells a dense particle from a loose one. The rounding, a thousandth of the leaf, is far below what gravity
+// between neighbors is softened over, and the search for neighbors allows for it.
 const uvec4 PACK_LEAST = uvec4(uvec3(0x3C800000u), 0x3B800000u);  // 2^-6 and 2^-8, the smallest that 8 bits stand for
 const float PACK_STEPS = 511.0;
 

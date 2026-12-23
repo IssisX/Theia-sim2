@@ -12,6 +12,8 @@ namespace {
 constexpr double kGroupTheta = 0.65;        // opening angle seen from the nearest point of a group
 constexpr uint32_t kSortEvery = 2;         // cycles between Hilbert re-sorts; order only affects speed
 constexpr uint32_t kGatherArrays = 6;
+constexpr uint32_t kSharedBuffers = 21, kOwnBuffers = 2;  // that all passes see, and that a single pass may add
+static_assert(kSharedBuffers + kOwnBuffers <= vk::kStageBuffers);
 constexpr float kEta = 1.25f;              // ~65 neighbors
 constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code units
 constexpr double kContactStep = 0.15;     // kernel supports two bodies may close in per step before they touch
@@ -39,7 +41,7 @@ double GpuSim::stepCost(const std::array<double, kPassCount>& pass) {
 GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(device), sortPipelines_(sort) {
     std::vector<VkDescriptorSetLayoutBinding> b;
     b.push_back({0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
-    for (uint32_t i = 1; i <= 23; ++i)
+    for (uint32_t i = 1; i <= kSharedBuffers; ++i)
         b.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
     setLayout_ = device.createSetLayout(b);
     const VkDescriptorSetLayoutBinding aux[] = {
@@ -171,7 +173,7 @@ void GpuSim::configure(const SimSettings& s) {
         snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
         sort_ = std::make_unique<RadixSort>(device_, sortPipelines_, n, 30);
 
-        pool_ = device_.createPool(4, 30, 1, 0);
+        pool_ = device_.createPool(5, kSharedBuffers + 4 * kOwnBuffers, 1, 0);
         set_ = device_.allocateSet(pool_, setLayout_);
         constexpr auto S = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         const vk::Buffer* order = &sort_->outputValues();
@@ -179,9 +181,8 @@ void GpuSim::configure(const SimSettings& s) {
                                  {1, S, &state_}, {2, S, &pos_}, {3, S, &vel_}, {4, S, &acc_}, {5, S, &pred_},
                                  {6, S, &thermo_}, {7, S, &aux_}, {8, S, &grav_}, {9, S, &surf_}, {10, S, &meta_},
                                  {11, S, &ledger_}, {12, S, &nodes_}, {13, S, &boxes_}, {14, S, &cold_},
-                                 {15, S, &scratch_}, {16, S, order}, {17, S, &snapData_}, {18, S, &snapHeaders_},
-                                 {19, S, &list_}, {20, S, &listHead_}, {21, S, &mates_}, {22, S, &group_},
-                                 {23, S, &leafLists_}};
+                                 {15, S, &scratch_}, {16, S, order}, {17, S, &list_}, {18, S, &listHead_},
+                                 {19, S, &mates_}, {20, S, &group_}, {21, S, &leafLists_}};
         device_.write(set_, b);
         keySet_ = device_.allocateSet(pool_, auxLayout_);
         const vk::Binding kb[] = {{0, S, &sort_->inputKeys()}, {1, S, &sort_->inputValues()}};
@@ -192,6 +193,9 @@ void GpuSim::configure(const SimSettings& s) {
         pathSet_ = device_.allocateSet(pool_, auxLayout_);
         const vk::Binding pb[] = {{0, S, &paths_}, {1, S, &paths_}};
         device_.write(pathSet_, pb);
+        snapSet_ = device_.allocateSet(pool_, auxLayout_);
+        const vk::Binding sb[] = {{0, S, &snapData_}, {1, S, &snapHeaders_}};
+        device_.write(snapSet_, sb);
         // resetState() leaves the snapshot counters alone, so they need a defined start.
         device_.immediate([&](VkCommandBuffer cmd) { vkCmdFillBuffer(cmd, state_.handle, 0, VK_WHOLE_SIZE, 0); });
     }
@@ -529,6 +533,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
                         VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapSet_, 0, nullptr);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshot_);
             vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
             vk::computeBarrier(cmd);

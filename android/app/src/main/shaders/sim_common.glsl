@@ -53,13 +53,11 @@ layout(std430, set = 0, binding = 15) restrict SCRATCH_ACCESS buffer ScratchBloc
 layout(std430, set = 0, binding = 15) restrict SCRATCH_ACCESS buffer ScratchBlock { vec4 scratch[]; };
 #endif
 layout(std430, set = 0, binding = 16) restrict readonly buffer OrderBlock { uint order[]; };
-layout(std430, set = 0, binding = 17) restrict buffer SnapBlock { uint snapData[]; };
-layout(std430, set = 0, binding = 18) restrict buffer SnapHeaderBlock { SimState snapHeader[]; };
-layout(std430, set = 0, binding = 19) restrict LIST_ACCESS buffer ListBlock { uvec4 list[]; };
-layout(std430, set = 0, binding = 20) restrict LIST_ACCESS buffer ListHeadBlock { uvec2 listHead[]; };  // entries, longest h they serve; then see walkerSlot
-layout(std430, set = 0, binding = 21) restrict MATE_ACCESS buffer MateBlock { uvec4 mate[]; };  // what neighbors ask about, see sim_mates.glsl
-layout(std430, set = 0, binding = 22) restrict GROUP_ACCESS buffer GroupBlock { uvec4 group[]; };  // see GROUP_ROWS
-layout(std430, set = 0, binding = 23) restrict LEAF_ACCESS buffer LeafBlock { uvec4 leaves[]; };  // see LEAF_ROWS
+layout(std430, set = 0, binding = 17) restrict LIST_ACCESS buffer ListBlock { uvec4 list[]; };
+layout(std430, set = 0, binding = 18) restrict LIST_ACCESS buffer ListHeadBlock { uvec2 listHead[]; };  // entries, longest h they serve; then see walkerSlot
+layout(std430, set = 0, binding = 19) restrict MATE_ACCESS buffer MateBlock { uvec4 mate[]; };  // what neighbors ask about, see sim_mates.glsl
+layout(std430, set = 0, binding = 20) restrict GROUP_ACCESS buffer GroupBlock { uvec4 group[]; };  // see GROUP_ROWS
+layout(std430, set = 0, binding = 21) restrict LEAF_ACCESS buffer LeafBlock { uvec4 leaves[]; };  // see LEAF_ROWS
 
 #define nodeA(k) node[2u * (k)]        // center of mass, squared opening radius
 #define nodeB(k) node[2u * (k) + 1u]   // mass, quadrupole moments: see packMoments

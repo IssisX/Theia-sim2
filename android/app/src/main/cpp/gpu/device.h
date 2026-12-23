@@ -9,6 +9,9 @@
 
 namespace theia::vk {
 
+// Storage buffers that a shader stage may see. Some phone GPUs offer no more, and only they would notice.
+constexpr uint32_t kStageBuffers = 24;
+
 enum class Memory {
     Device,    // GPU only
     Upload,    // CPU writes, GPU reads

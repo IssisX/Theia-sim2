@@ -26,7 +26,7 @@ void main() {
         uvec4 rows[2] = uvec4[2](uvec4(0u), uvec4(0u));
         for (uint i = begin; i < end; ++i) {
             uvec3 at = uvec3(clamp((pos[i].xyz - corner) / size.xyz, 0.0, 1.0) * PACK_STEPS + 0.5);
-            uint lacks = uint(clamp(64.0 * (1.0 - pred[i].w / size.w), 0.0, 31.0));
+            uint lacks = min(uint(32.0 * sqrt(max(1.0 - pred[i].w / size.w, 0.0))), 31u);
             rows[(i - begin) >> 2][i & 3u] = at.x | at.y << 9 | at.z << 18 | lacks << 27;
         }
         scratch[PACK_ROWS * k] = uvec4(floatBitsToUint(corner), bits);

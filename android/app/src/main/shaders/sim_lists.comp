@@ -19,7 +19,8 @@ uvec4 row;
 void test(uint first, uvec4 packed4, vec3 from, vec4 size, float rounding) {
     vec4 dx, dy, dz;
     packedOffsets(packed4, from, size.xyz, dx, dy, dz);
-    vec4 reach = max(vec4(ri), grow * size.w * (1.0 - vec4(packed4 >> 27) / 64.0)) + rounding;
+    vec4 lacks = vec4(packed4 >> 27) / 32.0;
+    vec4 reach = max(vec4(ri), grow * size.w * (1.0 - lacks * lacks)) + rounding;
     bvec4 near = lessThan(dx * dx + dy * dy + dz * dz, reach * reach);
     if (!any(near)) return;
     for (uint s = 0u; s < 4u; ++s) {
