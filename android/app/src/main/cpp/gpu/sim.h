@@ -111,9 +111,11 @@ public:
     View view() const;
     // Solver state in its own order, for tests.
     struct Arrays {
-        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *meta;
+        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *meta, *listHead, *group;
     };
-    Arrays arrays() const { return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &meta_}; }
+    Arrays arrays() const {
+        return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &meta_, &listHead_, &group_};
+    }
 
 private:
     void release();

@@ -158,7 +158,8 @@ void GpuSim::configure(const SimSettings& s) {
         boxes_ = device_.createBuffer(VkDeviceSize(c.nodeCount) * 32, kStorage, vk::Memory::Device);
         list_ = device_.createBuffer(VkDeviceSize((n + 63) / 64) * 64 * LIST_ROWS * 16, kStorage, vk::Memory::Device);
         listHead_ = device_.createBuffer(VkDeviceSize(n + c.walkerRoom + 1) * 8, kStorage | kCopy, vk::Memory::Device);
-        group_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * GROUP_ROWS * 16, kStorage, vk::Memory::Device);
+        group_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * GROUP_ROWS * 16, kStorage | kCopy,
+                                      vk::Memory::Device);
         cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4, kStorage, vk::Memory::Upload);
         for (int k = 0; k < 2; ++k)
             std::memcpy(cold_.as<float>() + k * COLD_SAMPLES, materials().cold[size_t(k)].data(), COLD_SAMPLES * 4);

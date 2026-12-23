@@ -378,17 +378,17 @@ TEST("engine/a run in the background respects heat, pauses when told and ends by
     r.leave();
     CHECK(r.until([&] { return r.hours() > 0.03; }));
 
-    e.post([](Engine& g) { g.setThermal(kThermalSevere, 0); });
+    e.post([](Engine& g) { g.setThermal(kThermalSevere); });
     for (int i = 0; i < 60; ++i) r.step();
     CHECK(e.rest() > 0);
-    e.post([](Engine& g) { g.setThermal(kThermalEmergency, 0); });
+    e.post([](Engine& g) { g.setThermal(kThermalEmergency); });
     CHECK(r.step());  // asks to be looked at again
     CHECK(e.rest() >= 1);
     for (int i = 0; i < 5; ++i) r.step();
     const double held = r.hours();
     for (int i = 0; i < 20; ++i) r.step();
     CHECK(r.hours() == held && e.mode() == RunMode::Running);
-    e.post([](Engine& g) { g.setThermal(kThermalNone, 0); });
+    e.post([](Engine& g) { g.setThermal(kThermalNone); });
 
     // It pauses at the full 0.6 hours and says so.
     CHECK(r.until([&] { return e.mode() == RunMode::Paused; }));
