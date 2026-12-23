@@ -894,7 +894,8 @@ void Engine::continueFrom(const Snapshot& at) {
 // the live one stands and not at the last moment that happened to be due.
 void Engine::recordPresent() {
     drain();
-    if (work_ != Work::None || launchNow_) return;  // nothing has happened yet since the last recorded moment
+    // Nothing has happened since the last recorded moment, as in a run that was only opened.
+    if (work_ != Work::None || launchNow_ || (cyclesDone_ == 0 && !recorder_.empty())) return;
     const vk::Buffer& state = slots_[0].state;      // free while the GPU is idle
     auto run = [&](const std::function<void(VkCommandBuffer)>& record) {
         device_.immediate([&](VkCommandBuffer cmd) {

@@ -271,6 +271,8 @@ TEST("engine/a saved run opens as it was left, whatever the app was doing, and g
         r.frames(3);
         CHECK(r.engine.mode() == RunMode::Paused);
         CHECK_NEAR(r.engine.frameClock().hours, end, 1e-6);
+        const SavedRun again = throughFile(r);  // saved once more without going on: the same run
+        CHECK(again.moments.size() == run.moments.size() && again.moments.back().time == run.moments.back().time);
     };
 
     // In the same app, back at the start with other settings.

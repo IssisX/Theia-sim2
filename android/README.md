@@ -69,50 +69,51 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 
 | Checked | Result |
 | --- | --- |
-| 13 native test groups: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, quality control, display clock, framing and name tags, engine | pass |
-| 57 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
-| Canonical impact, 16,384 particles, 12 simulated hours | energy drift 0.10 %, angular momentum drift 0.42 % |
-| Canonical impact with 4,096 / 8,192 / 16,384 / 32,768 particles, 6 simulated hours | energy drift 0.11 / 0.05 / 0.02 / 0.01 %, angular momentum drift 0.16 / 0.14 / 0.19 / 0.27 %, escaping 0.37 / 0.28 / 0.23 / 0.24 % |
-| Same runs, what orbits at the end | disk 0.91 / 1.63 / 0.88 / 1.48 lunar masses, largest moon seed none / 0.71 / none / 1.06; with 32,768 it is outside the Roche limit at 7.2 R⊕, e 0.11, 27 h |
-| The other four presets, 4,096 particles, 5 simulated hours | energy drift at most 0.15 %, angular momentum drift at most 0.57 %; in "Hit and run" Theia survives and escapes |
-| Four impacts at the ends of the sliders, among them two halves head-on at 3 times escape speed, 4,096 particles | energy drift at most 0.29 %, angular momentum drift at most 0.77 % |
-| Speed against the first solver, in which every particle walked the tree on every step: 16,384 particles, 0.4 simulated hours, on a CPU | 2.2 to 2.5 s against 16.0 to 16.6 s |
-| 262,144 particles | settles, starts and steps with 0 validation errors; no full impact run |
+| 65 native tests: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing and name tags, engine | pass |
+| 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
+| Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.01 / 0.02 / 0.05 / 0.06 %, angular momentum drift 0.12 / 0.15 / 0.18 / 0.14 %, escaping 0.23 / 0.21 / 0.24 / 0.21 % |
+| Same runs, what orbits at the end | disk 1.45 / 1.68 / 1.69 / 1.72 lunar masses |
+| Canonical impact with 250,000 particles, 3.2 simulated hours | energy drift 0.01 %, angular momentum drift 0.09 %, 0 validation errors |
+| The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.05 %, angular momentum drift at most 0.24 %; in "Hit and run" Theia survives and escapes |
+| Impacts at the ends of the sliders, 4 simulated hours | energy drift at most 0.22 %, angular momentum drift at most 0.55 % |
+| Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |
+| That 250,000 run saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
+| The app's own logic for saving, loading, deleting, leaving and closing, with stand-ins for Android | every step as described above, also with a damaged file, a full database and the app closed in the middle of a save |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
 | Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, bit for bit |
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 34 recorded frames identical |
-| Branch from a scrubbed frame | the run continues, drift stays below 0.003 % |
 | Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
 | Same run with and without a window, leaving twice, through the impact | all 34 recorded frames identical, 0 validation errors |
 | Background run: heat, Stop, pause at the set hour | as described above |
 | Android 16 emulator: app left for the home screen, screen off, window closed by Android, Stop in the notification | the run goes on in each case, its picture is back on return, Stop pauses it |
 | Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
-| Kotlin bridge against the real engine with a stand-in for the screen | 26 of 26 steps, including fold size changes and losing the surface |
 
 **How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the
-largest fragment falls back, and that changes with every detail. Six random arrangements of 8,192 particles, same
-impact, 6 hours:
+largest fragment falls back, and that changes with every detail. Random arrangements of 8,192 particles, same impact,
+6 hours:
 
 | | Disk, lunar masses | Largest moon seed |
 | --- | --- | --- |
-| This solver | 1.5 to 1.8, mean 1.6 | 0.4 to 1.1, mean 0.7 |
-| The first, slower solver | 1.1 to 1.9, mean 1.5 | 0.3 to 1.3, mean 0.6 |
+| This solver, 20 arrangements | 1.2 to 2.1, mean 1.6 | 0.2 to 1.3, mean 0.6 |
+| The first, slower solver, 6 arrangements | 1.1 to 1.9, mean 1.5 | 0.3 to 1.3, mean 0.6 |
 
-So the faster solver shows no loss. In the one arrangement followed through the crash itself, the mass beyond 2 R⊕
-and its angular momentum agree within 2 % from hour 1.25 to 2.5, before chance takes over.
+So the faster solver shows no loss.
 
 [Published runs](https://www2.boulder.swri.edu/~robin/canup2004a.pdf) of this kind of impact with 20,000 to 120,000
 particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed survives in one piece is
 [only settled above three million particles](https://ar5iv.labs.arxiv.org/html/2210.01814), more than a phone can run.
 
-**On the real phone:** an early build ran on a Galaxy Z Fold 6 on 2026-12-23. It started, but physics was far too
-slow, the picture blurry, and the controls covered most of it. The solver, the look and the interface above are the
-answer to that report. **They have not run on the phone yet.** Also open: the frame rate and particle count it settles
-at, how fast a run goes on with the screen off, whether other apps stay fluid meanwhile, heat over a long run, the feel of the haptics, folding on the real hinge, and the colors on the OLED panel.
+**On the real phone:** early builds ran on a Galaxy Z Fold 6 on 2026-12-23. What came back: at first far too slow and
+blurry, with controls that covered the picture; then usable, but crawling at the highest particle count and slowed
+down for heat on a cool phone; then saved runs that opened at the start, and a run that went on after the app was
+swiped away. What is described above is the answer to those reports. **It has not run on the phone yet.** Also open:
+the frame rate and particle count it settles at, how fast a run goes on with the screen off, whether other apps stay
+fluid meanwhile, heat over a long run, the feel of the haptics, folding on the real hinge, and the colors on the OLED
+panel.
 
 ## Get the APK
 
