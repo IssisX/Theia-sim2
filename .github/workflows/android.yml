@@ -108,6 +108,8 @@ jobs:
   emulator:
     name: Emulator (may fail)
     needs: app
+    # Takes a quarter of an hour, so it only runs when a commit asks for it.
+    if: contains(github.event.head_commit.message, '[emulator]')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     continue-on-error: true
