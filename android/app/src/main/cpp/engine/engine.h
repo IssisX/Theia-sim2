@@ -99,7 +99,7 @@ public:
 
     // --- Render thread: output ----------------------------------------------------------------
     void attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp);
-    void resize(uint32_t width, uint32_t height);
+    void resize(uint32_t width, uint32_t height, float pxPerDp);
     void detachSurface();
     void attachOffscreen(uint32_t width, uint32_t height, float pxPerDp);
     std::vector<uint8_t> readPixels();  // RGBA of the last offscreen frame

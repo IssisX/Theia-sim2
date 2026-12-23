@@ -30,45 +30,52 @@ std::string Host::failure() const {
     return engine_.published().failure;
 }
 
-void Host::runNow(std::function<void()> task) {
-    {
-        std::lock_guard lock(mutex_);
-        tasks_.push_back(std::move(task));
-    }
-    ALooper_wake(looper_);
-}
-
 void Host::setWindow(ANativeWindow* window, uint32_t width, uint32_t height, float pxPerDp) {
-    std::promise<void> done;
-    std::future<void> finished = done.get_future();
-    runNow([&] {
-        if (window == window_ && window_) {
-            ANativeWindow_release(window);  // already held
-            if (usable_) engine_.resize(width, height);
-        } else {
-            releaseWindow();
-            window_ = window;
-            if (window_ && usable_) {
-                VkAndroidSurfaceCreateInfoKHR ci{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
-                ci.window = window_;
-                VkSurfaceKHR surface = VK_NULL_HANDLE;
-                const VkResult r = vkCreateAndroidSurfaceKHR(engine_.device().instance(), &ci, nullptr, &surface);
-                if (r == VK_SUCCESS) engine_.attachSurface(surface, width, height, pxPerDp);
-                else THEIA_LOGE("vkCreateAndroidSurfaceKHR failed: %d", int(r));
-            }
-        }
-        schedule();
-        done.set_value();
-    });
-    finished.wait();
+    std::unique_lock lock(mutex_);
+    if (retarget_ && wanted_.window) ANativeWindow_release(wanted_.window);  // was never picked up
+    wanted_ = {window, width, height, pxPerDp};
+    retarget_ = true;
+    ALooper_wake(looper_);
+    released_.wait(lock, [&] { return !window_ || window_ == window; });
 }
 
-void Host::releaseWindow() {
+// Stops drawing into the current window and gives it back.
+void Host::letGo(std::unique_lock<std::mutex>& lock) {
     if (!window_) return;
+    lock.unlock();
     if (usable_) engine_.detachSurface();
+    lock.lock();
     ANativeWindow_release(window_);
     window_ = nullptr;
     frameRate_ = 0;
+    released_.notify_all();
+}
+
+void Host::retarget() {
+    std::unique_lock lock(mutex_);
+    if (!retarget_) return;
+    const bool same = wanted_.window && wanted_.window == window_;
+    if (same) ANativeWindow_release(wanted_.window);  // already held
+    else letGo(lock);
+    // What is wanted may have changed while the old window was being released.
+    const Target t = wanted_;
+    retarget_ = false;
+    if (!same) window_ = t.window;
+    lock.unlock();
+    if (!t.window || !usable_) return;
+    if (same) {
+        engine_.resize(t.width, t.height, t.pxPerDp);
+    } else {
+        VkAndroidSurfaceCreateInfoKHR ci{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
+        ci.window = t.window;
+        VkSurfaceKHR surface = VK_NULL_HANDLE;
+        if (const VkResult r = vkCreateAndroidSurfaceKHR(engine_.device().instance(), &ci, nullptr, &surface); r != VK_SUCCESS) {
+            THEIA_LOGE("vkCreateAndroidSurfaceKHR failed: %d", int(r));
+            return;
+        }
+        engine_.attachSurface(surface, t.width, t.height, t.pxPerDp);
+    }
+    schedule();
 }
 
 void Host::run(std::promise<void> started) {
@@ -90,16 +97,13 @@ void Host::run(std::promise<void> started) {
         initError_ = engine_.error();
     }
     while (!quit_) {
-        std::vector<std::function<void()>> tasks;
-        {
-            std::lock_guard lock(mutex_);
-            tasks.swap(tasks_);
-        }
-        for (auto& t : tasks) t();
+        retarget();
         if (woken_.exchange(false)) schedule();
         ALooper_pollOnce(-1, nullptr, nullptr, nullptr);  // also runs onVsync()
     }
-    releaseWindow();
+    std::unique_lock lock(mutex_);
+    letGo(lock);
+    if (retarget_ && wanted_.window) ANativeWindow_release(wanted_.window);
 }
 
 void Host::schedule() {
