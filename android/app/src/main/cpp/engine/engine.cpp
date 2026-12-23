@@ -200,7 +200,8 @@ std::vector<uint8_t> Engine::readPixels() {
 // Sizes everything that depends on the output or on the governor's render scale.
 void Engine::prepareTargets() {
     const float scale = options_.renderScale > 0 ? options_.renderScale : governor_.plan().renderScale;
-    if (!reconfigure_ && scale == scale_) return;
+    const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
+    if (!reconfigure_ && scale == scale_ && liquid == skinReady_) return;
     drain();
     if (reconfigure_ && swapchain_) {
         if (!swapchain_->configure(width_, height_)) return;
@@ -209,7 +210,8 @@ void Engine::prepareTargets() {
     }
     reconfigure_ = false;
     scale_ = scale;
-    renderer_->resize(width_, height_, scale);
+    skinReady_ = liquid;
+    renderer_->resize(width_, height_, scale, liquid);
     camera_.setViewport(float(width_), float(height_));
 }
 
@@ -1085,7 +1087,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const SceneBody* tracked = scene_.find(trackId_);
     u.roche = {scene_.roche, 0.1f, rocheFade_, gridFade_};
     u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 ? OVERLAY_GRID : 0u) |
-                             (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u),
+                             (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
+                             (cutOpen_ ? LOOK_CUT : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
     u.range = {kNear, kFar, 1.0f / std::log(kFar / kNear), float(pacer_.shown())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
@@ -1102,8 +1105,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     }
     // The start of the softness range only lets the balls glow. Past it they dissolve.
     const float melt = std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f);
+    // A cut shows the core as it is. The skin still needs it as a layer of its own, or rock and iron would run together.
+    const float shine = cutOpen_ ? (skinReady_ ? 1e-3f : 0.0f) : viewMode_ == VIEW_VELOCITY ? 0.0f : kCoreShine;
     u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), std::sin(melt * float(kPi) * 0.5f),
-                 std::min(softness_ * 2.0f, 1.0f), viewMode_ == VIEW_VELOCITY ? 0.0f : kCoreShine};
+                 std::min(softness_ * 2.0f, 1.0f), shine};
 
     int shell = 0;
     if (escapeFade_ > 0) {
@@ -1152,6 +1157,8 @@ void Engine::setViewMode(uint32_t mode) { viewMode_ = std::min(mode, uint32_t(VI
 void Engine::setOverlays(uint32_t mask) { overlays_ = mask; }
 
 void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f, 1.0f); }
+void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
+void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }

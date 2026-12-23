@@ -18,6 +18,10 @@ vec3 octDecodeN(vec2 e) {
 // 1 inside a body, 0 for matter too thin to act as a fluid.
 float condensedShare(float rho) { return smoothstep(0.03, 0.11, rho); }
 
+// Cut open: how far a point lies above the plane through Earth's center that the planets move in.
+bool cutOpen() { return (fr.mode.y & LOOK_CUT) != 0u; }
+float aboveCut(vec3 p) { return p.z - fr.planet.z; }
+
 // Radius of the ball a particle condenses to. The factor closes the gaps between packed neighbors.
 float ballRadius(float rho, bool iron) {
     return 1.4 * pow(fr.replay.z / (4.189 * max(rho, iron ? 0.338 : 0.152)), 1.0 / 3.0);

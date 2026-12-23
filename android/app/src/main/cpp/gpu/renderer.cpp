@@ -12,6 +12,7 @@ constexpr VkFormat kDepth = VK_FORMAT_R16_SFLOAT;
 constexpr VkFormat kBallDepth = VK_FORMAT_D32_SFLOAT;
 constexpr VkFormat kLdr = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr float kSoftScale = 0.5f;  // the glow is blurry by nature and gains nothing from more pixels
+constexpr uint32_t kImages = 12;  // that a pass which reads the picture can see
 constexpr uint32_t kTorusVertices = 160 * 14 * 6;
 constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto UNIFORM = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -56,7 +57,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     liveLayout_ = layout({STORAGE, STORAGE}, CS);
     replayLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
     frameLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE}, VS | FS);
-    imageLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE}, FS);
+    imageLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE}, FS);
     storageLayout_ = layout({STORAGE}, VS);
     bloomLayout_ = layout({IMAGE}, FS);
     const VkDescriptorSetLayout live[] = {publishLayout_, liveLayout_}, replay[] = {publishLayout_, replayLayout_};
@@ -74,6 +75,10 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     vk::Device::GraphicsDesc ball{"ball.vert", "ball.frag", drawPL_, {ballFormat_}, Blend::None};
     ball.depthFormat = kBallDepth;
     ball_ = device.createGraphics(ball);
+    ball.colorFormats.push_back(ballFormat_);
+    ballGlowing_ = device.createGraphics(ball);
+    skinAcross_ = device.createGraphics({"fullscreen.vert", "skin_across.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
+    skinDown_ = device.createGraphics({"fullscreen.vert", "skin_down.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     splat_ = device.createGraphics({"splat.vert", "splat.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied});
     bloomSource_ = device.createGraphics({"fullscreen.vert", "bloom_source.frag", drawPL_, {kHdr}, Blend::None});
     bloomDown_ = device.createGraphics({"fullscreen.vert", "bloom_down.frag", bloomPL_, {kHdr}, Blend::None});
@@ -136,7 +141,7 @@ Renderer::~Renderer() {
     device_.destroy(atlas_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, ball_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, ball_, ballGlowing_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -217,15 +222,18 @@ void Renderer::releaseTargets() {
     for (vk::Image& b : bloom_) device_.destroy(b);
     for (vk::Image& b : ballColor_) device_.destroy(b);
     for (vk::Image& b : ballDepth_) device_.destroy(b);
+    for (auto* group : {skinShape_, skinGlow_})
+        for (int i = 0; i < 3; ++i) device_.destroy(group[i]);
+    for (vk::Image& b : ballGlow_) device_.destroy(b);
     device_.destroy(ldr_);
 }
 
-void Renderer::resize(uint32_t outW, uint32_t outH, float scale) {
+void Renderer::resize(uint32_t outW, uint32_t outH, float scale, bool liquid) {
     auto sized = [](uint32_t full, float s) { return std::max(16u, uint32_t(float(full) * s)); };
     const uint32_t bw = sized(outW, scale), bh = sized(outH, scale);
     const float soft = std::min(scale, kSoftScale);
     const uint32_t w = sized(outW, soft), h = sized(outH, soft);
-    if (bw == width_ && bh == height_ && w == scene_.width && h == scene_.height) return;
+    if (bw == width_ && bh == height_ && w == scene_.width && h == scene_.height && liquid == liquid_) return;
     releaseTargets();
     width_ = bw;
     height_ = bh;
@@ -241,6 +249,12 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale) {
                                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     }
     ldr_ = device_.createImage(bw, bh, kLdr, kUse);
+    liquid_ = liquid;
+    if (liquid) {
+        for (vk::Image& im : ballGlow_) im = device_.createImage(bw, bh, ballFormat_, kUse);
+        for (vk::Image& im : skinShape_) im = device_.createImage(w, h, kHdr, kUse);
+        for (vk::Image& im : skinGlow_) im = device_.createImage(w, h, ballFormat_, kUse);
+    }
     // Skipped passes leave their images untouched, yet every image stays bound.
     device_.immediate([&](VkCommandBuffer cmd) {
         auto ready = [&](const vk::Image& im, VkImageAspectFlags aspect) {
@@ -251,23 +265,42 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale) {
             ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : bloom_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : ballDepth_) ready(im, DEPTH);
+        if (!liquid) return;
+        for (const vk::Image& im : ballGlow_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
+        for (const vk::Image& im : skinShape_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
+        for (const vk::Image& im : skinGlow_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
     });
 
-    targetPool_ = device_.createPool(kBloomLevels + 4, 0, 0, kBloomLevels + 18);
+    targetPool_ = device_.createPool(kBloomLevels + 7, 0, 0, kBloomLevels + 2 + 5 * kImages);
     auto bindImages = [&](const vk::Image& third) {
         const VkDescriptorSet set = device_.allocateSet(targetPool_, imageLayout_);
-        const vk::Image* images[8] = {&scene_, &depth_, &third, &normal_, &ballColor_[0], &ballDepth_[0], &ballColor_[1], &ballDepth_[1]};
-        vk::Binding b[8];
-        for (uint32_t i = 0; i < 8; ++i) {
+        // Without a skin nothing looks at the last four, but something has to be there.
+        const vk::Image *none = &scene_, *shape = liquid ? skinShape_ : nullptr, *glow = liquid ? skinGlow_ : nullptr;
+        const vk::Image* images[kImages] = {&scene_, &depth_, &third, &normal_,
+                                            &ballColor_[0], &ballDepth_[0], &ballColor_[1], &ballDepth_[1],
+                                            shape ? &shape[0] : none, glow ? &glow[0] : none,
+                                            shape ? &shape[1] : none, glow ? &glow[1] : none};
+        vk::Binding b[kImages];
+        for (uint32_t i = 0; i < kImages; ++i) {
             b[i] = {i, IMAGE};
             b[i].image = images[i];
-            b[i].sampler = i < 4 ? sampler_ : nearest_;  // averaging over ball edges would invent depths
+            b[i].sampler = i < 4 || i >= 8 ? sampler_ : nearest_;  // averaging over ball edges would invent depths
         }
         device_.write(set, b);
         return set;
     };
     compositeSet_ = bindImages(bloom_[0]);
     overlaySet_ = bindImages(atlas_);
+    // What the skin's two passes read: the balls of either layer, then the pair in between.
+    for (int i = 0; liquid && i < 3; ++i) {
+        skinSet_[i] = device_.allocateSet(targetPool_, imageLayout_);
+        vk::Binding b[3] = {{0, IMAGE}, {1, IMAGE}, {2, IMAGE}};
+        b[0].image = i < 2 ? &ballDepth_[i] : &skinShape_[2];
+        b[1].image = i < 2 ? &ballGlow_[i] : &skinGlow_[2];
+        b[2].image = &ballDepth_[i == 0 ? 1 : 0];
+        for (vk::Binding& k : b) k.sampler = nearest_;
+        device_.write(skinSet_[i], b);
+    }
     auto bindSource = [&](const vk::Image& im) {
         const VkDescriptorSet set = device_.allocateSet(targetPool_, bloomLayout_);
         vk::Binding b{0, IMAGE};
@@ -344,12 +377,14 @@ void Renderer::beginPass(VkCommandBuffer cmd, std::span<const VkImageView> color
 
 void Renderer::drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool particles) {
     constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    const vk::Image &color = ballColor_[layer], &depth = ballDepth_[layer];
+    const vk::Image &color = ballColor_[layer], &depth = ballDepth_[layer], &glow = ballGlow_[layer];
+    const VkImageView views[] = {color.view, glow.view};
     toAttachment(cmd, color, false);
+    if (liquid_) toAttachment(cmd, glow, false);
     toDepthAttachment(cmd, depth);
-    beginPass(cmd, {&color.view, 1}, width_, height_, true, depth.view);
+    beginPass(cmd, {views, liquid_ ? 2u : 1u}, width_, height_, true, depth.view);
     if (particles) {
-        vkCmdBindPipeline(cmd, GFX, ball_);
+        vkCmdBindPipeline(cmd, GFX, liquid_ ? ballGlowing_ : ball_);
         vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 1, &s.frame, 0, nullptr);
         vkCmdBindIndexBuffer(cmd, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
         constexpr uint32_t kStride = sizeof(VkDrawIndexedIndirectCommand);
@@ -357,7 +392,28 @@ void Renderer::drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool par
     }
     vkCmdEndRendering(cmd);
     toSampled(cmd, color);
+    if (liquid_) toSampled(cmd, glow);
     toSampledDepth(cmd, depth);
+}
+
+// Closes one layer of balls into a surface, see skin.glsl.
+void Renderer::drawSkin(VkCommandBuffer cmd, const Slot& s, int layer) {
+    constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    auto pass = [&](VkPipeline pipeline, int from, int to) {
+        const VkImageView views[] = {skinShape_[to].view, skinGlow_[to].view};
+        toAttachment(cmd, skinShape_[to], false);
+        toAttachment(cmd, skinGlow_[to], false);
+        beginPass(cmd, views, skinShape_[to].width, skinShape_[to].height, true);
+        const VkDescriptorSet sets[] = {s.frame, skinSet_[from]};
+        vkCmdBindPipeline(cmd, GFX, pipeline);
+        vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 2, sets, 0, nullptr);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        vkCmdEndRendering(cmd);
+        toSampled(cmd, skinShape_[to]);
+        toSampled(cmd, skinGlow_[to]);
+    };
+    pass(skinAcross_, layer, 2);
+    pass(skinDown_, 2, layer);
 }
 
 void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTargetInfo& target, const Counts& counts) {
@@ -370,7 +426,12 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     // 1. Opaque balls: rock (with the iron, unless that shines through it), then the iron core.
     if (balls) {
         drawBalls(cmd, s, 0, counts.particles);
-        if (u->quality.w > 0) drawBalls(cmd, s, 1, counts.particles);
+        const bool core = u->quality.w > 0;
+        if (core) drawBalls(cmd, s, 1, counts.particles);
+        if (liquid_) {
+            drawSkin(cmd, s, 0);
+            if (core) drawSkin(cmd, s, 1);
+        }
     }
 
     // 2. Emission-absorption volume.

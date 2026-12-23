@@ -19,11 +19,14 @@ uint hashId(uint x) {
 void listBall(uint i, vec3 rel, float z, float rho, float surface, vec3 normal, bool iron) {
     float r = ballRadius(rho, iron);
     if (z - r < fr.range.x) return;
+    float above = cutOpen() ? aboveCut(rel + fr.camPos.xyz) : -1e6;
+    if (above > 0.0) return;
     vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;  // tangent of the half angles
     vec2 at = vec2(dot(rel, fr.camRight.xyz), -dot(rel, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * z;
     if (any(greaterThan(abs(at), half_ * z + 1.5 * r))) return;
     // Iron only knows the way out of its core, so a lone drop in the rock looks buried. It always stays.
-    if (!iron && condensedShare(rho) > 0.5) {
+    // Neither is what the cut lays bare, down to where the first few layers of balls hide the rest.
+    if (!iron && condensedShare(rho) > 0.5 && above < -5.0 * r) {
         if (surface < 0.05) return;
         if (surface > 0.15 && dot(normal, rel) > 0.7 * length(normal) * length(rel)) return;  // far side
     }

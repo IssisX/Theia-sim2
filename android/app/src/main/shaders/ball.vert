@@ -35,6 +35,10 @@ void main() {
     vBody = vec4(dot(n, fr.camRight.xyz), dot(n, fr.camUp.xyz), -dot(n, fr.camForward.xyz),
                  condensedShare(l.rho) * smoothstep(0.12, 0.32, l.surface));  // deeper down the normal is noise
 
+    // The balls on a cut lie in a flat face, wherever the surface of their body is.
+    if (cutOpen() && aboveCut(p.posH.xyz) > -1.6 * r)
+        vBody = vec4(fr.camRight.z, fr.camUp.z, -fr.camForward.z, condensedShare(l.rho));
+
     vec3 world = p.posH.xyz + (fr.camRight.xyz * vUv.x + fr.camUp.xyz * vUv.y) * r;
     gl_Position = fr.viewProj * vec4(world, 1.0);
     gl_Position.z = gl_Position.w * min(fr.range.x / max(z - r, 1e-6), 1.0);

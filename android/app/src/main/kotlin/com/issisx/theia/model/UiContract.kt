@@ -15,6 +15,10 @@ data class SimUiState(
     val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
     /** How particles are drawn: 0 = hard solid balls, 1 = a soft glowing fluid. */
     val softness: Float = DEFAULT_SOFTNESS,
+    /** The balls close into one liquid surface. Softness fades it into the glow, so at 1 nothing is left of it. */
+    val liquidSkin: Boolean = false,
+    /** Everything above the plane of the orbits is left out, which shows the bodies from the inside. */
+    val cutOpen: Boolean = false,
     /** Null after the camera was moved by hand. */
     val camera: CameraSnap? = CameraSnap.AUTO,
     val aiming: Boolean = false,
@@ -62,6 +66,8 @@ interface SimActions {
     fun setOverlay(overlay: Overlay, on: Boolean)
     /** 0 = hard solid balls .. 1 = soft glow; takes effect at once, in every mode. */
     fun setSoftness(softness: Float)
+    fun setLiquidSkin(on: Boolean)
+    fun setCutOpen(on: Boolean)
     fun snapCamera(snap: CameraSnap)
     /** Follows one body with the camera; 0 stops following. */
     fun track(bodyId: Int)

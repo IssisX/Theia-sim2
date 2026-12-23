@@ -1,11 +1,15 @@
 #version 460
 // Balls and glow + bloom + analytic shells, ACES filmic tone mapping, sRGB encoding and dither.
-#include "render_common.glsl"
+#include "particle.glsl"
 #include "balls.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 layout(set = 1, binding = 2) uniform sampler2D bloomTex;
 layout(set = 1, binding = 3) uniform sampler2D normalTex;
+layout(set = 1, binding = 8) uniform sampler2D rockShapeTex;   // the liquid skin, see skin.glsl
+layout(set = 1, binding = 9) uniform sampler2D rockGlowTex;
+layout(set = 1, binding = 10) uniform sampler2D ironShapeTex;
+layout(set = 1, binding = 11) uniform sampler2D ironGlowTex;
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
 
@@ -47,6 +51,61 @@ vec3 litVolume(vec4 scene, vec3 ray, float cosView) {
     return color;
 }
 
+struct Layer {
+    vec3 color;    // times opacity
+    float z, opacity, cover;
+};
+
+// Skin where at least a third of the surroundings is matter, the single balls elsewhere:
+// loose drops stay drops.
+Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D depths, bool iron) {
+    vec4 s = textureLod(shapes, vUv, 0.0);
+    float edge = clamp(0.75 * fwidth(s.w), 0.01, 0.12), skin = smoothstep(0.30 - edge, 0.30 + edge, s.w);
+    float d = textureLod(depths, vUv, 0.0).r;
+    Layer l = Layer(vec3(0.0), 1e6, 0.0, s.w);
+    if (d > 0.0) l = Layer(textureLod(colors, vUv, 0.0).rgb, fr.range.x / d, 1.0, s.w);
+    if (skin <= 0.0) return l;
+
+    vec3 glow = textureLod(glows, vUv, 0.0).rgb / s.w;
+    vec3 n = normalize(vec3(s.yz / s.w / (2.6 * ballRadius(0.0, false)), 1.0));
+    vec3 sun = vec3(dot(fr.sun.xyz, fr.camRight.xyz), dot(fr.sun.xyz, fr.camUp.xyz), -dot(fr.sun.xyz, fr.camForward.xyz));
+    float lit = max(dot(n, sun), 0.0);
+    vec3 c;
+    if (fr.mode.x == VIEW_THERMAL) {
+        vec3 crust = iron ? vec3(0.050, 0.075, 0.090) : vec3(0.105, 0.074, 0.058);
+        float nh = max(dot(n, normalize(sun + vec3(0.0, 0.0, 1.0))), 0.0);
+        float sheen = pow(nh, 60.0) * 0.55 + pow(nh, 12.0) * 0.08;
+        c = glow * (0.42 + 0.68 * n.z + 0.5 * pow(1.0 - n.z, 4.0)) + crust * (0.18 + 1.5 * lit) +
+            sheen * lit * vec3(1.0, 0.95, 0.88);
+    } else {
+        c = glow * (0.34 + 0.72 * lit);
+    }
+    l.color = mix(l.color, c, skin);
+    l.opacity = max(l.opacity, skin);
+    if (skin > 0.5) l.z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
+    return l;
+}
+
+// The liquid counterpart of ballLayers().
+vec4 skinLayers() {
+    Layer rock = skinLayer(rockShapeTex, rockGlowTex, rockTex, rockDepthTex, false);
+    if (fr.quality.w > 0.0) {
+        Layer iron = skinLayer(ironShapeTex, ironGlowTex, ironTex, ironDepthTex, true);
+        float shows = iron.opacity;
+        if (iron.z > rock.z) shows *= fr.quality.w * exp(-0.35 * (iron.z - rock.z));
+        if (cutOpen()) {
+            // Both lie in one face: the larger share decides, and a few balls of iron stay single balls.
+            float front = step(textureLod(rockDepthTex, vUv, 0.0).r, textureLod(ironDepthTex, vUv, 0.0).r - 1e-9);
+            shows = iron.opacity * mix(front, smoothstep(-0.06, 0.06, iron.cover - rock.cover),
+                                       smoothstep(0.28, 0.40, iron.cover));
+        }
+        rock.color = mix(rock.color, iron.color / max(iron.opacity, 1e-3), shows);
+        rock.opacity = max(rock.opacity, shows);
+        if (shows > 0.5) rock.z = min(rock.z, iron.z);
+    }
+    return vec4(rock.color, rock.opacity > 0.0 ? fr.range.x / rock.z : 0.0);
+}
+
 void main() {
     vec2 ndc = vUv * 2.0 - 1.0;
     vec3 ray = viewRay(ndc);
@@ -56,7 +115,7 @@ void main() {
     vec3 color = vec3(0.0);
     float ballZ = 1e6, volumeZ = 1e6, opacity = 0.0;
     if (soft < 1.0) {
-        vec4 balls = ballLayers(vUv);
+        vec4 balls = (fr.mode.y & LOOK_LIQUID) != 0u ? skinLayers() : ballLayers(vUv);
         color = balls.rgb;
         if (balls.a > 0.0) ballZ = fr.range.x / balls.a;
     }

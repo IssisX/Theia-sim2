@@ -135,6 +135,8 @@ public:
     void setViewMode(uint32_t mode);
     void setOverlays(uint32_t mask);
     void setSoftness(float softness);  // 0 = hard solid balls .. 1 = soft glow
+    void setLiquidSkin(bool on);       // the balls close into one liquid surface
+    void setCutOpen(bool on);          // the half above the plane of the orbits is left out
     void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
     void snap(CameraSnap s);
     void track(uint32_t id);  // 0 stops following
@@ -303,6 +305,7 @@ private:
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
+    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false;
     float gridFade_ = 0, rocheFade_ = 0, escapeFade_ = 0;
     float newsFade_ = 1;  // an event is known shortly after its peak: its shell must not pop up
     std::array<uint8_t, 64> labelMemory_{};

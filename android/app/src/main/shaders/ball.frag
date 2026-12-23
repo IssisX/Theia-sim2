@@ -6,6 +6,7 @@ layout(location = 1) flat in vec4 vGlow;
 layout(location = 2) flat in vec4 vCrust;
 layout(location = 3) flat in vec4 vBody;
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outGlow;  // only for the liquid skin, which is lit as a whole later
 layout(depth_less) out float gl_FragDepth;
 
 void main() {
@@ -27,4 +28,5 @@ void main() {
         c = vGlow.rgb * (0.34 + 0.72 * lit);
     }
     outColor = vec4(c * gap, 1.0);
+    outGlow = vec4(vGlow.rgb, 1.0);
 }
