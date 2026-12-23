@@ -516,7 +516,10 @@ TEST("engine/a run goes on bit for bit without a window, and the picture is ther
     CHECK(e.mode() == RunMode::Running && e.rest() == 0);
     e.setSpeed(0.05f);  // the pace is for watching
     r.come();
-    const double back = r.hours();
+    // From where the run is, not from the last recorded moment: how far it is past that depends on
+    // how much a computer gets done in one portion.
+    const double back = e.frameClock().hours;
+    CHECK(back > r.hours() - 0.03);
     r.step();
     CHECK_NEAR(e.frameClock().hours, back, 0.03);
     double last = e.frameClock().hours;
