@@ -19,7 +19,7 @@ add_custom_command(OUTPUT "${COPY_INC}"
             "${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_copy.comp"
     DEPENDS shaders/test_copy.comp VERBATIM)
 
-set(GROUPS eos planet orbit sort solver cooling snapshot analysis recorder governor)
+set(GROUPS eos planet orbit sort solver cooling snapshot analysis recorder governor engine)
 set(SOURCES src/main.cpp "${COPY_INC}")
 foreach(g ${GROUPS})
     list(APPEND SOURCES src/test_${g}.cpp)
