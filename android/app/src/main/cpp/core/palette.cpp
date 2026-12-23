@@ -65,13 +65,16 @@ Palette build() {
     for (int i = 0; i < RAMP_SAMPLES; ++i) {
         const float x = float(i) / (RAMP_SAMPLES - 1);
         const double kelvin = std::max(500.0, double(x) * RAMP_MAX_KELVIN);
-        const Vec3d c = blackbodyXyz(kelvin);
+        // The eye sees rock above 4000 K as plain white. Taking the hue of a cooler blackbody spreads
+        // red, orange, yellow and white over the whole range that matters here.
+        const double hue = kelvin < 1000.0 ? kelvin : 1000.0 + 0.42 * (kelvin - 1000.0);
+        const Vec3d c = blackbodyXyz(hue);
         Vec3d rgb{3.2406 * c.x - 1.5372 * c.y - 0.4986 * c.z, -0.9689 * c.x + 1.8758 * c.y + 0.0415 * c.z,
                   0.0557 * c.x - 0.2040 * c.y + 1.0570 * c.z};
         const double peak = std::max({rgb.x, rgb.y, rgb.z, 1e-300});
         // Visible luminance spans ten decades between 1000 K and 10000 K; the exponent compresses
         // that into what an HDR display can carry while keeping dark slag dark.
-        const double intensity = std::min(1.5 * std::pow(c.y / y0, 0.31), 14.0);
+        const double intensity = std::min(0.62 * std::pow(blackbodyXyz(kelvin).y / y0, 0.27), 14.0);
         p.ramps[size_t(RAMP_BLACKBODY * RAMP_SAMPLES + i)] = {float(std::max(rgb.x / peak, 0.0)),
                                                               float(std::max(rgb.y / peak, 0.0)),
                                                               float(std::max(rgb.z / peak, 0.0)), float(intensity)};

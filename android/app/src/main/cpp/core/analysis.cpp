@@ -171,49 +171,6 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     std::nth_element(radii.begin(), radii.begin() + std::ptrdiff_t(outer), radii.end());
     o.extent = radii[outer];
 
-    // Mass budget after Canup et al. (2001): matter whose periapsis clears the planet is disk,
-    // unbound matter escapes, the rest falls back; iterate because fallback changes the mass.
-    o.planetMass = earth.mass;
-    double disk = 0, diskIron = 0, escaping = 0;
-    for (int pass = 0; pass < 4; ++pass) {
-        double fallback = 0;
-        disk = diskIron = escaping = 0;
-        for (size_t g = 1; g < out.clumps.size(); ++g) {
-            Clump& c = out.clumps[g];
-            c.orbit = elementsFromState(c.pos - earth.pos, c.vel - earth.vel, o.planetMass + c.mass);
-            c.distance = length(c.pos - earth.pos);
-        }
-        for (uint32_t i = 0; i < n; ++i) {
-            const uint8_t slot = out.membership[i];
-            if (slot == 1) continue;
-            bool bound;
-            double periapsis;
-            if (slot) {
-                bound = out.clumps[slot - 1u].orbit.bound;
-                periapsis = out.clumps[slot - 1u].orbit.periapsis;
-            } else {
-                const OrbitalElements e =
-                    elementsFromState(toDouble(f.pos[i]) - earth.pos, toDouble(f.vel[i]) - earth.vel, o.planetMass);
-                bound = e.bound;
-                periapsis = e.periapsis;
-            }
-            if (!bound) escaping += mass_;
-            else if (periapsis > o.planetRadius) {
-                disk += mass_;
-                diskIron += (material_[i] & 1u) ? mass_ : 0.0f;
-            } else fallback += mass_;
-        }
-        const double updated = earth.mass + fallback;
-        if (std::abs(updated - o.planetMass) < 1e-6) break;
-        o.planetMass = updated;
-    }
-    const double planetDensity = o.planetMass / (4.0 / 3.0 * kPi * std::pow(o.planetRadius, 3));
-    o.rocheLimit = 2.456 * o.planetRadius * std::cbrt(planetDensity / kRocheMoonDensity);
-    o.diskMassLunar = disk / units::kLunarMass;
-    o.diskIronFraction = disk > 0 ? diskIron / disk : 0;
-    o.escapingPercent = totalMass > 0 ? 100.0 * escaping / totalMass : 0;
-    o.escapeSpeed = std::sqrt(2.0 * o.planetMass / o.planetRadius);
-
     // Persistent identities: inherit the id that most members carried in the previous snapshot.
     std::vector<uint32_t> ids(out.clumps.size(), 0);
     std::vector<bool> used(256, false);
@@ -254,6 +211,51 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
         ids[g] = id;
         used[id] = true;
     }
+    // Theia on its way in is neither disk nor escaping nor part of Earth.
+    const bool incoming = separated_ && ids.size() > 1 && ids[1] == 2;
+
+    // Mass budget after Canup et al. (2001): matter whose periapsis clears the planet is disk,
+    // unbound matter escapes, the rest falls back; iterate because fallback changes the mass.
+    o.planetMass = earth.mass;
+    double disk = 0, diskIron = 0, escaping = 0;
+    for (int pass = 0; pass < 4; ++pass) {
+        double fallback = 0;
+        disk = diskIron = escaping = 0;
+        for (size_t g = 1; g < out.clumps.size(); ++g) {
+            Clump& c = out.clumps[g];
+            c.orbit = elementsFromState(c.pos - earth.pos, c.vel - earth.vel, o.planetMass + c.mass);
+            c.distance = length(c.pos - earth.pos);
+        }
+        for (uint32_t i = 0; i < n; ++i) {
+            const uint8_t slot = out.membership[i];
+            if (slot == 1 || (slot == 2 && incoming)) continue;
+            bool bound;
+            double periapsis;
+            if (slot) {
+                bound = out.clumps[slot - 1u].orbit.bound;
+                periapsis = out.clumps[slot - 1u].orbit.periapsis;
+            } else {
+                const OrbitalElements e =
+                    elementsFromState(toDouble(f.pos[i]) - earth.pos, toDouble(f.vel[i]) - earth.vel, o.planetMass);
+                bound = e.bound;
+                periapsis = e.periapsis;
+            }
+            if (!bound) escaping += mass_;
+            else if (periapsis > o.planetRadius) {
+                disk += mass_;
+                diskIron += (material_[i] & 1u) ? mass_ : 0.0f;
+            } else fallback += mass_;
+        }
+        const double updated = earth.mass + fallback;
+        if (std::abs(updated - o.planetMass) < 1e-6) break;
+        o.planetMass = updated;
+    }
+    const double planetDensity = o.planetMass / (4.0 / 3.0 * kPi * std::pow(o.planetRadius, 3));
+    o.rocheLimit = 2.456 * o.planetRadius * std::cbrt(planetDensity / kRocheMoonDensity);
+    o.diskMassLunar = disk / units::kLunarMass;
+    o.diskIronFraction = disk > 0 ? diskIron / disk : 0;
+    o.escapingPercent = totalMass > 0 ? 100.0 * escaping / totalMass : 0;
+    o.escapeSpeed = std::sqrt(2.0 * o.planetMass / o.planetRadius);
 
     double seeds = 0;
     for (size_t g = 0; g < out.clumps.size(); ++g) {

@@ -111,6 +111,25 @@ TEST("analysis/clumps have the right orbit, composition and kind") {
     CHECK_NEAR(b.outcome.moonSeedMassLunar, 0.060 / units::kLunarMass, 0.01);
 }
 
+TEST("analysis/theia on its way in is not counted as disk, debris or planet") {
+    // Faster than escape speed, like every canonical approach.
+    Body theia{{5.0, 1.0, 0}, {-0.75, 0, 0}, 150, 45};
+    World w;
+    for (const Body& b : {planet(), theia}) w.add(b);
+    ClumpFinder finder;
+    finder.reset(w.material, kMass);
+    Analysis a;
+    finder.analyze(w.frame, a);
+    CHECK(a.clumps.size() == 2 && a.clumps[1].kind == ClumpKind::Impactor && !a.clumps[1].orbit.bound);
+    CHECK(a.outcome.escapingPercent == 0 && a.outcome.diskMassLunar == 0);
+    CHECK_NEAR(a.outcome.planetMass, 1.0, 1e-6);
+
+    // The same body after a hit-and-run does escape.
+    finder.restore(a.membership, std::vector<Clump>{});
+    finder.analyze(w.frame, a);
+    CHECK_NEAR(a.outcome.escapingPercent, 100.0 * 150 / 1150, 1e-3);
+}
+
 TEST("analysis/identities survive motion and a swap of mass order") {
     World first, second;
     first.add(planet(1000));
