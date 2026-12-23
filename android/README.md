@@ -49,13 +49,13 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | --- | --- |
 | 13 native test groups: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, quality control, display clock, framing and name tags, engine | pass |
 | 56 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
-| Canonical impact, 16,384 particles, 12 simulated hours | energy drift 0.013 %, angular momentum drift 0.11 % |
-| Same run, bodies at the end | one moon seed of 1.01 lunar masses outside the Roche limit (a 6.4 R⊕, e 0.11, 22.5 h), disk 1.53 lunar masses |
-| Canonical impact, 4,096 particles, 30 simulated hours | energy drift 0.04 %, angular momentum drift 1.3 % |
-| Canonical impact with 4,096 / 8,192 / 16,384 / 32,768 particles, 6 simulated hours | moon seed 0.63 / 1.24 / 0.96 / 0.95 lunar masses, disk 1.44 / 1.78 / 1.50 / 1.36, escaping 0.27 / 0.29 / 0.20 / 0.22 %, energy drift 0.020 / 0.018 / 0.013 / 0.013 % |
-| The other four presets, 4,096 particles, 4 to 5 simulated hours | energy drift at most 0.034 %, angular momentum drift at most 0.35 %; in "Hit and run" Theia survives and escapes |
-| Four impacts at the ends of the sliders, among them two halves head-on at 3 times escape speed, 4,096 particles | energy drift at most 0.063 %, angular momentum drift at most 0.22 % |
-| 131,072 particles | settles, starts and steps with 0 validation errors; no full impact run |
+| Canonical impact, 16,384 particles, 12 simulated hours | energy drift 0.10 %, angular momentum drift 0.42 % |
+| Canonical impact with 4,096 / 8,192 / 16,384 / 32,768 particles, 6 simulated hours | energy drift 0.11 / 0.05 / 0.02 / 0.01 %, angular momentum drift 0.16 / 0.14 / 0.19 / 0.27 %, escaping 0.37 / 0.28 / 0.23 / 0.24 % |
+| Same runs, what orbits at the end | disk 0.91 / 1.63 / 0.88 / 1.48 lunar masses, largest moon seed none / 0.71 / none / 1.06; with 32,768 it is outside the Roche limit at 7.2 R⊕, e 0.11, 27 h |
+| The other four presets, 4,096 particles, 5 simulated hours | energy drift at most 0.15 %, angular momentum drift at most 0.57 %; in "Hit and run" Theia survives and escapes |
+| Four impacts at the ends of the sliders, among them two halves head-on at 3 times escape speed, 4,096 particles | energy drift at most 0.29 %, angular momentum drift at most 0.77 % |
+| Speed against the first solver, in which every particle walked the tree on every step: 16,384 particles, 0.4 simulated hours, on a CPU | 2.2 to 2.5 s against 16.0 to 16.6 s |
+| 262,144 particles | settles, starts and steps with 0 validation errors; no full impact run |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
@@ -65,8 +65,11 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 | Kotlin bridge against the real engine with a stand-in for the screen | 26 of 26 steps, including fold size changes and losing the surface |
 
-**How far to trust the numbers:** use 16,384 particles or more. From 4,096 to 8,192 the mass of the moon seed
-doubles; from 16,384 to 32,768 it changes by 1 %. Higher counts have not been compared.
+**How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the
+largest fragment falls back, and that changes with every detail: the same
+impact with six random arrangements of 8,192 particles leaves a disk of 1.3 to 1.9 lunar masses and a largest moon
+seed of 0.4 to 1.3. The first solver scatters just as widely, so the faster one did not change the physics: disk 1.2
+to 1.8, seed 0.3 to 1.2 in three runs.
 [Published runs](https://www2.boulder.swri.edu/~robin/canup2004a.pdf) of this kind of impact with 20,000 to 120,000
 particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed survives in one piece is
 [only settled above three million particles](https://ar5iv.labs.arxiv.org/html/2210.01814), more than a phone can run.
