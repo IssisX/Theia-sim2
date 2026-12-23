@@ -1,0 +1,1192 @@
+#include "engine/engine.h"
+
+#include <cstring>
+
+#include "core/log.h"
+#include "core/palette.h"
+#include "core/snapshot.h"
+#include "core/units.h"
+
+namespace theia {
+namespace {
+
+constexpr double kPace = 0.2 * 3600.0 / units::kTimeS;  // 1x: 0.2 simulated hours per second, in code time
+constexpr double kFirstInterval = 0.1;    // code time between snapshots until the recorder thins them
+constexpr double kEditPause = 0.25;       // seconds without edits before the bodies settle again
+constexpr double kPublishEvery = 0.1;
+constexpr double kStepTargetMs = 20.0;    // cost of one physics step the automatic particle count aims at
+constexpr uint32_t kTiers[] = {8192, 16384, 32768, 65536, 131072};
+constexpr float kNear = 0.05f, kFar = 600.0f;
+constexpr float kBloom = 0.12f;
+constexpr double kEscapeKms = 5.0;        // the escape shell marks where this speed is just enough
+constexpr double kShockLife = 3.2;        // code time a shock shell stays visible
+constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
+constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
+
+SimSettings settingsFor(const ImpactParams& p) {
+    SimSettings s;
+    s.particles = p.particleCount;
+    s.totalMass = p.totalMass;
+    s.coolingBoost = p.coolingBoost;
+    s.snapshotInterval = kFirstInterval;
+    return s;
+}
+
+double clockOf(const gpu::SimState& s) { return double(s.timeHi) + s.timeLo; }
+double totalEnergy(const gpu::SimState& s) {
+    return double(s.kinetic) + s.internal + s.potential + s.radiated + s.radiatedLo;
+}
+Vec3d angularMomentum(const gpu::SimState& s) { return {s.angX, s.angY, s.angZ}; }
+double dissipated(const gpu::SimState& s) { return double(s.dissipated) + s.dissipatedLo; }
+
+Vec3f limited(const Vec3f& v, float most) {
+    const float l = length(v);
+    return l > most ? v * (most / l) : v;
+}
+double ease(double rate, double dt) { return 1.0 - std::exp(-rate * dt); }
+
+}  // namespace
+
+Engine::Engine(const Options& options) : options_(options) { params_.particleCount = 0; }
+
+bool Engine::init(const std::vector<const char*>& extensions, bool presentable) {
+    if (!device_.init(extensions, presentable, options_.validation)) return false;
+    sortPipelines_ = std::make_unique<RadixSortPipelines>(device_);
+    sim_ = std::make_unique<GpuSim>(device_, *sortPipelines_);
+    for (Slot& s : slots_) {
+        VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pi.queueFamilyIndex = device_.queueFamily();
+        vkCreateCommandPool(device_.handle(), &pi, nullptr, &s.pool);
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = s.pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 1;
+        vkAllocateCommandBuffers(device_.handle(), &ai, &s.cmd);
+        const VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        vkCreateFence(device_.handle(), &fi, nullptr, &s.fence);
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = kMaxMarks + 3;
+        vkCreateQueryPool(device_.handle(), &qi, nullptr, &s.queries);
+        s.state = device_.createBuffer(sizeof(gpu::SimState), VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
+        s.marks.reserve(kMaxMarks);
+    }
+    if (options_.autoParticles) {
+        autoParticles_ = options_.autoParticles;
+        autoMeasured_ = true;
+    }
+    if (!device_.hasTimestamps()) {  // nanoseconds per particle on a mid-range mobile GPU
+        passNs_ = {60, 3, 10, 150, 5, 300, 150, 3, 4};
+        passMeasured_ = true;
+    }
+    return true;
+}
+
+Engine::~Engine() {
+    if (!device_.handle()) return;
+    device_.waitIdle();
+    swapchain_.reset();
+    renderer_.reset();
+    device_.destroy(offscreen_);
+    for (Slot& s : slots_) {
+        device_.destroy(s.state);
+        device_.destroy(s.staging);
+        vkDestroyQueryPool(device_.handle(), s.queries, nullptr);
+        vkDestroyFence(device_.handle(), s.fence, nullptr);
+        vkDestroyCommandPool(device_.handle(), s.pool, nullptr);
+    }
+}
+
+void Engine::post(std::function<void(Engine&)> command) {
+    {
+        std::lock_guard lock(commandMutex_);
+        commands_.push_back(std::move(command));
+    }
+    if (wake_) wake_();
+}
+
+void Engine::runCommands() {
+    std::vector<std::function<void(Engine&)>> batch;
+    {
+        std::lock_guard lock(commandMutex_);
+        batch.swap(commands_);
+    }
+    for (auto& c : batch) c(*this);
+    if (!batch.empty()) touch();
+}
+
+Published Engine::published() const {
+    std::lock_guard lock(publishMutex_);
+    return published_;
+}
+
+FrameClock Engine::frameClock() const {
+    std::lock_guard lock(publishMutex_);
+    return publishedClock_;
+}
+
+// --- Output ---------------------------------------------------------------------------------------
+
+void Engine::ensureRenderer(VkFormat format) {
+    if (renderer_ && format == format_) return;
+    drain();
+    format_ = format;
+    renderer_.reset();
+    renderer_ = std::make_unique<Renderer>(device_, *sortPipelines_, format, labelFont());
+    if (sim_->particles()) {
+        renderer_->bindSim(*sim_);
+        if (materials_.size() == sim_->particles()) renderer_->setMaterials(materials_);
+    }
+    for (Slot& s : slots_) s.snapA = s.snapB = s.membership = 0;
+}
+
+void Engine::attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp) {
+    detachSurface();
+    swapchain_ = std::make_unique<vk::Swapchain>(device_, surface);
+    ensureRenderer(swapchain_->format());
+    pxPerDp_ = pxPerDp;
+    resize(width, height);
+}
+
+void Engine::detachSurface() {
+    if (!swapchain_) return;
+    drain();
+    swapchain_.reset();
+}
+
+void Engine::resize(uint32_t width, uint32_t height) {
+    width_ = width;
+    height_ = height;
+    reconfigure_ = true;
+    touch();
+}
+
+void Engine::attachOffscreen(uint32_t width, uint32_t height, float pxPerDp) {
+    drain();
+    device_.destroy(offscreen_);
+    offscreen_ = device_.createImage(width, height, VK_FORMAT_R8G8B8A8_UNORM,
+                                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    ensureRenderer(VK_FORMAT_R8G8B8A8_UNORM);
+    pxPerDp_ = pxPerDp;
+    resize(width, height);
+}
+
+std::vector<uint8_t> Engine::readPixels() {
+    drain();
+    std::vector<uint8_t> out(size_t(offscreen_.width) * offscreen_.height * 4);
+    vk::Buffer b = device_.createBuffer(out.size(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
+    device_.immediate([&](VkCommandBuffer cmd) {
+        VkBufferImageCopy k{};
+        k.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        k.imageExtent = {offscreen_.width, offscreen_.height, 1};
+        vkCmdCopyImageToBuffer(cmd, offscreen_.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b.handle, 1, &k);
+    });
+    device_.invalidate(b);
+    std::memcpy(out.data(), b.map, out.size());
+    device_.destroy(b);
+    return out;
+}
+
+// Sizes everything that depends on the output or on the governor's render scale.
+void Engine::prepareTargets() {
+    const float scale = options_.renderScale > 0 ? options_.renderScale : governor_.plan().renderScale;
+    if (!reconfigure_ && scale == scale_) return;
+    drain();
+    if (reconfigure_ && swapchain_) {
+        if (!swapchain_->configure(width_, height_)) return;
+        width_ = swapchain_->width();
+        height_ = swapchain_->height();
+    }
+    reconfigure_ = false;
+    scale_ = scale;
+    renderer_->resize(width_, height_, scale);
+    camera_.setViewport(float(width_), float(height_));
+}
+
+// --- Frame ----------------------------------------------------------------------------------------
+
+bool Engine::frame(double now) {
+    // After a rest the real gap would look like a hitch in every animation.
+    const double dt = asleep_ ? 1.0 / 60.0 : std::clamp(now - lastFrame_, 0.0, 0.1);
+    lastFrame_ = now_ = now;
+    const uint32_t index = uint32_t(frame_ % kFrameSlots);
+    Slot& s = slots_[index];
+    if (s.pending) collect(s);
+    takeAnalysis();
+    runCommands();
+    if (!renderer_ || (!swapchain_ && !offscreen_.handle)) {
+        publish();
+        asleep_ = true;
+        return false;
+    }
+
+    Governor::Input gov;
+    gov.dt = dt;
+    gov.drawMs = drawMs_;
+    gov.drawShare = 0.85;
+    gov.simulating = mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0);
+    gov.displayHz = displayHz_;
+    gov.thermalStatus = thermalStatus_;
+    gov.thermalHeadroom = thermalHeadroom_;
+    governor_.update(gov);
+    prepareTargets();
+    prepareSolver();
+    advanceReplay(dt);
+
+    std::optional<vk::Swapchain::Frame> output;
+    if (swapchain_ && !(output = swapchain_->acquire(index))) {
+        reconfigure_ = true;
+        asleep_ = false;
+        return true;
+    }
+
+    vkResetCommandPool(device_.handle(), s.pool, 0);
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(s.cmd, &bi);
+    recordSolver(s.cmd, s, dt);
+    updateScene(dt);
+    updateCamera(dt);
+    const CameraMatrices view = camera_.matrices();
+    const bool replaying = mode_ == RunMode::Replay;
+    if (replaying) {
+        loadReplayFrame(s, index);
+    } else if (s.membership != membershipVersion_) {
+        uint8_t* out = renderer_->inputs(index).clumpOf;
+        if (membership_.empty()) std::memset(out, 0, sim_->particles());
+        else std::memcpy(out, membership_.data(), membership_.size());
+        s.membership = membershipVersion_;
+    }
+    fillUniforms(index, view);
+    const Renderer::Counts counts = paintOverlays(index, view);
+    renderer_->recordPrepare(s.cmd, index, replaying ? Renderer::Source::Replay : Renderer::Source::Live);
+    RenderTargetInfo target;
+    target.width = width_;
+    target.height = height_;
+    if (output) {
+        target.image = output->image;
+        target.view = output->view;
+    } else {
+        target.image = offscreen_.handle;
+        target.view = offscreen_.view;
+        target.finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    }
+    renderer_->recordDraw(s.cmd, index, target, counts);
+    vkCmdWriteTimestamp2(s.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, uint32_t(s.marks.size()) + 2);
+    vkEndCommandBuffer(s.cmd);
+
+    VkCommandBufferSubmitInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    ci.commandBuffer = s.cmd;
+    VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    si.commandBufferInfoCount = 1;
+    si.pCommandBufferInfos = &ci;
+    if (output) {
+        wait.semaphore = output->acquired;
+        wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        signal.semaphore = output->rendered;
+        signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        si.waitSemaphoreInfoCount = si.signalSemaphoreInfoCount = 1;
+        si.pWaitSemaphoreInfos = &wait;
+        si.pSignalSemaphoreInfos = &signal;
+    }
+    if (const VkResult r = vkQueueSubmit2(device_.queue(), 1, &si, s.fence); r != VK_SUCCESS) {
+        THEIA_LOGE("vkQueueSubmit2 failed: %d", int(r));
+        std::lock_guard lock(publishMutex_);
+        published_.failure = "The graphics driver stopped responding. Restart the app to continue.";
+        asleep_ = true;
+        return false;
+    }
+    s.pending = true;
+    if (output && !swapchain_->present(*output)) reconfigure_ = true;
+    ++frame_;
+
+    // Achieved pace, over half-second windows.
+    ++windowFrames_;
+    if (windowStart_ < 0 || asleep_) {
+        windowStart_ = now;
+        windowTime_ = shownTime();
+        windowSteps_ = totalSteps_;
+        windowFrames_ = 0;
+    } else if (now - windowStart_ > 0.5) {
+        const double span = now - windowStart_;
+        fps_ = double(windowFrames_) / span;
+        stepRate_ = double(totalSteps_ - windowSteps_) / span;
+        rate_ = mode_ == RunMode::Running || playing_ ? std::max(0.0, std::abs(units::hours(shownTime() - windowTime_)) / span) : 0.0;
+        windowStart_ = now;
+        windowTime_ = shownTime();
+        windowSteps_ = totalSteps_;
+        windowFrames_ = 0;
+    }
+
+    if (animating()) touch();
+    else --drawFrames_;
+    asleep_ = drawFrames_ <= 0;
+    clockNow_.hours = units::hours(shownTime());
+    clockNow_.endHours = units::hours(recorder_.endTime());
+    clockNow_.shockLevel = mode_ == RunMode::Running || playing_ ? shockLevel(shownState().shockPower) : 0.0;
+    {
+        std::lock_guard lock(publishMutex_);
+        publishedClock_ = clockNow_;
+    }
+    if (asleep_ || now - lastPublish_ >= kPublishEvery) publish();
+    return !asleep_;
+}
+
+bool Engine::animating() const {
+    return mode_ == RunMode::Running || playing_ || stageDirty_ || drifted_ || work_ != Work::None || launchPending_ ||
+           (mode_ == RunMode::Staged && settleLeft_ > 0) || grabbing_ || reconfigure_ || !camera_.settled() ||
+           !analyzer_.idle() || gridFade_ != float((overlays_ & OVERLAY_GRID) != 0) ||
+           rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0);
+}
+
+void Engine::drain() {
+    for (uint32_t i = 0; i < kFrameSlots; ++i) {  // oldest first
+        Slot& s = slots_[(frame_ + i) % kFrameSlots];
+        if (s.pending) collect(s);
+    }
+    device_.waitIdle();
+}
+
+void Engine::collect(Slot& s) {
+    vkWaitForFences(device_.handle(), 1, &s.fence, VK_TRUE, UINT64_MAX);
+    vkResetFences(device_.handle(), 1, &s.fence);
+    s.pending = false;
+
+    std::array<uint64_t, kMaxMarks + 3> t;
+    const uint32_t marks = uint32_t(s.marks.size()), stamps = marks + 3;
+    if (device_.hasTimestamps() &&
+        vkGetQueryPoolResults(device_.handle(), s.queries, 0, stamps, stamps * sizeof(uint64_t), t.data(),
+                              sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        auto ns = [&](uint32_t a, uint32_t b) {
+            return double((t[b] - t[a]) & device_.timestampMask()) * device_.timestampPeriodNs();
+        };
+        std::array<double, GpuSim::kPassCount> time{}, count{};
+        for (uint32_t i = 0; i < marks; ++i) {
+            time[size_t(s.marks[i].pass)] += ns(i, i + 1);
+            count[size_t(s.marks[i].pass)] += s.marks[i].count;
+        }
+        for (size_t p = 0; p < passNs_.size(); ++p)
+            if (count[p] > 0) passNs_[p] += (time[p] / count[p] - passNs_[p]) * (passMeasured_ ? 0.25 : 1.0);
+        passMeasured_ |= marks > 0;
+        const double draw = ns(marks + 1, marks + 2) * 1e-6, total = ns(0, marks + 2) * 1e-6;
+        drawMs_ += (draw - drawMs_) * (drawMs_ > 0 ? 0.15 : 1.0);
+        gpuMs_ += (total - gpuMs_) * (gpuMs_ > 0 ? 0.15 : 1.0);
+    }
+
+    device_.invalidate(s.state);
+    const gpu::SimState st = *s.state.as<gpu::SimState>();
+    if (s.runId != runId_) {  // a run that no longer exists: its snapshots are only acknowledged
+        ackPending_ |= snapshotsTaken_ != st.snapCount;
+        snapshotsTaken_ = st.snapCount;
+        return;
+    }
+    if (!s.running) return;
+    live_ = st;
+    liveTime_ = clockOf(st) + double(stepsDone_ - s.stepsDone) * st.dt;
+    if (s.launched) {
+        baseEnergy_ = totalEnergy(st);
+        energyScale_ = std::max(std::abs(baseEnergy_), 0.1 * std::abs(double(st.potential)));
+        baseAngular_ = angularMomentum(st);
+        angularScale_ = std::max(angularScale_, length(baseAngular_));
+    }
+    takeSnapshots(st);
+    if (mode_ == RunMode::Running) {
+        const double level = shockLevel(st.shockPower);
+        if (pulseArmed_ && level > 0.35) {
+            feel(level);
+            pulseArmed_ = false;
+        } else if (level < 0.15) {
+            pulseArmed_ = true;
+        }
+    }
+}
+
+void Engine::takeSnapshots(const gpu::SimState& st) {
+    if (snapshotsTaken_ == st.snapCount) return;
+    device_.invalidate(sim_->snapshotHeaders());
+    device_.invalidate(sim_->snapshotData());
+    const auto* headers = sim_->snapshotHeaders().as<gpu::SimState>();
+    for (; snapshotsTaken_ != st.snapCount; ++snapshotsTaken_) {
+        const uint32_t k = snapshotsTaken_ % SNAPSHOT_SLOTS;
+        const uint32_t* words = sim_->snapshotData().as<uint32_t>() + size_t(k) * sim_->particles() * SNAPSHOT_WORDS;
+        intervalPending_ |= recorder_.append(clockOf(headers[k]), headers[k], words);
+        analyzer_.submit(recorder_.back());
+    }
+    ackPending_ = true;
+}
+
+void Engine::takeAnalysis() {
+    Analyzer::Result r;
+    while (analyzer_.poll(r)) {
+        if (r.event) {
+            bookmarks_.push_back(*r.event);
+            recorder_.pinNearest(r.event->time);
+        }
+        if (Snapshot* s = recorder_.find(r.serial)) {  // it may have been thinned away meanwhile
+            s->clumps = r.analysis.clumps;
+            s->outcome = r.analysis.outcome;
+            s->analyzed = true;
+            writeMembership({s->words.get(), size_t(sim_->particles()) * SNAPSHOT_WORDS}, r.analysis.membership);
+        }
+        clumps_ = std::move(r.analysis.clumps);
+        outcome_ = r.analysis.outcome;
+        membership_ = std::move(r.analysis.membership);
+        analyzedAt_ = r.time;
+        ++membershipVersion_;
+    }
+}
+
+void Engine::waitForAnalysis() {
+    drain();
+    analyzer_.waitIdle();
+    takeAnalysis();
+}
+
+// --- Staging --------------------------------------------------------------------------------------
+
+void Engine::setParams(const ImpactParams& p) {
+    if (mode_ != RunMode::Staged) return;
+    params_ = p;
+    stageDirty_ = true;
+    lastEdit_ = now_;
+}
+
+void Engine::applyStaging() {
+    stageDirty_ = false;
+    ImpactParams p = params_;
+    if (!p.particleCount) p.particleCount = autoParticles_;
+    p = sanitized(p);
+    const ImpactParams old = builder_.staging().params;
+    const Staging& s = builder_.stage(p);
+    if (p.particleCount != sim_->particles()) applyParticleCount(p.particleCount);
+    rebuild_ |= p.massRatio != old.massRatio || p.coreFraction != old.coreFraction || p.totalMass != old.totalMass ||
+                p.seed != old.seed || p.coolingBoost != old.coolingBoost;
+    if (rebuild_) work_ = Work::Upload;
+    else if (work_ == Work::None && length(s.target.pos - placedTarget_) + length(s.impactor.pos - placedImpactor_) > 1e-9)
+        work_ = Work::Translate;
+    rebuild_ = false;
+}
+
+void Engine::applyParticleCount(uint32_t n) {
+    drain();
+    SimSettings settings = settingsFor(params_);
+    settings.particles = n;
+    sim_->configure(settings);
+    snapshotsTaken_ = 0;
+    for (Slot& s : slots_) {
+        device_.destroy(s.staging);
+        s.staging = device_.createBuffer(sim_->stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
+        s.snapA = s.snapB = s.membership = 0;
+    }
+    recorder_.reset(n, options_.recorderBytes, kFirstInterval);
+    membership_.clear();
+    renderer_->bindSim(*sim_);
+    rebuild_ = true;
+}
+
+// Picks the particle count this GPU can move at a good pace, from the cost of the settling steps.
+void Engine::measureParticleCount() {
+    if (autoMeasured_ || params_.particleCount || !passMeasured_ || settleLeft_ > 0 || work_ != Work::None || drifted_) return;
+    autoMeasured_ = true;
+    double nsPerParticle = 0;
+    for (double c : passNs_) nsPerParticle += c;
+    const double here = sim_->particles();
+    uint32_t best = kTiers[0];
+    for (uint32_t n : kTiers)
+        if (nsPerParticle * 1e-6 * n * std::log2(double(n)) / std::log2(here) <= kStepTargetMs) best = n;
+    stageDirty_ |= best != sim_->particles();
+    autoParticles_ = best;
+}
+
+void Engine::start() {
+    if (mode_ == RunMode::Staged) launchPending_ = true;
+}
+
+void Engine::prepareSolver() {
+    if (mode_ != RunMode::Staged) return;
+    if (stageDirty_) applyStaging();
+    // Moved bodies start over from their pristine arrangement, so equal parameters give equal runs.
+    if (drifted_ && !grabbing_ && work_ == Work::None && (launchPending_ || now_ - lastEdit_ > kEditPause))
+        work_ = Work::Upload;
+    measureParticleCount();
+    if (stageDirty_) applyStaging();
+    if (work_ == Work::Upload) {
+        sim_->configure(settingsFor(builder_.staging().params));
+        builder_.particles(particles_);
+        materials_.resize(particles_.size());
+        for (size_t i = 0; i < particles_.size(); ++i) materials_[i] = particles_[i].material;
+    }
+    if (launchPending_ && work_ == Work::None && !drifted_ && settleLeft_ == 0 && !sim_->stepInProgress()) beginRun();
+}
+
+void Engine::beginRun() {
+    drain();
+    const Staging& s = builder_.staging();
+    renderer_->setMaterials(materials_);
+    recorder_.reset(sim_->particles(), options_.recorderBytes, kFirstInterval);
+    analyzer_.reset(materials_, sim_->config().particleMass);
+    bookmarks_.clear();
+    clumps_.clear();
+    membership_.clear();
+    ++membershipVersion_;
+    outcome_ = {};
+    ++runId_;
+    stepsDone_ = 0;
+    live_ = {};
+    liveTime_ = liveShown_ = 0;
+    clock_ = 1;
+    branchedAt_ = -1;
+    pulseArmed_ = true;
+    const double reduced = s.target.mass * s.impactor.mass / (s.target.mass + s.impactor.mass);
+    const double v = s.approach.hits ? s.approach.impactSpeed : s.escapeSpeed;
+    // Drift of a nearly head-on run is measured against what a grazing one would carry.
+    angularScale_ = 0.1 * reduced * s.contactDistance * v;
+    shockScale_ = 0.1 * reduced * v * v * v / s.contactDistance;  // about what a canonical impact peaks at
+    launchPending_ = false;
+    launchNow_ = true;
+    mode_ = RunMode::Running;
+}
+
+// --- Solver ---------------------------------------------------------------------------------------
+
+void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
+    vkCmdResetQueryPool(cmd, s.queries, 0, kMaxMarks + 3);
+    uint32_t query = 0;
+    auto stamp = [&] { vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, query++); };
+    s.marks.clear();
+    s.launched = false;
+
+    if (ackPending_) sim_->recordSnapshotAck(cmd, snapshotsTaken_);
+    if (intervalPending_) sim_->recordSnapshotInterval(cmd, recorder_.interval());
+    ackPending_ = intervalPending_ = false;
+
+    bool full = true;  // a new arrangement needs one complete step before it can be shown
+    switch (work_) {
+        case Work::Upload:
+            sim_->recordUpload(cmd, s.staging, particles_);
+            settleLeft_ = options_.settleSteps;
+            drifted_ = false;
+            break;
+        case Work::Translate:
+            if (sim_->stepInProgress()) sim_->recordFullStep(cmd);  // its passes must agree on the positions
+            sim_->recordTranslate(cmd, toFloat(builder_.staging().target.pos - placedTarget_),
+                                  toFloat(builder_.staging().impactor.pos - placedImpactor_));
+            drifted_ = true;
+            full = false;
+            break;
+        case Work::Restore:
+            sim_->recordRestore(cmd, s.staging, restoreState_, restoreAt_, clockOf(restoreAt_) + recorder_.interval());
+            break;
+        case Work::None:
+            full = launchNow_;
+            if (!launchNow_) break;
+            sim_->recordLaunch(cmd, toFloat(builder_.staging().target.vel), toFloat(builder_.staging().impactor.vel));
+            s.launched = true;
+            launchNow_ = false;
+            break;
+    }
+    if (work_ == Work::Upload || work_ == Work::Translate) {
+        placedTarget_ = builder_.staging().target.pos;
+        placedImpactor_ = builder_.staging().impactor.pos;
+    }
+    work_ = Work::None;
+
+    stamp();
+    double spent = 0;  // nanoseconds
+    const double budget = (options_.solverMs > 0 ? options_.solverMs : governor_.plan().solverMs) * 1e6;
+    const GpuSim::Mark mark = [&](const GpuSim::Slice& slice) {
+        s.marks.push_back(slice);
+        spent += passNs_[size_t(slice.pass)] * slice.count;
+        stamp();
+    };
+    const GpuSim::Admit admit = [&](const GpuSim::Slice& slice) {
+        // The picture interpolates across the drift, so a step never pauses before it.
+        if (slice.pass <= GpuSim::Pass::Drift) return true;
+        const double cost = passNs_[size_t(slice.pass)] * slice.count;
+        return s.marks.size() < kMaxMarks && (spent <= 0 || spent + cost <= budget);
+    };
+    auto roomForStep = [&] { return passMeasured_ && spent < budget && s.marks.size() + 2 < kMaxMarks; };
+
+    if (full) {
+        sim_->recordStep(cmd, nullptr, mark);
+        if (mode_ == RunMode::Staged) --settleLeft_;
+    }
+    if (mode_ == RunMode::Staged) {
+        clock_ = 1;
+        while (settleLeft_ > 0 && !drifted_ && roomForStep() && sim_->recordStep(cmd, admit, mark)) --settleLeft_;
+    } else if (mode_ == RunMode::Running && !full) {
+        double want = clock_ + speed_ * kPace * dt / stepTime();
+        while (sim_->stepInProgress() ? budget > 0 : want >= 1.0 && roomForStep()) {
+            if (!sim_->stepInProgress()) want -= 1.0;
+            if (!sim_->recordStep(cmd, admit, mark)) break;
+            liveTime_ += stepTime();
+            ++stepsDone_;
+            ++totalSteps_;
+        }
+        clock_ = std::clamp(std::min(want, sim_->stepProgress(passNs_)), 0.0, 1.0);
+        const double end = liveTime_ + (sim_->stepInProgress() ? stepTime() : 0.0);
+        liveShown_ = std::max(liveShown_, end - (1.0 - clock_) * stepTime());
+    }
+
+    stamp();
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                VK_ACCESS_2_TRANSFER_READ_BIT);
+    const VkBufferCopy region{0, 0, sizeof(gpu::SimState)};
+    vkCmdCopyBuffer(cmd, sim_->stateBuffer().handle, s.state.handle, 1, &region);
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                VK_ACCESS_2_HOST_READ_BIT);
+    s.runId = runId_;
+    s.stepsDone = stepsDone_;
+    s.running = mode_ != RunMode::Staged;
+}
+
+void Engine::pause() {
+    if (mode_ == RunMode::Running) mode_ = RunMode::Paused;
+}
+
+void Engine::resume() {
+    if (mode_ == RunMode::Paused || mode_ == RunMode::Replay) mode_ = RunMode::Running;
+    playing_ = false;
+}
+
+void Engine::setSpeed(float speed) { speed_ = std::clamp(speed, 0.1f, 4.0f); }
+
+void Engine::reset() {
+    mode_ = RunMode::Staged;
+    ++runId_;
+    launchPending_ = launchNow_ = playing_ = false;
+    recorder_.reset(sim_->particles(), options_.recorderBytes, kFirstInterval);
+    analyzer_.reset(materials_, sim_->config().particleMass);
+    bookmarks_.clear();
+    clumps_.clear();
+    membership_.clear();
+    ++membershipVersion_;
+    outcome_ = {};
+    live_ = {};
+    liveTime_ = liveShown_ = playhead_ = 0;
+    branchedAt_ = -1;
+    trackId_ = 0;
+    stageDirty_ = rebuild_ = true;
+    if (snap_ == CameraSnap::Track || snap_ == CameraSnap::Free) snap(CameraSnap::Auto);
+}
+
+// --- Replay ---------------------------------------------------------------------------------------
+
+void Engine::scrubTo(double hours) {
+    if (mode_ == RunMode::Staged || recorder_.empty()) return;
+    mode_ = RunMode::Replay;
+    playing_ = false;
+    playhead_ = std::clamp(units::fromHours(hours), recorder_.startTime(), recorder_.endTime());
+}
+
+void Engine::replay(float speed) {
+    if (mode_ == RunMode::Staged || recorder_.empty() || speed == 0.0f) return;
+    if (mode_ != RunMode::Replay) playhead_ = recorder_.endTime();
+    // Playing on from the end it runs toward starts over at the other end.
+    if (speed > 0 && playhead_ >= recorder_.endTime()) playhead_ = recorder_.startTime();
+    if (speed < 0 && playhead_ <= recorder_.startTime()) playhead_ = recorder_.endTime();
+    mode_ = RunMode::Replay;
+    replaySpeed_ = std::copysign(std::clamp(std::abs(speed), 0.1f, 4.0f), speed);
+    playing_ = true;
+}
+
+void Engine::stopReplay() { playing_ = false; }
+
+void Engine::goLive() {
+    if (mode_ != RunMode::Replay) return;
+    mode_ = RunMode::Paused;
+    playing_ = false;
+}
+
+void Engine::advanceReplay(double dt) {
+    if (mode_ != RunMode::Replay || !playing_) return;
+    const double from = playhead_;
+    playhead_ = std::clamp(from + replaySpeed_ * kPace * dt, recorder_.startTime(), recorder_.endTime());
+    for (const ImpactEvent& e : bookmarks_)
+        if ((from < e.time) != (playhead_ < e.time)) feel(eventStrength(e));
+    if (playhead_ == (replaySpeed_ > 0 ? recorder_.endTime() : recorder_.startTime())) playing_ = false;
+}
+
+void Engine::branchHere() {
+    if (mode_ != RunMode::Replay || recorder_.empty()) return;
+    waitForAnalysis();
+    const Recorder::Bracket k = recorder_.bracket(playhead_);
+    recorder_.truncate(recorder_[k.fraction < 0.5 ? k.a : k.b].time);
+    const Snapshot& at = recorder_.back();
+
+    const size_t n = sim_->particles();
+    ParticleFrame f;
+    f.resize(n);
+    decodeSnapshot({at.words.get(), n * SNAPSHOT_WORDS}, f);
+    restoreState_.posMass.resize(n);
+    restoreState_.velU.resize(n);
+    membership_.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        restoreState_.posMass[i] = {f.pos[i].x, f.pos[i].y, f.pos[i].z, sim_->config().particleMass};
+        restoreState_.velU[i] = {f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
+        membership_[i] = uint8_t(at.words[i * SNAPSHOT_WORDS + 5] >> 24);
+    }
+    restoreState_.rho = std::move(f.rho);
+    restoreState_.material = materials_;
+    restoreAt_ = at.state;
+    work_ = Work::Restore;
+
+    analyzer_.resume(materials_, sim_->config().particleMass, at);
+    std::erase_if(bookmarks_, [&](const ImpactEvent& e) { return e.time > at.time; });
+    clumps_ = at.clumps;
+    outcome_ = at.outcome;
+    analyzedAt_ = at.time;
+    ++membershipVersion_;
+    ++runId_;
+    stepsDone_ = 0;
+    live_ = at.state;
+    liveTime_ = liveShown_ = at.time;
+    clock_ = 1;
+    pulseArmed_ = true;
+    branchedAt_ = units::hours(at.time);
+    mode_ = RunMode::Running;
+    playing_ = false;
+}
+
+void Engine::loadReplayFrame(Slot& s, uint32_t index) {
+    const Recorder::Bracket k = recorder_.bracket(playhead_);
+    const Renderer::SlotInputs in = renderer_->inputs(index);
+    auto load = [&](const Snapshot& snap, uint64_t& held, uint32_t* out) {
+        const uint64_t key = snap.serial * 2 + snap.analyzed;  // the analysis adds the clump bytes
+        if (held == key) return;
+        std::memcpy(out, snap.words.get(), recorder_.bytesPerSnapshot());
+        held = key;
+    };
+    load(recorder_[k.a], s.snapA, in.snapA);
+    load(recorder_[k.b], s.snapB, in.snapB);
+}
+
+// --- Picture --------------------------------------------------------------------------------------
+
+double Engine::shownTime() const {
+    return mode_ == RunMode::Staged ? 0.0 : mode_ == RunMode::Replay ? playhead_ : liveShown_;
+}
+
+const gpu::SimState& Engine::shownState() const {
+    if (mode_ != RunMode::Replay) return live_;
+    const Recorder::Bracket k = recorder_.bracket(playhead_);
+    return recorder_[k.fraction < 0.5 ? k.a : k.b].state;
+}
+
+void Engine::updateScene(double dt) {
+    if (mode_ == RunMode::Replay) {
+        Scene s = sceneFromRecording(recorder_, playhead_);
+        if (s.hasEarth()) scene_ = std::move(s);  // the newest snapshots may still be in analysis
+        else scene_.time = playhead_;
+    } else if (mode_ == RunMode::Staged || clumps_.empty()) {
+        scene_ = sceneFromStaging(builder_.staging());
+    } else {
+        scene_ = sceneFromAnalysis(clumps_, outcome_, analyzedAt_, liveShown_);
+    }
+    auto fade = [&](float& v, uint32_t bit) {
+        const float goal = overlays_ & bit ? 1.0f : 0.0f, step = float(dt) * 5.0f;
+        v = goal > v ? std::min(goal, v + step) : std::max(goal, v - step);
+    };
+    fade(gridFade_, OVERLAY_GRID);
+    fade(rocheFade_, OVERLAY_ROCHE);
+    fade(escapeFade_, OVERLAY_ESCAPE);
+}
+
+void Engine::updateCamera(double dt) {
+    if (scene_.hasEarth()) {
+        const SceneBody& earth = scene_.earth();
+        if (autoFrame_ && !grabbing_) {
+            // A sphere around Earth and Theia while they are apart, later around the debris that matters.
+            Vec3d center = toDouble(earth.pos);
+            double radius = earth.radius;
+            const SceneBody* theia = nullptr;
+            for (const SceneBody& b : scene_.bodies) {
+                if (b.kind == ClumpKind::Impactor && b.distance < 16.0) theia = &b;
+                if (b.kind != ClumpKind::Earth && b.massLunar > 0.25 && b.distance < 12.0)
+                    radius = std::max(radius, b.distance + b.radius);
+            }
+            if (theia && radius > earth.radius) {
+                const Vec3d to = toDouble(theia->pos - earth.pos);
+                const double d = length(to);
+                radius = 0.5 * (d + earth.radius + theia->radius);
+                center += to * ((radius - earth.radius) / std::max(d, 1e-9));
+            } else {
+                radius = std::max(radius, double(scene_.extent));
+            }
+            radius = std::clamp(radius * 1.08, 2.4, 13.0);
+            const double k = cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0;
+            autoCenter_ += (center - autoCenter_) * k;
+            autoRadius_ += (radius - autoRadius_) * k;
+            camera_.setGoalTarget(autoCenter_);
+            camera_.setGoalDistance(camera_.framingDistance(autoRadius_));
+        } else if (!autoFrame_) {
+            const SceneBody* b = scene_.find(followId_);
+            if (!b) {  // merged or torn apart: stay with Earth
+                follow(1);
+                trackId_ = 0;
+                if (snap_ == CameraSnap::Track) snap_ = CameraSnap::Free;
+                b = &earth;
+            }
+            camera_.carry(toDouble(b->pos - followPos_));
+            followPos_ = b->pos;
+        }
+        if (!cameraReady_) {
+            camera_.jumpTo(camera_.goal());
+            cameraReady_ = true;
+        }
+    }
+    camera_.update(dt);
+}
+
+void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
+    gpu::FrameUniforms u{};
+    u.viewProj = m.viewProj;
+    u.view = m.view;
+    u.camPos = {m.eye.x, m.eye.y, m.eye.z, m.projScale};
+    u.camRight = {m.right.x, m.right.y, m.right.z, m.aspect};
+    u.camUp = {m.up.x, m.up.y, m.up.z, m.offsetX};
+    u.camForward = {m.forward.x, m.forward.y, m.forward.z, m.offsetY};
+    const float w = float(renderer_->sceneWidth()), h = float(renderer_->sceneHeight());
+    u.target = {w, h, 1.0f / w, 1.0f / h};
+    u.output_ = {float(width_), float(height_), pxPerDp_, kBloom};
+    const Vec3f sun = normalize(m.right * -0.55f + m.up * 0.62f - m.forward * 0.62f);  // over the viewer's shoulder
+    u.sun = {sun.x, sun.y, sun.z, 1.0f};
+    u.surface = {0.050f, 0.030f, 0.024f, 1.3f};
+    if (scene_.hasEarth()) {
+        const SceneBody& e = scene_.earth();
+        u.planet = {e.pos.x, e.pos.y, e.pos.z, e.radius};
+        u.planetVel = {e.vel.x, e.vel.y, e.vel.z, float(scene_.planetMass)};
+    }
+    const SceneBody* tracked = scene_.find(trackId_);
+    u.roche = {scene_.roche, 0.1f, rocheFade_, gridFade_};
+    u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 ? OVERLAY_GRID : 0u) |
+                             (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u),
+              sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
+    u.range = {kNear, kFar, 1.0f / std::log(kFar / kNear), float(clock_)};
+    u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
+    if (mode_ == RunMode::Replay) {
+        const Recorder::Bracket k = recorder_.bracket(playhead_);
+        u.replay.x = float(k.fraction);
+        u.replay.y = float(k.duration);
+    }
+    u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), 0, 0, 0};
+
+    int shell = 0;
+    if (escapeFade_ > 0) {
+        u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};
+        u.shellColor[shell++] = {0.07f * escapeFade_, 0.12f * escapeFade_, 0.24f * escapeFade_, 5.0f};
+    }
+    if (overlays_ & OVERLAY_SHOCKS)
+        for (auto e = bookmarks_.rbegin(); e != bookmarks_.rend() && shell < MAX_SHELLS; ++e) {
+            const double age = shownTime() - e->time;
+            if (age < 0 || age > kShockLife) continue;
+            const float f = float(std::min(1.0, age * 8.0) * std::pow(1.0 - age / kShockLife, 1.6) * eventStrength(*e));
+            u.shell[shell] = {e->position.x, e->position.y, e->position.z, float(0.3 + 1.05 * age)};
+            u.shellColor[shell++] = {1.10f * f, 0.60f * f, 0.24f * f, 3.0f};
+        }
+    const Palette& pal = palette();
+    std::copy(pal.material.begin(), pal.material.end(), u.materialColor);
+    std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
+    *renderer_->inputs(index).uniforms = u;
+}
+
+float Engine::escapeRadius() const {
+    const double v = kEscapeKms * 1000.0 / units::kVelocityMs;
+    return float(2.0 * scene_.planetMass / (v * v));
+}
+
+Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) {
+    const Renderer::SlotInputs in = renderer_->inputs(index);
+    DrawList d;
+    d.begin(in.lines, in.glyphs, m, pxPerDp_);
+    ScenePaint p{scene_};
+    p.overlays = overlays_;
+    p.staging = mode_ == RunMode::Staged ? &builder_.staging() : nullptr;
+    p.aiming = aiming_;
+    p.sling = sling_;
+    p.pulling = grabbing_ && dragged_ && aimTool_ == AimTool::Pull;
+    p.history = mode_ == RunMode::Staged ? nullptr : &recorder_;
+    p.trackId = trackId_;
+    p.escapeRadius = escapeRadius();
+    p.labelMemory = &labelMemory_;
+    paintScene(d, p);
+    return {d.lineCount(), d.glyphCount(), true};
+}
+
+void Engine::setViewMode(uint32_t mode) { viewMode_ = std::min(mode, uint32_t(VIEW_PHASE)); }
+void Engine::setOverlays(uint32_t mask) { overlays_ = mask; }
+void Engine::setInsets(float l, float t, float r, float b) { camera_.setInsets(l, t, r, b); }
+
+// --- Camera and touch -----------------------------------------------------------------------------
+
+void Engine::follow(uint32_t id) {
+    followId_ = id;
+    if (const SceneBody* b = scene_.find(id)) followPos_ = b->pos;
+}
+
+void Engine::snap(CameraSnap s) {
+    if (s == CameraSnap::Free) return;
+    if (s == CameraSnap::Track) {
+        uint32_t id = trackId_;
+        if (!scene_.find(id) || id <= 1) {
+            id = 0;
+            for (const SceneBody& b : scene_.bodies)  // Earth comes first, then by mass
+                if (b.id != 1 && !id) id = b.id;
+        }
+        if (id) track(id);
+        return;
+    }
+    snap_ = s;
+    trackId_ = 0;
+    autoFrame_ = s == CameraSnap::Auto || s == CameraSnap::Top || s == CameraSnap::Edge || s == CameraSnap::Tilt;
+    follow(1);
+    CameraPose p = camera_.goal();
+    const Vec3f earth = scene_.hasEarth() ? scene_.earth().pos : Vec3f{};
+    switch (s) {
+        case CameraSnap::Top: p.yaw = -0.5 * kPi; p.pitch = 0.5 * kPi; break;
+        case CameraSnap::Edge: p.yaw = -0.5 * kPi; p.pitch = 0.03; break;
+        case CameraSnap::Tilt: p.yaw = CameraPose{}.yaw; p.pitch = CameraPose{}.pitch; break;
+        case CameraSnap::Impact: {
+            const Staging& st = builder_.staging();
+            // The point of first contact on Earth's surface, or the collision closest to the shown moment.
+            Vec3f at = earth + toFloat(st.approach.contactPos) * float(st.target.radius / st.contactDistance);
+            double nearest = 1e30;
+            if (mode_ != RunMode::Staged)
+                for (const ImpactEvent& e : bookmarks_)
+                    if (std::abs(e.time - shownTime()) < nearest) {
+                        nearest = std::abs(e.time - shownTime());
+                        at = e.position;
+                    }
+            p.target = toDouble(at);
+            p.distance = camera_.framingDistance(1.25);
+            p.pitch = std::clamp(p.pitch, 0.25, 0.8);
+            break;
+        }
+        case CameraSnap::Disk:
+            p.target = toDouble(earth);
+            p.distance = camera_.framingDistance(std::clamp(2.4 * double(scene_.roche), 5.5, 9.0));
+            p.pitch = 0.32;
+            break;
+        default: break;
+    }
+    camera_.moveTo(p);
+}
+
+void Engine::track(uint32_t id) {
+    const SceneBody* b = scene_.find(id);
+    if (!id || !b) {
+        trackId_ = 0;
+        if (snap_ == CameraSnap::Track) snap(CameraSnap::Auto);
+        return;
+    }
+    trackId_ = id;
+    snap_ = CameraSnap::Track;
+    autoFrame_ = false;
+    follow(id);
+    CameraPose p = camera_.goal();
+    p.target = toDouble(b->pos);
+    p.distance = camera_.framingDistance(std::max(3.2 * double(b->radius), 0.8));
+    camera_.moveTo(p);
+}
+
+void Engine::pinch(float scale, float dx, float dy) {
+    if (grabbing_) return;
+    if (autoFrame_) {
+        autoFrame_ = false;
+        follow(1);
+    }
+    camera_.zoom(scale);
+    camera_.pan(dx, dy);
+    if (snap_ != CameraSnap::Track) snap_ = CameraSnap::Free;
+}
+
+void Engine::setAiming(bool on) {
+    aiming_ = on;
+    grabbing_ = false;
+}
+
+// The point under the finger, on the plane through the impactor that aiming works in.
+bool Engine::aimPoint(float x, float y, Vec3f& out) const {
+    const CameraMatrices m = camera_.matrices();
+    const Vec3f ray = m.rayThrough(x, y);
+    // Seen edge-on the orbital plane is only a line, so aim across the screen there.
+    const Vec3f normal = aimPlane_ == AimPlane::Orbital && std::abs(ray.z) > 0.12f ? Vec3f{0, 0, 1} : m.forward;
+    const float t = dot(toFloat(builder_.staging().impactor.pos) - m.eye, normal) / dot(ray, normal);
+    if (!(t > 0.0f)) return false;
+    out = m.eye + ray * t;
+    return true;
+}
+
+void Engine::touchDown(float x, float y) {
+    touchX_ = x;
+    touchY_ = y;
+    camera_.stop();
+    grabbing_ = dragged_ = false;
+    if (!aiming_ || mode_ != RunMode::Staged || launchPending_) return;
+    const Vec3f impactor = toFloat(builder_.staging().impactor.pos);
+    const CameraMatrices m = camera_.matrices();
+    float px, py, depth;
+    Vec3f at;
+    if (!m.project(impactor, px, py, depth) || !aimPoint(x, y, at)) return;
+    const float reach = std::max(1.5f * float(builder_.staging().impactor.radius) / m.pixelSize(depth), 32.0f * pxPerDp_);
+    if (std::hypot(x - px, y - py) > reach) return;
+    grabbing_ = true;
+    grabOffset_ = impactor - at;
+}
+
+void Engine::touchMove(float x, float y) {
+    if (!grabbing_) {
+        camera_.orbit(x - touchX_, y - touchY_);
+        touchX_ = x;
+        touchY_ = y;
+        if (snap_ == CameraSnap::Top || snap_ == CameraSnap::Edge || snap_ == CameraSnap::Tilt) snap_ = CameraSnap::Auto;
+        return;
+    }
+    dragged_ |= std::hypot(x - touchX_, y - touchY_) > 6.0f * pxPerDp_;
+    Vec3f at;
+    if (!dragged_ || !aimPoint(x, y, at)) return;
+    const Staging& s = builder_.staging();
+    if (!params_.custom) {
+        params_.custom = true;
+        params_.customPos = toFloat(s.impactor.pos - s.target.pos);
+        params_.customVel = toFloat(s.impactor.vel - s.target.vel);
+    }
+    if (aimTool_ == AimTool::Pull) {
+        sling_ = at;
+        params_.customVel = limited((toFloat(s.impactor.pos) - at) * kPullVelocity, kMaxLaunchSpeed);
+    } else {
+        // Both bodies orbit the center of mass at the origin; this puts the impactor under the finger.
+        const double share = s.target.mass / (s.target.mass + s.impactor.mass);
+        params_.customPos = limited((at + grabOffset_) / float(share), kMaxLaunchDistance);
+    }
+    stageDirty_ = true;
+    lastEdit_ = now_;
+}
+
+void Engine::touchUp(float vx, float vy) {
+    if (!grabbing_) camera_.fling(vx, vy);
+    grabbing_ = dragged_ = false;
+}
+
+void Engine::setThermal(int status, float headroom) {
+    thermalStatus_ = status;
+    thermalHeadroom_ = headroom;
+}
+
+// --- Telemetry ------------------------------------------------------------------------------------
+
+double Engine::energyDrift(const gpu::SimState& s) const { return (totalEnergy(s) - baseEnergy_) / energyScale_ * 100.0; }
+double Engine::angularDrift(const gpu::SimState& s) const {
+    return length(angularMomentum(s) - baseAngular_) / angularScale_ * 100.0;
+}
+double Engine::shockLevel(double power) const { return std::clamp(std::sqrt(std::max(power, 0.0) / shockScale_), 0.0, 1.0); }
+
+double Engine::eventStrength(const ImpactEvent& e) const {
+    double most = 0;
+    for (const ImpactEvent& b : bookmarks_) most = std::max(most, b.power);
+    return most > 0 ? std::sqrt(e.power / most) : 0.0;
+}
+
+void Engine::feel(double strength) {
+    ++clockNow_.pulses;
+    clockNow_.pulseStrength = std::clamp(strength, 0.05, 1.0);
+}
+
+void Engine::publish() {
+    lastPublish_ = now_;
+    Published p;
+    const Staging& s = builder_.staging();
+    p.params = params_;
+    p.autoParticles = autoMeasured_ ? autoParticles_ : 0;
+    p.hits = s.approach.hits;
+    p.impactAngleDeg = s.approach.impactAngleDeg;
+    p.impactSpeedKms = units::kms(s.approach.impactSpeed);
+    p.impactSpeedRatio = s.escapeSpeed > 0 ? s.approach.impactSpeed / s.escapeSpeed : 0;
+    p.missDistance = std::max(0.0, s.approach.closestApproach - s.contactDistance);
+    p.impactParameter = s.impactParameter;
+    p.angularMomentum = s.angularMomentum / units::kEarthMoonAngMom;
+    p.speedAtInfinityKms = units::kms(s.velocityAtInfinity);
+    p.trackedId = trackId_;
+    p.camera = snap_;
+    p.bookmarks = bookmarks_;
+
+    Telemetry& t = p.telemetry;
+    t.mode = mode_;
+    t.hours = units::hours(shownTime());
+    t.endHours = units::hours(recorder_.endTime());
+    t.settling = drifted_ || rebuild_ || stageDirty_ || work_ != Work::None
+                     ? 0.0 : 1.0 - double(settleLeft_) / std::max(1, options_.settleSteps);
+    t.launchPending = launchPending_;
+    t.playing = playing_;
+    t.speed = mode_ == RunMode::Replay ? replaySpeed_ : speed_;
+    t.fps = fps_;
+    t.gpuMs = gpuMs_;
+    t.renderScale = scale_;
+    t.particles = sim_->particles();
+    t.thermalStatus = thermalStatus_;
+    t.duty = governor_.plan().duty;
+    t.recordedMb = double(recorder_.bytes()) / 1048576.0;
+    t.branchedAtHours = branchedAt_;
+    if (mode_ == RunMode::Staged) {
+        t.angularMomentum = p.angularMomentum;
+        for (const SceneBody& b : scene_.bodies) t.outcome.planetMass = std::max(t.outcome.planetMass, b.massLunar * units::kLunarMass);
+        t.outcome.planetRadius = scene_.planetRadius;
+        t.outcome.rocheLimit = scene_.roche;
+    } else {
+        const gpu::SimState& st = shownState();
+        const double mass = sim_->config().particleMass * double(sim_->particles());
+        t.energyDriftPct = energyDrift(st);
+        t.angularMomentumDriftPct = angularDrift(st);
+        t.angularMomentum = length(angularMomentum(st)) / units::kEarthMoonAngMom;
+        t.maxSpeedKms = units::kms(st.maxSpeed);
+        t.vaporPct = 100.0 * st.vaporMass / mass;
+        t.meltPct = 100.0 * st.meltMass / mass;
+        t.stepSeconds = st.dt * units::kTimeS;
+        t.stepsPerSecond = mode_ == RunMode::Running ? stepRate_ : 0.0;
+        t.rate = rate_;
+        const std::vector<Clump>* bodies = &clumps_;
+        t.outcome = outcome_;
+        if (mode_ == RunMode::Replay) {
+            const Recorder::Bracket k = recorder_.bracket(playhead_);
+            const Snapshot& near = recorder_[k.fraction >= 0.5 && recorder_[k.b].analyzed ? k.b : k.a];
+            bodies = &near.clumps;
+            t.outcome = near.outcome;
+        }
+        p.bodies = *bodies;
+        p.ordinals = bodyOrdinals(*bodies);
+        p.result.hours = units::hours(clockOf(live_));
+        p.result.energyDriftPct = energyDrift(live_);
+        p.result.angularMomentumDriftPct = angularDrift(live_);
+        p.result.outcome = outcome_;
+        for (size_t i = 0; i < recorder_.size(); ++i)
+            p.result.peakTempK = std::max(p.result.peakTempK, recorder_[i].outcome.peakTempK);
+    }
+
+    // Shock heating against time, for the strip behind the timeline.
+    const uint64_t key = recorder_.empty() ? 0 : recorder_.back().serial * 4096 + recorder_.size();
+    if (key != curveKey_) {
+        curveKey_ = key;
+        constexpr int kSamples = 192;
+        std::vector<double> power(kSamples, 0.0);
+        const double end = std::max(recorder_.endTime(), 1e-9);
+        for (size_t i = 1; i < recorder_.size(); ++i) {
+            const Snapshot &a = recorder_[i - 1], &b = recorder_[i];
+            const double w = (dissipated(b.state) - dissipated(a.state)) / std::max(b.time - a.time, 1e-9);
+            for (int k = int(a.time / end * kSamples); k <= std::min(int(b.time / end * kSamples), kSamples - 1); ++k)
+                power[size_t(k)] = std::max(power[size_t(k)], w);
+        }
+        const double most = *std::max_element(power.begin(), power.end());
+        shockCurve_.assign(kSamples, 0.0f);
+        if (most > 0) std::transform(power.begin(), power.end(), shockCurve_.begin(), [&](double w) { return float(w / most); });
+        if (recorder_.size() < 2) shockCurve_.clear();
+    }
+    p.shockCurve = shockCurve_;
+
+    std::lock_guard lock(publishMutex_);
+    p.failure = std::move(published_.failure);
+    published_ = std::move(p);
+}
+
+}  // namespace theia

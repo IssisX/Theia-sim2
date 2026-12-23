@@ -55,9 +55,9 @@ Palette build() {
                                        {5500, {0.00f, 0.70f, 1.00f, 2.5f}},
                                        {9000, {0.45f, 0.92f, 1.00f, 6.0f}},
                                        {16000, {0.90f, 0.98f, 1.00f, 12.0f}}}};
-    const std::array<Stop, 7> velocity = {{{0.00f, hex(0x0A1626)},
-                                           {0.15f, hex(0x12456B)},
-                                           {0.32f, hex(0x178A8A)},
+    const std::array<Stop, 7> velocity = {{{0.00f, hex(0x1F3F6E)},
+                                           {0.15f, hex(0x1D6496)},
+                                           {0.32f, hex(0x1A9490)},
                                            {0.50f, hex(0x63B85A)},
                                            {0.68f, hex(0xE4C53A)},
                                            {0.85f, hex(0xEC6B23)},
@@ -79,7 +79,7 @@ Palette build() {
         p.ramps[size_t(RAMP_VELOCITY * RAMP_SAMPLES + i)] = sample(velocity, x);
         p.ramps[size_t(RAMP_TEMPERATURE * RAMP_SAMPLES + i)] = p.ramps[size_t(RAMP_BLACKBODY * RAMP_SAMPLES + i)];
     }
-    p.material = {hex(0xB5562C), hex(0x58B4CF), hex(0xE2B93B), hex(0xEAF4F7)};
+    p.material = {hex(0xB5562C), hex(0x35BDE6), hex(0xE2B93B), hex(0xEAF4F7)};
     p.phase = {hex(0x5F7382), hex(0xE2581F), hex(0xF2B632), hex(0xDDEFF5), hex(0x4FC3D9)};
     return p;
 }
