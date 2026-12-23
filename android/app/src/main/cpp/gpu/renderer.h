@@ -1,4 +1,5 @@
-// HDR renderer: depth-sorted SPH splats, bloom, analytic shells, overlays and text.
+// HDR renderer: opaque lit balls, or depth-sorted SPH splats, or a blend of both, then bloom,
+// analytic shells, overlays and text. Passes that add nothing at the chosen softness are skipped.
 #pragma once
 #include <memory>
 #include <span>
@@ -54,14 +55,17 @@ public:
     void recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source);
     void recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTargetInfo& target, const Counts& counts);
 
-    uint32_t sceneWidth() const { return scene_.width; }
-    uint32_t sceneHeight() const { return scene_.height; }
+    uint32_t sceneWidth() const { return width_; }
+    uint32_t sceneHeight() const { return height_; }
 
 private:
+    struct Slot;
     static constexpr int kBloomLevels = 6;
     void releaseTargets();
     void releaseParticles();
-    void beginPass(VkCommandBuffer cmd, std::span<const VkImageView> colors, uint32_t w, uint32_t h, bool clear);
+    void beginPass(VkCommandBuffer cmd, std::span<const VkImageView> colors, uint32_t w, uint32_t h, bool clear,
+                   VkImageView depth = VK_NULL_HANDLE);
+    void drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool particles);
 
     vk::Device& device_;
     const RadixSortPipelines& sortPipelines_;
@@ -69,8 +73,9 @@ private:
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_;
     VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_;
-    VkPipeline publishLive_, publishReplay_, splat_, bloomDown_, bloomUp_, composite_, grid_, torus_, line_, text_;
-    VkSampler sampler_;
+    VkPipeline publishLive_, publishReplay_, ball_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
+    VkSampler sampler_, nearest_;
+    VkFormat ballFormat_;
     vk::Image atlas_;
 
     struct Slot {
@@ -79,11 +84,13 @@ private:
                         frame = VK_NULL_HANDLE, lineSet = VK_NULL_HANDLE, glyphSet = VK_NULL_HANDLE;
     } slots_[kFrameSlots];
     VkDescriptorPool particlePool_ = VK_NULL_HANDLE, targetPool_ = VK_NULL_HANDLE;
-    vk::Buffer ramps_, particlesOut_, indices_, materials_;
+    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_;
     std::unique_ptr<RadixSort> depthSort_;
 
-    vk::Image scene_, depth_, normal_, bloom_[kBloomLevels];
-    VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE;
+    uint32_t width_ = 0, height_ = 0;  // of the ball layers
+    vk::Image ballColor_[2], ballDepth_[2], ldr_;  // rock and iron, then both tone-mapped
+    vk::Image scene_, depth_, normal_, bloom_[kBloomLevels];  // the soft volume, at most half the display size
+    VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE, ldrSet_ = VK_NULL_HANDLE;
     VkDescriptorSet bloomSet_[kBloomLevels + 1]{};  // 0 samples the scene, k samples bloom level k - 1
 };
 

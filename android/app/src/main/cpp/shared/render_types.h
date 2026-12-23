@@ -50,6 +50,8 @@ struct FrameUniforms {
     VEC4 replay;        // x: segment fraction (live: share of new results to show), y: segment duration,
                         // z: particle mass, w: eta
     VEC4 quality;       // x: fraction of buried splats drawn (each then carries 1/x of the opacity)
+                        // y: share of the soft glow in the picture, the rest is hard balls
+                        // z: share of the bloom, w: how much of the iron core shines through rock
     VEC4 shell[MAX_SHELLS];       // center, radius
     VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused)
     VEC4 materialColor[4];

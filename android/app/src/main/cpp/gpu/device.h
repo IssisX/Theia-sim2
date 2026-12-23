@@ -64,6 +64,7 @@ public:
     Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory);
     void destroy(Buffer& b);
     void invalidate(const Buffer& b) const;  // make GPU writes visible to the CPU
+    bool supports(VkFormat format, VkFormatFeatureFlags features) const;  // for optimally tiled images
     Image createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage);
     void destroy(Image& i);
 
@@ -81,6 +82,7 @@ public:
         std::vector<VkFormat> colorFormats;
         enum class Blend { None, Premultiplied, Additive } blend = Blend::None;
         VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkFormat depthFormat = VK_FORMAT_UNDEFINED;  // set = tested and written, nearer is greater
     };
     VkPipeline createGraphics(const GraphicsDesc& desc);
 
@@ -123,7 +125,7 @@ void barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2
 void computeBarrier(VkCommandBuffer cmd);
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
                 VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
-                VkAccessFlags2 dstAccess);
+                VkAccessFlags2 dstAccess, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
 
 // SPIR-V compiled at build time and linked into the library.
 std::span<const uint32_t> embeddedShader(std::string_view name);

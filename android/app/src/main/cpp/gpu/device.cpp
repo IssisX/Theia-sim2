@@ -216,6 +216,12 @@ void Device::invalidate(const Buffer& b) const {
     vkInvalidateMappedMemoryRanges(device_, 1, &r);
 }
 
+bool Device::supports(VkFormat format, VkFormatFeatureFlags features) const {
+    VkFormatProperties p;
+    vkGetPhysicalDeviceFormatProperties(physical_, format, &p);
+    return (p.optimalTilingFeatures & features) == features;
+}
+
 Image Device::createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage) {
     Image im;
     im.format = format;
@@ -241,7 +247,8 @@ Image Device::createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageF
     vci.image = im.handle;
     vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vci.format = format;
-    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    const bool depth = usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    vci.subresourceRange = {VkImageAspectFlags(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
     check(vkCreateImageView(device_, &vci, nullptr, &im.view), "vkCreateImageView");
     return im;
 }
@@ -368,6 +375,10 @@ VkPipeline Device::createGraphics(const GraphicsDesc& d) {
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    if (d.depthFormat != VK_FORMAT_UNDEFINED) {
+        ds.depthTestEnable = ds.depthWriteEnable = VK_TRUE;
+        ds.depthCompareOp = VK_COMPARE_OP_GREATER;
+    }
     VkPipelineColorBlendAttachmentState blend{};
     blend.colorWriteMask = 0xF;
     if (d.blend != GraphicsDesc::Blend::None) {
@@ -390,6 +401,7 @@ VkPipeline Device::createGraphics(const GraphicsDesc& d) {
     VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     rendering.colorAttachmentCount = uint32_t(d.colorFormats.size());
     rendering.pColorAttachmentFormats = d.colorFormats.data();
+    rendering.depthAttachmentFormat = d.depthFormat;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     ci.pNext = &rendering;
     ci.stageCount = 2;
@@ -455,7 +467,7 @@ void computeBarrier(VkCommandBuffer cmd) {
 
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
                 VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
-                VkAccessFlags2 dstAccess) {
+                VkAccessFlags2 dstAccess, VkImageAspectFlags aspect) {
     VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     ib.srcStageMask = srcStage;
     ib.srcAccessMask = srcAccess;
@@ -465,7 +477,7 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
     ib.newLayout = to;
     ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     ib.image = image;
-    ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    ib.subresourceRange = {aspect, 0, 1, 0, 1};
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1;
     di.pImageMemoryBarriers = &ib;

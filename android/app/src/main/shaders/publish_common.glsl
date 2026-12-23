@@ -1,27 +1,33 @@
 // Writes renderer particles and their depth keys from either source.
-#include "render_common.glsl"
+#include "particle.glsl"
 layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer KeyBlock { uint depthKey[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer IndexBlock { uint depthIndex[]; };
 
-vec2 octEncodeN(vec3 n) {
-    float s = abs(n.x) + abs(n.y) + abs(n.z);
-    if (s < 1e-9) return vec2(0.0);
-    n /= s;
-    return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-}
-
-vec3 octDecodeN(vec2 e) {
-    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
-    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    return normalize(n);
-}
+// Draw lists of the hard balls: [0, n) rock, [n, 2n) iron when the core is a layer of its own.
+layout(std430, set = 0, binding = 4) writeonly buffer VisibleBlock { uint visible[]; };
+layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // two indexed indirect commands
 
 // Neighboring ids sit side by side in a planet, so they need a well-mixed hash.
 uint hashId(uint x) {
     x = (x ^ (x >> 16)) * 0x7FEB352Du;
     x = (x ^ (x >> 15)) * 0x846CA68Bu;
     return x ^ (x >> 16);
+}
+
+// Queues a ball unless nothing of it can show: outside the picture, or deep inside a body.
+void listBall(uint i, vec3 rel, float z, float rho, float surface, vec3 normal, bool iron) {
+    float r = ballRadius(rho, iron);
+    if (z - r < fr.range.x) return;
+    vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;  // tangent of the half angles
+    vec2 at = vec2(dot(rel, fr.camRight.xyz), -dot(rel, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * z;
+    if (any(greaterThan(abs(at), half_ * z + 1.5 * r))) return;
+    if (condensedShare(rho) > 0.5) {
+        if (surface < 0.05) return;
+        if (surface > 0.15 && dot(normal, rel) > 0.5 * length(normal) * length(rel)) return;  // far side
+    }
+    uint layer = iron && fr.quality.w > 0.0 ? 1u : 0u;
+    visible[layer * fr.mode.z + atomicAdd(drawArgs[layer * 5u], 6u) / 6u] = i;
 }
 
 // `fresh`: share of the new values to show, the rest stays what the previous frame showed.
@@ -48,8 +54,12 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, float heat
                          mat | (phase << 4) | (clump << 8) | (escaping ? 1u << 13 : 0u) | (uint(rim) << 16) |
                              (hashId(i) & 0xFF000000u),
                          packSnorm2x16(octEncodeN(normal)));
-    float z = dot(p - fr.camPos.xyz, fr.camForward.xyz);
-    float k = clamp(log(max(z, fr.range.x) / fr.range.x) * fr.range.z, 0.0, 1.0);
-    depthKey[i] = uint((1.0 - k) * 262143.0);  // ascending sort = back to front
-    depthIndex[i] = i;
+    vec3 rel = p - fr.camPos.xyz;
+    float z = dot(rel, fr.camForward.xyz);
+    if (fr.quality.y < 1.0) listBall(i, rel, z, b.x, rim / 255.0, normal, (mat & 1u) != 0u);
+    if (fr.quality.y > 0.0) {
+        float k = clamp(log(max(z, fr.range.x) / fr.range.x) * fr.range.z, 0.0, 1.0);
+        depthKey[i] = uint((1.0 - k) * 262143.0);  // ascending sort = back to front
+        depthIndex[i] = i;
+    }
 }
