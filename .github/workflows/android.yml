@@ -83,6 +83,13 @@ jobs:
       - name: Check the APK
         if: ${{ !cancelled() }}
         run: python3 tools/check_apk.py app/build/outputs/apk/release/app-release.apk
+      # For passing the APK on from places that reach GitHub's logs but not its artifact storage.
+      - name: APK in the log
+        if: contains(github.event.head_commit.message, '[apk in log]')
+        working-directory: android/app/build/outputs/apk/release
+        run: |
+          sha256sum app-release.apk
+          echo "BEGIN app-release.apk"; base64 -w 4000 app-release.apk; echo "END app-release.apk"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
