@@ -51,7 +51,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private var covered = Covered()
 
     private val values = DoubleArray(4096)  // as many as the bridge ever writes
-    private val clock = DoubleArray(5)
+    private val clock = DoubleArray(4)
     private var reads = 0
     private var latest: EngineState? = null
 
@@ -135,8 +135,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         try {
             coroutineScope {
                 launch {
-                    watchHeat(getApplication()) { status, headroom ->
-                        if (engine != 0L) NativeEngine.setConditions(engine, status, headroom, displayHz())
+                    watchHeat(getApplication()) { status ->
+                        if (engine != 0L) NativeEngine.setConditions(engine, status, displayHz())
                     }
                 }
                 launch {
@@ -160,7 +160,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.readClock(engine, clock)
         playhead = if (clock[1] > 0) (clock[0] / clock[1]).toFloat() else 0f
         val live = ui.value.telemetry.run { mode == RunMode.RUNNING || playing }
-        if (live && ui.value.haptics) haptics.follow(now, clock[2].toFloat(), clock[3].toInt(), clock[4].toFloat())
+        if (live && ui.value.haptics) haptics.follow(clock[2].toInt(), clock[3].toFloat())
         else haptics.rest()
         if (!live && !watching) moving.value = false
     }

@@ -7,6 +7,9 @@
 layout(local_size_x = 64) in;
 
 const int MAX_ITER = 4;
+// Relative error of h that is worth another round of sums. Smaller ones go into the prediction for the
+// next step: one particle in fifty would ask for that round and make all that run beside it wait.
+const float LAX = 1e-2, STRICT = 2e-3;
 
 vec3 xi, vi;
 float invH;
@@ -29,19 +32,20 @@ void gather(uvec4 j) {
 }
 
 void main() {
-    if (gl_GlobalInvocationID.x >= pc.count) return;
-    uint i = pc.first + gl_GlobalInvocationID.x;
+    uint i;
+    bool walk;
+    if (!takeParticle(i, walk)) return;
     xi = pos[i].xyz;
     vi = pred[i].xyz;
     float mi = pos[i].w;
     float h = pred[i].w;
     uvec2 head = listHead[i];
-    bool walk = pc.a == 1u || head.x > 4u * LIST_ROWS;
     uint rows = (head.x + 3u) >> 2;
     float hMost = walk ? cfg.hMax : min(cfg.hMax, uintBitsToFloat(head.y));
     h = min(h, hMost);
 
-    float omega = 1.0;
+    float omega = 1.0, late = 0.0;  // late: the correction of h left to the next step
+    float enough = st.dt > 0.0 ? LAX : STRICT;
     for (int iter = 0; iter < MAX_ITER; ++iter) {
         invH = 1.0 / h;
         rho = dRhoDh = div = 0.0;
@@ -77,8 +81,8 @@ void main() {
         omega = clamp(1.0 + h * dRhoDh / (3.0 * rho), 0.2, 4.0);
         float next = h * clamp(1.0 + (target - rho) / (3.0 * target * omega), 0.7, 1.4);
         next = clamp(next, cfg.hFloor, hMost);
-        float change = abs(next - h) / h;
-        if (change < 2e-3 || iter == MAX_ITER - 1) break;
+        late = (next - h) / h;
+        if (abs(late) < enough || iter == MAX_ITER - 1) break;
         h = next;
     }
     if (h >= 0.999 * hMost) omega = 1.0;
@@ -95,6 +99,7 @@ void main() {
 
     predOut[i].w = h;
     thermo[i] = vec4(rho, e.pressure / (omega * rho * rho), mat == 1u ? -e.soundSpeed : e.soundSpeed, shear);
-    aux[i] = vec4(u, tempK, div, aux[i].w);
+    float growth = div + (st.dt > 0.0 ? 3.0 * late / st.dt : 0.0);
+    aux[i] = vec4(u, tempK, growth, aux[i].w);
     meta[i].y = (meta[i].y & 0xFFFF00FFu) | (phaseOf(m, rho, uTh, tempK, e.pressure) << 8);
 }

@@ -369,5 +369,5 @@ internal fun AimBar(screen: Screen, modifier: Modifier = Modifier) {
 @Composable
 internal fun WarmLine(duty: Double, modifier: Modifier = Modifier) {
     if (duty >= 0.95) return
-    Txt("Phone is hot: physics at ${formatPercent(duty * 100)}", modifier, size = 12.sp, color = Ink.amber, align = TextAlign.Start, shadow = true)
+    Txt("Android reports severe heat: physics at ${formatPercent(duty * 100)}", modifier, size = 12.sp, color = Ink.amber, align = TextAlign.Start, shadow = true)
 }

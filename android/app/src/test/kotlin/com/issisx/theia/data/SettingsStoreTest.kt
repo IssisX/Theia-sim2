@@ -20,7 +20,7 @@ class SettingsStoreTest {
         autoParticles = 65_536,
         lastParams = ImpactParams(
             angleDeg = 12f, velocity = 2.1f, massRatio = 0.4f, coreFraction = 0.2f, coolingBoost = 0f,
-            seed = -9, particles = 8_192, custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f),
+            seed = -9, particles = 20_000, custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f),
         ),
     )
 
@@ -54,6 +54,13 @@ class SettingsStoreTest {
         assertEquals(AppSettings(), stored.toSettings("phone"))
         stored[stringSetPreferencesKey("overlays")] = setOf("AURORA", "GRID")
         assertEquals(setOf(Overlay.GRID), stored.toSettings("phone").overlays)
+    }
+
+    @Test fun `a particle count of an older version becomes the nearest one on offer`() {
+        for ((old, new) in listOf(262_144 to 250_000, 131_072 to 150_000, 65_536 to 50_000, 8_192 to 10_000, 0 to 0)) {
+            val stored = mutablePreferencesOf().apply { write(AppSettings(lastParams = ImpactParams(particles = old)), "phone") }
+            assertEquals(new, stored.toSettings("phone").lastParams.particles)
+        }
     }
 
     @Test fun `the measured particle count belongs to one phone`() {

@@ -130,10 +130,10 @@ NATIVE(jint, read)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
     return jint(w.size());
 }
 
-// What changes on every frame: shown time, end of the recording (hours), shock level, pulse count and strength.
+// What changes on every frame: shown time, end of the recording (hours), pulse count and strength.
 NATIVE(void, readClock)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
     const FrameClock c = host(handle).engine().frameClock();
-    const double values[] = {c.hours, c.endHours, c.shockLevel, double(c.pulses), c.pulseStrength};
+    const double values[] = {c.hours, c.endHours, double(c.pulses), c.pulseStrength};
     env->SetDoubleArrayRegion(out, 0, std::size(values), values);
 }
 
@@ -179,9 +179,9 @@ NATIVE(void, pinch)(JNIEnv*, jobject, jlong handle, jfloat scale, jfloat dx, jfl
     host(handle).engine().post([=](Engine& e) { e.pinch(scale, dx, dy); });
 }
 
-NATIVE(void, setConditions)(JNIEnv*, jobject, jlong handle, jint thermalStatus, jfloat thermalHeadroom, jfloat displayHz) {
+NATIVE(void, setConditions)(JNIEnv*, jobject, jlong handle, jint thermalStatus, jfloat displayHz) {
     host(handle).engine().post([=](Engine& e) {
-        e.setThermal(thermalStatus, thermalHeadroom);
+        e.setThermal(thermalStatus);
         e.setDisplayHz(displayHz);
     });
 }

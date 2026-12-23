@@ -30,7 +30,7 @@ layout(std430, set = 0, binding = 3) restrict buffer VelBlock { vec4 vel[]; };  
 layout(std430, set = 0, binding = 4) restrict buffer AccBlock { vec4 acc[]; };        // pressure and viscosity force per mass, du/dt
 layout(std430, set = 0, binding = 5) PRED_ACCESS buffer PredBlock { vec4 pred[]; };   // predicted velocity, smoothing length
 layout(std430, set = 0, binding = 6) restrict THERMO_ACCESS buffer ThermoBlock { vec4 thermo[]; };  // density, P/(Omega rho^2), sound speed (negative: iron), shear switch
-layout(std430, set = 0, binding = 7) restrict buffer AuxBlock { vec4 aux[]; };        // predicted u, temperature, div v, shock heating
+layout(std430, set = 0, binding = 7) restrict buffer AuxBlock { vec4 aux[]; };        // predicted u, temperature, three times the growth rate of h, shock heating
 layout(std430, set = 0, binding = 8) restrict buffer GravBlock { vec4 grav[]; };      // gravity, potential
 layout(std430, set = 0, binding = 9) restrict buffer SurfBlock { vec4 surf[]; };      // outward normal * surface weight, exposure
 layout(std430, set = 0, binding = 10) restrict buffer MetaBlock { uvec2 meta[]; };    // particle id, material | phase << 8
@@ -43,7 +43,7 @@ layout(std430, set = 0, binding = 16) restrict readonly buffer OrderBlock { uint
 layout(std430, set = 0, binding = 17) restrict buffer SnapBlock { uint snapData[]; };
 layout(std430, set = 0, binding = 18) restrict buffer SnapHeaderBlock { SimState snapHeader[]; };
 layout(std430, set = 0, binding = 19) restrict LIST_ACCESS buffer ListBlock { uvec4 list[]; };
-layout(std430, set = 0, binding = 20) restrict LIST_ACCESS buffer ListHeadBlock { uvec2 listHead[]; };  // entries, longest h they serve
+layout(std430, set = 0, binding = 20) restrict LIST_ACCESS buffer ListHeadBlock { uvec2 listHead[]; };  // entries, longest h they serve; then see walkerSlot
 layout(std430, set = 0, binding = 21) writeonly buffer PredOutBlock { vec4 predOut[]; };  // `pred` again, for the pass that updates h
 layout(std430, set = 0, binding = 22) restrict GROUP_ACCESS buffer GroupBlock { uvec4 group[]; };  // see GROUP_ROWS
 
@@ -75,6 +75,29 @@ float coldEnergy(uint m, float rho) {
 
 // Where row `r` of particle i's neighbor list is. The rows of a workgroup's 64 particles sit side by side.
 uint listRow(uint i, uint r) { return ((i >> 6) * LIST_ROWS + r) * 64u + (i & 63u); }
+
+// The particles that wait to search the tree follow the list heads; how many came is behind them.
+uint walkerSlot(uint k) { return cfg.n + k; }
+uint walkerCount() { return cfg.n + cfg.walkerRoom; }
+
+// The particle an invocation works on in the passes that read neighbor lists, and whether it has to
+// search the tree. pc.a = 1: all of them do, because there are no lists yet. False: nothing to do.
+bool takeParticle(out uint i, out bool walks) {
+    i = pc.first + gl_GlobalInvocationID.x;
+    uint queue = (cfg.n + 63u) & ~63u;  // the invocations past the last particle's workgroup
+    walks = true;
+    if (i >= queue) {
+        uint k = i - queue;
+        if (k >= listHead[walkerCount()].x) return false;
+        i = listHead[walkerSlot(k)].x;
+        return true;
+    }
+    if (i >= pc.first + pc.count) return false;
+    if (pc.a == 1u) return true;
+    uint entries = listHead[i].x;
+    walks = entries > 4u * LIST_ROWS;
+    return entries != LIST_QUEUED;
+}
 
 // Stackless depth-first walk over the implicit tree: step past the current subtree.
 // Returns false when the walk is complete.

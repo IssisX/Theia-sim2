@@ -46,7 +46,6 @@ struct Telemetry {
 // The part of the telemetry that is worth reading on every display frame.
 struct FrameClock {
     double hours = 0, endHours = 0;
-    double shockLevel = 0;            // 0..1, for continuous haptics
     uint32_t pulses = 0;              // increments with every collision that should be felt
     double pulseStrength = 0;
 };
@@ -137,7 +136,7 @@ public:
     void touchUp(float vx, float vy);  // pixels per second
     void pinch(float scale, float dx, float dy);
 
-    void setThermal(int status, float headroom);
+    void setThermal(int status) { thermalStatus_ = status; }
     void setDisplayHz(float hz) { displayHz_ = hz; }
 
     // --- Tests --------------------------------------------------------------------------------
@@ -153,7 +152,7 @@ public:
     void waitForAnalysis();  // everything recorded so far has clumps and events
 
 private:
-    static constexpr uint32_t kMaxMarks = 160;
+    static constexpr uint32_t kMaxMarks = 128;
     struct Slot {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -296,7 +295,7 @@ private:
     // Quality and timing.
     Governor governor_;
     int thermalStatus_ = 0;
-    float thermalHeadroom_ = 0, displayHz_ = 120;
+    float displayHz_ = 120;
     std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
     bool passMeasured_ = false;
     double drawMs_ = 0, gpuMs_ = 0;

@@ -14,22 +14,16 @@ internal fun Display.fastestHz(): Float {
 }
 
 /**
- * Reports how hot the phone is until canceled: at once when the thermal status changes, and
- * every ten seconds the forecast headroom, which warns before throttling starts.
+ * Reports how hot Android finds the phone until canceled: at once when that changes, and every ten
+ * seconds for what else the caller passes on, such as the refresh rate of the screen folded out since.
  */
-internal suspend fun watchHeat(context: Context, report: (status: Int, headroom: Float) -> Unit) {
+internal suspend fun watchHeat(context: Context, report: (status: Int) -> Unit) {
     val power = context.getSystemService(PowerManager::class.java)
-    var status = power.currentThermalStatus
-    var headroom = 0f
-    val listener = PowerManager.OnThermalStatusChangedListener {
-        status = it
-        report(status, headroom)
-    }
+    val listener = PowerManager.OnThermalStatusChangedListener { report(it) }
     power.addThermalStatusListener(context.mainExecutor, listener)
     try {
         while (true) {
-            headroom = power.getThermalHeadroom(10).let { if (it.isNaN()) 0f else it }
-            report(status, headroom)
+            report(power.currentThermalStatus)
             delay(10_000)
         }
     } finally {

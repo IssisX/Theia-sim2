@@ -51,8 +51,9 @@ void force(uvec4 j) {
 }
 
 void main() {
-    if (gl_GlobalInvocationID.x >= pc.count) return;
-    uint i = pc.first + gl_GlobalInvocationID.x;
+    uint i;
+    bool walk;
+    if (!takeParticle(i, walk)) return;
     xi = pos[i].xyz;
     float m = pos[i].w;  // all particles weigh the same
     vec4 p = pred[i];
@@ -64,8 +65,7 @@ void main() {
     ni = WENDLAND * invHi * invHi * invHi * invHi * invHi;
     vsigMax = 2.0 * ci;
 
-    uvec2 head = listHead[i];
-    if (pc.a == 1u || head.x > 4u * LIST_ROWS) {
+    if (walk) {
         int lvl = int(cfg.levels) - 1;
         uint idx = 0u;
         while (true) {
@@ -85,7 +85,7 @@ void main() {
             if (!treeNext(lvl, idx)) break;
         }
     } else {
-        uint rows = (head.x + 3u) >> 2;
+        uint rows = (listHead[i].x + 3u) >> 2;
         for (uint r = 0u; r < rows; ++r) force(list[listRow(i, r)]);
     }
 

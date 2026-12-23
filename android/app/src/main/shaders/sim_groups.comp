@@ -8,8 +8,8 @@
 layout(local_size_x = 64) in;
 
 void main() {
-    uint g = gl_GlobalInvocationID.x;
-    if (g >= cfg.level[GROUP_LEVEL].y) return;
+    if (gl_GlobalInvocationID.x >= pc.count) return;
+    uint g = pc.first + gl_GlobalInvocationID.x;
     vec4 lo = boxMin(cfg.level[GROUP_LEVEL].x + g);
     vec3 hi = boxMax(cfg.level[GROUP_LEVEL].x + g).xyz;
     vec3 center = 0.5 * (lo.xyz + hi), extent = 0.5 * (hi - lo.xyz);

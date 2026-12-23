@@ -1,5 +1,7 @@
 package com.issisx.theia.model
 
+import kotlin.math.abs
+
 /** Enum order is part of the native contract: ordinals cross JNI. */
 enum class RunMode { STAGED, RUNNING, PAUSED, REPLAY }
 enum class ViewMode { THERMAL, VELOCITY, MATERIAL, PHASE }
@@ -43,7 +45,11 @@ data class ImpactParams(
         val MASS_RATIO = 0.02f..0.5f
         val CORE_FRACTION = 0.05f..0.7f
         val COOLING = 0f..5000f
-        val PARTICLE_CHOICES = listOf(0, 8_192, 16_384, 32_768, 65_536, 131_072, 262_144)
+        val PARTICLE_CHOICES = listOf(0, 10_000, 20_000, 50_000, 100_000, 150_000, 200_000, 250_000)
+
+        /** The choice nearest to [count], which an old saved run or an older version may have left. */
+        fun nearestChoice(count: Int): Int =
+            if (count <= 0) 0 else PARTICLE_CHOICES.drop(1).minBy { abs(it - count) }
     }
 }
 

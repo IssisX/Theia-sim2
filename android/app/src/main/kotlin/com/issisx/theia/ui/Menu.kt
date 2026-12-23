@@ -34,8 +34,18 @@ internal fun Menu(screen: Screen, modifier: Modifier = Modifier) {
         Hairline()
         Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (tab in Tab.values()) Chip(tab.title, tab == memory.tab, { memory.tab = tab }, Modifier.weight(1f))
+            VibrationButton(screen.state.haptics, screen.actions::setHaptics)
         }
     }
+}
+
+/** Beside the tabs, so that whoever wants the phone to stop shaking finds it on every page. */
+@Composable
+private fun VibrationButton(on: Boolean, onChange: (Boolean) -> Unit) {
+    IconButton(
+        if (on) Glyph.VIBRATION else Glyph.STILL, if (on) "Turn vibration off" else "Turn vibration on",
+        { onChange(!on) }, outlined = false, tint = if (on) null else Ink.soft,
+    )
 }
 
 /** Editable before launch, read-only once a run exists. */
@@ -61,7 +71,6 @@ private fun Look(screen: Screen) {
     FitGrid(4, Modifier.fillMaxWidth()) {
         for (snap in CameraSnap.values()) CameraChip(snap, snap == state.camera, screen.actions)
     }
-    Switch("Vibration", state.haptics, screen.actions::setHaptics)
 }
 
 @Composable

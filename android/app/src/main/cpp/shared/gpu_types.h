@@ -30,16 +30,23 @@ using uint = std::uint32_t;
 #define MAX_LEVELS 8
 
 // Neighbor lists: rows of four particle indices, interleaved over the 64 particles of a workgroup.
-#define LIST_ROWS 28u
+// The few particles with more neighbors than that search the tree in every pass. They queue up to do so
+// in workgroups of their own, because a GPU moves 64 or 128 particles in step and one that takes long
+// holds up the others. The queue has room for one particle in WALKER_SHARE; the rest search in place.
+#define LIST_ROWS 32u
+#define LIST_QUEUED 0xFFFFFFFFu
+#define WALKER_SHARE 16u
 
 // Every node of level 1 is a group of 64 neighboring particles that shares one tree walk. Its block
 // holds a header row (rows in use: cells, leaves, near leaves) and three lists, four entries a row:
 // cells that pull as a whole, leaves whose particles pull one by one, leaves that may hold neighbors.
+// More particles make longer lists. These hold what 262,144 of them need, because a group that runs
+// over sends its 64 particles to walk the tree one by one, which costs many times as much.
 #define GROUP_LEVEL 1u
 #define GROUP_SHIFT 6u
-#define GROUP_CELL_ROWS 256u
-#define GROUP_LEAF_ROWS 160u
-#define GROUP_NEAR_ROWS 95u
+#define GROUP_CELL_ROWS 640u
+#define GROUP_LEAF_ROWS 192u
+#define GROUP_NEAR_ROWS 191u
 #define GROUP_ROWS (1u + GROUP_CELL_ROWS + GROUP_LEAF_ROWS + GROUP_NEAR_ROWS)
 #define GROUP_NONE 0xFFFFFFFFu     // the group is too spread out: its particles walk on their own
 
@@ -82,7 +89,8 @@ struct SimConfig {
     float listReach;      // neighbor lists cover this many times the kernel support
     float substeps;       // steps per gravity evaluation
     float groupOpen;      // scales a cell's squared opening radius for walks shared by a group
-    float pad0, pad1, pad2;
+    uint walkerRoom;      // length of the queue described at LIST_ROWS, whole workgroups
+    float pad0, pad1;
     Material mat[2];
 };
 

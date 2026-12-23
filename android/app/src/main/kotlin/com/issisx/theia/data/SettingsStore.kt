@@ -92,7 +92,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
             coreFraction = this[Keys.coreFraction] ?: params.coreFraction,
             coolingBoost = this[Keys.cooling] ?: params.coolingBoost,
             seed = this[Keys.seed] ?: params.seed,
-            particles = this[Keys.particles] ?: params.particles,
+            particles = ImpactParams.nearestChoice(this[Keys.particles] ?: params.particles),
             custom = if (launch.size == Keys.custom.size) {
                 CustomLaunch(launch[0], launch[1], launch[2], launch[3], launch[4], launch[5])
             } else {

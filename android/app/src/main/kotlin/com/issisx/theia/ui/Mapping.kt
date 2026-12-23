@@ -102,14 +102,10 @@ internal fun reachedPace(rate: Double, asked: Float): Float? =
 // Particle slider: the choices, evenly spaced.
 
 internal fun particleFraction(count: Int): Float =
-    ImpactParams.PARTICLE_CHOICES.run { (indexOf(count).takeIf { it >= 0 } ?: nearestChoice(count)) / (size - 1f) }
+    ImpactParams.run { PARTICLE_CHOICES.indexOf(nearestChoice(count)) / (PARTICLE_CHOICES.size - 1f) }
 
 internal fun particlesFromFraction(fraction: Float): Int =
     ImpactParams.PARTICLE_CHOICES.run { this[(fraction.coerceIn(0f, 1f) * (size - 1)).roundToInt()] }
-
-/** For counts that are not on the list, as an old saved run may have. */
-private fun nearestChoice(count: Int): Int =
-    ImpactParams.PARTICLE_CHOICES.run { indices.drop(1).minByOrNull { abs(this[it] - count) } ?: 0 }
 
 // Timeline
 

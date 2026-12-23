@@ -77,22 +77,25 @@ public:
     void recordSnapshotInterval(VkCommandBuffer cmd, double interval);
 
     // The solver advances in cycles of kCycle steps. Positions, velocities, gravity, diagnostics and
-    // the picture belong to one moment at the end of a cycle. Its work is divided into slices so a
-    // cycle can span several display frames. `admit` is asked before each slice and may stop
-    // recording; the next call resumes where this one ended.
+    // the picture belong to one moment at the end of a cycle. A cycle can span several display frames:
+    // `admit` is told what is left of a pass and answers how many particles still fit. The heavy
+    // passes are cut there, to a multiple of kGrain; the others run whole or wait. The next call
+    // resumes where this one ended.
     struct Slice {
         Pass pass;
         uint32_t first, count;
         bool flag;  // drift: opens a cycle, density: searches the tree, kick: closes a cycle
     };
-    using Admit = std::function<bool(const Slice&)>;
+    static constexpr uint32_t kGrain = 4096;
+    static bool divisible(Pass p);
+    using Admit = std::function<uint32_t(const Slice&)>;
     using Mark = std::function<void(const Slice&)>;
     // Records up to one cycle. Returns true when it is complete and waits for the hand-over, which
     // gives it to the picture and lets the next one begin.
     bool recordCycle(VkCommandBuffer cmd, const Admit& admit = nullptr, const Mark& mark = nullptr);
     void recordHandover(VkCommandBuffer cmd);
     void recordFullCycle(VkCommandBuffer cmd);  // both
-    bool cycleInProgress() const { return cursor_ != 0; }
+    bool cycleInProgress() const { return cursor_ != 0 || offset_ != 0; }
     bool cycleReady() const { return cursor_ == plan_.size(); }
     // Fraction of the cycle in progress that is done, given each pass's cost per particle.
     double progress(const std::array<double, kPassCount>& cost) const;
@@ -118,6 +121,7 @@ private:
     void recordPath(VkCommandBuffer cmd, bool still);  // where the particles are, for the picture
     void recordSlice(VkCommandBuffer cmd, const Slice& s);
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
+    uint32_t withWalkers(uint32_t count) const;
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
     void resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float velocityKeep);
     void copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging);
@@ -139,8 +143,9 @@ private:
     vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, ledger_,
         ledgerTmp_, paths_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, snapData_, snapHeaders_;
 
-    std::vector<Slice> plan_;  // of the next cycle
-    size_t cursor_ = 0;
+    std::vector<Slice> plan_;  // the passes of the next cycle
+    size_t cursor_ = 0;        // the pass at hand
+    uint32_t offset_ = 0;      // particles of it that are done
     uint64_t cycles_ = 0;      // since the last upload or launch
 };
 

@@ -167,22 +167,24 @@ TEST("solver/same seed gives the same bits") {
 }
 
 TEST("solver/sliced cycles give the same bits as full cycles") {
-    // More than one traversal slice per pass, so a cycle can stop inside a pass.
+    // Several slices to a pass, so a cycle can stop inside one, and an odd rest at its end.
     constexpr int kCycles = 5;
-    test::Sim whole(test::Sim::defaults(10000)), sliced(test::Sim::defaults(10000));
+    constexpr uint32_t kParticles = 3 * GpuSim::kGrain + 77;
+    test::Sim whole(test::Sim::defaults(kParticles)), sliced(test::Sim::defaults(kParticles));
     whole.start(1);
     sliced.start(1);
     whole.cycles(kCycles);
     Prng rng(99);
-    int done = 0, submissions = 0, stops = 0, midCycle = 0;
+    int done = 0, submissions = 0, stops = 0, cuts = 0, midCycle = 0;
     while (done < kCycles && submissions < 2000) {
         test::gpu().device.immediate([&](VkCommandBuffer cmd) {
             const bool complete = sliced.sim.recordCycle(
                 cmd,
-                [&](const GpuSim::Slice&) {
-                    const bool go = rng.uniform() < 0.6;
-                    stops += !go;
-                    return go;
+                [&](const GpuSim::Slice& s) -> uint32_t {
+                    const double luck = rng.uniform();
+                    stops += luck < 0.2;
+                    cuts += luck >= 0.2 && luck < 0.7;
+                    return luck < 0.2 ? 0 : luck < 0.7 ? uint32_t(rng.uniform() * s.count) : s.count;
                 });
             if (complete) sliced.sim.recordHandover(cmd);
             done += complete;
@@ -190,7 +192,7 @@ TEST("solver/sliced cycles give the same bits as full cycles") {
         midCycle += sliced.sim.cycleInProgress();
         ++submissions;
     }
-    std::printf("    %d submissions, %d stops, %d left a cycle in progress\n", submissions, stops, midCycle);
+    std::printf("    %d submissions, %d stops, %d cuts, %d left a cycle in progress\n", submissions, stops, cuts, midCycle);
     CHECK(done == kCycles);
     CHECK(midCycle > kCycles);
     checkSame(whole.particles(), sliced.particles());

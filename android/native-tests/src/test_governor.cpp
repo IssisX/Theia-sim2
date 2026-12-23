@@ -6,13 +6,12 @@ using namespace theia;
 
 namespace {
 
-Governor::Input frame(double drawMs, bool simulating, int status = 0, float headroom = 0) {
+Governor::Input frame(double drawMs, bool simulating, int status = kThermalNone) {
     Governor::Input in;
     in.dt = 1.0 / 60;
     in.drawMs = drawMs;
     in.simulating = simulating;
     in.thermalStatus = status;
-    in.thermalHeadroom = headroom;
     return in;
 }
 
@@ -40,22 +39,51 @@ TEST("governor/load cuts resolution and solver budget") {
     CHECK(run(g, frame(1.0, true), 60).renderScale == light.renderScale);
 }
 
-TEST("governor/heat cuts fast and recovers slowly") {
+TEST("governor/hard balls stay sharp, however many there are") {
     Governor g;
-    const Governor::Plan cool = run(g, frame(3.0, true), 20);
-    CHECK_NEAR(cool.duty, 1.0, 1e-3);
-    const Governor::Plan severe = run(g, frame(3.0, true, kThermalSevere), 4);
-    CHECK(severe.duty < 0.4f && severe.targetFps == 40 && !severe.halt);
-    CHECK(severe.solverMs < cool.solverMs);
-    const Governor::Plan after = run(g, frame(3.0, true), 4);
-    CHECK(after.duty < 0.7f);  // the same 4 s only wins back part of it
-    CHECK(run(g, frame(3.0, true), 60).duty > 0.99f);
-    CHECK(run(g, frame(3.0, true, kThermalModerate), 20).duty < 0.61f);
-    CHECK(run(g, frame(3.0, true, kThermalCritical), 20).targetFps == 30);
+    Governor::Input in = frame(14.0, true);
+    in.hardBalls = true;
+    CHECK(run(g, in, 30).renderScale == Governor::kScales[Governor::kSharp]);
+    in.hardBalls = false;  // fuzzier: now it is the pixels that cost
+    CHECK(run(g, in, 30).renderScale == Governor::kScales[0]);
+    in.hardBalls = true;
+    CHECK(run(g, in, 0.1).renderScale == Governor::kScales[Governor::kSharp]);
+}
+
+TEST("governor/a warm phone runs at full speed") {
+    for (int status : {kThermalNone, kThermalLight, kThermalModerate}) {
+        Governor g;
+        const Governor::Plan p = run(g, frame(3.0, true, status), 600);
+        CHECK(p.duty == 1.0f && p.targetFps == 60 && !p.halt);
+        CHECK(run(g, frame(3.0, false, status), 1).targetFps == 120);
+    }
+}
+
+TEST("governor/severe heat slows physics gently and it settles") {
+    Governor g;
+    const double full = run(g, frame(3.0, true), 1).solverMs;
+    const Governor::Plan early = run(g, frame(3.0, true, kThermalSevere), 5);
+    CHECK(early.duty > 0.85f && early.duty < 0.95f && early.targetFps == 40 && !early.halt);
+    const Governor::Plan later = run(g, frame(3.0, true, kThermalSevere), 10);
+    CHECK(later.duty < 0.75f && later.duty > 0.65f);
+    // Cooler, but still warm: what helped stays as it is.
+    const Governor::Plan held = run(g, frame(3.0, true, kThermalModerate), 300);
+    CHECK_NEAR(held.duty, later.duty, 1e-6);
+    CHECK(held.solverMs < full);
+    CHECK(run(g, frame(3.0, true, kThermalLight), 5).duty < 0.85f);
+    CHECK(run(g, frame(3.0, true, kThermalLight), 20).duty == 1.0f);
+    CHECK_NEAR(run(g, frame(3.0, true, kThermalSevere), 300).duty, 0.30, 1e-3);  // never slower than this
+}
+
+TEST("governor/critical heat slows at once, an emergency stops") {
+    Governor g;
+    const Governor::Plan critical = run(g, frame(3.0, true, kThermalCritical), 5);
+    CHECK_NEAR(critical.duty, 0.15, 1e-3);
+    CHECK(critical.targetFps == 30 && !critical.halt);
+    CHECK(run(g, frame(3.0, true, kThermalSevere), 5).duty <= critical.duty);  // no way up while it is hot
     const Governor::Plan stop = run(g, frame(3.0, true, kThermalEmergency), 1);
     CHECK(stop.halt && stop.solverMs == 0);
-    Governor warm;
-    CHECK(run(warm, frame(3.0, true, 0, 0.99f), 20).duty < 0.8f);  // headroom warns ahead of status
+    CHECK(!run(g, frame(3.0, true), 1).halt);
 }
 
 TEST("governor/constant input never flaps") {

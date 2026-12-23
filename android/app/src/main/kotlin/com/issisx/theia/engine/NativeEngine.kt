@@ -49,8 +49,7 @@ internal object NativeEngine {
     external fun touchUp(engine: Long, vx: Float, vy: Float)
     external fun pinch(engine: Long, scale: Float, dx: Float, dy: Float)
 
-    /** [thermalHeadroom] is 0 when unknown. */
-    external fun setConditions(engine: Long, thermalStatus: Int, thermalHeadroom: Float, displayHz: Float)
+    external fun setConditions(engine: Long, thermalStatus: Int, displayHz: Float)
 
     /** ARGB of a view's color scale at [position] 0..1. */
     external fun legendColor(viewMode: Int, position: Float, iron: Boolean): Int

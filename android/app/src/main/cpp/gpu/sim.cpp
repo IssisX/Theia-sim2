@@ -11,7 +11,6 @@ namespace {
 
 constexpr double kGroupTheta = 0.7;         // opening angle seen from the nearest point of a group
 constexpr uint32_t kSortEvery = 2;         // cycles between Hilbert re-sorts; order only affects speed
-constexpr uint32_t kSliceParticles = 8192; // granularity for splitting traversal passes across frames
 constexpr uint32_t kGatherArrays = 6;
 constexpr float kEta = 1.25f;              // ~65 neighbors
 constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code units
@@ -24,6 +23,10 @@ constexpr float kSettleKeep = 0.90f;
 const char* GpuSim::passName(Pass p) {
     static constexpr std::array names{"sort", "drift", "tree", "density", "hydro", "reach", "groups", "lists", "gravity", "kick", "clock", "finish"};
     return names[size_t(p)];
+}
+
+bool GpuSim::divisible(Pass p) {
+    return p == Pass::Density || p == Pass::Hydro || p == Pass::Lists || p == Pass::Gravity || p == Pass::Groups;
 }
 
 double GpuSim::stepCost(const std::array<double, kPassCount>& pass) {
@@ -110,6 +113,7 @@ void GpuSim::configure(const SimSettings& s) {
     c.listReach = kListReach;
     c.substeps = float(kCycle);
     c.groupOpen = float(std::pow(s.theta / kGroupTheta, 2));
+    c.walkerRoom = (n / WALKER_SHARE + 63) / 64 * 64;
     c.alphaVisc = 1.5f;
     c.betaVisc = 3.0f;
     c.cfl = s.cfl;
@@ -153,7 +157,7 @@ void GpuSim::configure(const SimSettings& s) {
         nodes_ = device_.createBuffer(VkDeviceSize(c.nodeCount + 1) * 48, kStorage | kCopy, vk::Memory::Device);
         boxes_ = device_.createBuffer(VkDeviceSize(c.nodeCount) * 32, kStorage, vk::Memory::Device);
         list_ = device_.createBuffer(VkDeviceSize((n + 63) / 64) * 64 * LIST_ROWS * 16, kStorage, vk::Memory::Device);
-        listHead_ = device_.createBuffer(VkDeviceSize(n) * 8, kStorage | kCopy, vk::Memory::Device);
+        listHead_ = device_.createBuffer(VkDeviceSize(n + c.walkerRoom + 1) * 8, kStorage | kCopy, vk::Memory::Device);
         group_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * GROUP_ROWS * 16, kStorage, vk::Memory::Device);
         cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4, kStorage, vk::Memory::Upload);
         for (int k = 0; k < 2; ++k)
@@ -361,6 +365,7 @@ double GpuSim::progress(const std::array<double, kPassCount>& cost) const {
         const double c = cost[size_t(plan_[i].pass)] * plan_[i].count;
         total += c;
         if (i < cursor_) done += c;
+        else if (i == cursor_) done += cost[size_t(plan_[i].pass)] * offset_;
     }
     return total > 0 ? done / total : 0.0;
 }
@@ -371,33 +376,33 @@ void GpuSim::dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocat
     vkCmdDispatch(cmd, (invocations + 63) / 64, 1, 1);
 }
 
+// Invocations for the last `count` particles and, in workgroups behind them, the queue of walkers.
+uint32_t GpuSim::withWalkers(uint32_t count) const { return (count + 63) / 64 * 64 + cfg_.walkerRoom; }
+
 // The first cycle after an upload or launch is a single step of length zero. It finds the forces
 // everything else starts from, and its smoothing lengths need a full search because no list exists yet.
 void GpuSim::planCycle() {
     cursor_ = 0;
+    offset_ = 0;
     plan_.clear();
-    const uint32_t n = cfg_.n;
-    auto whole = [&](Pass p, bool flag = false) { plan_.push_back({p, 0, n, flag}); };
-    auto sliced = [&](Pass p, bool flag = false) {
-        for (uint32_t f = 0; f < n; f += kSliceParticles) plan_.push_back({p, f, std::min(kSliceParticles, n - f), flag});
-    };
+    auto add = [&](Pass p, bool flag = false) { plan_.push_back({p, 0, cfg_.n, flag}); };
     const bool first = cycles_ == 0;
     for (uint32_t step = first ? kCycle : 1; step <= kCycle; ++step) {
         const bool opens = first || step == 1, closes = step == kCycle;
-        whole(Pass::Drift, opens);
+        add(Pass::Drift, opens);
         if (closes) {
-            if (cycles_ % kSortEvery == 0) whole(Pass::Sort);
-            whole(Pass::Tree);
-            if (first) sliced(Pass::Density, true);
-            whole(Pass::Reach);
-            whole(Pass::Groups);
-            sliced(Pass::Lists);
-            sliced(Pass::Gravity);
+            if (cycles_ % kSortEvery == 0) add(Pass::Sort);
+            add(Pass::Tree);
+            if (first) add(Pass::Density, true);
+            add(Pass::Reach);
+            add(Pass::Groups);
+            add(Pass::Lists);
+            add(Pass::Gravity);
         }
-        if (!first) sliced(Pass::Density);
-        sliced(Pass::Hydro);
-        whole(Pass::Kick, closes);
-        whole(closes ? Pass::Finish : Pass::Clock);
+        if (!first) add(Pass::Density);
+        add(Pass::Hydro);
+        add(Pass::Kick, closes);
+        add(closes ? Pass::Finish : Pass::Clock);
     }
 }
 
@@ -407,7 +412,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
     push.first = s.first;
     push.count = s.count;
     push.a = s.flag;
-    const bool last = s.first + s.count == n;  // traversal slices are independent of each other
+    const bool last = s.first + s.count == n;  // the slices of a pass are independent of each other
     switch (s.pass) {
         case Pass::Sort: {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &keySet_, 0, nullptr);
@@ -446,15 +451,24 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             }
             break;
         case Pass::Groups:
-            dispatch(cmd, groups_, cfg_.level[GROUP_LEVEL].y);
-            vk::computeBarrier(cmd);
+            push.first = s.first >> GROUP_SHIFT;
+            push.count = (s.count + 63) >> GROUP_SHIFT;
+            dispatch(cmd, groups_, push.count, push);
+            if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Lists:
+            if (s.first == 0) {  // nobody queues yet
+                vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                vkCmdFillBuffer(cmd, listHead_.handle, VkDeviceSize(n + cfg_.walkerRoom) * 8, 8, 0);
+                vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+            }
             dispatch(cmd, lists_, s.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Density:
-            dispatch(cmd, density_, s.count, push);
+            dispatch(cmd, density_, last && !s.flag ? withWalkers(s.count) : s.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Reach:
@@ -469,7 +483,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Hydro:
-            dispatch(cmd, hydro_, s.count, push);
+            dispatch(cmd, hydro_, last ? withWalkers(s.count) : s.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Kick:
@@ -516,14 +530,23 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
 bool GpuSim::recordCycle(VkCommandBuffer cmd, const Admit& admit, const Mark& mark) {
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
     while (cursor_ < plan_.size()) {
-        const Slice& s = plan_[cursor_];
-        if (admit && !admit(s)) {
-            vk::computeBarrier(cmd);  // the next submission may continue with a dependent pass
-            return false;
+        Slice s = plan_[cursor_];  // what is left of the pass
+        s.first = offset_;
+        s.count -= offset_;
+        if (admit) {
+            const uint32_t fits = admit(s);
+            if (fits < s.count) s.count = divisible(s.pass) ? fits / kGrain * kGrain : 0;
+            if (!s.count) {
+                vk::computeBarrier(cmd);  // the next submission may continue with a dependent pass
+                return false;
+            }
         }
         recordSlice(cmd, s);
         if (mark) mark(s);
+        offset_ += s.count;
+        if (offset_ < plan_[cursor_].count) continue;
         ++cursor_;
+        offset_ = 0;
     }
     return true;
 }

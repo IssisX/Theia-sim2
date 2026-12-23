@@ -441,7 +441,7 @@ internal fun Hairline(modifier: Modifier = Modifier) {
 // Symbols, drawn so they do not depend on what the fonts contain.
 
 internal enum class Glyph {
-    PLAY, PAUSE, BACKWARD, MINUS, PLUS, DICE, CLOSE, PENCIL, TRASH, MENU,
+    PLAY, PAUSE, BACKWARD, MINUS, PLUS, DICE, CLOSE, PENCIL, TRASH, MENU, VIBRATION, STILL,
 }
 
 @Composable
@@ -497,5 +497,16 @@ private fun DrawScope.draw(glyph: Glyph, color: Color) {
             line(0.72f, 0.92f, 0.78f, 0.24f)
         }
         Glyph.MENU -> for (y in listOf(0.18f, 0.5f, 0.82f)) line(0.06f, y, 0.94f, y)
+        Glyph.VIBRATION, Glyph.STILL -> {
+            drawRoundRect(color, Offset(0.31f * w, 0.06f * h), Size(0.38f * w, 0.88f * h), CornerRadius(w * 0.1f), style = Stroke(t))
+            if (glyph == Glyph.STILL) {
+                line(0.04f, 0.96f, 0.96f, 0.04f)
+            } else {
+                for ((x, reach) in listOf(0.1f to 0.22f, -0.08f to 0.1f)) {
+                    line(x, 0.5f - reach, x, 0.5f + reach)
+                    line(1 - x, 0.5f - reach, 1 - x, 0.5f + reach)
+                }
+            }
+        }
     }
 }

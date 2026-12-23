@@ -102,7 +102,7 @@ class MappingTest {
         for (count in ImpactParams.PARTICLE_CHOICES) assertEquals(count, particlesFromFraction(particleFraction(count)))
         assertEquals(0, particlesFromFraction(-1f))
         assertEquals(ImpactParams.PARTICLE_CHOICES.last(), particlesFromFraction(2f))
-        assertEquals("not on the list", 65_536, particlesFromFraction(particleFraction(60_000)))
+        assertEquals("not on the list", 50_000, particlesFromFraction(particleFraction(65_536)))
     }
 
     @Test

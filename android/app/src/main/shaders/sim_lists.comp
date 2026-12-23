@@ -1,7 +1,7 @@
 #version 460
 // Collects for every particle the neighbors it can touch before the lists are built again, from the
-// leaves its group found nearby. A particle with more neighbors than a list holds walks the tree in
-// the force passes instead.
+// leaves its group found nearby. A particle with more neighbors than a list holds queues up to walk the
+// tree in the force passes instead.
 #define POS_ACCESS readonly
 #define PRED_ACCESS readonly
 #define LIST_ACCESS
@@ -72,5 +72,12 @@ void main() {
         }
     }
     if ((found & 3u) != 0u && found <= 4u * LIST_ROWS) list[listRow(i, found >> 2)] = row;
+    if (found > 4u * LIST_ROWS) {
+        uint k = atomicAdd(listHead[walkerCount()].x, 1u);
+        if (k < cfg.walkerRoom) {
+            listHead[walkerSlot(k)].x = i;
+            found = LIST_QUEUED;
+        }
+    }
     listHead[i] = uvec2(found, floatBitsToUint(cfg.listReach * pred[i].w));
 }

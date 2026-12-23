@@ -20,7 +20,7 @@ constexpr double kMeasureAfter = 1.5;
 constexpr double kPhysicsShare = 0.65;    // of the GPU's time while a run is on, for the automatic particle count
 constexpr double kReserve = 1.5;          // a phone gets slower as it warms up, and faster settings need room too
 constexpr double kImpactStep = 0.7;       // steps during an impact are this much shorter than before it
-constexpr uint32_t kTiers[] = {8192, 16384, 32768, 65536, 131072, 262144};
+constexpr uint32_t kTiers[] = {10000, 20000, 50000, 100000, 150000, 200000, 250000};
 constexpr float kNear = 0.05f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
@@ -229,10 +229,10 @@ bool Engine::frame(double now) {
     gov.dt = dt;
     gov.drawMs = drawMs_;
     gov.drawShare = 0.85;
+    gov.hardBalls = softness_ < 0.05f;
     gov.simulating = mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0);
     gov.displayHz = displayHz_;
     gov.thermalStatus = thermalStatus_;
-    gov.thermalHeadroom = thermalHeadroom_;
     governor_.update(gov);
     prepareTargets();
     prepareSolver();
@@ -329,7 +329,6 @@ bool Engine::frame(double now) {
     asleep_ = drawFrames_ <= 0;
     clockNow_.hours = units::hours(shownTime());
     clockNow_.endHours = units::hours(recorder_.endTime());
-    clockNow_.shockLevel = mode_ == RunMode::Running || playing_ ? shockLevel(shownState().shockPower) : 0.0;
     {
         std::lock_guard lock(publishMutex_);
         publishedClock_ = clockNow_;
@@ -621,9 +620,12 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         spent += passNs_[size_t(slice.pass)] * slice.count;
         stamp();
     };
-    const GpuSim::Admit admit = [&](const GpuSim::Slice& slice) {
-        const double cost = passNs_[size_t(slice.pass)] * slice.count;
-        return s.marks.size() < kMaxMarks && (spent <= 0 || spent + cost <= budget);
+    const GpuSim::Admit admit = [&](const GpuSim::Slice& slice) -> uint32_t {
+        if (s.marks.size() >= kMaxMarks) return 0;
+        double fits = (budget - spent) / std::max(passNs_[size_t(slice.pass)], 1e-3);
+        // Every frame gets something done, also when it has less time than the smallest piece takes.
+        if (spent <= 0) fits = std::max(fits, double(GpuSim::divisible(slice.pass) ? GpuSim::kGrain : slice.count));
+        return uint32_t(std::clamp(fits, 0.0, double(slice.count)));
     };
     auto room = [&] { return passMeasured_ && spent < budget && s.marks.size() + 2 < kMaxMarks; };
 
@@ -1118,11 +1120,6 @@ void Engine::touchMove(float x, float y) {
 void Engine::touchUp(float vx, float vy) {
     if (!grabbing_) camera_.fling(vx, vy);
     grabbing_ = dragged_ = false;
-}
-
-void Engine::setThermal(int status, float headroom) {
-    thermalStatus_ = status;
-    thermalHeadroom_ = headroom;
 }
 
 // --- Telemetry ------------------------------------------------------------------------------------

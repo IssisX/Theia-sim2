@@ -36,7 +36,7 @@ class FormatTest {
         assertEquals("4.2 %", formatPercent(4.21))
         assertEquals("38 %", formatPercent(38.2))
         assertEquals("65,536", formatCount(65_536))
-        assertEquals(listOf("Auto", "8k", "16k", "33k", "66k", "131k", "262k"), ImpactParams.PARTICLE_CHOICES.map(::particleLabel))
+        assertEquals(listOf("Auto", "10k", "20k", "50k", "100k", "150k", "200k", "250k"), ImpactParams.PARTICLE_CHOICES.map(::particleLabel))
     }
 
     @Test
