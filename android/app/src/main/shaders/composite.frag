@@ -36,13 +36,17 @@ void main() {
         float nv = clamp(dot(n, v), 0.0, 1.0);
         float nl = max(dot(n, l), 0.0);
         float nh = max(dot(n, normalize(l + v)), 0.0);
-        float glowLum = dot(scene.rgb, vec3(0.2126, 0.7152, 0.0722));
-        color *= mix(1.0, 0.42 + 0.70 * nv, solid);
-        vec3 crust = fr.surface.rgb * (nl * fr.surface.w);
         // Glints only survive where the surface is smooth at pixel scale; spray stays matte.
         float smooth_ = exp(-14.0 * max(bend.x, max(bend.y, bend.z))) * solid * solid;
-        float sheen = (pow(nh, 70.0) * 0.40 + pow(nh, 14.0) * 0.06) * smooth_;
-        color += solid * (crust + sheen * step(0.0, nl) * smoothstep(0.0, 0.2, nl) * vec3(1.0, 0.96, 0.9));
+        float sheen = (pow(nh, 70.0) * 0.40 + pow(nh, 14.0) * 0.06) * smooth_ * smoothstep(0.0, 0.2, nl);
+        if (fr.mode.x == VIEW_THERMAL) {
+            color *= mix(1.0, 0.42 + 0.70 * nv, solid);
+            color += solid * (fr.surface.rgb * (nl * fr.surface.w) + sheen * vec3(1.0, 0.96, 0.9));
+        } else {  // data colors are painted on: light may shade them but never tint them
+            color *= mix(1.0, 0.60 + 0.46 * nl, solid);
+            color += solid * sheen * 0.25;
+        }
+        float glowLum = dot(scene.rgb, vec3(0.2126, 0.7152, 0.0722));
         color += solid * pow(1.0 - nv, 4.0) * (0.02 + 0.5 * min(glowLum, 1.0)) * scene.rgb;
     }
     color += texture(bloomTex, vUv).rgb * fr.output_.w;
@@ -59,16 +63,22 @@ void main() {
             float t = -b + float(side) * s;
             if (t <= 0.0) continue;
             float facing = s / R;  // |cos| between the ray and the shell normal at both crossings
-            float glow = pow(1.0 - facing, rim) + 0.035;
+            float glow = pow(max(1.0 - facing, 0.0), rim);
             float hidden = t * cosView > sceneDepth ? scene.a : 0.0;
             color += fr.shellColor[k].rgb * glow * (1.0 - 0.96 * hidden);
         }
     }
 
-    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    color = max(mix(vec3(luma), color, 1.18), 0.0);  // offset the desaturation of the filmic curve
-    color = aces(color * fr.sun.w);
-    color = max(color - 0.0012, 0.0);  // the filmic toe never quite reaches zero; OLED black must
+    if (fr.mode.x == VIEW_THERMAL) {
+        float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        color = max(mix(vec3(luma), color, 1.18), 0.0);  // offset the desaturation of the filmic curve
+        color = aces(color * fr.sun.w);
+        color = max(color - 0.0012, 0.0);  // the filmic toe never quite reaches zero; OLED black must
+    } else {
+        // Data colors have to match the legend, so only what would clip is rolled off.
+        color = mix(color, 1.0 - 0.2 * exp(-(color - 0.8) / 0.2), step(0.8, color));
+        color = max(color - 0.0016, 0.0);  // hides the rim where a faint splat is cut off
+    }
     vec3 display_ = toDisplay(color);
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     display_ += (noise - 0.5) / 255.0 * step(1e-4, max(color.r, max(color.g, color.b)));

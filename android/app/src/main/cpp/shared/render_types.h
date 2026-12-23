@@ -41,7 +41,7 @@ struct FrameUniforms {
     VEC4 target;        // HDR width, height, 1/width, 1/height
     VEC4 output_;       // display width, height, pixels per dp, bloom strength
     VEC4 sun;           // direction to the sun, w: exposure
-    VEC4 surface;       // crust albedo, w: sunlight strength
+    VEC4 surface;       // crust albedo in the thermal view, w: sunlight strength
     VEC4 planet;        // Earth center, radius
     VEC4 planetVel;     // Earth velocity, w: gravitational parameter
     VEC4 roche;         // x: limit radius, y: tube radius, z: opacity, w: grid opacity

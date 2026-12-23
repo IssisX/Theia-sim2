@@ -32,7 +32,8 @@ public:
     ~Renderer();
 
     // All three need an idle device.
-    void bindSim(const GpuSim& sim, std::span<const uint32_t> materialById);
+    void bindSim(const GpuSim& sim);  // after every change of the particle count
+    void setMaterials(std::span<const uint32_t> materialById);  // before the first replay of a run
     void resize(uint32_t outputWidth, uint32_t outputHeight, float scale);
 
     // Per-slot CPU-visible inputs, safe to write once the slot's fence has signaled.

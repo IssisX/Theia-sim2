@@ -76,10 +76,12 @@ void main() {
         vec3 c;
         if (mode == VIEW_VELOCITY) c = sampleRamp(RAMP_VELOCITY, speed / RAMP_MAX_SPEED).rgb;
         else if (mode == VIEW_MATERIAL) c = fr.materialColor[mat & 3u].rgb;
-        else c = fr.phaseColor[min(phase, 4u)].rgb * (0.35 + 0.9 * smoothstep(300.0, 9000.0, tempK));
-        emission = c * 0.42;
+        else c = fr.phaseColor[min(phase, 4u)].rgb * (0.62 + 0.38 * smoothstep(300.0, 9000.0, tempK));
+        // Layers and phases are drawn see-through; the gain gives back the brightness that costs.
+        emission = c * (mode == VIEW_VELOCITY ? 1.0 : iron ? 1.6 : 1.45);
         albedo = vec3(0.0);
-        kappa = iron ? 40.0 : 20.0;
+        // Speed is read off the surface; layers and phases are worth seeing through the mantle.
+        kappa = iron ? 42.0 : mode == VIEW_VELOCITY ? 20.0 : mix(20.0, 3.5, condensed);
     }
     if (escaping && (fr.mode.y & OVERLAY_ESCAPE) != 0u) emission = emission * 0.5 + vec3(0.10, 0.42, 0.62);
     if (fr.mode.w != 0u && clump == fr.mode.w) emission = emission * 1.25 + vec3(0.03, 0.05, 0.05);

@@ -121,7 +121,12 @@ void Renderer::releaseParticles() {
         for (vk::Buffer* b : {&s.clumps, &s.snapA, &s.snapB}) device_.destroy(*b);
 }
 
-void Renderer::bindSim(const GpuSim& sim, std::span<const uint32_t> materialById) {
+void Renderer::setMaterials(std::span<const uint32_t> materialById) {
+    auto* mats = materials_.as<uint8_t>();
+    for (uint32_t i = 0; i < particles_; ++i) mats[i] = uint8_t(materialById[i]);
+}
+
+void Renderer::bindSim(const GpuSim& sim) {
     const uint32_t n = sim.particles();
     if (n != particles_) {
         releaseParticles();
@@ -140,9 +145,6 @@ void Renderer::bindSim(const GpuSim& sim, std::span<const uint32_t> materialById
             s.snapB = device_.createBuffer(VkDeviceSize(n) * SNAPSHOT_WORDS * 4, kStorage, vk::Memory::Upload);
         }
     }
-    auto* mats = materials_.as<uint8_t>();
-    for (uint32_t i = 0; i < n; ++i) mats[i] = uint8_t(materialById[i]);
-
     if (particlePool_) vkDestroyDescriptorPool(device_.handle(), particlePool_, nullptr);
     particlePool_ = device_.createPool(6 * kFrameSlots, 24 * kFrameSlots, 4 * kFrameSlots, 0);
     const GpuSim::View v = sim.view();

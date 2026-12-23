@@ -165,6 +165,11 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     const size_t r98 = size_t(double(radii.size() - 1) * 0.98);
     std::nth_element(radii.begin(), radii.begin() + std::ptrdiff_t(r98), radii.end());
     o.planetRadius = radii[r98];
+    radii.resize(n);
+    for (uint32_t i = 0; i < n; ++i) radii[i] = length(f.pos[i] - ec);
+    const size_t outer = size_t(double(n - 1) * 0.994);
+    std::nth_element(radii.begin(), radii.begin() + std::ptrdiff_t(outer), radii.end());
+    o.extent = radii[outer];
 
     // Mass budget after Canup et al. (2001): matter whose periapsis clears the planet is disk,
     // unbound matter escapes, the rest falls back; iterate because fallback changes the mass.

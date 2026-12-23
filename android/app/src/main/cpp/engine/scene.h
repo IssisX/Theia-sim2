@@ -1,5 +1,6 @@
 // The labeled bodies at one displayed instant, and everything drawn on top of the particles.
 #pragma once
+#include <array>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@ struct Scene {
     std::vector<SceneBody> bodies;   // Earth first
     double planetMass = 1;           // M_earth
     float planetRadius = 1, roche = 0;
+    float extent = 0;                // around Earth, almost all of the mass; 0 before launch
 
     bool hasEarth() const { return !bodies.empty(); }
     const SceneBody& earth() const { return bodies.front(); }
@@ -51,6 +53,7 @@ struct ScenePaint {
     const Recorder* history = nullptr;
     uint32_t trackId = 0;
     float escapeRadius = 0;
+    std::array<uint8_t, 64>* labelMemory = nullptr;  // where each tag sat in the previous frame
 };
 void paintScene(DrawList& d, const ScenePaint& p);
 
