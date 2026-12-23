@@ -14,6 +14,8 @@ constexpr uint32_t kSortEvery = 2;         // cycles between Hilbert re-sorts; o
 constexpr uint32_t kSliceParticles = 8192; // granularity for splitting traversal passes across frames
 constexpr uint32_t kGatherArrays = 6;
 constexpr float kEta = 1.25f;              // ~65 neighbors
+constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code units
+constexpr double kContactStep = 0.15;     // kernel supports two bodies may close in per step before they touch
 constexpr float kListReach = 1.10f;        // room for what moves within a cycle
 constexpr float kSettleKeep = 0.90f;
 
@@ -245,6 +247,8 @@ void GpuSim::resetState(VkCommandBuffer cmd, const gpu::SimState& from, double n
     s.radiatedLo = from.radiatedLo;
     s.dissipated = from.dissipated;
     s.dissipatedLo = from.dissipatedLo;
+    s.approachEnd = from.approachEnd;
+    s.approachStep = from.approachStep;
     // The snapshot counters survive: the host tracks them across launches.
     constexpr size_t kCounters = offsetof(gpu::SimState, snapCount), kAfter = offsetof(gpu::SimState, dispatchX);
     updateState(cmd, 0, &s, kCounters);
@@ -300,7 +304,8 @@ void GpuSim::recordSettleMode(VkCommandBuffer cmd) {
     updateState(cmd, offsetof(gpu::SimState, snapInterval), &noSnapshots, 4);
 }
 
-void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor) {
+void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime,
+                          double contactSpeed) {
     vk::computeBarrier(cmd);
     SimPush push;
     push.v0 = {target.x, target.y, target.z, 0};
@@ -308,7 +313,13 @@ void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f&
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
     dispatch(cmd, launch_, cfg_.n, push);
     vk::computeBarrier(cmd);
-    resetState(cmd, {}, 0.0, 1.0f);
+    gpu::SimState start{};
+    if (contactSpeed > 0) {
+        const double support = 2.0 * kEta * std::cbrt(cfg_.particleMass / kSurfaceDensity);
+        start.approachEnd = float(contactTime + 2.0 * support / contactSpeed);
+        start.approachStep = float(kContactStep * support / contactSpeed);
+    }
+    resetState(cmd, start, 0.0, 1.0f);
     cycles_ = 0;
     planCycle();
 }

@@ -95,7 +95,7 @@ TEST("engine/a run repeats bit for bit, however it was set up and however fast f
     CHECK(b.runTo(0.85));
     b.engine.waitForAnalysis();
 
-    checkSameRecording(a.engine.recorder(), b.engine.recorder(), 38);
+    checkSameRecording(a.engine.recorder(), b.engine.recorder(), 30);
     CHECK(a.engine.bookmarks().size() == 1 && b.engine.bookmarks().size() == 1);
     if (!a.engine.bookmarks().empty() && !b.engine.bookmarks().empty())
         CHECK(a.engine.bookmarks()[0].time == b.engine.bookmarks()[0].time);

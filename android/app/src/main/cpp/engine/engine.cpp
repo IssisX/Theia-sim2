@@ -600,7 +600,9 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         case Work::None:
             full = launchNow_;
             if (!launchNow_) break;
-            sim_->recordLaunch(cmd, toFloat(builder_.staging().target.vel), toFloat(builder_.staging().impactor.vel));
+            sim_->recordLaunch(cmd, toFloat(builder_.staging().target.vel), toFloat(builder_.staging().impactor.vel),
+                               builder_.staging().approach.contactTime,
+                               builder_.staging().approach.hits ? builder_.staging().approach.impactSpeed : 0.0);
             s.launched = true;
             launchNow_ = false;
             break;

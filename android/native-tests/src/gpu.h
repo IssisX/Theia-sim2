@@ -104,7 +104,8 @@ public:
         gpu().device.immediate([&](VkCommandBuffer cmd) { sim.recordUpload(cmd, upload, init); });
         cycles(settleCycles);
         gpu().device.immediate([&](VkCommandBuffer cmd) {
-            sim.recordLaunch(cmd, theia::toFloat(staging.target.vel), theia::toFloat(staging.impactor.vel));
+            sim.recordLaunch(cmd, theia::toFloat(staging.target.vel), theia::toFloat(staging.impactor.vel),
+                             staging.approach.contactTime, staging.approach.hits ? staging.approach.impactSpeed : 0.0);
         });
     }
 

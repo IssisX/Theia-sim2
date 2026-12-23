@@ -111,6 +111,8 @@ struct SimState {
     float dissipated, dissipatedLo;  // time integral of shockPower
     float cycleTime;      // since the last gravity evaluation
     float lastCycle;      // time the last complete cycle covered
+    float approachEnd;    // until this time steps are at most approachStep long
+    float approachStep;
 };
 
 // What the renderer consumes, whether it came from the live solver or from the recorder.
@@ -122,7 +124,7 @@ struct RenderParticle {
 #ifdef __cplusplus
 static_assert(sizeof(Material) == 64);
 static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 80 + 128);
-static_assert(sizeof(SimState) == 160);
+static_assert(sizeof(SimState) == 168);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu
 #endif

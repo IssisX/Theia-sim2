@@ -9,19 +9,26 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 
 - **Engine:** Vulkan 1.3 directly, without a rendering library, because solver and renderer share the same GPU
   buffers and one queue. Kotlin and Compose only draw the controls.
-- **Physics, all on the GPU:** self-gravity with an 8-way tree (Barnes-Hut, opening angle 0.55), smoothed-particle
-  hydrodynamics with variable smoothing length, the Tillotson equation of state for iron and silicate, artificial
-  viscosity, shock heating and radiative cooling. A leapfrog integrator picks its step from the current
-  sound-crossing time and acceleration, so steps shrink during core impacts.
-- **Particles:** 8,192 to 131,072, all of equal mass. Position, velocity, mass, density, internal energy,
+- **Physics, all on the GPU:** self-gravity with an 8-way tree (Barnes-Hut), smoothed-particle hydrodynamics with
+  variable smoothing length, the Tillotson equation of state for iron and silicate, artificial viscosity, shock
+  heating and radiative cooling. A leapfrog integrator picks its step from the current sound-crossing time and
+  acceleration, so steps shrink during core impacts.
+- **Fast because the search is shared:** once every four steps, groups of 64 neighboring particles walk the tree
+  together and write down what pulls on them and what touches them. Everything else only reads those lists. Pressure
+  acts on every step, gravity as one push per four steps.
+- **Particles:** 8,192 to 262,144, all of equal mass. Position, velocity, mass, density, internal energy,
   temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them.
 - **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
   The setup panel can set it to the real rate or turn it off.
-- **Smoothness:** each physics step is cut into slices that fit between display frames. The picture runs on its own
-  clock: exactly at the chosen pace while the GPU keeps up, otherwise at the even pace it can manage. Positions,
-  temperatures and sizes blend from one physics step to the next, so slow motion has no jumps.
-- **Load and heat:** when frames run late or Android reports heat, the app lowers render resolution and physics pace.
-  With particles on "Auto", it measures the phone's GPU once and picks the count from that.
+- **Smoothness:** the physics is cut into slices that fit between display frames and stays four steps ahead of the
+  picture. The picture runs on its own clock: exactly at the chosen pace while the GPU keeps up, otherwise at the even
+  pace it can manage. Between two physics results every particle follows the curve that fits its positions and
+  velocities at both ends, so slow motion has no jumps.
+- **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
+  no upper limit. Moving it always changes something.
+- **Load and heat:** physics gets all GPU time that drawing leaves. When drawing takes too long, its resolution drops;
+  when Android reports heat, physics slows down and the screen says so. With particles on "Auto", the app measures
+  the phone's GPU after every update and picks the most particles that play at normal pace with room to spare.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. The softness setting blends that into a glowing volume. At 0, the default, nothing is blurred,
   sorted or blended, which is also the cheapest way to draw.
@@ -54,7 +61,7 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 39 recorded frames identical |
 | Branch from a scrubbed frame | the run continues, drift stays below 0.003 % |
-| Evenness at 60 frames per second: tenth of normal pace, tenth of normal replay speed, and a GPU far too slow for the chosen pace | no frame changes the picture more than 1.14 times as much as its neighbors do |
+| Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 | Kotlin bridge against the real engine with a stand-in for the screen | 26 of 26 steps, including fold size changes and losing the surface |
 
@@ -64,9 +71,10 @@ doubles; from 16,384 to 32,768 it changes by 1 %. Higher counts have not been co
 particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed survives in one piece is
 [only settled above three million particles](https://ar5iv.labs.arxiv.org/html/2210.01814), more than a phone can run.
 
-**Not checked yet, because no Galaxy Z Fold 6 was available:** that the app runs on the Adreno 750, frame rate and
-the particle count it settles at, heat behavior over a long run, how the haptics feel, touch, the switch between
-cover screen, main screen and Flex Mode on the real hinge, and the colors on the OLED panel.
+**On the real phone:** an early build ran on a Galaxy Z Fold 6 on 2026-12-23. It started, but physics was far too
+slow, the picture blurry, and the controls covered most of it. The solver, the look and the interface above are the
+answer to that report. **They have not run on the phone yet.** Also open: the frame rate and particle count it settles
+at, heat over a long run, the feel of the haptics, folding on the real hinge, and the colors on the OLED panel.
 
 ## Get the APK
 

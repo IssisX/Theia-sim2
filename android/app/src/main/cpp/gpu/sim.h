@@ -23,7 +23,7 @@ struct SimSettings {
     double coolingBoost = 500;
     double snapshotInterval = 0.1;  // code time
     float theta = 0.55f;
-    float cfl = 0.25f;
+    float cfl = 0.4f;
 };
 
 struct SimPush {
@@ -67,7 +67,10 @@ public:
 
     // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities.
     void recordSettleMode(VkCommandBuffer cmd);
-    void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
+    // Bodies that will meet at `contactSpeed` around `contactTime` take short enough steps until then
+    // that they do not sink into each other before the first forces between them act.
+    void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0,
+                      double contactSpeed = 0);
     // Shifts the bodies without touching their internal state, for dragging before launch.
     void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
     void recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed);
