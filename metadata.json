@@ -1,0 +1,8 @@
+{
+  "name": "Remix Theia Impact Lab",
+  "description": "Professional 3D N-body SPH planetary giant-impact collision simulator with WebGL2 thermal rendering, Galaxy Z Fold 6 touch controls, and experiment flight recorder.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

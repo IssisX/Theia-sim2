@@ -1,0 +1,3808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Giant-Impact Planetary Collision Simulator v2</title>
+<style>
+  :root {
+    --bg: #020611;
+    --panel: #0a0e16;
+    --panel-alt: #111827;
+    --border: #1e293b;
+    --border-hi: #334155;
+    --text: #f1f5f9;
+    --muted: #8b9bb4;
+    --accent: #00e5ff;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --green: #4ade80;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.3;
+    overflow: hidden;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    background: var(--bg);
+  }
+
+  /* Top Command Bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex: 0 0 auto;
+    min-height: 46px;
+    z-index: 20;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 1px;
+    background: var(--warn);
+    flex: 0 0 auto;
+  }
+  .status-dot.running { background: var(--green); }
+  .status-dot.paused { background: var(--warn); }
+  .status-dot.replay { background: var(--accent); }
+
+  .title {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .state-pill {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 2px 5px;
+    border-radius: 2px;
+    border: 1px solid var(--warn);
+    color: var(--warn);
+    background: #231606;
+    letter-spacing: 0.05em;
+    flex: 0 0 auto;
+  }
+  .state-pill.running {
+    border-color: var(--green);
+    color: var(--green);
+    background: #072213;
+  }
+  .state-pill.replay {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: #062530;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+
+  button, select {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--border-hi);
+    border-radius: 2px;
+    padding: 0 10px;
+    height: 34px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
+  }
+
+  button:hover:not(:disabled), select:hover:not(:disabled) {
+    border-color: #64748b;
+    background: #1a2438;
+  }
+  button:active:not(:disabled) { background: #22304a; }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
+
+  button.active {
+    background: #082f3a;
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 700;
+  }
+  button.primary-start {
+    background: #0b3b1e;
+    border-color: var(--green);
+    color: #dcfce7;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  button.primary-start:hover:not(:disabled) {
+    background: #11522b;
+    border-color: #86efac;
+  }
+  button.launch-active {
+    background: #3a1a08;
+    border-color: var(--warn);
+    color: var(--warn);
+    font-weight: 700;
+  }
+  button.branch-btn {
+    background: #3a1e08;
+    border-color: var(--warn);
+    color: #fde68a;
+    font-weight: 700;
+  }
+  button.danger-sm {
+    border-color: #7f1d1d;
+    color: #fca5a5;
+    background: #230909;
+  }
+
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  /* Main Workspace */
+  .workspace {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    position: relative;
+  }
+
+  .canvas-column {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg);
+  }
+
+  .viewport {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg);
+    overflow: hidden;
+  }
+
+  #simCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: grab;
+  }
+  #simCanvas.dragging { cursor: grabbing; }
+  #simCanvas.launch-mode { cursor: crosshair; }
+
+  /* On-Canvas Minimal Scientific HUD */
+  .canvas-hud-tl {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    z-index: 5;
+  }
+
+  .hud-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(6, 10, 18, 0.90);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 3px 6px;
+    color: var(--text);
+    width: fit-content;
+  }
+  .hud-tag .lbl { color: var(--muted); }
+  .hud-tag .val { color: var(--accent); font-weight: 700; }
+  .hud-tag .val-warn { color: var(--warn); font-weight: 700; }
+  .hud-tag .val-green { color: var(--green); font-weight: 700; }
+  .hud-tag.launch-banner {
+    border-color: var(--warn);
+    color: var(--warn);
+    font-weight: 700;
+    pointer-events: auto;
+    gap: 8px;
+  }
+
+  .staged-cta {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 7;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(8, 12, 20, 0.94);
+    border: 1px solid var(--green);
+    border-radius: 2px;
+    padding: 6px 10px;
+  }
+  .staged-cta .staged-info {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+  .staged-cta button {
+    height: 36px;
+    padding: 0 16px;
+    font-size: 12px;
+  }
+
+  .canvas-hud-br {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    display: flex;
+    gap: 4px;
+    z-index: 6;
+  }
+  .canvas-hud-br button {
+    height: 34px;
+    min-width: 34px;
+    padding: 0 8px;
+    background: rgba(10, 14, 22, 0.94);
+    border-color: var(--border-hi);
+  }
+
+  /* Replay & Timeline Scrubber Dock */
+  .replay-bar {
+    flex: 0 0 auto;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    padding: 6px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    z-index: 12;
+  }
+
+  .replay-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .replay-left, .replay-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .replay-bar button, .replay-bar select {
+    height: 28px;
+    font-size: 10px;
+    padding: 0 7px;
+  }
+
+  .replay-readout {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+    min-width: 112px;
+  }
+
+  .scrubber-wrap {
+    position: relative;
+    height: 24px;
+    display: flex;
+    align-items: center;
+  }
+
+  #replayScrubber {
+    width: 100%;
+    height: 22px;
+    margin: 0;
+    position: relative;
+    z-index: 2;
+  }
+
+  .bookmark-track {
+    position: absolute;
+    left: 7px;
+    right: 7px;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .bm-tick {
+    position: absolute;
+    top: 2px;
+    width: 3px;
+    height: 20px;
+    transform: translateX(-50%);
+    background: var(--warn);
+    border-radius: 1px;
+  }
+  .bm-tick.reimpact { background: #ff453a; }
+  .bm-tick.custom { background: var(--accent); }
+  .bm-tick.manual { background: var(--green); }
+
+  .bookmark-chips {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+  .bookmark-chips::-webkit-scrollbar { display: none; }
+  .bm-chip {
+    height: 22px !important;
+    font-size: 9.5px !important;
+    padding: 0 6px !important;
+    border-color: var(--warn);
+    color: #fde68a;
+    background: #1f1406;
+  }
+  .bm-chip.reimpact { border-color: var(--danger); color: #fecaca; background: #260a0a; }
+  .bm-chip.custom { border-color: var(--accent); color: #cffafe; background: #06212b; }
+  .bm-chip.manual { border-color: var(--green); color: #bbf7d0; background: #072213; }
+
+  /* Compact Mobile Telemetry Ticker */
+  .mobile-ticker {
+    display: none;
+    background: #070b13;
+    border-top: 1px solid var(--border);
+    padding: 4px 8px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    gap: 10px;
+    overflow-x: auto;
+    white-space: nowrap;
+    flex: 0 0 auto;
+    scrollbar-width: none;
+  }
+  .mobile-ticker::-webkit-scrollbar { display: none; }
+  .ticker-item { display: inline-flex; align-items: center; gap: 4px; }
+  .ticker-item .k { color: var(--muted); }
+  .ticker-item .v { color: var(--text); font-weight: 700; }
+
+  /* Sidebar / Bottom Drawer */
+  .sidebar {
+    width: 340px;
+    flex: 0 0 340px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    z-index: 15;
+  }
+  .sidebar.collapsed { display: none; }
+
+  .sidebar-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border-bottom: 1px solid var(--border);
+    flex: 0 0 auto;
+  }
+
+  .tab-btn {
+    border: none;
+    border-right: 1px solid var(--border);
+    border-radius: 0;
+    background: var(--panel);
+    color: var(--muted);
+    height: 38px;
+    font-size: 10px;
+    padding: 0 2px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 700;
+  }
+  .tab-btn:last-child { border-right: none; }
+  .tab-btn.active {
+    background: var(--panel-alt);
+    color: var(--accent);
+    border-bottom: 2px solid var(--accent);
+  }
+
+  .sidebar-scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .section {
+    border: 1px solid var(--border);
+    background: #0d121c;
+    border-radius: 2px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .section.hidden { display: none; }
+
+  .section-title {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .preset-select { width: 100%; height: 34px; font-size: 11px; padding: 0 8px; }
+  .preset-desc { font-size: 11px; color: var(--muted); line-height: 1.35; }
+
+  .btn-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .btn-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .btn-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .btn-grid-2 button, .btn-grid-3 button, .btn-grid-4 button {
+    font-size: 10px; padding: 0 4px; height: 32px;
+  }
+
+  .seed-row {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+  .seed-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 30px;
+    background: #070b13;
+    border: 1px solid var(--border-hi);
+    border-radius: 2px;
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 0 8px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Control Sliders */
+  .control-row { display: flex; flex-direction: column; gap: 2px; }
+  .control-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-family: var(--mono);
+    font-size: 10.5px;
+  }
+  .control-head label { color: #cbd5e1; }
+  .control-head .num {
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 20px;
+    background: transparent;
+    cursor: pointer;
+    margin: 0;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    width: 100%;
+    height: 4px;
+    background: #1e293b;
+    border-radius: 1px;
+    border: 1px solid #334155;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--accent);
+    border: 1px solid #020611;
+    margin-top: -6px;
+  }
+  input[type="range"]::-moz-range-track {
+    width: 100%;
+    height: 4px;
+    background: #1e293b;
+    border-radius: 1px;
+    border: 1px solid #334155;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--accent);
+    border: 1px solid #020611;
+  }
+
+  .toggle-list { display: flex; flex-direction: column; gap: 4px; }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #cbd5e1;
+    cursor: pointer;
+    padding: 4px 0;
+    user-select: none;
+  }
+  .toggle-row input[type="checkbox"] {
+    accent-color: var(--accent);
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+  }
+
+  /* Telemetry Grid */
+  .telemetry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .metric {
+    background: #070b13;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 5px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .metric .mk {
+    font-family: var(--mono);
+    font-size: 9px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .metric .mv {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .metric .mv.cyan { color: #38f6ff; }
+  .metric .mv.amber { color: #fbbf24; }
+  .metric .mv.green { color: #4ade80; }
+  .metric .mv.red { color: #f87171; }
+
+  /* Clump Orbit List */
+  .clump-card {
+    background: #070b13;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--warn);
+    border-radius: 2px;
+    padding: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .clump-card.moon { border-left-color: var(--green); }
+  .clump-card .cc-head {
+    display: flex;
+    justify-content: space-between;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .clump-card .cc-sub { color: var(--muted); }
+
+  /* Save / Compare Slots */
+  .slot-list { display: flex; flex-direction: column; gap: 6px; }
+  .slot-card {
+    background: #070b13;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .slot-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+  }
+  .slot-name { font-weight: 700; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slot-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 2px 6px;
+    color: #cbd5e1;
+  }
+  .slot-metrics span b { color: var(--muted); font-weight: 400; }
+  .slot-actions { display: flex; gap: 4px; }
+  .slot-actions button { flex: 1; height: 26px; font-size: 9.5px; padding: 0 4px; }
+
+  .legend-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .swatch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .swatch { display: inline-flex; align-items: center; gap: 4px; }
+  .swatch i { display: inline-block; width: 9px; height: 9px; border-radius: 1px; }
+
+  .help-line {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: #64748b;
+    line-height: 1.38;
+  }
+
+  .toast {
+    position: fixed;
+    top: 54px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #0a1424;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 5px 12px;
+    border-radius: 2px;
+    z-index: 50;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.18s;
+  }
+  .toast.show { opacity: 1; }
+
+  .hidden-el { display: none !important; }
+
+  /* Galaxy Z Fold 6 Folded / Narrow Mobile Layout */
+  @media (max-width: 899px) {
+    .workspace { flex-direction: column; }
+    .canvas-column { flex: 1 1 58%; min-height: 240px; }
+    .mobile-ticker { display: flex; }
+    .sidebar {
+      width: 100%;
+      flex: 0 0 38%;
+      max-height: 44%;
+      border-left: none;
+      border-top: 1px solid var(--border);
+    }
+    .sidebar.collapsed { display: none; }
+    .title { font-size: 10.5px; }
+    button { height: 38px; padding: 0 8px; }
+    .tab-btn { height: 40px; }
+    .canvas-hud-br button { height: 36px; min-width: 36px; }
+    .canvas-hud-tl { font-size: 9.5px; }
+    .staged-cta { bottom: 48px; }
+    .staged-cta .staged-info { display: none; }
+    input[type="range"] { height: 24px; }
+    input[type="range"]::-webkit-slider-thumb {
+      width: 18px;
+      height: 18px;
+      margin-top: -7px;
+    }
+  }
+
+  @media (max-width: 440px) {
+    .topbar { padding: 4px 6px; gap: 4px; }
+    .title { display: none; }
+    .top-actions button { padding: 0 7px; font-size: 10px; }
+    .replay-readout { min-width: 82px; font-size: 9.5px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Top Instrumentation Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="status-dot" id="statusDot"></span>
+      <span class="title">THEIA // N-BODY SPH v2</span>
+      <span class="state-pill" id="statePill">STAGED</span>
+    </div>
+    <div class="top-actions">
+      <button id="btnPlay" class="primary-start" title="Start / Pause (Space)">START</button>
+      <button id="btnStep" title="Step 1 Frame (S)">STEP</button>
+      <button id="btnReset" title="Reset to Staged (R)">RESET</button>
+      <button id="btnView3D" title="Toggle 2D / 3D Orbital View (V)">3D</button>
+      <button id="btnLaunch" title="Drag on canvas to sling a custom impactor (L)">LAUNCH</button>
+      <button id="btnSidebar" title="Toggle Instrumentation Panel">PANEL</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left / Top Canvas Column -->
+    <div class="canvas-column">
+      <section class="viewport" id="viewport">
+        <canvas id="simCanvas"></canvas>
+
+        <div class="canvas-hud-tl">
+          <div class="hud-tag">
+            <span class="lbl">T</span><span class="val" id="hudTime">0.00h</span>
+            <span class="lbl">N</span><span class="val" id="hudN">0</span>
+            <span class="lbl">SUB</span><span class="val-green" id="hudSub">2x</span>
+            <span class="lbl">FPS</span><span class="val" id="hudFps">0</span>
+          </div>
+          <div class="hud-tag">
+            <span class="lbl">VIEW</span><span class="val" id="hudVisualMode">THERMAL/CORE</span>
+            <span class="lbl">CAM</span><span class="val" id="hudCamMode">CLOSE-UP</span>
+            <span class="lbl">SEED</span><span class="val-warn" id="hudSeed">1337</span>
+          </div>
+          <div class="hud-tag launch-banner hidden-el" id="hudLaunchBanner">
+            <span>SLING: DRAG &amp; RELEASE (<span id="hudLaunchMass">0.12</span> M⊕)</span>
+            <button id="btnCancelLaunch" style="height:22px;padding:0 6px;font-size:9.5px;">EXIT</button>
+          </div>
+        </div>
+
+        <!-- Explicit Staged Start CTA -->
+        <div class="staged-cta" id="stagedCta">
+          <span class="staged-info" id="stagedInfo">STAGED · θ=44° · v=1.06 v_esc · b=1.11 R⊕</span>
+          <button id="btnStartOverlay" class="primary-start">▶ START IMPACT</button>
+        </div>
+
+        <div class="canvas-hud-br">
+          <span id="hud3DAngles" class="hidden-el" style="display:inline-flex;gap:4px;">
+            <button id="btn3DTop" title="3D Top-Down Polar View">TOP</button>
+            <button id="btn3DEdge" title="3D Edge-On Disk View">EDGE</button>
+            <button id="btn3DTilt" class="active" title="3D Tilted Orbital View">TILT</button>
+          </span>
+          <button id="btnZoomOut" title="Zoom Out">−</button>
+          <button id="btnZoomIn" title="Zoom In">+</button>
+          <button id="btnQuickWide" title="Wide Disk View (-50..50 R⊕)">DISK</button>
+          <button id="btnQuickClose" title="Impact Close-Up">CORE</button>
+        </div>
+      </section>
+
+      <!-- Replay & Timeline Scrubber Dock -->
+      <section class="replay-bar" id="replayBar">
+        <div class="replay-top">
+          <div class="replay-left">
+            <button id="btnReplayPlay" disabled title="Play/Pause Recorded Replay">▶ REPLAY</button>
+            <span class="replay-readout" id="replayReadout">0.00h / 0.00h [0]</span>
+            <select id="selReplaySpeed" aria-label="Replay speed" title="Replay playback speed">
+              <option value="0.1">0.1×</option>
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+          </div>
+          <div class="replay-right">
+            <button id="btnBookmarkAdd" disabled title="Bookmark current frame">+MARK</button>
+            <button id="btnBranch" class="branch-btn" disabled title="Resume live physics from this scrubbed frame">BRANCH HERE</button>
+          </div>
+        </div>
+        <div class="scrubber-wrap">
+          <input type="range" id="replayScrubber" min="0" max="0" step="1" value="0" disabled aria-label="Replay timeline scrubber">
+          <div class="bookmark-track" id="bookmarkTrack"></div>
+        </div>
+        <div class="bookmark-chips" id="bookmarkChips"></div>
+      </section>
+
+      <!-- Compact Mobile Telemetry Ticker -->
+      <div class="mobile-ticker" id="mobileTicker">
+        <span class="ticker-item"><span class="k">M_E</span><span class="v" id="tkMe">1.00</span></span>
+        <span class="ticker-item"><span class="k">DISK</span><span class="v" id="tkDisk">0.00 M_L</span></span>
+        <span class="ticker-item"><span class="k">ESC</span><span class="v" id="tkEsc">0.0%</span></span>
+        <span class="ticker-item"><span class="k">T_PK</span><span class="v" id="tkTemp">0K</span></span>
+        <span class="ticker-item"><span class="k">VAP</span><span class="v" id="tkVap">0%</span></span>
+        <span class="ticker-item"><span class="k">ΔL</span><span class="v" id="tkDL">0.00%</span></span>
+        <span class="ticker-item"><span class="k">ΔE</span><span class="v" id="tkDE">0.00%</span></span>
+      </div>
+    </div>
+
+    <!-- Right Sidebar / Mobile Bottom Drawer -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="sim" role="tab" aria-selected="true">Physics</button>
+        <button class="tab-btn" data-tab="view" role="tab" aria-selected="false">View</button>
+        <button class="tab-btn" data-tab="data" role="tab" aria-selected="false">Data</button>
+        <button class="tab-btn" data-tab="runs" role="tab" aria-selected="false">Runs</button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <!-- TAB: PHYSICS -->
+        <div class="section" data-panel="sim">
+          <div class="section-title">
+            <span>Scenario Preset</span>
+            <span style="color:#475569">KEYS 1–5</span>
+          </div>
+          <select id="selPreset" class="preset-select" aria-label="Scenario Preset">
+            <option value="theia">1. Theia Giant Impact (Default)</option>
+            <option value="grazing">2. Grazing Hit-and-Run</option>
+            <option value="headon">3. Head-On Cataclysm</option>
+            <option value="synestia">4. Synestia (High-Spin Donut)</option>
+            <option value="double">5. Binary Clump / Double Impact</option>
+          </select>
+          <div class="preset-desc" id="presetDesc"></div>
+          <div class="seed-row">
+            <span style="font-family:var(--mono);font-size:10px;color:var(--muted);">SEED</span>
+            <input type="number" id="inpSeed" class="seed-input" value="1337" min="1" max="99999999">
+            <button id="btnSeedRand" style="height:30px;padding:0 8px;font-size:10px;">RAND</button>
+          </div>
+        </div>
+
+        <div class="section" data-panel="sim">
+          <div class="section-title">
+            <span>Impact Parameters</span>
+            <button id="btnStageReset" style="height:22px;padding:0 6px;font-size:9.5px;">RE-STAGE</button>
+          </div>
+
+          <div class="control-row">
+            <div class="control-head">
+              <label for="slAngle">Impact Angle (θ)</label>
+              <span class="num" id="valAngle">44°</span>
+            </div>
+            <input type="range" id="slAngle" min="0" max="85" step="1" value="44">
+          </div>
+
+          <div class="control-row">
+            <div class="control-head">
+              <label for="slVel">Impact Velocity</label>
+              <span class="num" id="valVel">1.06 v_esc</span>
+            </div>
+            <input type="range" id="slVel" min="0.60" max="2.80" step="0.02" value="1.06">
+          </div>
+
+          <div class="control-row">
+            <div class="control-head">
+              <label for="slMass">Impactor Mass Ratio</label>
+              <span class="num" id="valMass">0.22 M⊕</span>
+            </div>
+            <input type="range" id="slMass" min="0.05" max="0.50" step="0.01" value="0.22">
+          </div>
+
+          <div class="control-row">
+            <div class="control-head">
+              <label for="slCore">Iron Core Fraction</label>
+              <span class="num" id="valCore">0.32</span>
+            </div>
+            <input type="range" id="slCore" min="0.15" max="0.55" step="0.01" value="0.32">
+          </div>
+
+          <div class="control-row">
+            <div class="control-head">
+              <label for="slParticles">Particle Count</label>
+              <span class="num" id="valParticles">1800</span>
+            </div>
+            <input type="range" id="slParticles" min="600" max="3000" step="200" value="1800">
+          </div>
+
+          <div class="control-row">
+            <div class="control-head">
+              <label for="slTimeScale">Sim Time Scale</label>
+              <span class="num" id="valTimeScale">1.0×</span>
+            </div>
+            <input type="range" id="slTimeScale" min="0.1" max="4.0" step="0.1" value="1.0">
+          </div>
+        </div>
+
+        <div class="section" data-panel="sim">
+          <div class="section-title"><span>Custom Impactor Slingshot</span></div>
+          <div class="control-row">
+            <div class="control-head">
+              <label for="slLaunchMass">Slung Impactor Mass</label>
+              <span class="num" id="valLaunchMass">0.12 M⊕</span>
+            </div>
+            <input type="range" id="slLaunchMass" min="0.02" max="0.40" step="0.01" value="0.12">
+          </div>
+          <div class="btn-grid-2">
+            <button id="btnModePan" class="active">PAN / ZOOM</button>
+            <button id="btnModeLaunch">SLING IMPACTOR</button>
+          </div>
+          <div class="help-line">
+            Pull back anywhere on the canvas to aim a velocity vector. Preview arc displays predicted periapsis &amp; direct-hit status before release.
+          </div>
+        </div>
+
+        <!-- TAB: VIEW -->
+        <div class="section hidden" data-panel="view">
+          <div class="section-title"><span>Visual Rendering Mode</span></div>
+          <div class="btn-grid-2">
+            <button class="vis-btn active" data-vis="thermal">THERMAL / CORE</button>
+            <button class="vis-btn" data-vis="velocity">VELOCITY</button>
+            <button class="vis-btn" data-vis="material">MATERIAL</button>
+            <button class="vis-btn" data-vis="phase">PHASE / TEMP</button>
+          </div>
+          <div class="legend-bar" id="legendBar"></div>
+        </div>
+
+        <div class="section hidden" data-panel="view">
+          <div class="section-title"><span>Camera Tracking Mode</span></div>
+          <div class="btn-grid-2">
+            <button class="cam-btn active" data-cam="closeup">IMPACT CLOSE-UP</button>
+            <button class="cam-btn" data-cam="wide">WIDE DISK (−50..50)</button>
+            <button class="cam-btn" data-cam="clump">TRACK CLUMP</button>
+            <button class="cam-btn" data-cam="free">FREE CAMERA</button>
+          </div>
+        </div>
+
+        <div class="section hidden" data-panel="view">
+          <div class="section-title"><span>Scientific Overlays</span></div>
+          <div class="toggle-list">
+            <label class="toggle-row">
+              <span>Coordinate Axes (−50..50 R⊕)</span>
+              <input type="checkbox" id="chkAxes" checked>
+            </label>
+            <label class="toggle-row">
+              <span>Roche Limit Ring (2.9 R⊕)</span>
+              <input type="checkbox" id="chkRoche" checked>
+            </label>
+            <label class="toggle-row">
+              <span>Escape Velocity Contour</span>
+              <input type="checkbox" id="chkEscContour" checked>
+            </label>
+            <label class="toggle-row">
+              <span>Orbital Trail Ribbons</span>
+              <input type="checkbox" id="chkTrails" checked>
+            </label>
+            <label class="toggle-row">
+              <span>Clump &amp; Moon-Seed Markers</span>
+              <input type="checkbox" id="chkClumps" checked>
+            </label>
+            <label class="toggle-row">
+              <span>Shockwaves &amp; Impact Flash</span>
+              <input type="checkbox" id="chkShock" checked>
+            </label>
+            <label class="toggle-row">
+              <span>Thermal Blackbody Glow</span>
+              <input type="checkbox" id="chkGlow" checked>
+            </label>
+          </div>
+        </div>
+
+        <!-- TAB: DATA -->
+        <div class="section hidden" data-panel="data">
+          <div class="section-title">
+            <span>Live Telemetry</span>
+            <span style="color:var(--green)" id="solverTag">BH + EOS SPH</span>
+          </div>
+          <div class="telemetry-grid">
+            <div class="metric"><span class="mk">Sim Time</span><span class="mv cyan" id="telTime">0.00 hr</span></div>
+            <div class="metric"><span class="mk">Earth Mass</span><span class="mv" id="telEarthMass">1.000 M⊕</span></div>
+            <div class="metric"><span class="mk">Core / Mantle</span><span class="mv cyan" id="telCoreMantle">0.32 / 0.68</span></div>
+            <div class="metric"><span class="mk">Disk &gt; Roche</span><span class="mv amber" id="telDiskMass">0.00 M_L</span></div>
+            <div class="metric"><span class="mk">Escaping Mass</span><span class="mv red" id="telEscaping">0.0 %</span></div>
+            <div class="metric"><span class="mk">Peak Temp</span><span class="mv amber" id="telPeakTemp">0 K</span></div>
+            <div class="metric"><span class="mk">Phase S/M/V</span><span class="mv" id="telPhases">0/100/0%</span></div>
+            <div class="metric"><span class="mk">Sub-Steps</span><span class="mv green" id="telSub">2×</span></div>
+            <div class="metric"><span class="mk">Energy Drift</span><span class="mv green" id="telEDrift">0.000 %</span></div>
+            <div class="metric"><span class="mk">Ang. Mom. Drift</span><span class="mv green" id="telLDrift">0.000 %</span></div>
+            <div class="metric"><span class="mk">Recorded Frames</span><span class="mv" id="telRec">0 / 180</span></div>
+            <div class="metric"><span class="mk">Particles / FPS</span><span class="mv" id="telPerf">0 / 0</span></div>
+          </div>
+        </div>
+
+        <div class="section hidden" data-panel="data">
+          <div class="section-title"><span>Tracked Clumps &amp; Orbits</span></div>
+          <div id="clumpList" class="slot-list"></div>
+        </div>
+
+        <div class="section hidden" data-panel="data">
+          <div class="section-title"><span>Physics Model</span></div>
+          <div class="help-line">
+            Units: G=1, L₀=1 R⊕ (6,371 km), M₀=1 M⊕, T₀=806 s (0.224 hr), M_L=0.0123 M⊕, R_Roche=2.9 R⊕.
+            Flat Float32Array Barnes-Hut quadtree (θ=0.60) + spatial-hash EOS SPH repulsion, thermal vapor pressure, radial inelastic shock damping (conserving L), radiative cooling, and adaptive sub-stepping (2×–8×) driven by peak relative speed and acceleration.
+          </div>
+        </div>
+
+        <!-- TAB: RUNS (SAVE / COMPARE SLOTS) -->
+        <div class="section hidden" data-panel="runs">
+          <div class="section-title">
+            <span>Experiment Slots (Max 4)</span>
+            <button id="btnSaveRun" style="height:22px;padding:0 7px;font-size:9.5px;border-color:var(--green);color:var(--green);">+ SAVE CURRENT</button>
+          </div>
+          <div class="help-line">
+            Saves deterministic seed, parameters, and current outcome metrics (persisted locally) so you can compare runs side-by-side or reload to replay.
+          </div>
+          <div id="slotList" class="slot-list"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function() {
+  "use strict";
+
+  // =========================================================================
+  // PHYSICAL CONSTANTS & NORMALIZED UNITS
+  // =========================================================================
+  const G_CONST = 1.0;
+  const T0_HOURS = 0.22375;           // sqrt(R_E^3 / (G*M_E)) in hours
+  const LUNAR_MASS_IN_ME = 0.0123;
+  const ROCHE_LIMIT_RE = 2.9;
+  const V_ESC_KM_S = 11.186;
+  const MAX_PARTICLES = 3800;
+  const MAX_NODES = MAX_PARTICLES * 5 + 2048;
+  const HASH_SIZE = 16384;
+  const HASH_MASK = HASH_SIZE - 1;
+  const MAX_SNAPSHOTS = 180;
+  const STORAGE_KEY = "theia_sim_saved_runs_v2";
+  const MAX_SLOTS = 4;
+
+  // Phase thresholds (Kelvin)
+  const SILICATE_MELT_K = 1300;
+  const SILICATE_VAPOR_K = 3600;
+  const IRON_MELT_K = 1800;
+  const IRON_VAPOR_K = 4800;
+
+  // =========================================================================
+  // DETERMINISTIC PRNG (MULBERRY32)
+  // =========================================================================
+  let rngState = 1337;
+  function seedRng(s) {
+    rngState = (s >>> 0) || 1337;
+  }
+  function rand() {
+    rngState |= 0;
+    rngState = (rngState + 0x6D2B79F5) | 0;
+    let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  // Scenario Presets
+  const PRESETS = {
+    theia: {
+      name: "Theia Giant Impact",
+      angle: 44, vel: 1.06, massRatio: 0.22, coreFrac: 0.32,
+      earthSpin: 0.22, theiaSpin: 0.12, startSep: 3.15,
+      defaultCam: "closeup",
+      desc: "Oblique Mars-size impact tuned so an inner clump shears off, orbits briefly, and re-collides with Earth, splashing spiral ejecta into an accretion disk."
+    },
+    grazing: {
+      name: "Grazing Hit-and-Run",
+      angle: 63, vel: 1.32, massRatio: 0.24, coreFrac: 0.32,
+      earthSpin: 0.18, theiaSpin: 0.10, startSep: 3.45,
+      defaultCam: "wide",
+      desc: "High impact parameter shears silicate mantle into a glowing tidal bridge while the stripped impactor core escapes onto a wide eccentric orbit."
+    },
+    headon: {
+      name: "Head-On Cataclysm",
+      angle: 4, vel: 1.48, massRatio: 0.30, coreFrac: 0.34,
+      earthSpin: 0.06, theiaSpin: -0.05, startSep: 3.25,
+      defaultCam: "closeup",
+      desc: "Near-direct high-velocity collision triggering violent radial blowoff, supercritical silicate vaporization (>10,000 K), and rapid core merger."
+    },
+    synestia: {
+      name: "Synestia (High-Spin Donut)",
+      angle: 50, vel: 1.18, massRatio: 0.42, coreFrac: 0.30,
+      earthSpin: 0.62, theiaSpin: 0.45, startSep: 3.20,
+      defaultCam: "closeup",
+      desc: "High-angular-momentum collision between rapidly spinning protoplanets vaporizing the outer silicate mantle into a flattened incandescent torus."
+    },
+    double: {
+      name: "Binary Clump / Double Impact",
+      angle: 38, vel: 1.10, massRatio: 0.18, coreFrac: 0.32,
+      earthSpin: 0.20, theiaSpin: 0.10, startSep: 3.10,
+      defaultCam: "closeup",
+      desc: "Primary proto-impactor followed by a trailing secondary clump that strikes the reforming mantle, generating intersecting spiral plumes."
+    }
+  };
+
+  // =========================================================================
+  // SIMULATION STATE & TYPED ARRAYS
+  // =========================================================================
+  const x = new Float32Array(MAX_PARTICLES);
+  const y = new Float32Array(MAX_PARTICLES);
+  const z = new Float32Array(MAX_PARTICLES);
+  const vx = new Float32Array(MAX_PARTICLES);
+  const vy = new Float32Array(MAX_PARTICLES);
+  const vz = new Float32Array(MAX_PARTICLES);
+  const ax = new Float32Array(MAX_PARTICLES);
+  const ay = new Float32Array(MAX_PARTICLES);
+  const projOrder = new Int32Array(MAX_PARTICLES);
+  const projSX = new Float32Array(MAX_PARTICLES);
+  const projSY = new Float32Array(MAX_PARTICLES);
+  const projDepth = new Float32Array(MAX_PARTICLES);
+  const projScale = new Float32Array(MAX_PARTICLES);
+  const m = new Float32Array(MAX_PARTICLES);
+  const temp = new Float32Array(MAX_PARTICLES);
+  const rad = new Float32Array(MAX_PARTICLES);
+  const mat = new Uint8Array(MAX_PARTICLES);     // 0=Iron Core, 1=Silicate Mantle
+  const phase = new Uint8Array(MAX_PARTICLES);   // 0=Solid, 1=Molten, 2=Vapor
+  const bodyTag = new Uint8Array(MAX_PARTICLES); // 0=Earth, 1=Impactor, 2=Custom
+
+  // Persistent orbital trails
+  const TRAIL_LEN = 36;
+  const earthTrailX = new Float32Array(TRAIL_LEN);
+  const earthTrailY = new Float32Array(TRAIL_LEN);
+  const clumpTrailX = new Float32Array(TRAIL_LEN);
+  const clumpTrailY = new Float32Array(TRAIL_LEN);
+  const ejectaIds = new Int32Array(6);
+  const ejectaTrailX = Array.from({ length: 6 }, () => new Float32Array(TRAIL_LEN));
+  const ejectaTrailY = Array.from({ length: 6 }, () => new Float32Array(TRAIL_LEN));
+  let trailHead = 0;
+  let trailCount = 0;
+  let trailAccum = 0;
+
+  // Barnes-Hut quadtree pools
+  const qCx = new Float32Array(MAX_NODES);
+  const qCy = new Float32Array(MAX_NODES);
+  const qHalf = new Float32Array(MAX_NODES);
+  const qMass = new Float32Array(MAX_NODES);
+  const qComX = new Float32Array(MAX_NODES);
+  const qComY = new Float32Array(MAX_NODES);
+  const qChild = new Int32Array(MAX_NODES * 4);
+  const qBody = new Int32Array(MAX_NODES);
+  const qStack = new Int32Array(256);
+
+  // Spatial hash
+  const hashHead = new Int32Array(HASH_SIZE);
+  const hashNext = new Int32Array(MAX_PARTICLES);
+
+  // Clump tracker buffers
+  const CLUMP_CELL = 0.44;
+  const cHashHead = new Int32Array(4096);
+  const cHashNext = new Int32Array(MAX_PARTICLES);
+  const cVisited = new Uint8Array(MAX_PARTICLES);
+  const cQueue = new Int32Array(MAX_PARTICLES);
+
+  // Shockwaves & screen impact feedback
+  const shockwaves = []; // { x, y, r, maxR, alpha, color }
+  let impactFlash = 0;
+  let shakeMag = 0;
+  let lastShockSpikeTime = -10;
+  let impactCount = 0;
+
+  let N = 0;
+  let simTime = 0;
+  let E0 = 0;
+  let L0 = 0;
+  let peakTempEver = 0;
+  let lastSubSteps = 2;
+  let frameShockHeat = 0;
+  let maxAccelSeen = 1.0;
+
+  // Staged initial body specs (for trajectory preview arcs before START)
+  let stagedBodies = [];
+
+  // Telemetry & multi-clump results
+  const telemetry = {
+    earthX: 0, earthY: 0, earthVx: 0, earthVy: 0, earthR: 1.0,
+    earthMass: 1.0, earthCoreMass: 0.32, earthMantleMass: 0.68,
+    clumps: [], // [{ label, kind, x, y, vx, vy, r, mass, coreFrac, a, e, periodHr, periapsis, recollide }]
+    diskMassML: 0, escapingPct: 0, peakTempK: 0,
+    solidPct: 0, moltenPct: 100, vaporPct: 0,
+    eDriftPct: 0, lDriftPct: 0,
+    escRadiusAvg: 4.5
+  };
+
+  // App Control State
+  const state = {
+    mode: "staged",          // "staged" | "running" | "paused" | "replay"
+    preset: "theia",
+    seed: 1337,
+    visualMode: "thermal",   // thermal | velocity | material | phase
+    cameraMode: "closeup",   // closeup | wide | clump | free
+    is3D: false,
+    interactMode: "pan",     // pan | launch
+    launchMass: 0.12,
+    angle: 44,
+    vel: 1.06,
+    massRatio: 0.22,
+    coreFrac: 0.32,
+    targetN: 1800,
+    timeScale: 1.0,
+    replaySpeed: 1.0,
+    replayPlaying: false,
+    replayIdx: 0,
+    replayAccum: 0,
+    showAxes: true,
+    showRoche: true,
+    showEscContour: true,
+    showTrails: true,
+    showClumps: true,
+    showShock: true,
+    showGlow: true
+  };
+
+  // =========================================================================
+  // REPLAY RING-BUFFER RECORDER & EVENT BOOKMARKS
+  // =========================================================================
+  let snapshots = [];
+  let bookmarks = []; // { idx, timeHr, label, kind: 'impact'|'reimpact'|'custom'|'manual' }
+  let snapAccum = 0;
+  let snapInterval = 0.20;
+
+  function clearRecording() {
+    snapshots = [];
+    bookmarks = [];
+    snapAccum = 0;
+    snapInterval = 0.20;
+    state.replayIdx = 0;
+    state.replayPlaying = false;
+    syncReplayUI();
+  }
+
+  function captureSnapshot() {
+    if (N === 0) return;
+    if (snapshots.length >= MAX_SNAPSHOTS) {
+      // Thin older frames by keeping every other frame and doubling interval
+      const kept = [];
+      const remap = new Map();
+      for (let i = 0; i < snapshots.length; i++) {
+        if (i % 2 === 0 || i === snapshots.length - 1) {
+          remap.set(i, kept.length);
+          kept.push(snapshots[i]);
+        }
+      }
+      snapshots = kept;
+      bookmarks.forEach(bm => {
+        if (remap.has(bm.idx)) {
+          bm.idx = remap.get(bm.idx);
+        } else {
+          bm.idx = Math.min(snapshots.length - 1, Math.floor(bm.idx / 2));
+        }
+      });
+      snapInterval *= 2;
+    }
+
+    const snap = {
+      t: simTime,
+      n: N,
+      E0, L0,
+      peakTempEver,
+      x: new Float32Array(x.subarray(0, N)),
+      y: new Float32Array(y.subarray(0, N)),
+      z: new Float32Array(z.subarray(0, N)),
+      vx: new Float32Array(vx.subarray(0, N)),
+      vy: new Float32Array(vy.subarray(0, N)),
+      vz: new Float32Array(vz.subarray(0, N)),
+      temp: new Float32Array(temp.subarray(0, N)),
+      m: new Float32Array(m.subarray(0, N)),
+      rad: new Float32Array(rad.subarray(0, N)),
+      mat: new Uint8Array(mat.subarray(0, N)),
+      tag: new Uint8Array(bodyTag.subarray(0, N)),
+      earthX: telemetry.earthX, earthY: telemetry.earthY,
+      earthVx: telemetry.earthVx, earthVy: telemetry.earthVy,
+      earthR: telemetry.earthR,
+      earthMass: telemetry.earthMass,
+      earthCoreMass: telemetry.earthCoreMass,
+      earthMantleMass: telemetry.earthMantleMass,
+      clumps: telemetry.clumps.map(c => ({ ...c })),
+      diskMassML: telemetry.diskMassML,
+      escapingPct: telemetry.escapingPct,
+      peakTempK: telemetry.peakTempK,
+      solidPct: telemetry.solidPct,
+      moltenPct: telemetry.moltenPct,
+      vaporPct: telemetry.vaporPct,
+      eDriftPct: telemetry.eDriftPct,
+      lDriftPct: telemetry.lDriftPct,
+      escRadiusAvg: telemetry.escRadiusAvg
+    };
+    snapshots.push(snap);
+    state.replayIdx = snapshots.length - 1;
+    syncReplayUI();
+  }
+
+  function applySnapshot(idx) {
+    if (idx < 0 || idx >= snapshots.length) return;
+    const s = snapshots[idx];
+    N = s.n;
+    simTime = s.t;
+    E0 = s.E0;
+    L0 = s.L0;
+    peakTempEver = s.peakTempEver;
+    x.set(s.x, 0);
+    y.set(s.y, 0);
+    if (s.z) z.set(s.z, 0);
+    vx.set(s.vx, 0);
+    vy.set(s.vy, 0);
+    if (s.vz) vz.set(s.vz, 0);
+    temp.set(s.temp, 0);
+    m.set(s.m, 0);
+    rad.set(s.rad, 0);
+    mat.set(s.mat, 0);
+    bodyTag.set(s.tag, 0);
+    updatePhases();
+
+    telemetry.earthX = s.earthX; telemetry.earthY = s.earthY;
+    telemetry.earthVx = s.earthVx; telemetry.earthVy = s.earthVy;
+    telemetry.earthR = s.earthR;
+    telemetry.earthMass = s.earthMass;
+    telemetry.earthCoreMass = s.earthCoreMass;
+    telemetry.earthMantleMass = s.earthMantleMass;
+    telemetry.clumps = s.clumps.map(c => ({ ...c }));
+    telemetry.diskMassML = s.diskMassML;
+    telemetry.escapingPct = s.escapingPct;
+    telemetry.peakTempK = s.peakTempK;
+    telemetry.solidPct = s.solidPct;
+    telemetry.moltenPct = s.moltenPct;
+    telemetry.vaporPct = s.vaporPct;
+    telemetry.eDriftPct = s.eDriftPct;
+    telemetry.lDriftPct = s.lDriftPct;
+    telemetry.escRadiusAvg = s.escRadiusAvg;
+
+    state.replayIdx = idx;
+    updateReadouts();
+    syncReplayUI();
+  }
+
+  function addBookmark(label, kind) {
+    if (snapshots.length === 0) return;
+    const idx = Math.max(0, Math.min(snapshots.length - 1, state.replayIdx));
+    const timeHr = snapshots[idx].t * T0_HOURS;
+    // Prevent duplicate close bookmarks of same kind
+    if (kind !== "manual" && bookmarks.some(b => b.kind === kind && Math.abs(b.idx - idx) < 2)) return;
+    bookmarks.push({ idx, timeHr, label, kind });
+    bookmarks.sort((a, b) => a.idx - b.idx);
+    syncReplayUI();
+  }
+
+  function branchFromCurrentReplay() {
+    if (snapshots.length === 0) return;
+    const idx = state.replayIdx;
+    applySnapshot(idx);
+    // Truncate future frames & bookmarks beyond branch point
+    snapshots = snapshots.slice(0, idx + 1);
+    bookmarks = bookmarks.filter(b => b.idx <= idx);
+    computeForces(0.014, false);
+    const base = computeEnergyAndAngMom();
+    E0 = base.E;
+    L0 = base.Lz;
+    trailHead = 0; trailCount = 0;
+    state.replayPlaying = false;
+    state.mode = "running";
+    syncModeUI();
+    syncReplayUI();
+    showToast(`Branched live physics from T=${(simTime * T0_HOURS).toFixed(2)}h`);
+  }
+
+  // =========================================================================
+  // PHASE CLASSIFICATION & PLANET BUILDER
+  // =========================================================================
+  function updatePhases() {
+    let sCount = 0, mCount = 0, vCount = 0;
+    for (let i = 0; i < N; i++) {
+      const T = temp[i];
+      const isCore = mat[i] === 0;
+      const meltT = isCore ? IRON_MELT_K : SILICATE_MELT_K;
+      const vapT = isCore ? IRON_VAPOR_K : SILICATE_VAPOR_K;
+      if (T >= vapT) { phase[i] = 2; vCount++; }
+      else if (T >= meltT) { phase[i] = 1; mCount++; }
+      else { phase[i] = 0; sCount++; }
+    }
+    const inv = N > 0 ? 100 / N : 0;
+    telemetry.solidPct = sCount * inv;
+    telemetry.moltenPct = mCount * inv;
+    telemetry.vaporPct = vCount * inv;
+  }
+
+  function addPlanetBody(cx, cy, cvx, cvy, mass, radius, coreFrac, coreTemp, mantleTemp, spinOmega, count, tag) {
+    const safeCount = Math.max(16, Math.min(count, MAX_PARTICLES - N));
+    const coreCount = Math.max(6, Math.round(safeCount * coreFrac));
+    const mantleCount = Math.max(8, safeCount - coreCount);
+    const rCore = radius * Math.sqrt(Math.max(0.10, coreFrac * 0.62));
+    const coreMass = (mass * coreFrac) / coreCount;
+    const mantleMass = (mass * (1 - coreFrac)) / mantleCount;
+    const pRad = radius * Math.sqrt(2.45 / Math.max(16, safeCount));
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    const phaseJitter = rand() * 6.28318;
+
+    for (let i = 0; i < coreCount && N < MAX_PARTICLES; i++) {
+      const fr = Math.sqrt((i + 0.5) / coreCount);
+      const ang = i * golden + phaseJitter;
+      const dx = Math.cos(ang) * fr * rCore;
+      const dy = Math.sin(ang) * fr * rCore;
+      const zCoreMax = Math.sqrt(Math.max(0.0, rCore * rCore - dx * dx - dy * dy));
+      const zCore = (rand() * 2 - 1) * zCoreMax * 0.92;
+      x[N] = cx + dx; y[N] = cy + dy; z[N] = zCore;
+      vx[N] = cvx - spinOmega * dy; vy[N] = cvy + spinOmega * dx; vz[N] = (rand() - 0.5) * 0.03;
+      ax[N] = 0; ay[N] = 0;
+      m[N] = coreMass;
+      rad[N] = pRad * 0.86;
+      temp[N] = coreTemp + (1 - fr) * 1150 + (rand() - 0.5) * 180;
+      mat[N] = 0;
+      bodyTag[N] = tag;
+      N++;
+    }
+
+    for (let i = 0; i < mantleCount && N < MAX_PARTICLES; i++) {
+      const fr = Math.sqrt((i + 0.35) / mantleCount);
+      const r = rCore * 1.04 + fr * Math.max(0.05, radius - rCore * 1.04);
+      const ang = i * golden + 1.37 + phaseJitter;
+      const dx = Math.cos(ang) * r;
+      const dy = Math.sin(ang) * r;
+      const zMantleMax = Math.sqrt(Math.max(0.0, radius * radius - dx * dx - dy * dy));
+      const zMantle = (rand() * 2 - 1) * zMantleMax * 0.95;
+      x[N] = cx + dx; y[N] = cy + dy; z[N] = zMantle;
+      vx[N] = cvx - spinOmega * dy; vy[N] = cvy + spinOmega * dx; vz[N] = (rand() - 0.5) * 0.05;
+      ax[N] = 0; ay[N] = 0;
+      m[N] = mantleMass;
+      rad[N] = pRad;
+      temp[N] = mantleTemp + (1 - fr) * 1050 + (rand() - 0.5) * 140;
+      mat[N] = 1;
+      bodyTag[N] = tag;
+      N++;
+    }
+  }
+
+  // =========================================================================
+  // BARNES-HUT QUADTREE + SPATIAL-HASH EOS SPH
+  // =========================================================================
+  function buildTree() {
+    if (N === 0) return;
+    let minX = x[0], maxX = x[0], minY = y[0], maxY = y[0];
+    for (let i = 1; i < N; i++) {
+      const xi = x[i], yi = y[i];
+      if (xi < minX) minX = xi; else if (xi > maxX) maxX = xi;
+      if (yi < minY) minY = yi; else if (yi > maxY) maxY = yi;
+    }
+    const cx = 0.5 * (minX + maxX);
+    const cy = 0.5 * (minY + maxY);
+    const half = Math.max(maxX - minX, maxY - minY) * 0.52 + 0.5;
+
+    let nodeCount = 1;
+    qCx[0] = cx; qCy[0] = cy; qHalf[0] = half;
+    qMass[0] = 0; qComX[0] = 0; qComY[0] = 0; qBody[0] = -1;
+    qChild[0] = qChild[1] = qChild[2] = qChild[3] = -1;
+
+    function allocNode(ncx, ncy, nh) {
+      if (nodeCount >= MAX_NODES) return -1;
+      const id = nodeCount++;
+      qCx[id] = ncx; qCy[id] = ncy; qHalf[id] = nh;
+      qMass[id] = 0; qComX[id] = 0; qComY[id] = 0; qBody[id] = -1;
+      const b4 = id * 4;
+      qChild[b4] = qChild[b4 + 1] = qChild[b4 + 2] = qChild[b4 + 3] = -1;
+      return id;
+    }
+
+    for (let i = 0; i < N; i++) {
+      const px = x[i], py = y[i], pm = m[i];
+      if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+      let cur = 0, depth = 0;
+      while (depth < 22) {
+        const oldM = qMass[cur];
+        const newM = oldM + pm;
+        const invM = 1.0 / newM;
+        qComX[cur] = (qComX[cur] * oldM + px * pm) * invM;
+        qComY[cur] = (qComY[cur] * oldM + py * pm) * invM;
+        qMass[cur] = newM;
+
+        const base = cur * 4;
+        const isLeaf = qChild[base] === -1 && qChild[base + 1] === -1 && qChild[base + 2] === -1 && qChild[base + 3] === -1;
+        if (isLeaf && qBody[cur] === -1) { qBody[cur] = i; break; }
+        if (isLeaf && qBody[cur] >= 0) {
+          const old = qBody[cur];
+          qBody[cur] = -1;
+          const oh = qHalf[cur] * 0.5;
+          const oq = (x[old] >= qCx[cur] ? 1 : 0) + (y[old] >= qCy[cur] ? 2 : 0);
+          let c = qChild[base + oq];
+          if (c === -1) {
+            c = allocNode(qCx[cur] + ((oq & 1) ? oh : -oh), qCy[cur] + ((oq & 2) ? oh : -oh), oh);
+            qChild[base + oq] = c;
+          }
+          if (c !== -1) {
+            qMass[c] = m[old]; qComX[c] = x[old]; qComY[c] = y[old]; qBody[c] = old;
+          }
+        }
+        const q = (px >= qCx[cur] ? 1 : 0) + (py >= qCy[cur] ? 2 : 0);
+        let c = qChild[base + q];
+        if (c === -1) {
+          const nh = qHalf[cur] * 0.5;
+          c = allocNode(qCx[cur] + ((q & 1) ? nh : -nh), qCy[cur] + ((q & 2) ? nh : -nh), nh);
+          qChild[base + q] = c;
+          if (c === -1) break;
+          qMass[c] = pm; qComX[c] = px; qComY[c] = py; qBody[c] = i;
+          break;
+        }
+        cur = c;
+        depth++;
+      }
+    }
+  }
+
+  function computeForces(dt, heatEnabled) {
+    for (let i = 0; i < N; i++) { ax[i] = 0; ay[i] = 0; }
+    if (N === 0) return;
+    buildTree();
+
+    const soft2 = 0.050 * 0.050;
+    const theta2 = 0.60 * 0.60;
+
+    // 1. Barnes-Hut Gravity
+    for (let i = 0; i < N; i++) {
+      const px = x[i], py = y[i];
+      let fx = 0, fy = 0, sp = 0;
+      qStack[sp++] = 0;
+      while (sp > 0) {
+        const node = qStack[--sp];
+        const nm = qMass[node];
+        if (nm === 0) continue;
+        const body = qBody[node];
+        if (body === i) continue;
+        const dx = qComX[node] - px;
+        const dy = qComY[node] - py;
+        const d2 = dx * dx + dy * dy + soft2;
+        const w = qHalf[node] * 2;
+        if (body >= 0 || (w * w) < theta2 * d2) {
+          const invD = 1.0 / Math.sqrt(d2);
+          const f = G_CONST * nm * invD * invD * invD;
+          fx += dx * f; fy += dy * f;
+        } else {
+          const base = node * 4;
+          const c0 = qChild[base], c1 = qChild[base + 1], c2 = qChild[base + 2], c3 = qChild[base + 3];
+          if (c0 >= 0 && sp < 252) qStack[sp++] = c0;
+          if (c1 >= 0 && sp < 252) qStack[sp++] = c1;
+          if (c2 >= 0 && sp < 252) qStack[sp++] = c2;
+          if (c3 >= 0 && sp < 252) qStack[sp++] = c3;
+        }
+      }
+      ax[i] = fx; ay[i] = fy;
+    }
+
+    // 2. Spatial-hash EOS SPH repulsion + thermal vapor pressure + radial shock damping
+    let maxRad = 0.08;
+    for (let i = 0; i < N; i++) if (rad[i] > maxRad) maxRad = rad[i];
+    const cellSize = Math.max(0.18, maxRad * 3.15);
+    const invCell = 1.0 / cellSize;
+    hashHead.fill(-1);
+
+    for (let i = 0; i < N; i++) {
+      const cx = Math.floor(x[i] * invCell);
+      const cy = Math.floor(y[i] * invCell);
+      const h = ((cx * 73856093) ^ (cy * 19349663)) & HASH_MASK;
+      hashNext[i] = hashHead[h];
+      hashHead[h] = i;
+    }
+
+    let stepShockSum = 0;
+    for (let i = 0; i < N; i++) {
+      const px = x[i], py = y[i], pvx = vx[i], pvy = vy[i];
+      const pm = m[i], pr = rad[i], pmat = mat[i], pT = temp[i];
+      const invMi = 1.0 / pm;
+      const cx = Math.floor(px * invCell);
+      const cy = Math.floor(py * invCell);
+
+      for (let ox = -1; ox <= 1; ox++) {
+        const hx = (cx + ox) * 73856093;
+        for (let oy = -1; oy <= 1; oy++) {
+          const h = (hx ^ ((cy + oy) * 19349663)) & HASH_MASK;
+          for (let j = hashHead[h]; j !== -1; j = hashNext[j]) {
+            if (j <= i) continue;
+            const dx = x[j] - px;
+            const dy = y[j] - py;
+            const h_ij = (pr + rad[j]) * 1.50;
+            const d2 = dx * dx + dy * dy;
+            if (d2 >= h_ij * h_ij || d2 < 1e-10) continue;
+
+            const d = Math.sqrt(d2);
+            const nx = dx / d, ny = dy / d;
+            const w = 1.0 - (d / h_ij);
+
+            const jm = m[j], jmat = mat[j], jT = temp[j];
+            // EOS stiffness: dense iron core resists compression; silicate stretches; hot vapor expands
+            const corePair = (pmat === 0 && jmat === 0);
+            const mixedPair = (pmat === 0 || jmat === 0);
+            const stiff = corePair ? 34.0 : mixedPair ? 25.0 : 13.5;
+            const avgT = 0.5 * (pT + jT);
+            // Mild supercritical vapor thermal pressure boost
+            const vapBoost = avgT > SILICATE_VAPOR_K ? Math.min(3.2, (avgT - SILICATE_VAPOR_K) / 3600) : 0;
+            const fp = (stiff * w * w + vapBoost * w * 1.8) * (pm + jm) * 0.5;
+
+            const dvx = vx[j] - pvx;
+            const dvy = vy[j] - pvy;
+            const vn = dvx * nx + dvy * ny;
+            let fd = 0;
+            if (vn < 0) {
+              const mu = (pm * jm) / (pm + jm);
+              fd = -50.0 * w * vn * mu;
+              if (heatEnabled) {
+                const shock = Math.min(3800, vn * vn * w * 5400 * dt);
+                temp[i] = Math.min(18000, temp[i] + shock);
+                temp[j] = Math.min(18000, temp[j] + shock);
+                stepShockSum += shock * (pm + jm);
+              }
+            }
+
+            const fTot = fp + fd;
+            const invMj = 1.0 / jm;
+            const fx = nx * fTot, fy = ny * fTot;
+            ax[i] -= fx * invMi; ay[i] -= fy * invMi;
+            ax[j] += fx * invMj; ay[j] += fy * invMj;
+          }
+        }
+      }
+    }
+
+    if (heatEnabled) {
+      frameShockHeat += stepShockSum;
+    }
+
+    let maxA2 = 0;
+    for (let i = 0; i < N; i++) {
+      const a2 = ax[i] * ax[i] + ay[i] * ay[i];
+      if (a2 > maxA2) maxA2 = a2;
+    }
+    maxAccelSeen = Math.sqrt(maxA2);
+  }
+
+  function computeEnergyAndAngMom() {
+    let KE = 0, PE = 0, Lz = 0;
+    const soft2 = 0.050 * 0.050;
+    const theta2 = 0.60 * 0.60;
+    for (let i = 0; i < N; i++) {
+      const pm = m[i];
+      KE += 0.5 * pm * (vx[i] * vx[i] + vy[i] * vy[i]);
+      Lz += pm * (x[i] * vy[i] - y[i] * vx[i]);
+      const px = x[i], py = y[i];
+      let pot = 0, sp = 0;
+      qStack[sp++] = 0;
+      while (sp > 0) {
+        const node = qStack[--sp];
+        const nm = qMass[node];
+        if (nm === 0) continue;
+        const body = qBody[node];
+        if (body === i) continue;
+        const dx = qComX[node] - px;
+        const dy = qComY[node] - py;
+        const d2 = dx * dx + dy * dy + soft2;
+        const w = qHalf[node] * 2;
+        if (body >= 0 || (w * w) < theta2 * d2) {
+          pot -= G_CONST * nm / Math.sqrt(d2);
+        } else {
+          const base = node * 4;
+          const c0 = qChild[base], c1 = qChild[base + 1], c2 = qChild[base + 2], c3 = qChild[base + 3];
+          if (c0 >= 0 && sp < 252) qStack[sp++] = c0;
+          if (c1 >= 0 && sp < 252) qStack[sp++] = c1;
+          if (c2 >= 0 && sp < 252) qStack[sp++] = c2;
+          if (c3 >= 0 && sp < 252) qStack[sp++] = c3;
+        }
+      }
+      PE += 0.5 * pm * pot;
+    }
+    return { E: KE + PE, Lz };
+  }
+
+  function stepPhysics(dt) {
+    if (N === 0) return;
+    const halfDt = 0.5 * dt;
+    for (let i = 0; i < N; i++) {
+      vx[i] += ax[i] * halfDt;
+      vy[i] += ay[i] * halfDt;
+      x[i] += vx[i] * dt;
+      y[i] += vy[i] * dt;
+    }
+    computeForces(dt, true);
+    for (let i = 0; i < N; i++) {
+      vx[i] += ax[i] * halfDt;
+      vy[i] += ay[i] * halfDt;
+      const isCore = mat[i] === 0;
+      const floor = isCore ? 1700 : 280;
+      const cool = isCore ? 0.0045 : 0.017;
+      if (temp[i] > floor) {
+        temp[i] = Math.max(floor, temp[i] - (temp[i] - floor) * cool * dt);
+      }
+      // 3D vertical gravity toward equatorial plane + shock thermal expansion
+      const r2d = Math.hypot(x[i] - telemetry.earthX, y[i] - telemetry.earthY);
+      const r3 = Math.sqrt(r2d * r2d + z[i] * z[i] + 0.35);
+      const az = -G_CONST * Math.max(0.5, telemetry.earthMass) * z[i] / (r3 * r3 * r3);
+      const vapZ = temp[i] > SILICATE_VAPOR_K ? (z[i] >= 0 ? 1 : -1) * Math.min(0.65, (temp[i] - SILICATE_VAPOR_K) / 14000) : 0;
+      vz[i] += (az + vapZ) * dt;
+      vz[i] *= (1 - 0.14 * dt);
+      z[i] += vz[i] * dt;
+      if (z[i] > 14) { z[i] = 14; vz[i] *= -0.3; }
+      else if (z[i] < -14) { z[i] = -14; vz[i] *= -0.3; }
+      if (temp[i] > peakTempEver) peakTempEver = temp[i];
+    }
+    simTime += dt;
+  }
+
+  function chooseAdaptiveSubSteps(simDtTotal) {
+    let maxV2 = 0;
+    for (let i = 0; i < N; i++) {
+      const v2 = vx[i] * vx[i] + vy[i] * vy[i];
+      if (v2 > maxV2) maxV2 = v2;
+    }
+    const maxV = Math.sqrt(maxV2);
+    const velNeed = Math.ceil((maxV * simDtTotal) / 0.042);
+    const accNeed = Math.ceil(Math.sqrt(Math.max(0.01, maxAccelSeen) * simDtTotal) * 2.2);
+    return Math.max(2, Math.min(8, Math.max(velNeed, accNeed)));
+  }
+
+  // =========================================================================
+  // MULTI-CLUMP & ORBITAL ELEMENT TRACKER
+  // =========================================================================
+  function computeKeplerOrbit(rx, ry, rvx, rvy, mu) {
+    const r = Math.hypot(rx, ry);
+    if (r < 1e-4 || mu < 1e-4) return null;
+    const v2 = rvx * rvx + rvy * rvy;
+    const h = rx * rvy - ry * rvx;
+    const eps = 0.5 * v2 - mu / r;
+    const a = Math.abs(eps) > 1e-6 ? -mu / (2 * eps) : Infinity;
+    const eSq = Math.max(0, 1 + (2 * eps * h * h) / (mu * mu));
+    const e = Math.sqrt(eSq);
+    const periapsis = (h * h) / (mu * (1 + e));
+    const periodHr = (eps < 0 && Number.isFinite(a) && a > 0)
+      ? (2 * Math.PI * Math.sqrt((a * a * a) / mu)) * T0_HOURS
+      : Infinity;
+    return { a, e, periodHr, periapsis, bound: eps < 0 };
+  }
+
+  function updateClumpsAndTelemetry() {
+    if (N === 0) return;
+    updatePhases();
+
+    const invC = 1.0 / CLUMP_CELL;
+    cHashHead.fill(-1);
+    cVisited.fill(0, 0, N);
+    for (let i = 0; i < N; i++) {
+      const cx = Math.floor(x[i] * invC);
+      const cy = Math.floor(y[i] * invC);
+      const h = ((cx * 73856093) ^ (cy * 19349663)) & 4095;
+      cHashNext[i] = cHashHead[h];
+      cHashHead[h] = i;
+    }
+
+    const found = [];
+    const connDist2 = 0.36 * 0.36;
+    for (let i = 0; i < N; i++) {
+      if (cVisited[i]) continue;
+      let qHead = 0, qTail = 0;
+      cQueue[qTail++] = i;
+      cVisited[i] = 1;
+
+      let cm = 0, ccx = 0, ccy = 0, cvx = 0, cvy = 0, cCore = 0, cMantle = 0;
+      while (qHead < qTail) {
+        const u = cQueue[qHead++];
+        const um = m[u];
+        cm += um;
+        ccx += x[u] * um; ccy += y[u] * um;
+        cvx += vx[u] * um; cvy += vy[u] * um;
+        if (mat[u] === 0) cCore += um; else cMantle += um;
+
+        const ucx = Math.floor(x[u] * invC);
+        const ucy = Math.floor(y[u] * invC);
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let oy = -1; oy <= 1; oy++) {
+            const h = (((ucx + ox) * 73856093) ^ ((ucy + oy) * 19349663)) & 4095;
+            for (let v = cHashHead[h]; v !== -1; v = cHashNext[v]) {
+              if (cVisited[v]) continue;
+              const dx = x[v] - x[u], dy = y[v] - y[u];
+              if (dx * dx + dy * dy <= connDist2) {
+                cVisited[v] = 1;
+                cQueue[qTail++] = v;
+              }
+            }
+          }
+        }
+      }
+
+      if (qTail >= 7 && cm > 0.004) {
+        const invCm = 1.0 / cm;
+        const fx = ccx * invCm, fy = ccy * invCm;
+        let maxD2 = 0;
+        for (let k = 0; k < qTail; k++) {
+          const u = cQueue[k];
+          const d2 = (x[u] - fx) ** 2 + (y[u] - fy) ** 2;
+          if (d2 > maxD2) maxD2 = d2;
+        }
+        found.push({
+          x: fx, y: fy,
+          vx: cvx * invCm, vy: cvy * invCm,
+          r: Math.min(3.5, Math.sqrt(maxD2)),
+          mass: cm,
+          coreMass: cCore,
+          mantleMass: cMantle,
+          coreFrac: cm > 0 ? cCore / cm : 0
+        });
+      }
+    }
+
+    found.sort((a, b) => b.mass - a.mass);
+
+    let earth = found[0];
+    if (!earth) {
+      let tm = 0, ex = 0, ey = 0, evx = 0, evy = 0, cM = 0, mM = 0;
+      for (let i = 0; i < N; i++) {
+        tm += m[i]; ex += x[i] * m[i]; ey += y[i] * m[i]; evx += vx[i] * m[i]; evy += vy[i] * m[i];
+        if (mat[i] === 0) cM += m[i]; else mM += m[i];
+      }
+      if (tm > 0) { ex /= tm; ey /= tm; evx /= tm; evy /= tm; }
+      earth = { x: ex, y: ey, vx: evx, vy: evy, r: 1.0, mass: tm, coreMass: cM, mantleMass: mM, coreFrac: tm > 0 ? cM / tm : 0.32 };
+    }
+
+    telemetry.earthX = earth.x; telemetry.earthY = earth.y;
+    telemetry.earthVx = earth.vx; telemetry.earthVy = earth.vy;
+    telemetry.earthR = earth.r;
+    telemetry.earthMass = earth.mass;
+    telemetry.earthCoreMass = earth.coreMass;
+    telemetry.earthMantleMass = earth.mantleMass;
+
+    // Annotate secondary clumps & Moon-seeds outside Roche limit
+    const annotated = [];
+    let moonIdx = 1;
+    for (let i = 1; i < Math.min(found.length, 4); i++) {
+      const c = found[i];
+      const rx = c.x - earth.x, ry = c.y - earth.y;
+      const dist = Math.hypot(rx, ry);
+      const orb = computeKeplerOrbit(rx, ry, c.vx - earth.vx, c.vy - earth.vy, G_CONST * (earth.mass + c.mass));
+      const isMoonSeed = dist > ROCHE_LIMIT_RE && orb && orb.bound;
+      const label = i === 1 && !isMoonSeed ? "CLUMP-1" : (isMoonSeed ? `MOON-${moonIdx++}` : `CLUMP-${i}`);
+      annotated.push({
+        label,
+        kind: isMoonSeed ? "moon" : "clump",
+        x: c.x, y: c.y, vx: c.vx, vy: c.vy, r: c.r,
+        mass: c.mass, coreFrac: c.coreFrac, dist,
+        a: orb ? orb.a : Infinity,
+        e: orb ? orb.e : 0,
+        periodHr: orb ? orb.periodHr : Infinity,
+        periapsis: orb ? orb.periapsis : dist,
+        bound: orb ? orb.bound : false,
+        recollide: orb ? (orb.periapsis < earth.r + c.r * 0.9) : false
+      });
+    }
+    telemetry.clumps = annotated;
+
+    // Disk mass > Roche, escaping mass, peak temp, and escape velocity contour radius
+    let totalMass = 0, diskMass = 0, escMass = 0, pkT = 0;
+    let ejectaSpeedSum = 0, ejectaSpeedN = 0;
+    const rocheSq = ROCHE_LIMIT_RE * ROCHE_LIMIT_RE;
+    const coreRadSq = Math.max(earth.r * 1.15, 1.35) ** 2;
+    for (let i = 0; i < N; i++) {
+      const pm = m[i];
+      totalMass += pm;
+      if (temp[i] > pkT) pkT = temp[i];
+      const dx = x[i] - earth.x, dy = y[i] - earth.y;
+      const d2 = dx * dx + dy * dy;
+      const d = Math.sqrt(d2 + 1e-6);
+      const dvx = vx[i] - earth.vx, dvy = vy[i] - earth.vy;
+      const v2 = dvx * dvx + dvy * dvy;
+      const specE = 0.5 * v2 - G_CONST * Math.max(0.2, earth.mass) / d;
+      if (specE > 0 && d2 > rocheSq) {
+        escMass += pm;
+      } else if (d2 > rocheSq && d2 > coreRadSq) {
+        diskMass += pm;
+      }
+      if (d > 2.2) {
+        ejectaSpeedSum += Math.sqrt(v2);
+        ejectaSpeedN++;
+      }
+    }
+
+    const avgEjV = ejectaSpeedN > 10 ? Math.max(0.35, ejectaSpeedSum / ejectaSpeedN) : 0.72;
+    telemetry.escRadiusAvg = Math.max(3.4, Math.min(44, (2 * G_CONST * Math.max(0.5, earth.mass)) / (avgEjV * avgEjV)));
+    telemetry.diskMassML = diskMass / LUNAR_MASS_IN_ME;
+    telemetry.escapingPct = totalMass > 0 ? (escMass / totalMass) * 100 : 0;
+    telemetry.peakTempK = pkT;
+
+    const { E, Lz } = computeEnergyAndAngMom();
+    telemetry.eDriftPct = Math.abs(E0) > 1e-8 ? ((E - E0) / Math.abs(E0)) * 100 : 0;
+    telemetry.lDriftPct = Math.abs(L0) > 1e-8 ? ((Lz - L0) / Math.abs(L0)) * 100 : 0;
+  }
+
+  function pickEjectaTracers() {
+    // Pick 6 high-energy mantle particles evenly for trail ribbons
+    const cands = [];
+    for (let i = 0; i < N; i++) {
+      if (mat[i] === 1 && bodyTag[i] === 1) cands.push(i);
+    }
+    const step = Math.max(1, Math.floor(cands.length / 6));
+    for (let k = 0; k < 6; k++) {
+      ejectaIds[k] = cands.length > 0 ? cands[(k * step) % cands.length] : -1;
+    }
+  }
+
+  function recordTrails(dt) {
+    trailAccum += dt;
+    if (trailAccum < 0.14) return;
+    trailAccum = 0;
+    earthTrailX[trailHead] = telemetry.earthX;
+    earthTrailY[trailHead] = telemetry.earthY;
+    const c1 = telemetry.clumps[0];
+    clumpTrailX[trailHead] = c1 ? c1.x : telemetry.earthX;
+    clumpTrailY[trailHead] = c1 ? c1.y : telemetry.earthY;
+    for (let k = 0; k < 6; k++) {
+      const id = ejectaIds[k];
+      if (id >= 0 && id < N) {
+        ejectaTrailX[k][trailHead] = x[id];
+        ejectaTrailY[k][trailHead] = y[id];
+      }
+    }
+    trailHead = (trailHead + 1) % TRAIL_LEN;
+    if (trailCount < TRAIL_LEN) trailCount++;
+  }
+
+  // =========================================================================
+  // STAGED SCENARIO INITIALIZER (PAUSED AT t=0)
+  // =========================================================================
+  function initScenario(resetCamera) {
+    seedRng(state.seed);
+    N = 0;
+    simTime = 0;
+    peakTempEver = 0;
+    frameShockHeat = 0;
+    lastShockSpikeTime = -10;
+    impactCount = 0;
+    impactFlash = 0;
+    shakeMag = 0;
+    shockwaves.length = 0;
+    trailHead = 0;
+    trailCount = 0;
+    trailAccum = 0;
+    stagedBodies = [];
+
+    const p = PRESETS[state.preset] || PRESETS.theia;
+    const mE = 1.0, rE = 1.0;
+    const mT = state.massRatio;
+    const rT = Math.cbrt(mT) * rE;
+    const contactR = rE + rT;
+    const b = Math.sin((state.angle * Math.PI) / 180) * contactR;
+    const sep = Math.max(contactR + 1.05, p.startSep);
+    const vEsc = Math.sqrt((2 * G_CONST * (mE + mT)) / contactR);
+    const vAtContact = vEsc * state.vel;
+    const vSq = Math.max(
+      0.08,
+      vAtContact * vAtContact - (2 * G_CONST * (mE + mT)) / contactR + (2 * G_CONST * (mE + mT)) / sep
+    );
+    const vInit = Math.sqrt(vSq);
+
+    const tx = Math.sqrt(Math.max(0.25, sep * sep - b * b));
+    const ty = -b;
+
+    if (state.preset === "double") {
+      const m1 = mT * 0.72, r1 = Math.cbrt(m1);
+      const m2 = mT * 0.45, r2 = Math.cbrt(m2);
+      const totalM = mE + m1 + m2;
+      const nE = Math.round(state.targetN * (mE / totalM));
+      const n1 = Math.round(state.targetN * (m1 / totalM));
+      const n2 = Math.max(60, state.targetN - nE - n1);
+      const cx = (m1 * tx + m2 * (-tx * 1.15)) / totalM;
+      const cy = (m1 * ty + m2 * (b * 1.35)) / totalM;
+      const cvx = (m1 * (-vInit) + m2 * (vInit * 0.88)) / totalM;
+      addPlanetBody(-cx, -cy, -cvx, 0, mE, rE, state.coreFrac, 4800, 1850, p.earthSpin, nE, 0);
+      addPlanetBody(tx - cx, ty - cy, -vInit - cvx, 0.08, m1, r1, state.coreFrac * 0.9, 3600, 1650, p.theiaSpin, n1, 1);
+      addPlanetBody(-tx * 1.15 - cx, b * 1.35 - cy, vInit * 0.88 - cvx, -0.14, m2, r2, state.coreFrac * 0.85, 3200, 1550, -0.1, n2, 1);
+      stagedBodies = [
+        { label: "EARTH", x: -cx, y: -cy, vx: -cvx, vy: 0, m: mE, r: rE, color: "#00e5ff" },
+        { label: "THEIA-A", x: tx - cx, y: ty - cy, vx: -vInit - cvx, vy: 0.08, m: m1, r: r1, color: "#f59e0b" },
+        { label: "THEIA-B", x: -tx * 1.15 - cx, y: b * 1.35 - cy, vx: vInit * 0.88 - cvx, vy: -0.14, m: m2, r: r2, color: "#4ade80" }
+      ];
+    } else {
+      const totalM = mE + mT;
+      const nE = Math.round(state.targetN * (mE / totalM));
+      const nT = Math.max(80, state.targetN - nE);
+      const cmX = (mT * tx) / totalM;
+      const cmY = (mT * ty) / totalM;
+      const cmVx = (mT * (-vInit)) / totalM;
+      addPlanetBody(-cmX, -cmY, -cmVx, 0, mE, rE, state.coreFrac, 4900, 1850, p.earthSpin, nE, 0);
+      addPlanetBody(tx - cmX, ty - cmY, -vInit - cmVx, 0, mT, rT, state.coreFrac * 0.9, 3600, 1650, p.theiaSpin, nT, 1);
+      stagedBodies = [
+        { label: "EARTH", x: -cmX, y: -cmY, vx: -cmVx, vy: 0, m: mE, r: rE, color: "#00e5ff" },
+        { label: "THEIA", x: tx - cmX, y: ty - cmY, vx: -vInit - cmVx, vy: 0, m: mT, r: rT, color: "#f59e0b" }
+      ];
+    }
+
+    pickEjectaTracers();
+    computeForces(0.015, false);
+    const base = computeEnergyAndAngMom();
+    E0 = base.E;
+    L0 = base.Lz;
+    updateClumpsAndTelemetry();
+    clearRecording();
+    captureSnapshot();
+
+    state.mode = "staged";
+    if (resetCamera) {
+      applyCameraPreset(state.cameraMode, true);
+    }
+    syncModeUI();
+    updateReadouts();
+  }
+
+  function spawnCustomImpactor(wx, wy, wvx, wvy, massRatio) {
+    const count = Math.max(60, Math.min(260, Math.round(massRatio * 900)));
+    const avail = Math.min(count, MAX_PARTICLES - N);
+    if (avail < 30) {
+      showToast("Particle buffer full — reset to launch more");
+      return false;
+    }
+    addPlanetBody(wx, wy, wvx, wvy, massRatio, Math.cbrt(massRatio), state.coreFrac * 0.9, 3800, 1750, 0.15, avail, 2);
+    computeForces(0.014, false);
+    const base = computeEnergyAndAngMom();
+    E0 = base.E;
+    L0 = base.Lz;
+    updateClumpsAndTelemetry();
+    captureSnapshot();
+    addBookmark("CUSTOM", "custom");
+    if (state.mode === "staged") {
+      state.mode = "running";
+      syncModeUI();
+    }
+    showToast(`Launched ${massRatio.toFixed(2)} M⊕ impactor`);
+    return true;
+  }
+
+  // Predict 2-body / multi-body trajectory arc for staged preview
+  function integratePreviewArc(bodies, steps, dt) {
+    const sim = bodies.map(b => ({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, m: b.m, r: b.r, color: b.color, pts: [[b.x, b.y]] }));
+    for (let s = 0; s < steps; s++) {
+      const axArr = new Array(sim.length).fill(0);
+      const ayArr = new Array(sim.length).fill(0);
+      for (let i = 0; i < sim.length; i++) {
+        for (let j = i + 1; j < sim.length; j++) {
+          const dx = sim[j].x - sim[i].x;
+          const dy = sim[j].y - sim[i].y;
+          const d2 = dx * dx + dy * dy + 0.08;
+          const invD = 1 / Math.sqrt(d2);
+          const f = G_CONST * invD * invD * invD;
+          axArr[i] += dx * f * sim[j].m;
+          ayArr[i] += dy * f * sim[j].m;
+          axArr[j] -= dx * f * sim[i].m;
+          ayArr[j] -= dy * f * sim[i].m;
+        }
+      }
+      let collided = false;
+      for (let i = 0; i < sim.length; i++) {
+        sim[i].vx += axArr[i] * dt;
+        sim[i].vy += ayArr[i] * dt;
+        sim[i].x += sim[i].vx * dt;
+        sim[i].y += sim[i].vy * dt;
+        if (s % 2 === 0) sim[i].pts.push([sim[i].x, sim[i].y]);
+      }
+      // Stop arc shortly after primary contact
+      for (let j = 1; j < sim.length; j++) {
+        const d = Math.hypot(sim[j].x - sim[0].x, sim[j].y - sim[0].y);
+        if (d < sim[0].r + sim[j].r * 0.65) { collided = true; break; }
+      }
+      if (collided) break;
+    }
+    return sim;
+  }
+
+  // =========================================================================
+  // PRE-RENDERED THERMAL GLOW SPRITES
+  // =========================================================================
+  function createGlowSprite(r, g, b, innerAlpha) {
+    const c = document.createElement("canvas");
+    c.width = 64; c.height = 64;
+    const gctx = c.getContext("2d");
+    const grad = gctx.createRadialGradient(32, 32, 1, 32, 32, 32);
+    grad.addColorStop(0.0, `rgba(${r},${g},${b},${innerAlpha})`);
+    grad.addColorStop(0.32, `rgba(${r},${g},${b},${innerAlpha * 0.56})`);
+    grad.addColorStop(0.68, `rgba(${r},${g},${b},${innerAlpha * 0.16})`);
+    grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, 64, 64);
+    return c;
+  }
+
+  const SPRITE_CYAN = createGlowSprite(40, 240, 255, 0.60);
+  const SPRITE_RED = createGlowSprite(255, 48, 36, 0.48);
+  const SPRITE_YELLOW = createGlowSprite(255, 228, 96, 0.60);
+  const SPRITE_BLUE = createGlowSprite(72, 148, 255, 0.34);
+
+  // =========================================================================
+  // CANVAS, CAMERA & RESIZEOBSERVER
+  // =========================================================================
+  const canvas = document.getElementById("simCanvas");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const viewport = document.getElementById("viewport");
+
+  let viewW = 640, viewH = 480, dpr = 1;
+  const cam = { x: 0, y: 0, scale: 52, targetX: 0, targetY: 0, targetScale: 52 };
+  const cam3d = { yaw: -0.58, pitch: 0.48, dist: 12.0, targetYaw: -0.58, targetPitch: 0.48, targetDist: 12.0 };
+
+  function fitSize() {
+    const rect = viewport.getBoundingClientRect();
+    viewW = Math.max(100, Math.floor(rect.width));
+    viewH = Math.max(100, Math.floor(rect.height));
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(viewW * dpr);
+    canvas.height = Math.floor(viewH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (state.cameraMode === "wide") {
+      applyCameraPreset("wide", true);
+    }
+  }
+
+  function applyCameraPreset(mode, snap) {
+    state.cameraMode = mode;
+    const minDim = Math.min(viewW, viewH);
+    if (mode === "closeup") {
+      cam.targetX = telemetry.earthX;
+      cam.targetY = telemetry.earthY;
+      cam.targetScale = Math.max(16, minDim / (state.mode === "staged" ? 10.2 : 9.2));
+    } else if (mode === "wide") {
+      cam.targetX = 0;
+      cam.targetY = 0;
+      cam.targetScale = Math.max(2.0, (minDim * 0.78) / 100);
+    } else if (mode === "clump") {
+      const c1 = telemetry.clumps[0];
+      if (c1) {
+        cam.targetX = 0.35 * telemetry.earthX + 0.65 * c1.x;
+        cam.targetY = 0.35 * telemetry.earthY + 0.65 * c1.y;
+      } else {
+        cam.targetX = telemetry.earthX;
+        cam.targetY = telemetry.earthY;
+      }
+      cam.targetScale = Math.max(14, minDim / 10.8);
+    }
+    if (snap) {
+      cam.x = cam.targetX; cam.y = cam.targetY; cam.scale = cam.targetScale;
+    }
+    syncCameraButtons();
+  }
+
+  function worldToScreenX(wx) { return viewW * 0.5 + (wx - cam.x) * cam.scale; }
+  function worldToScreenY(wy) { return viewH * 0.5 - (wy - cam.y) * cam.scale; }
+  function screenToWorldX(sx) { return cam.x + (sx - viewW * 0.5) / cam.scale; }
+  function screenToWorldY(sy) { return cam.y - (sy - viewH * 0.5) / cam.scale; }
+
+  // Color Mapping (4 modes)
+  function getParticleColor(i) {
+    const mode = state.visualMode;
+    const T = temp[i];
+    if (mode === "material") {
+      if (mat[i] === 0) return "#00e5ff";
+      return T > SILICATE_VAPOR_K ? "#fde047" : "#ef4444";
+    }
+    if (mode === "phase") {
+      if (phase[i] === 0) return "#38bdf8";   // Solid
+      if (phase[i] === 1) return "#f97316";   // Molten
+      return T > 7500 ? "#ffffe0" : "#fde047"; // Supercritical Vapor
+    }
+    if (mode === "velocity") {
+      const dvx = vx[i] - telemetry.earthVx;
+      const dvy = vy[i] - telemetry.earthVy;
+      const spd = Math.sqrt(dvx * dvx + dvy * dvy);
+      const t = Math.min(1, spd / 1.9);
+      if (t < 0.25) return "#2563eb";
+      if (t < 0.50) return "#00e5ff";
+      if (t < 0.72) return "#4ade80";
+      if (t < 0.88) return "#facc15";
+      return "#ff3b30";
+    }
+    // Thermal / Core (matching planetary-sim.mp4)
+    if (mat[i] === 0) {
+      if (T > 7200) return "#e6ffff";
+      if (T > 5400) return "#80f8ff";
+      return "#00e8ff";
+    }
+    if (T > 6200) return "#ffffd8";
+    if (T > 4200) return "#ffe866";
+    if (T > 2950) return "#ff9421";
+    if (T > 1600) return "#ff2a2a";
+    if (T > 900) return "#d92121";
+    const dx = x[i] - telemetry.earthX, dy = y[i] - telemetry.earthY;
+    if (dx * dx + dy * dy > 3.8 * 3.8) {
+      return T > 580 ? "#d9f99d" : "#4da6ff";
+    }
+    return "#b91c1c";
+  }
+
+  // Background starfield
+  const stars = [];
+  for (let s = 0; s < 140; s++) {
+    stars.push({ u: Math.random(), v: Math.random(), a: 0.14 + Math.random() * 0.30, sz: Math.random() > 0.82 ? 1.5 : 1.0 });
+  }
+
+  // =========================================================================
+  // RENDERER
+  // =========================================================================
+  const slingState = {
+    active: false, pointerId: -1,
+    startSX: 0, startSY: 0, curSX: 0, curSY: 0,
+    worldX: 0, worldY: 0
+  };
+
+  function drawAxesPlot() {
+    if (!state.showAxes) return;
+    const bound = 50;
+    const x0 = worldToScreenX(-bound), x1 = worldToScreenX(bound);
+    const y0 = worldToScreenY(bound), y1 = worldToScreenY(-bound);
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(74, 222, 128, 0.10)";
+    ctx.lineWidth = 1;
+    const step = cam.scale > 22 ? 5 : cam.scale > 9 ? 10 : 25;
+    ctx.beginPath();
+    for (let g = -bound; g <= bound; g += step) {
+      const gx = worldToScreenX(g), gy = worldToScreenY(g);
+      if (gx >= 0 && gx <= viewW) { ctx.moveTo(gx, Math.max(0, y0)); ctx.lineTo(gx, Math.min(viewH, y1)); }
+      if (gy >= 0 && gy <= viewH) { ctx.moveTo(Math.max(0, x0), gy); ctx.lineTo(Math.min(viewW, x1), gy); }
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = "#4ade80";
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+
+    ctx.fillStyle = "#6ee7b7";
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const ticks = [-50, -25, 0, 25, 50];
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    for (let i = 0; i < ticks.length; i++) {
+      if (i % 2 === 1 && (x1 - x0) < 230) continue;
+      const sx = worldToScreenX(ticks[i]);
+      ctx.beginPath(); ctx.moveTo(sx, y1); ctx.lineTo(sx, y1 + 4); ctx.stroke();
+      if (y1 + 18 < viewH && sx > 14 && sx < viewW - 14) ctx.fillText(String(ticks[i]), sx, y1 + 6);
+    }
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (let i = 0; i < ticks.length; i++) {
+      if (i % 2 === 1 && (y1 - y0) < 230) continue;
+      const sy = worldToScreenY(ticks[i]);
+      ctx.beginPath(); ctx.moveTo(x0, sy); ctx.lineTo(x0 - 4, sy); ctx.stroke();
+      if (x0 - 8 > 22 && sy > 12 && sy < viewH - 12) ctx.fillText(String(ticks[i]), x0 - 7, sy);
+    }
+    ctx.fillStyle = "#86efac";
+    ctx.font = "bold 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    if (y1 + 32 < viewH) {
+      ctx.textAlign = "center"; ctx.textBaseline = "top";
+      ctx.fillText("x (R⊕)", 0.5 * (x0 + x1), y1 + 20);
+    }
+    if (x0 - 38 > 8) {
+      ctx.save();
+      ctx.translate(x0 - 34, 0.5 * (y0 + y1));
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("y (R⊕)", 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawStagedPreview() {
+    if (state.mode !== "staged" || stagedBodies.length < 2) return;
+    const arcs = integratePreviewArc(stagedBodies, 180, 0.03);
+    ctx.save();
+
+    // Predicted approach trajectory arcs
+    for (let i = 0; i < arcs.length; i++) {
+      const a = arcs[i];
+      ctx.strokeStyle = a.color;
+      ctx.globalAlpha = i === 0 ? 0.5 : 0.85;
+      ctx.lineWidth = i === 0 ? 1.2 : 1.75;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      for (let k = 0; k < a.pts.length; k++) {
+        const sx = worldToScreenX(a.pts[k][0]);
+        const sy = worldToScreenY(a.pts[k][1]);
+        if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+
+    // Velocity vector arrows & impact parameter line b
+    const eB = stagedBodies[0], tB = stagedBodies[1];
+    const ex = worldToScreenX(eB.x), ey = worldToScreenY(eB.y);
+    const tx = worldToScreenX(tB.x), ty = worldToScreenY(tB.y);
+
+    // Dashed horizontal impact-parameter guide
+    ctx.strokeStyle = "rgba(245, 158, 11, 0.40)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(ex, ey);
+    ctx.lineTo(ex, ty);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const bRe = Math.abs(tB.y - eB.y);
+    const bTxt = `b=${bRe.toFixed(2)} R⊕`;
+    ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const btw = ctx.measureText(bTxt).width;
+    const blx = ex - eB.r * cam.scale - 14;
+    const bly = 0.5 * (ey + ty);
+    ctx.fillStyle = "rgba(2,6,17,0.9)";
+    ctx.fillRect(blx - btw - 6, bly - 8, btw + 8, 15);
+    ctx.fillStyle = "#fbbf24";
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    ctx.fillText(bTxt, blx - 2, bly - 0.5);
+
+    // Velocity arrows
+    for (let i = 0; i < stagedBodies.length; i++) {
+      const b = stagedBodies[i];
+      const bx = worldToScreenX(b.x), by = worldToScreenY(b.y);
+      const vLen = Math.hypot(b.vx, b.vy);
+      if (vLen < 0.05) continue;
+      const scaleVec = 0.85 * cam.scale;
+      const vxEnd = bx + b.vx * scaleVec;
+      const vyEnd = by - b.vy * scaleVec;
+
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(vxEnd, vyEnd);
+      ctx.stroke();
+
+      // Arrowhead
+      const ang = Math.atan2(vyEnd - by, vxEnd - bx);
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.moveTo(vxEnd, vyEnd);
+      ctx.lineTo(vxEnd - 8 * Math.cos(ang - 0.45), vyEnd - 8 * Math.sin(ang - 0.45));
+      ctx.lineTo(vxEnd - 8 * Math.cos(ang + 0.45), vyEnd - 8 * Math.sin(ang + 0.45));
+      ctx.closePath();
+      ctx.fill();
+
+      // Body label
+      ctx.fillStyle = "rgba(2,6,17,0.85)";
+      const lbl = `${b.label} ${b.m.toFixed(2)}M⊕`;
+      const tw = ctx.measureText(lbl).width;
+      const ly = by - b.r * cam.scale - 14;
+      ctx.fillRect(bx - tw * 0.5 - 3, ly - 9, tw + 6, 13);
+      ctx.fillStyle = b.color;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(lbl, bx, ly - 2.5);
+    }
+    ctx.restore();
+  }
+
+  function project3D(wx, wy, wz, cY, sY, cP, sP, focusX, focusY, dist, fov) {
+    const dx = wx - focusX;
+    const dy = wy - focusY;
+    const dz = wz;
+    // Rotate around Z (yaw)
+    const rx = dx * cY - dy * sY;
+    const ry = dx * sY + dy * cY;
+    // Rotate around X (pitch)
+    const py = ry * sP - dz * cP;
+    const pz = ry * cP + dz * sP + dist;
+    if (pz < 0.35) return null;
+    const sc = fov / pz;
+    return { sx: viewW * 0.5 + rx * sc, sy: viewH * 0.5 + py * sc, depth: pz, scale: sc };
+  }
+
+  function render3D() {
+    cam3d.yaw += (cam3d.targetYaw - cam3d.yaw) * 0.16;
+    cam3d.pitch += (cam3d.targetPitch - cam3d.pitch) * 0.16;
+    cam3d.dist += (cam3d.targetDist - cam3d.dist) * 0.16;
+
+    const cY = Math.cos(cam3d.yaw), sY = Math.sin(cam3d.yaw);
+    const cP = Math.cos(cam3d.pitch), sP = Math.sin(cam3d.pitch);
+    const focusX = state.cameraMode === "wide" ? 0 : telemetry.earthX;
+    const focusY = state.cameraMode === "wide" ? 0 : telemetry.earthY;
+    const minDim = Math.min(viewW, viewH);
+    const fov = minDim * 1.15;
+    const dist = cam3d.dist;
+
+    ctx.fillStyle = "#020611";
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Background stars
+    ctx.fillStyle = "#cbd5e1";
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      ctx.globalAlpha = s.a;
+      ctx.fillRect(s.u * viewW, s.v * viewH, s.sz, s.sz);
+    }
+    ctx.globalAlpha = 1;
+
+    // 3D Equatorial Coordinate Grid Plane (-50..50 R⊕ at z=0)
+    if (state.showAxes) {
+      ctx.save();
+      const bound = 50;
+      const step = dist < 24 ? 10 : 25;
+      ctx.strokeStyle = "rgba(74, 222, 128, 0.16)";
+      ctx.lineWidth = 1;
+      for (let g = -bound; g <= bound; g += step) {
+        const a1 = project3D(g, -bound, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+        const a2 = project3D(g, bound, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+        if (a1 && a2) { ctx.beginPath(); ctx.moveTo(a1.sx, a1.sy); ctx.lineTo(a2.sx, a2.sy); ctx.stroke(); }
+        const b1 = project3D(-bound, g, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+        const b2 = project3D(bound, g, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+        if (b1 && b2) { ctx.beginPath(); ctx.moveTo(b1.sx, b1.sy); ctx.lineTo(b2.sx, b2.sy); ctx.stroke(); }
+      }
+      // Crisp outer border
+      const c0 = project3D(-bound, -bound, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+      const c1 = project3D(bound, -bound, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+      const c2 = project3D(bound, bound, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+      const c3 = project3D(-bound, bound, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+      if (c0 && c1 && c2 && c3) {
+        ctx.strokeStyle = "rgba(74, 222, 128, 0.65)";
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(c0.sx, c0.sy); ctx.lineTo(c1.sx, c1.sy); ctx.lineTo(c2.sx, c2.sy); ctx.lineTo(c3.sx, c3.sy);
+        ctx.closePath(); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3D Roche limit ring (r = 2.9 R⊕ in z=0 plane)
+    if (state.showRoche) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(0, 229, 255, 0.45)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      let started = false;
+      for (let a = 0; a <= 64; a++) {
+        const ang = (a / 64) * Math.PI * 2;
+        const p = project3D(telemetry.earthX + Math.cos(ang) * ROCHE_LIMIT_RE, telemetry.earthY + Math.sin(ang) * ROCHE_LIMIT_RE, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+        if (!p) continue;
+        if (!started) { ctx.moveTo(p.sx, p.sy); started = true; } else ctx.lineTo(p.sx, p.sy);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 3D Staged preview arcs
+    if (state.mode === "staged" && stagedBodies.length >= 2) {
+      const arcs = integratePreviewArc(stagedBodies, 180, 0.03);
+      ctx.save();
+      for (let i = 0; i < arcs.length; i++) {
+        const a = arcs[i];
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = i === 0 ? 1.2 : 1.75;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        let st = false;
+        for (let k = 0; k < a.pts.length; k++) {
+          const p = project3D(a.pts[k][0], a.pts[k][1], 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+          if (!p) continue;
+          if (!st) { ctx.moveTo(p.sx, p.sy); st = true; } else ctx.lineTo(p.sx, p.sy);
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Project all particles & depth-sort back-to-front
+    let visCount = 0;
+    for (let i = 0; i < N; i++) {
+      const dx = x[i] - focusX;
+      const dy = y[i] - focusY;
+      const dz = z[i];
+      const rx = dx * cY - dy * sY;
+      const ry = dx * sY + dy * cY;
+      const py = ry * sP - dz * cP;
+      const pz = ry * cP + dz * sP + dist;
+      if (pz < 0.45) continue;
+      const sc = fov / pz;
+      const sx = viewW * 0.5 + rx * sc;
+      const sy = viewH * 0.5 + py * sc;
+      if (sx < -32 || sx > viewW + 32 || sy < -32 || sy > viewH + 32) continue;
+      projOrder[visCount] = i;
+      projSX[i] = sx;
+      projSY[i] = sy;
+      projDepth[i] = pz;
+      projScale[i] = sc;
+      visCount++;
+    }
+
+    // Sort visible indices by depth descending (far -> near)
+    const slice = projOrder.subarray(0, visCount);
+    slice.sort((a, b) => projDepth[b] - projDepth[a]);
+
+    // Additive glow pass for thermal/phase modes
+    if (state.showGlow && (state.visualMode === "thermal" || state.visualMode === "phase")) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const stride = visCount > 1100 ? 2 : 1;
+      for (let k = 0; k < visCount; k += stride) {
+        const i = slice[k];
+        const sc = projScale[i];
+        const T = temp[i];
+        const sz = Math.max(5, Math.min(34, sc * (mat[i] === 0 ? 0.50 : 0.44)));
+        let sprite = SPRITE_BLUE;
+        if (state.visualMode === "phase") {
+          sprite = phase[i] === 2 ? SPRITE_YELLOW : phase[i] === 1 ? SPRITE_RED : SPRITE_BLUE;
+        } else if (mat[i] === 0) {
+          sprite = SPRITE_CYAN;
+        } else if (T > 4000) {
+          sprite = SPRITE_YELLOW;
+        } else if (T > 1500) {
+          sprite = SPRITE_RED;
+        }
+        ctx.drawImage(sprite, projSX[i] - sz * 0.5, projSY[i] - sz * 0.5, sz, sz);
+      }
+      ctx.restore();
+    }
+
+    // Crisp depth-scaled particle cores
+    for (let k = 0; k < visCount; k++) {
+      const i = slice[k];
+      const sc = projScale[i];
+      const r = Math.max(1.0, Math.min(3.8, sc * (mat[i] === 0 ? 0.056 : 0.046)));
+      ctx.fillStyle = getParticleColor(i);
+      if (r >= 1.5) {
+        ctx.beginPath();
+        ctx.arc(projSX[i], projSY[i], r, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(projSX[i] - r, projSY[i] - r, r * 2, r * 2);
+      }
+    }
+
+    // 3D Clump markers
+    if (state.showClumps && state.mode !== "staged") {
+      ctx.save();
+      ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      for (let i = 0; i < telemetry.clumps.length; i++) {
+        const c = telemetry.clumps[i];
+        const p = project3D(c.x, c.y, 0, cY, sY, cP, sP, focusX, focusY, dist, fov);
+        if (!p) continue;
+        const col = c.kind === "moon" ? "#4ade80" : "#facc15";
+        const boxR = Math.max(7, Math.min(34, c.r * p.scale * 1.1));
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.25;
+        ctx.strokeRect(p.sx - boxR, p.sy - boxR, boxR * 2, boxR * 2);
+        ctx.fillStyle = col;
+        ctx.fillText(`${c.label} ${(c.mass / LUNAR_MASS_IN_ME).toFixed(1)}M_L`, p.sx - boxR, p.sy - boxR - 3);
+      }
+      ctx.restore();
+    }
+
+    if (state.showShock && impactFlash > 0.01) {
+      ctx.fillStyle = `rgba(255, 240, 200, ${impactFlash * 0.14})`;
+      ctx.fillRect(0, 0, viewW, viewH);
+      impactFlash *= 0.85;
+    }
+  }
+
+  function render() {
+    if (state.is3D) { render3D(); return; }
+    // Camera tracking
+    if (state.cameraMode === "closeup") {
+      cam.targetX = telemetry.earthX;
+      cam.targetY = telemetry.earthY;
+    } else if (state.cameraMode === "clump") {
+      const c1 = telemetry.clumps[0];
+      if (c1) {
+        cam.targetX = 0.35 * telemetry.earthX + 0.65 * c1.x;
+        cam.targetY = 0.35 * telemetry.earthY + 0.65 * c1.y;
+      } else {
+        cam.targetX = telemetry.earthX;
+        cam.targetY = telemetry.earthY;
+      }
+    }
+    const lerp = state.cameraMode === "free" ? 1.0 : 0.14;
+    cam.x += (cam.targetX - cam.x) * lerp;
+    cam.y += (cam.targetY - cam.y) * lerp;
+    cam.scale += (cam.targetScale - cam.scale) * lerp;
+
+    // Subtle damped impact camera shake
+    let shakeX = 0, shakeY = 0;
+    if (state.showShock && shakeMag > 0.15) {
+      shakeX = (Math.random() - 0.5) * shakeMag * 2;
+      shakeY = (Math.random() - 0.5) * shakeMag * 2;
+      shakeMag *= 0.86;
+    } else {
+      shakeMag = 0;
+    }
+
+    ctx.save();
+    ctx.fillStyle = "#020611";
+    ctx.fillRect(0, 0, viewW, viewH);
+    if (shakeX !== 0 || shakeY !== 0) ctx.translate(shakeX, shakeY);
+
+    // Starfield
+    ctx.fillStyle = "#cbd5e1";
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      ctx.globalAlpha = s.a;
+      ctx.fillRect(s.u * viewW, s.v * viewH, s.sz, s.sz);
+    }
+    ctx.globalAlpha = 1;
+
+    drawAxesPlot();
+
+    const ex = worldToScreenX(telemetry.earthX);
+    const ey = worldToScreenY(telemetry.earthY);
+
+    // Escape velocity contour ring
+    if (state.showEscContour && state.mode !== "staged") {
+      const er = telemetry.escRadiusAvg * cam.scale;
+      if (er > 18 && er < Math.max(viewW, viewH) * 2.2) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(245, 158, 11, 0.25)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 6]);
+        ctx.beginPath();
+        ctx.arc(ex, ey, er, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(245, 158, 11, 0.65)";
+        ctx.font = "9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "top";
+        ctx.fillText(`v_esc CONTOUR (${telemetry.escRadiusAvg.toFixed(1)} R⊕)`, ex, ey + er + 3);
+        ctx.restore();
+      }
+    }
+
+    // Roche limit ring
+    if (state.showRoche) {
+      const rr = ROCHE_LIMIT_RE * cam.scale;
+      if (rr > 8 && rr < Math.max(viewW, viewH) * 2.5) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(0, 229, 255, 0.36)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(ex, ey, rr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (rr > 30) {
+          const lx = ex + rr * 0.73;
+          const ly = ey - rr * 0.73;
+          ctx.fillStyle = "rgba(2, 6, 17, 0.88)";
+          ctx.fillRect(lx - 2, ly - 13, 84, 14);
+          ctx.fillStyle = "rgba(0, 229, 255, 0.88)";
+          ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+          ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+          ctx.fillText("ROCHE 2.9 R⊕", lx + 1, ly - 1);
+        }
+        ctx.restore();
+      }
+    }
+
+    // Persistent orbital trail ribbons
+    if (state.showTrails && trailCount > 1) {
+      ctx.save();
+      // Ejecta sample ribbons
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 6; k++) {
+        ctx.strokeStyle = "rgba(255, 228, 96, 0.24)";
+        ctx.beginPath();
+        for (let t = 0; t < trailCount; t++) {
+          const idx = (trailHead - trailCount + t + TRAIL_LEN) % TRAIL_LEN;
+          const sx = worldToScreenX(ejectaTrailX[k][idx]);
+          const sy = worldToScreenY(ejectaTrailY[k][idx]);
+          if (t === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+      }
+      // Earth COM ribbon
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "rgba(239, 68, 68, 0.45)";
+      ctx.beginPath();
+      for (let t = 0; t < trailCount; t++) {
+        const idx = (trailHead - trailCount + t + TRAIL_LEN) % TRAIL_LEN;
+        const sx = worldToScreenX(earthTrailX[idx]);
+        const sy = worldToScreenY(earthTrailY[idx]);
+        if (t === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+      // Secondary Clump ribbon
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.65)";
+      ctx.beginPath();
+      for (let t = 0; t < trailCount; t++) {
+        const idx = (trailHead - trailCount + t + TRAIL_LEN) % TRAIL_LEN;
+        const sx = worldToScreenX(clumpTrailX[idx]);
+        const sy = worldToScreenY(clumpTrailY[idx]);
+        if (t === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Pass 1: Thermal blackbody glow sprites
+    if (state.showGlow && (state.visualMode === "thermal" || state.visualMode === "phase")) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const haloScale = Math.max(0.28, Math.min(1.45, cam.scale / 52));
+      const stride = N > 1200 ? 2 : 1;
+      for (let i = 0; i < N; i += stride) {
+        const sx = worldToScreenX(x[i]);
+        const sy = worldToScreenY(y[i]);
+        if (sx < -40 || sx > viewW + 40 || sy < -40 || sy > viewH + 40) continue;
+        const T = temp[i];
+        let sprite, size;
+        if (state.visualMode === "phase") {
+          sprite = phase[i] === 2 ? SPRITE_YELLOW : phase[i] === 1 ? SPRITE_RED : SPRITE_BLUE;
+          size = (phase[i] === 2 ? 26 : 20) * haloScale;
+        } else if (mat[i] === 0) {
+          sprite = SPRITE_CYAN;
+          size = (26 + (T > 5500 ? 8 : 0)) * haloScale;
+        } else if (T > 4000) {
+          sprite = SPRITE_YELLOW;
+          size = 25 * haloScale;
+        } else if (T > 1500) {
+          sprite = SPRITE_RED;
+          size = 26 * haloScale;
+        } else {
+          sprite = SPRITE_BLUE;
+          size = 13 * haloScale;
+        }
+        ctx.drawImage(sprite, sx - size * 0.5, sy - size * 0.5, size, size);
+      }
+      ctx.restore();
+    }
+
+    // Pass 2: Crisp particle cores
+    const dotR = Math.max(1.1, Math.min(2.6, cam.scale * 0.044));
+    const useCircles = dotR >= 1.6;
+    for (let i = 0; i < N; i++) {
+      const sx = worldToScreenX(x[i]);
+      const sy = worldToScreenY(y[i]);
+      if (sx < -8 || sx > viewW + 8 || sy < -8 || sy > viewH + 8) continue;
+      ctx.fillStyle = getParticleColor(i);
+      const r = mat[i] === 0 ? dotR * 1.12 : dotR;
+      if (useCircles) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+      }
+    }
+
+    // Expanding shockwave rings
+    if (state.showShock && shockwaves.length > 0) {
+      ctx.save();
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        const sx = worldToScreenX(sw.x), sy = worldToScreenY(sw.y);
+        const sr = sw.r * cam.scale;
+        ctx.strokeStyle = sw.color;
+        ctx.globalAlpha = Math.max(0, sw.alpha);
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.stroke();
+        sw.r += 0.16;
+        sw.alpha *= 0.94;
+        if (sw.alpha < 0.03 || sw.r > sw.maxR) shockwaves.splice(i, 1);
+      }
+      ctx.restore();
+    }
+
+    // Staged start trajectory preview
+    drawStagedPreview();
+
+    // Detected Clump & Moon-Seed Markers (during active/paused/replay)
+    if (state.showClumps && state.mode !== "staged") {
+      ctx.save();
+      ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+
+      // Earth ring
+      const er = Math.max(10, telemetry.earthR * cam.scale * 1.05);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(ex, ey, er, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(255,255,255,0.65)";
+      ctx.fillText(`EARTH ${telemetry.earthMass.toFixed(2)}M⊕`, ex - er, ey - er - 3);
+
+      // Clumps & Moon-seeds
+      for (let i = 0; i < telemetry.clumps.length; i++) {
+        const c = telemetry.clumps[i];
+        const cx2 = worldToScreenX(c.x), cy2 = worldToScreenY(c.y);
+        const cr2 = Math.max(8, c.r * cam.scale * 1.25);
+        const col = c.kind === "moon" ? "#4ade80" : "#facc15";
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.3;
+        ctx.strokeRect(cx2 - cr2, cy2 - cr2, cr2 * 2, cr2 * 2);
+        const lbl = `${c.label} ${(c.mass / LUNAR_MASS_IN_ME).toFixed(1)}M_L`;
+        ctx.fillStyle = "rgba(2,6,17,0.85)";
+        const tw = ctx.measureText(lbl).width;
+        ctx.fillRect(cx2 - cr2, cy2 - cr2 - 14, tw + 4, 13);
+        ctx.fillStyle = col;
+        ctx.fillText(lbl, cx2 - cr2 + 2, cy2 - cr2 - 2);
+      }
+      ctx.restore();
+    }
+
+    // Slingshot Launch Mode Preview with Predicted Periapsis / Hit Arc
+    if (slingState.active) {
+      const sx = slingState.startSX, sy = slingState.startSY;
+      const cx = slingState.curSX, cy = slingState.curSY;
+      const dx = sx - cx, dy = sy - cy;
+      const dist = Math.hypot(dx, dy);
+      const velNorm = Math.min(3.0, dist * 0.015);
+      const ang = Math.atan2(-dy, dx);
+      const vWorld = velNorm * Math.SQRT2;
+      const wvx = telemetry.earthVx + Math.cos(ang) * vWorld;
+      const wvy = telemetry.earthVy + Math.sin(ang) * vWorld;
+      const rx = slingState.worldX - telemetry.earthX;
+      const ry = slingState.worldY - telemetry.earthY;
+      const orb = computeKeplerOrbit(rx, ry, wvx - telemetry.earthVx, wvy - telemetry.earthVy, G_CONST * (telemetry.earthMass + state.launchMass));
+      const directHit = orb && orb.periapsis < telemetry.earthR + Math.cbrt(state.launchMass) * 0.8;
+
+      // Predict short trajectory arc relative to Earth
+      const preview = integratePreviewArc([
+        { x: telemetry.earthX, y: telemetry.earthY, vx: telemetry.earthVx, vy: telemetry.earthVy, m: telemetry.earthMass, r: telemetry.earthR, color: "#00e5ff" },
+        { x: slingState.worldX, y: slingState.worldY, vx: wvx, vy: wvy, m: state.launchMass, r: Math.cbrt(state.launchMass), color: directHit ? "#ef4444" : "#4ade80" }
+      ], 140, 0.03);
+
+      ctx.save();
+      ctx.strokeStyle = directHit ? "#ef4444" : "#4ade80";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      for (let k = 0; k < preview[1].pts.length; k++) {
+        const px = worldToScreenX(preview[1].pts[k][0]);
+        const py = worldToScreenY(preview[1].pts[k][1]);
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Body preview
+      const rPx = Math.max(6, Math.cbrt(state.launchMass) * cam.scale);
+      ctx.fillStyle = directHit ? "rgba(239,68,68,0.22)" : "rgba(245,158,11,0.22)";
+      ctx.strokeStyle = directHit ? "#ef4444" : "#f59e0b";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+
+      // Pull-back line & launch arrow
+      ctx.strokeStyle = "rgba(245,158,11,0.55)";
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(sx, sy); ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = "#00e5ff";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + dx * 1.15, sy + dy * 1.15); ctx.stroke();
+
+      const statusTxt = directHit
+        ? `HIT! r_p=${orb.periapsis.toFixed(2)} R⊕`
+        : orb && orb.bound ? `ORBIT e=${orb.e.toFixed(2)} r_p=${orb.periapsis.toFixed(1)}` : "HYPERBOLIC ESCAPE";
+      const line1 = `v=${velNorm.toFixed(2)} v_esc (${(velNorm * V_ESC_KM_S).toFixed(1)} km/s)`;
+      ctx.fillStyle = "#0a0e16";
+      ctx.fillRect(sx + 12, sy - 38, 178, 32);
+      ctx.strokeStyle = directHit ? "#ef4444" : "#f59e0b";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 12, sy - 38, 178, 32);
+      ctx.font = "bold 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillStyle = "#fbbf24";
+      ctx.fillText(line1, sx + 17, sy - 34);
+      ctx.fillStyle = directHit ? "#fca5a5" : "#86efac";
+      ctx.fillText(statusTxt, sx + 17, sy - 20);
+      ctx.restore();
+    }
+
+    // Brief subtle impact flash overlay
+    if (state.showShock && impactFlash > 0.01) {
+      ctx.fillStyle = `rgba(255, 240, 200, ${impactFlash * 0.14})`;
+      ctx.fillRect(-10, -10, viewW + 20, viewH + 20);
+      impactFlash *= 0.85;
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // POINTEREVENTS (PAN, PINCH-ZOOM, WHEEL, SLINGSHOT)
+  // =========================================================================
+  const activePointers = new Map();
+  let lastPinchDist = 0;
+
+  function onPointerDown(e) {
+    canvas.setPointerCapture(e.pointerId);
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    activePointers.set(e.pointerId, { x: sx, y: sy });
+
+    if (state.interactMode === "launch" && activePointers.size === 1) {
+      slingState.active = true;
+      slingState.pointerId = e.pointerId;
+      slingState.startSX = sx; slingState.startSY = sy;
+      slingState.curSX = sx; slingState.curSY = sy;
+      slingState.worldX = screenToWorldX(sx);
+      slingState.worldY = screenToWorldY(sy);
+      return;
+    }
+    if (activePointers.size === 2) {
+      slingState.active = false;
+      const pts = Array.from(activePointers.values());
+      lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    } else if (activePointers.size === 1) {
+      canvas.classList.add("dragging");
+      state.cameraMode = "free";
+      syncCameraButtons();
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!activePointers.has(e.pointerId)) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const prev = activePointers.get(e.pointerId);
+
+    if (slingState.active && e.pointerId === slingState.pointerId) {
+      slingState.curSX = sx; slingState.curSY = sy;
+      activePointers.set(e.pointerId, { x: sx, y: sy });
+      return;
+    }
+
+    if (activePointers.size === 1) {
+      if (state.is3D) {
+        cam3d.targetYaw += (sx - prev.x) * 0.0085;
+        cam3d.targetPitch = Math.max(-1.45, Math.min(1.52, cam3d.targetPitch + (sy - prev.y) * 0.0085));
+        cam3d.yaw = cam3d.targetYaw;
+        cam3d.pitch = cam3d.targetPitch;
+      } else {
+        cam.x -= (sx - prev.x) / cam.scale;
+        cam.y += (sy - prev.y) / cam.scale;
+        cam.targetX = cam.x; cam.targetY = cam.y;
+      }
+      activePointers.set(e.pointerId, { x: sx, y: sy });
+    } else if (activePointers.size === 2) {
+      activePointers.set(e.pointerId, { x: sx, y: sy });
+      const pts = Array.from(activePointers.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (lastPinchDist > 8 && dist > 8) {
+        const midX = 0.5 * (pts[0].x + pts[1].x);
+        const midY = 0.5 * (pts[0].y + pts[1].y);
+        const wx = screenToWorldX(midX), wy = screenToWorldY(midY);
+        if (state.is3D) {
+          cam3d.dist = Math.max(3.5, Math.min(140, cam3d.dist / (dist / lastPinchDist)));
+          cam3d.targetDist = cam3d.dist;
+        } else {
+          cam.scale = Math.max(1.5, Math.min(260, cam.scale * (dist / lastPinchDist)));
+          cam.targetScale = cam.scale;
+        }
+        cam.x = wx - (midX - viewW * 0.5) / cam.scale;
+        cam.y = wy + (midY - viewH * 0.5) / cam.scale;
+        cam.targetX = cam.x; cam.targetY = cam.y;
+        state.cameraMode = "free";
+        syncCameraButtons();
+      }
+      lastPinchDist = dist;
+    }
+  }
+
+  function onPointerUpOrCancel(e) {
+    if (slingState.active && e.pointerId === slingState.pointerId) {
+      const dx = slingState.startSX - slingState.curSX;
+      const dy = slingState.startSY - slingState.curSY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 6) {
+        const velNorm = Math.min(3.0, dist * 0.015);
+        const ang = Math.atan2(-dy, dx);
+        const vWorld = velNorm * Math.SQRT2;
+        const wvx = telemetry.earthVx + Math.cos(ang) * vWorld;
+        const wvy = telemetry.earthVy + Math.sin(ang) * vWorld;
+        spawnCustomImpactor(slingState.worldX, slingState.worldY, wvx, wvy, state.launchMass);
+        updateReadouts();
+      }
+      slingState.active = false;
+      slingState.pointerId = -1;
+    }
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      canvas.classList.remove("dragging");
+      lastPinchDist = 0;
+    }
+    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+  }
+
+  function onWheel(e) {
+    e.preventDefault();
+    if (state.is3D) {
+      const f = e.deltaY < 0 ? 0.88 : 1.14;
+      cam3d.dist = Math.max(3.5, Math.min(140, cam3d.dist * f));
+      cam3d.targetDist = cam3d.dist;
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const wx = screenToWorldX(sx), wy = screenToWorldY(sy);
+    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+    cam.scale = Math.max(1.5, Math.min(260, cam.scale * factor));
+    cam.targetScale = cam.scale;
+    cam.x = wx - (sx - viewW * 0.5) / cam.scale;
+    cam.y = wy + (sy - viewH * 0.5) / cam.scale;
+    cam.targetX = cam.x; cam.targetY = cam.y;
+    state.cameraMode = "free";
+    syncCameraButtons();
+  }
+
+  canvas.addEventListener("pointerdown", onPointerDown);
+  canvas.addEventListener("pointermove", onPointerMove);
+  canvas.addEventListener("pointerup", onPointerUpOrCancel);
+  canvas.addEventListener("pointercancel", onPointerUpOrCancel);
+  canvas.addEventListener("wheel", onWheel, { passive: false });
+
+  // =========================================================================
+  // UI ELEMENTS & HELPERS
+  // =========================================================================
+  const el = {
+    statusDot: document.getElementById("statusDot"),
+    statePill: document.getElementById("statePill"),
+    btnPlay: document.getElementById("btnPlay"),
+    btnStep: document.getElementById("btnStep"),
+    btnReset: document.getElementById("btnReset"),
+    btnView3D: document.getElementById("btnView3D"),
+    hud3DAngles: document.getElementById("hud3DAngles"),
+    btn3DTop: document.getElementById("btn3DTop"),
+    btn3DEdge: document.getElementById("btn3DEdge"),
+    btn3DTilt: document.getElementById("btn3DTilt"),
+    btnLaunch: document.getElementById("btnLaunch"),
+    btnCancelLaunch: document.getElementById("btnCancelLaunch"),
+    btnSidebar: document.getElementById("btnSidebar"),
+    sidebar: document.getElementById("sidebar"),
+    stagedCta: document.getElementById("stagedCta"),
+    stagedInfo: document.getElementById("stagedInfo"),
+    btnStartOverlay: document.getElementById("btnStartOverlay"),
+    hudTime: document.getElementById("hudTime"),
+    hudN: document.getElementById("hudN"),
+    hudSub: document.getElementById("hudSub"),
+    hudFps: document.getElementById("hudFps"),
+    hudVisualMode: document.getElementById("hudVisualMode"),
+    hudCamMode: document.getElementById("hudCamMode"),
+    hudSeed: document.getElementById("hudSeed"),
+    hudLaunchBanner: document.getElementById("hudLaunchBanner"),
+    hudLaunchMass: document.getElementById("hudLaunchMass"),
+    btnReplayPlay: document.getElementById("btnReplayPlay"),
+    replayReadout: document.getElementById("replayReadout"),
+    selReplaySpeed: document.getElementById("selReplaySpeed"),
+    btnBookmarkAdd: document.getElementById("btnBookmarkAdd"),
+    btnBranch: document.getElementById("btnBranch"),
+    replayScrubber: document.getElementById("replayScrubber"),
+    bookmarkTrack: document.getElementById("bookmarkTrack"),
+    bookmarkChips: document.getElementById("bookmarkChips"),
+    selPreset: document.getElementById("selPreset"),
+    presetDesc: document.getElementById("presetDesc"),
+    inpSeed: document.getElementById("inpSeed"),
+    btnSeedRand: document.getElementById("btnSeedRand"),
+    btnStageReset: document.getElementById("btnStageReset"),
+    slAngle: document.getElementById("slAngle"), valAngle: document.getElementById("valAngle"),
+    slVel: document.getElementById("slVel"), valVel: document.getElementById("valVel"),
+    slMass: document.getElementById("slMass"), valMass: document.getElementById("valMass"),
+    slCore: document.getElementById("slCore"), valCore: document.getElementById("valCore"),
+    slParticles: document.getElementById("slParticles"), valParticles: document.getElementById("valParticles"),
+    slTimeScale: document.getElementById("slTimeScale"), valTimeScale: document.getElementById("valTimeScale"),
+    slLaunchMass: document.getElementById("slLaunchMass"), valLaunchMass: document.getElementById("valLaunchMass"),
+    btnModePan: document.getElementById("btnModePan"),
+    btnModeLaunch: document.getElementById("btnModeLaunch"),
+    btnZoomIn: document.getElementById("btnZoomIn"),
+    btnZoomOut: document.getElementById("btnZoomOut"),
+    btnQuickWide: document.getElementById("btnQuickWide"),
+    btnQuickClose: document.getElementById("btnQuickClose"),
+    chkAxes: document.getElementById("chkAxes"),
+    chkRoche: document.getElementById("chkRoche"),
+    chkEscContour: document.getElementById("chkEscContour"),
+    chkTrails: document.getElementById("chkTrails"),
+    chkClumps: document.getElementById("chkClumps"),
+    chkShock: document.getElementById("chkShock"),
+    chkGlow: document.getElementById("chkGlow"),
+    legendBar: document.getElementById("legendBar"),
+    telTime: document.getElementById("telTime"),
+    telEarthMass: document.getElementById("telEarthMass"),
+    telCoreMantle: document.getElementById("telCoreMantle"),
+    telDiskMass: document.getElementById("telDiskMass"),
+    telEscaping: document.getElementById("telEscaping"),
+    telPeakTemp: document.getElementById("telPeakTemp"),
+    telPhases: document.getElementById("telPhases"),
+    telSub: document.getElementById("telSub"),
+    telEDrift: document.getElementById("telEDrift"),
+    telLDrift: document.getElementById("telLDrift"),
+    telRec: document.getElementById("telRec"),
+    telPerf: document.getElementById("telPerf"),
+    clumpList: document.getElementById("clumpList"),
+    btnSaveRun: document.getElementById("btnSaveRun"),
+    slotList: document.getElementById("slotList"),
+    tkMe: document.getElementById("tkMe"),
+    tkDisk: document.getElementById("tkDisk"),
+    tkEsc: document.getElementById("tkEsc"),
+    tkTemp: document.getElementById("tkTemp"),
+    tkVap: document.getElementById("tkVap"),
+    tkDL: document.getElementById("tkDL"),
+    tkDE: document.getElementById("tkDE"),
+    toast: document.getElementById("toast")
+  };
+
+  let toastTimer = 0;
+  function showToast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.remove("show"), 2100);
+  }
+
+  function syncModeUI() {
+    const m = state.mode;
+    el.statusDot.className = "status-dot " + (m === "running" ? "running" : m === "replay" ? "replay" : "paused");
+    el.statePill.className = "state-pill " + (m === "running" ? "running" : m === "replay" ? "replay" : "");
+    el.statePill.textContent = m === "staged" ? "STAGED" : m === "running" ? "LIVE" : m === "replay" ? "REPLAY" : "PAUSED";
+    el.btnPlay.textContent = m === "running" ? "PAUSE" : (m === "staged" ? "START" : "RESUME");
+    el.btnPlay.classList.toggle("primary-start", m !== "running");
+    el.stagedCta.classList.toggle("hidden-el", m !== "staged");
+    if (m === "staged") {
+      const b = Math.sin((state.angle * Math.PI) / 180) * (1 + Math.cbrt(state.massRatio));
+      el.stagedInfo.textContent = `STAGED · θ=${state.angle}° · v=${state.vel.toFixed(2)} v_esc · b=${b.toFixed(2)} R⊕`;
+    }
+  }
+
+  function syncReplayUI() {
+    const total = snapshots.length;
+    const hasRec = total > 1;
+    el.replayScrubber.disabled = !hasRec;
+    el.btnReplayPlay.disabled = !hasRec;
+    el.btnBookmarkAdd.disabled = total === 0;
+    el.btnBranch.disabled = !(state.mode === "replay" || (state.mode === "paused" && state.replayIdx < total - 1));
+    el.replayScrubber.max = String(Math.max(0, total - 1));
+    el.replayScrubber.value = String(Math.max(0, Math.min(total - 1, state.replayIdx)));
+
+    const curT = total > 0 && snapshots[state.replayIdx] ? snapshots[state.replayIdx].t * T0_HOURS : 0;
+    const endT = total > 0 ? snapshots[total - 1].t * T0_HOURS : 0;
+    el.replayReadout.textContent = `${curT.toFixed(2)}h / ${endT.toFixed(2)}h [${total}]`;
+    el.btnReplayPlay.textContent = state.replayPlaying ? "❚❚ REPLAY" : "▶ REPLAY";
+    el.telRec.textContent = `${total} / ${MAX_SNAPSHOTS}`;
+
+    // Render bookmark ticks & quick-jump chips
+    el.bookmarkTrack.innerHTML = "";
+    el.bookmarkChips.innerHTML = "";
+    const denom = Math.max(1, total - 1);
+    for (let i = 0; i < bookmarks.length; i++) {
+      const bm = bookmarks[i];
+      const pct = (bm.idx / denom) * 100;
+      const tick = document.createElement("span");
+      tick.className = `bm-tick ${bm.kind}`;
+      tick.style.left = `${pct}%`;
+      el.bookmarkTrack.appendChild(tick);
+
+      const chip = document.createElement("button");
+      chip.className = `bm-chip ${bm.kind}`;
+      chip.textContent = `${bm.label} ${bm.timeHr.toFixed(1)}h`;
+      chip.addEventListener("click", () => {
+        state.mode = "replay";
+        state.replayPlaying = false;
+        applySnapshot(bm.idx);
+        syncModeUI();
+      });
+      el.bookmarkChips.appendChild(chip);
+    }
+  }
+
+  function renderLegend() {
+    if (state.visualMode === "thermal") {
+      el.legendBar.innerHTML = `<div class="swatch-row">
+        <span class="swatch"><i style="background:#00e8ff"></i>Iron Core</span>
+        <span class="swatch"><i style="background:#ff2a2a"></i>Silicate Mantle</span>
+        <span class="swatch"><i style="background:#ffe866"></i>Shock Ejecta</span>
+        <span class="swatch"><i style="background:#4da6ff"></i>Cooled Debris</span>
+      </div>`;
+    } else if (state.visualMode === "phase") {
+      el.legendBar.innerHTML = `<div class="swatch-row">
+        <span class="swatch"><i style="background:#38bdf8"></i>Solid (&lt;1.3kK)</span>
+        <span class="swatch"><i style="background:#f97316"></i>Molten</span>
+        <span class="swatch"><i style="background:#fde047"></i>Vapor (&gt;3.6kK)</span>
+        <span class="swatch"><i style="background:#ffffe0"></i>&gt;7.5kK Plasma</span>
+      </div>`;
+    } else if (state.visualMode === "velocity") {
+      el.legendBar.innerHTML = `<div class="swatch-row">
+        <span class="swatch"><i style="background:#2563eb"></i>Bound</span>
+        <span class="swatch"><i style="background:#00e5ff"></i>0.4 v_esc</span>
+        <span class="swatch"><i style="background:#4ade80"></i>0.8 v_esc</span>
+        <span class="swatch"><i style="background:#facc15"></i>1.1 v_esc</span>
+        <span class="swatch"><i style="background:#ff3b30"></i>Escape</span>
+      </div>`;
+    } else {
+      el.legendBar.innerHTML = `<div class="swatch-row">
+        <span class="swatch"><i style="background:#00e5ff"></i>Iron Core</span>
+        <span class="swatch"><i style="background:#ef4444"></i>Silicate Mantle</span>
+        <span class="swatch"><i style="background:#fde047"></i>Vapor / Shock</span>
+      </div>`;
+    }
+  }
+
+  function syncInteractMode() {
+    const isLaunch = state.interactMode === "launch";
+    canvas.classList.toggle("launch-mode", isLaunch);
+    el.btnLaunch.classList.toggle("launch-active", isLaunch);
+    el.btnModePan.classList.toggle("active", !isLaunch);
+    el.btnModeLaunch.classList.toggle("launch-active", isLaunch);
+    el.hudLaunchBanner.classList.toggle("hidden-el", !isLaunch);
+    el.hudLaunchMass.textContent = state.launchMass.toFixed(2);
+  }
+
+  function syncCameraButtons() {
+    document.querySelectorAll(".cam-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.cam === state.cameraMode);
+    });
+    const labels = { closeup: "CLOSE-UP", wide: "WIDE DISK", clump: "CLUMP", free: "FREE" };
+    el.hudCamMode.textContent = labels[state.cameraMode] || "FREE";
+  }
+
+  let currentFps = 60;
+  function updateReadouts() {
+    const hours = simTime * T0_HOURS;
+    el.hudTime.textContent = `${hours.toFixed(2)}h`;
+    el.hudN.textContent = String(N);
+    el.hudSub.textContent = `${lastSubSteps}×`;
+    el.hudFps.textContent = String(Math.round(currentFps));
+    el.hudSeed.textContent = String(state.seed);
+
+    el.telTime.textContent = `${hours.toFixed(2)} hr`;
+    el.telEarthMass.textContent = `${telemetry.earthMass.toFixed(3)} M⊕`;
+    el.telCoreMantle.textContent = `${telemetry.earthCoreMass.toFixed(2)} / ${telemetry.earthMantleMass.toFixed(2)}`;
+    el.telDiskMass.textContent = `${telemetry.diskMassML.toFixed(2)} M_L`;
+    el.telEscaping.textContent = `${telemetry.escapingPct.toFixed(1)} %`;
+    el.telPeakTemp.textContent = `${Math.round(telemetry.peakTempK).toLocaleString()} K`;
+    el.telPhases.textContent = `${Math.round(telemetry.solidPct)}/${Math.round(telemetry.moltenPct)}/${Math.round(telemetry.vaporPct)}%`;
+    el.telSub.textContent = `${lastSubSteps}×`;
+    el.telEDrift.textContent = `${telemetry.eDriftPct >= 0 ? "+" : ""}${telemetry.eDriftPct.toFixed(3)} %`;
+    el.telLDrift.textContent = `${telemetry.lDriftPct >= 0 ? "+" : ""}${telemetry.lDriftPct.toFixed(3)} %`;
+    el.telPerf.textContent = `${N} / ${Math.round(currentFps)}`;
+
+    // Clump / Moon-Seed Orbit Cards
+    if (telemetry.clumps.length === 0) {
+      el.clumpList.innerHTML = `<div class="help-line">No secondary bound clumps detected yet.</div>`;
+    } else {
+      el.clumpList.innerHTML = telemetry.clumps.map(c => {
+        const pTxt = Number.isFinite(c.periodHr) ? `${c.periodHr.toFixed(1)}h` : "ESC";
+        const aTxt = Number.isFinite(c.a) ? `${c.a.toFixed(1)} R⊕` : "∞";
+        const tag = c.recollide ? ` · <span style="color:#f87171;">RE-COLLIDE</span>` : "";
+        return `<div class="clump-card ${c.kind}">
+          <div class="cc-head"><span>${c.label}</span><span>${(c.mass / LUNAR_MASS_IN_ME).toFixed(2)} M_L</span></div>
+          <div class="cc-sub">r=${c.dist.toFixed(2)} R⊕ · core=${Math.round(c.coreFrac * 100)}%${tag}</div>
+          <div class="cc-sub">a=${aTxt} · e=${c.e.toFixed(2)} · P=${pTxt} · r_p=${c.periapsis.toFixed(2)}</div>
+        </div>`;
+      }).join("");
+    }
+
+    // Mobile ticker
+    el.tkMe.textContent = `${telemetry.earthMass.toFixed(2)}`;
+    el.tkDisk.textContent = `${telemetry.diskMassML.toFixed(2)} M_L`;
+    el.tkEsc.textContent = `${telemetry.escapingPct.toFixed(1)}%`;
+    el.tkTemp.textContent = `${Math.round(telemetry.peakTempK)}K`;
+    el.tkVap.textContent = `${Math.round(telemetry.vaporPct)}%`;
+    el.tkDL.textContent = `${telemetry.lDriftPct >= 0 ? "+" : ""}${telemetry.lDriftPct.toFixed(2)}%`;
+    el.tkDE.textContent = `${telemetry.eDriftPct >= 0 ? "+" : ""}${telemetry.eDriftPct.toFixed(2)}%`;
+  }
+
+  // =========================================================================
+  // SAVE / COMPARE EXPERIMENT SLOTS (try/catch localStorage)
+  // =========================================================================
+  let savedRuns = [];
+  function loadSavedRuns() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) savedRuns = arr.slice(0, MAX_SLOTS);
+      }
+    } catch (_) { savedRuns = []; }
+    renderSlots();
+  }
+  function persistSavedRuns() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(savedRuns)); } catch (_) {}
+  }
+  function saveCurrentRun() {
+    const p = PRESETS[state.preset] || PRESETS.theia;
+    const entry = {
+      id: Date.now(),
+      name: `${p.name.split(" ")[0]} θ${state.angle}° v${state.vel.toFixed(2)}`,
+      preset: state.preset,
+      seed: state.seed,
+      angle: state.angle,
+      vel: state.vel,
+      massRatio: state.massRatio,
+      coreFrac: state.coreFrac,
+      targetN: state.targetN,
+      simHr: +(simTime * T0_HOURS).toFixed(2),
+      earthMass: +telemetry.earthMass.toFixed(3),
+      diskML: +telemetry.diskMassML.toFixed(2),
+      escPct: +telemetry.escapingPct.toFixed(1),
+      peakK: Math.round(telemetry.peakTempK),
+      clumpCount: telemetry.clumps.length
+    };
+    if (savedRuns.length >= MAX_SLOTS) savedRuns.shift();
+    savedRuns.push(entry);
+    persistSavedRuns();
+    renderSlots();
+    showToast(`Saved "${entry.name}" to slot ${savedRuns.length}/${MAX_SLOTS}`);
+  }
+  function renderSlots() {
+    if (savedRuns.length === 0) {
+      el.slotList.innerHTML = `<div class="help-line">No saved runs yet. Click <b>+ SAVE CURRENT</b> to snapshot parameters &amp; outcomes for side-by-side comparison.</div>`;
+      return;
+    }
+    el.slotList.innerHTML = "";
+    savedRuns.forEach((r, idx) => {
+      const card = document.createElement("div");
+      card.className = "slot-card";
+      card.innerHTML = `
+        <div class="slot-head">
+          <span class="slot-name">${idx + 1}. ${r.name}</span>
+          <span style="color:var(--muted)">#${r.seed}</span>
+        </div>
+        <div class="slot-metrics">
+          <span><b>T</b> ${r.simHr}h</span>
+          <span><b>DISK</b> ${r.diskML}M_L</span>
+          <span><b>ESC</b> ${r.escPct}%</span>
+          <span><b>M_E</b> ${r.earthMass}</span>
+          <span><b>T_PK</b> ${r.peakK}K</span>
+          <span><b>CLMP</b> ${r.clumpCount}</span>
+        </div>
+        <div class="slot-actions">
+          <button data-act="load">LOAD</button>
+          <button data-act="del" class="danger-sm">DEL</button>
+        </div>
+      `;
+      card.querySelector('[data-act="load"]').addEventListener("click", () => {
+        state.preset = r.preset;
+        state.seed = r.seed;
+        state.angle = r.angle;
+        state.vel = r.vel;
+        state.massRatio = r.massRatio;
+        state.coreFrac = r.coreFrac;
+        state.targetN = r.targetN;
+        syncParamInputs();
+        initScenario(true);
+        showToast(`Loaded "${r.name}" (Staged)`);
+      });
+      card.querySelector('[data-act="del"]').addEventListener("click", () => {
+        savedRuns.splice(idx, 1);
+        persistSavedRuns();
+        renderSlots();
+      });
+      el.slotList.appendChild(card);
+    });
+  }
+
+  function syncParamInputs() {
+    el.selPreset.value = state.preset;
+    el.presetDesc.textContent = (PRESETS[state.preset] || PRESETS.theia).desc;
+    el.inpSeed.value = String(state.seed);
+    el.slAngle.value = String(state.angle); el.valAngle.textContent = `${state.angle}°`;
+    el.slVel.value = state.vel.toFixed(2); el.valVel.textContent = `${state.vel.toFixed(2)} v_esc`;
+    el.slMass.value = state.massRatio.toFixed(2); el.valMass.textContent = `${state.massRatio.toFixed(2)} M⊕`;
+    el.slCore.value = state.coreFrac.toFixed(2); el.valCore.textContent = state.coreFrac.toFixed(2);
+    el.slParticles.value = String(state.targetN); el.valParticles.textContent = String(state.targetN);
+  }
+
+  function applyPreset(key) {
+    const p = PRESETS[key];
+    if (!p) return;
+    state.preset = key;
+    state.angle = p.angle;
+    state.vel = p.vel;
+    state.massRatio = p.massRatio;
+    state.coreFrac = p.coreFrac;
+    state.cameraMode = p.defaultCam;
+    syncParamInputs();
+    initScenario(true);
+  }
+
+  // =========================================================================
+  // EVENT BINDINGS
+  // =========================================================================
+  function startOrTogglePlay() {
+    if (state.mode === "running") {
+      state.mode = "paused";
+      state.replayPlaying = false;
+    } else if (state.mode === "replay") {
+      branchFromCurrentReplay();
+      return;
+    } else {
+      state.mode = "running";
+      state.replayPlaying = false;
+    }
+    syncModeUI();
+    syncReplayUI();
+  }
+
+  el.btnPlay.addEventListener("click", startOrTogglePlay);
+  el.btnStartOverlay.addEventListener("click", () => {
+    state.mode = "running";
+    syncModeUI();
+  });
+
+  el.btnStep.addEventListener("click", () => {
+    if (state.mode === "replay") {
+      if (state.replayIdx < snapshots.length - 1) applySnapshot(state.replayIdx + 1);
+      return;
+    }
+    state.mode = "paused";
+    const dt = 0.018;
+    stepPhysics(dt);
+    stepPhysics(dt);
+    updateClumpsAndTelemetry();
+    recordTrails(dt * 2);
+    captureSnapshot();
+    syncModeUI();
+    updateReadouts();
+    render();
+  });
+
+  el.btnReset.addEventListener("click", () => initScenario(true));
+  el.btnStageReset.addEventListener("click", () => initScenario(true));
+
+  el.btnLaunch.addEventListener("click", () => {
+    state.interactMode = state.interactMode === "launch" ? "pan" : "launch";
+    syncInteractMode();
+  });
+  el.btnCancelLaunch.addEventListener("click", () => {
+    state.interactMode = "pan";
+    syncInteractMode();
+  });
+  el.btnModePan.addEventListener("click", () => { state.interactMode = "pan"; syncInteractMode(); });
+  el.btnModeLaunch.addEventListener("click", () => { state.interactMode = "launch"; syncInteractMode(); });
+
+  el.btnSidebar.addEventListener("click", () => {
+    el.sidebar.classList.toggle("collapsed");
+    requestAnimationFrame(fitSize);
+  });
+
+  el.selPreset.addEventListener("change", (e) => applyPreset(e.target.value));
+  el.inpSeed.addEventListener("change", (e) => {
+    state.seed = Math.max(1, parseInt(e.target.value, 10) || 1337);
+    initScenario(false);
+  });
+  el.btnSeedRand.addEventListener("click", () => {
+    state.seed = Math.floor(1000 + Math.random() * 900000);
+    el.inpSeed.value = String(state.seed);
+    initScenario(false);
+    showToast(`Seed set to ${state.seed}`);
+  });
+
+  function onStagedParamChange(rebuildNow) {
+    if (state.mode === "staged" || rebuildNow) initScenario(false);
+  }
+  el.slAngle.addEventListener("input", (e) => {
+    state.angle = parseInt(e.target.value, 10);
+    el.valAngle.textContent = `${state.angle}°`;
+    if (state.mode === "staged") initScenario(false);
+  });
+  el.slAngle.addEventListener("change", () => onStagedParamChange(true));
+
+  el.slVel.addEventListener("input", (e) => {
+    state.vel = parseFloat(e.target.value);
+    el.valVel.textContent = `${state.vel.toFixed(2)} v_esc`;
+    if (state.mode === "staged") initScenario(false);
+  });
+  el.slVel.addEventListener("change", () => onStagedParamChange(true));
+
+  el.slMass.addEventListener("input", (e) => {
+    state.massRatio = parseFloat(e.target.value);
+    el.valMass.textContent = `${state.massRatio.toFixed(2)} M⊕`;
+    if (state.mode === "staged") initScenario(false);
+  });
+  el.slMass.addEventListener("change", () => onStagedParamChange(true));
+
+  el.slCore.addEventListener("input", (e) => {
+    state.coreFrac = parseFloat(e.target.value);
+    el.valCore.textContent = state.coreFrac.toFixed(2);
+    if (state.mode === "staged") initScenario(false);
+  });
+  el.slCore.addEventListener("change", () => onStagedParamChange(true));
+
+  el.slParticles.addEventListener("input", (e) => {
+    state.targetN = parseInt(e.target.value, 10);
+    el.valParticles.textContent = String(state.targetN);
+  });
+  el.slParticles.addEventListener("change", () => initScenario(false));
+
+  el.slTimeScale.addEventListener("input", (e) => {
+    state.timeScale = parseFloat(e.target.value);
+    el.valTimeScale.textContent = `${state.timeScale.toFixed(1)}×`;
+  });
+
+  el.slLaunchMass.addEventListener("input", (e) => {
+    state.launchMass = parseFloat(e.target.value);
+    el.valLaunchMass.textContent = `${state.launchMass.toFixed(2)} M⊕`;
+    el.hudLaunchMass.textContent = state.launchMass.toFixed(2);
+  });
+
+  // Replay Controls
+  el.btnReplayPlay.addEventListener("click", () => {
+    if (snapshots.length < 2) return;
+    if (state.mode !== "replay") {
+      state.mode = "replay";
+      if (state.replayIdx >= snapshots.length - 1) state.replayIdx = 0;
+    }
+    state.replayPlaying = !state.replayPlaying;
+    syncModeUI();
+    syncReplayUI();
+  });
+
+  el.selReplaySpeed.addEventListener("change", (e) => {
+    state.replaySpeed = parseFloat(e.target.value) || 1.0;
+  });
+
+  el.replayScrubber.addEventListener("input", (e) => {
+    if (snapshots.length === 0) return;
+    state.mode = "replay";
+    state.replayPlaying = false;
+    const idx = parseInt(e.target.value, 10) || 0;
+    applySnapshot(idx);
+    syncModeUI();
+  });
+
+  el.btnBookmarkAdd.addEventListener("click", () => {
+    addBookmark("MARK", "manual");
+    showToast(`Bookmarked T=${(simTime * T0_HOURS).toFixed(2)}h`);
+  });
+
+  el.btnBranch.addEventListener("click", branchFromCurrentReplay);
+  el.btnSaveRun.addEventListener("click", saveCurrentRun);
+
+  // View mode buttons
+  document.querySelectorAll(".vis-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.visualMode = btn.dataset.vis;
+      document.querySelectorAll(".vis-btn").forEach(b => b.classList.toggle("active", b === btn));
+      const names = { thermal: "THERMAL/CORE", velocity: "VELOCITY", material: "MATERIAL", phase: "PHASE/TEMP" };
+      el.hudVisualMode.textContent = names[state.visualMode];
+      renderLegend();
+    });
+  });
+
+  // Camera buttons
+  document.querySelectorAll(".cam-btn").forEach(btn => {
+    btn.addEventListener("click", () => applyCameraPreset(btn.dataset.cam, false));
+  });
+  function toggle3DMode() {
+    state.is3D = !state.is3D;
+    el.btnView3D.classList.toggle("active", state.is3D);
+    el.btnView3D.textContent = state.is3D ? "2D" : "3D";
+    el.hud3DAngles.classList.toggle("hidden-el", !state.is3D);
+    if (state.is3D) {
+      cam3d.targetDist = state.cameraMode === "wide" ? 88 : 11.5;
+      showToast("3D Orbital View — drag to orbit, pinch/wheel to zoom");
+    } else {
+      showToast("2D Planar View");
+    }
+  }
+  el.btnView3D.addEventListener("click", toggle3DMode);
+  function set3DAngle(mode, yaw, pitch) {
+    cam3d.targetYaw = yaw;
+    cam3d.targetPitch = pitch;
+    el.btn3DTop.classList.toggle("active", mode === "top");
+    el.btn3DEdge.classList.toggle("active", mode === "edge");
+    el.btn3DTilt.classList.toggle("active", mode === "tilt");
+  }
+  el.btn3DTop.addEventListener("click", () => set3DAngle("top", 0, 1.50));
+  el.btn3DEdge.addEventListener("click", () => set3DAngle("edge", 0.22, 0.08));
+  el.btn3DTilt.addEventListener("click", () => set3DAngle("tilt", -0.58, 0.48));
+
+  el.btnZoomIn.addEventListener("click", () => {
+    if (state.is3D) {
+      cam3d.targetDist = Math.max(3.5, cam3d.targetDist * 0.74);
+      cam3d.dist = cam3d.targetDist;
+      return;
+    }
+    cam.targetScale = Math.min(260, cam.targetScale * 1.35);
+    cam.scale = cam.targetScale;
+    state.cameraMode = "free";
+    syncCameraButtons();
+  });
+  el.btnZoomOut.addEventListener("click", () => {
+    if (state.is3D) {
+      cam3d.targetDist = Math.min(140, cam3d.targetDist * 1.35);
+      cam3d.dist = cam3d.targetDist;
+      return;
+    }
+    cam.targetScale = Math.max(1.5, cam.targetScale / 1.35);
+    cam.scale = cam.targetScale;
+    state.cameraMode = "free";
+    syncCameraButtons();
+  });
+  el.btnQuickWide.addEventListener("click", () => {
+    if (state.is3D) { cam3d.targetDist = 88; state.cameraMode = "wide"; syncCameraButtons(); return; }
+    applyCameraPreset("wide", false);
+  });
+  el.btnQuickClose.addEventListener("click", () => {
+    if (state.is3D) { cam3d.targetDist = 11.5; state.cameraMode = "closeup"; syncCameraButtons(); return; }
+    applyCameraPreset("closeup", false);
+  });
+
+  // Overlay toggles
+  el.chkAxes.addEventListener("change", (e) => { state.showAxes = e.target.checked; });
+  el.chkRoche.addEventListener("change", (e) => { state.showRoche = e.target.checked; });
+  el.chkEscContour.addEventListener("change", (e) => { state.showEscContour = e.target.checked; });
+  el.chkTrails.addEventListener("change", (e) => { state.showTrails = e.target.checked; });
+  el.chkClumps.addEventListener("change", (e) => { state.showClumps = e.target.checked; });
+  el.chkShock.addEventListener("change", (e) => { state.showShock = e.target.checked; });
+  el.chkGlow.addEventListener("change", (e) => { state.showGlow = e.target.checked; });
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.tab;
+      document.querySelectorAll(".tab-btn").forEach(b => {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      document.querySelectorAll("[data-panel]").forEach(sec => {
+        sec.classList.toggle("hidden", sec.dataset.panel !== tab);
+      });
+    });
+  });
+
+  // Keyboard shortcuts
+  function onKeyDown(e) {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "select" || tag === "textarea") return;
+    if (e.code === "Space") { e.preventDefault(); startOrTogglePlay(); }
+    else if (e.key === "s" || e.key === "S") el.btnStep.click();
+    else if (e.key === "r" || e.key === "R") initScenario(true);
+    else if (e.key === "v" || e.key === "V") toggle3DMode();
+    else if (e.key === "l" || e.key === "L") { state.interactMode = state.interactMode === "launch" ? "pan" : "launch"; syncInteractMode(); }
+    else if (e.key === "1") applyPreset("theia");
+    else if (e.key === "2") applyPreset("grazing");
+    else if (e.key === "3") applyPreset("headon");
+    else if (e.key === "4") applyPreset("synestia");
+    else if (e.key === "5") applyPreset("double");
+  }
+  window.addEventListener("keydown", onKeyDown);
+
+  // =========================================================================
+  // MAIN LOOP & CLEANUP
+  // =========================================================================
+  let rafId = 0;
+  let lastFrameMs = performance.now();
+  let telemetryAccum = 0;
+  let fpsSmooth = 60;
+
+  function tick(now) {
+    const rawDtSec = Math.min(0.05, Math.max(0.001, (now - lastFrameMs) / 1000));
+    lastFrameMs = now;
+    fpsSmooth = fpsSmooth * 0.9 + (1 / rawDtSec) * 0.1;
+    currentFps = fpsSmooth;
+
+    if (state.mode === "running") {
+      const simDtTotal = Math.min(0.11, 0.036 * state.timeScale);
+      const subSteps = chooseAdaptiveSubSteps(simDtTotal);
+      lastSubSteps = subSteps;
+      const subDt = simDtTotal / subSteps;
+      frameShockHeat = 0;
+      for (let s = 0; s < subSteps; s++) {
+        stepPhysics(subDt);
+      }
+
+      // Detect peak collision & re-collision shock spikes
+      if (frameShockHeat > 160 && (simTime - lastShockSpikeTime) > 1.35) {
+        lastShockSpikeTime = simTime;
+        impactCount++;
+        const isReimpact = impactCount >= 2;
+        shockwaves.push({
+          x: telemetry.earthX, y: telemetry.earthY,
+          r: telemetry.earthR * 0.7, maxR: isReimpact ? 9.5 : 8.0,
+          alpha: 0.9, color: isReimpact ? "#fde047" : "#00e5ff"
+        });
+        for (let k = 0; k < N; k++) {
+          if (temp[k] > 3200) vz[k] += (z[k] >= 0 ? 1 : -1) * (0.08 + Math.random() * 0.22);
+        }
+        impactFlash = isReimpact ? 0.85 : 1.0;
+        shakeMag = isReimpact ? 3.5 : 5.0;
+        updateClumpsAndTelemetry();
+        captureSnapshot();
+        addBookmark(isReimpact ? "RE-IMPACT" : "IMPACT", isReimpact ? "reimpact" : "impact");
+      }
+
+      recordTrails(simDtTotal);
+      snapAccum += simDtTotal;
+      if (snapAccum >= snapInterval) {
+        snapAccum = 0;
+        updateClumpsAndTelemetry();
+        captureSnapshot();
+      }
+    } else if (state.mode === "replay" && state.replayPlaying && snapshots.length > 1) {
+      state.replayAccum += rawDtSec * 12 * state.replaySpeed;
+      const adv = Math.floor(state.replayAccum);
+      if (adv >= 1) {
+        state.replayAccum -= adv;
+        const nextIdx = (state.replayIdx + adv) % snapshots.length;
+        applySnapshot(nextIdx);
+      }
+    }
+
+    telemetryAccum += rawDtSec;
+    if (telemetryAccum >= 0.16) {
+      telemetryAccum = 0;
+      if (state.mode === "running") {
+        updateClumpsAndTelemetry();
+      }
+      updateReadouts();
+    }
+
+    render();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fitSize) : null;
+  if (ro) ro.observe(viewport);
+  window.addEventListener("resize", fitSize);
+
+  function cleanup() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (ro) ro.disconnect();
+    window.removeEventListener("resize", fitSize);
+    window.removeEventListener("keydown", onKeyDown);
+    canvas.removeEventListener("pointerdown", onPointerDown);
+    canvas.removeEventListener("pointermove", onPointerMove);
+    canvas.removeEventListener("pointerup", onPointerUpOrCancel);
+    canvas.removeEventListener("pointercancel", onPointerUpOrCancel);
+    canvas.removeEventListener("wheel", onWheel);
+  }
+  window.addEventListener("pagehide", cleanup);
+
+  // Boot cleanly in STAGED mode (NO auto-start)
+  renderLegend();
+  syncInteractMode();
+  loadSavedRuns();
+  fitSize();
+  applyPreset("theia");
+  rafId = requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
