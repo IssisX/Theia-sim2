@@ -18,7 +18,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
-        ndk { abiFilters += "arm64-v8a" }
+        // x86_64 is for emulators, so the APK that was tested is the APK that gets installed.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {
             // The solver is unusable without optimization, so debug builds get it too.
             cmake { arguments += "-DCMAKE_BUILD_TYPE=RelWithDebInfo" }
@@ -26,11 +27,9 @@ android {
     }
 
     buildTypes {
-        debug {
-            // For the emulator.
-            ndk { abiFilters += "x86_64" }
-        }
         release {
+            // The debug key that Gradle creates on each machine: the app is installed by hand, not from a store.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

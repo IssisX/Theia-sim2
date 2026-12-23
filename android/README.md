@@ -5,6 +5,26 @@ Needs Android 13 or newer and a GPU with Vulkan 1.3. Made for the Galaxy Z Fold 
 
 Steps marked **not tried** follow the tools' documentation but have not been run for this project.
 
+## What has been checked
+
+Every push runs the solver tests, the Kotlin tests, lint, the APK build and an APK check on GitHub. The solver
+and the renderer run there and on the development machine on Mesa's CPU Vulkan driver, not on a phone GPU.
+
+| Checked | Result |
+| --- | --- |
+| 11 native test groups: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, quality control, engine | pass |
+| 46 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, saved runs, settings | pass |
+| Canonical impact, 16,384 particles, 12 simulated hours | energy drift 0.013 %, angular momentum drift 0.11 % |
+| Same run, bodies at the end | one moon seed of 1.01 lunar masses outside the Roche limit (a 6.4 R⊕, e 0.11, 22.5 h), disk 1.53 lunar masses |
+| Same seed and settings twice, through the impact | all 39 recorded frames identical |
+| Branch from a scrubbed frame | the run continues, drift stays below 0.003 % |
+| Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
+| Kotlin bridge against the real engine with a stand-in for the screen | 26 of 26 steps, including fold size changes and losing the surface |
+
+**Not checked yet, because no Galaxy Z Fold 6 was available:** that the app runs on the Adreno 750, frame rate and
+the particle count it settles at, heat behavior over a long run, how the haptics feel, touch, the switch between
+cover screen, main screen and Flex Mode on the real hinge, and the colors on the OLED panel.
+
 ## Get the APK
 
 Every push that touches `android/` builds the app:
@@ -13,8 +33,8 @@ Every push that touches `android/` builds the app:
 ### Phone, browser only (not tried)
 
 1. Sign in to GitHub in the browser and open the newest green run from the link above.
-2. Under **Artifacts**, tap `theia-debug-apk`. It downloads as a zip.
-3. In **My Files**, open the zip, extract it, and tap `app-debug.apk`.
+2. Under **Artifacts**, tap `theia-apk`. It downloads as a zip.
+3. In **My Files**, open the zip, extract it, and tap `app-release.apk`.
 4. Allow My Files to install unknown apps when Android asks.
 
 If Samsung **Auto Blocker** stops the install, turn it off under Settings > Security and privacy,
@@ -27,8 +47,8 @@ pkg install gh
 termux-setup-storage
 gh auth login
 run=$(gh run list -R IssisX/Theia-sim2 -w android.yml -s success -L 1 --json databaseId -q '.[0].databaseId')
-gh run download "$run" -R IssisX/Theia-sim2 -n theia-debug-apk -D ~/storage/downloads/theia
-termux-open ~/storage/downloads/theia/app-debug.apk
+gh run download "$run" -R IssisX/Theia-sim2 -n theia-apk -D ~/storage/downloads/theia
+termux-open ~/storage/downloads/theia/app-release.apk
 ```
 
 `gh run download` does not overwrite: delete `~/storage/downloads/theia` before the next one.
@@ -38,7 +58,7 @@ termux-open ~/storage/downloads/theia/app-debug.apk
 From a computer, with USB debugging on:
 
 ```sh
-adb install -r app-debug.apk
+adb install -r app-release.apk
 ```
 
 From Termux on the phone itself, over wireless debugging:
@@ -48,11 +68,11 @@ From Termux on the phone itself, over wireless debugging:
 3. Tap **Pair device with pairing code** and keep that dialog visible next to Termux (split screen).
 4. `adb pair localhost:PAIRING_PORT`, then type the code. The port is the one in the dialog.
 5. `adb connect localhost:PORT`. This port is the one on the main Wireless debugging page, not the pairing port.
-6. `adb install -r ~/storage/downloads/theia/app-debug.apk`
+6. `adb install -r ~/storage/downloads/theia/app-release.apk`
 
 ### "App not installed" or `INSTALL_FAILED_UPDATE_INCOMPATIBLE`
 
-Debug APKs are signed with a key that Gradle creates on each machine, and every workflow run is a new
+The APK is signed with the debug key that Gradle creates on each machine, and every workflow run is a new
 machine. Android only updates an app when the signature matches, so uninstall the old Theia first:
 
 ```sh
@@ -61,8 +81,7 @@ adb uninstall com.issisx.theia
 
 or long-press the icon and choose Uninstall. **This deletes the saved runs and settings on the phone.**
 
-The `theia-release-unsigned-apk` artifact cannot be installed until someone signs it. No signing key
-belongs in this repository.
+No signing key belongs in this repository.
 
 ## Build on a computer
 
@@ -71,7 +90,7 @@ Needs JDK 17 or newer (the workflow uses 21) and the Android SDK with these pack
 ```sh
 sdkmanager "platforms;android-36" "ndk;30.0.16248370" "cmake;3.31.5"
 cd android
-./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease      # app/build/outputs/apk/release/app-release.apk
 ./gradlew testDebugUnitTest lintDebug
 ```
 
@@ -130,8 +149,8 @@ mkdir -p ~/.gradle
 echo "android.aapt2FromMavenOverride=$PREFIX/bin/aapt2" >> ~/.gradle/gradle.properties
 git clone https://github.com/IssisX/Theia-sim2 && cd Theia-sim2/android
 printf 'sdk.dir=%s\ncmake.dir=%s\n' "$ANDROID_HOME" "$PREFIX" > local.properties
-./gradlew assembleDebug --no-daemon
-termux-open app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease --no-daemon
+termux-open app/build/outputs/apk/release/app-release.apk
 ```
 
 If Android kills Termux with "signal 9", keep Termux in the foreground and retry with

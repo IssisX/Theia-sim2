@@ -17,10 +17,11 @@ internal object Legends {
 
     private fun build(mode: ViewMode): List<LegendBand> = when (mode) {
         ViewMode.THERMAL -> {
-            val labels = listOf("0 K", "4,000", "8,000", "12,000 K")
+            // Everything hotter is white as well.
+            val labels = listOf("0 K", "3,000", "6,000", "9,000 K+")
             listOf(
-                LegendBand("Rock temperature", scale(mode, 12_000f / RAMP_KELVIN, iron = false), labels),
-                LegendBand("Iron temperature", scale(mode, 12_000f / RAMP_KELVIN, iron = true), labels),
+                LegendBand("Rock temperature", scale(mode, 9_000f / RAMP_KELVIN, iron = false), labels),
+                LegendBand("Iron temperature", scale(mode, 9_000f / RAMP_KELVIN, iron = true), labels),
             )
         }
         ViewMode.VELOCITY ->

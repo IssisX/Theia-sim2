@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Checks finished APKs: manifest, native libraries and 16 KB page alignment.
+"""Checks the finished APK: manifest, native libraries, 16 KB page alignment and signature.
 
-Usage: check_apk.py DEBUG_APK RELEASE_APK   (needs the Android SDK in ANDROID_HOME)
+Usage: check_apk.py APK   (needs the Android SDK in ANDROID_HOME)
 """
 import os
 import pathlib
@@ -45,6 +45,7 @@ def check(apk, abis):
     expect("launchable-activity: name='com.issisx.theia.MainActivity'" in badging, "launcher entry")
     expect("android.permission.VIBRATE" in badging, "vibration permission")
     expect("android.permission.INTERNET" not in badging, "no internet permission")
+    expect("application-debuggable" not in badging, "not debuggable")
     vulkan = f"uses-feature: name='android.hardware.vulkan.version' version='{0x403000}'"
     expect(vulkan in badging, "requires Vulkan 1.3")
 
@@ -57,11 +58,12 @@ def check(apk, abis):
             expect(all(a % PAGE == 0 for a in load_alignments(z.read(n))), f"16 KB segments in {n}")
     aligned = run(newest_tool("zipalign"), "-c", "-P", "16", "4", apk)
     expect(aligned.returncode == 0, "16 KB zip alignment")
+    signed = run(newest_tool("apksigner"), "verify", "--verbose", apk)
+    expect(signed.returncode == 0, "signed")
 
 
 check(sys.argv[1], {"arm64-v8a", "x86_64"})
-check(sys.argv[2], {"arm64-v8a"})
 if problems:
     print(f"::error title=APK check::{'; '.join(problems)}")
     sys.exit(1)
-print("::notice title=APK check::manifest, ABIs and 16 KB alignment are right in both APKs")
+print("::notice title=APK check::manifest, ABIs, 16 KB alignment and signature are right")
