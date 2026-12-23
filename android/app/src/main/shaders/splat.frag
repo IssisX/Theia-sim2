@@ -13,7 +13,7 @@ void main() {
     if (t <= 0.0) discard;
     float t2 = t * t;
     float alpha = 1.0 - exp(-vEmission.w * t2 * t2 * t2);  // kernel column density, 3 % fit
-    if (alpha < 0.0015) discard;
+    if (alpha < SPLAT_CUTOFF) discard;
 
     outColor = vec4((vEmission.rgb + vAlbedo.rgb) * alpha, alpha);
     outDepth = vec4(vAlbedo.w * alpha, 0.0, 0.0, alpha);

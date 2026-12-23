@@ -20,6 +20,6 @@ void main() {
     uvec2 m = meta[i];
     uint clump = (clumpOf[m.x >> 2] >> ((m.x & 3u) * 8u)) & 0x1Fu;
     float surface = length(surf[i].xyz);
-    publish(i, p, pred[i].w, vel[i].xyz, thermo[i].x, aux[i].y, aux[i].w, m.y & 3u, (m.y >> 8) & 7u, clump,
+    publish(i, m.x, p, pred[i].w, vel[i].xyz, thermo[i].x, aux[i].y, aux[i].w, m.y & 3u, (m.y >> 8) & 7u, clump,
             surf[i].xyz, surface);
 }

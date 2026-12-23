@@ -11,8 +11,15 @@ vec2 octEncodeN(vec3 n) {
     return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
 }
 
-void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, float heating, uint mat, uint phase, uint clump,
-             vec3 normal, float surface) {
+// Neighboring ids sit side by side in a planet, so they need a well-mixed hash.
+uint hashId(uint x) {
+    x = (x ^ (x >> 16)) * 0x7FEB352Du;
+    x = (x ^ (x >> 15)) * 0x846CA68Bu;
+    return x ^ (x >> 16);
+}
+
+void publish(uint i, uint id, vec3 p, float h, vec3 v, float rho, float tempK, float heating, uint mat, uint phase,
+             uint clump, vec3 normal, float surface) {
     // Flag matter that is leaving Earth for good.
     vec3 d = p - fr.planet.xyz;
     vec3 dv = v - fr.planetVel.xyz;
@@ -21,7 +28,7 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, float heat
     outp[i].posH = vec4(p, h);
     outp[i].attr = uvec4(packHalf2x16(vec2(tempK * 1e-3, length(v))), packHalf2x16(vec2(rho, heating)),
                          mat | (phase << 4) | (clump << 8) | (escaping ? 1u << 13 : 0u) |
-                             (uint(clamp(surface, 0.0, 1.0) * 255.0) << 16),
+                             (uint(clamp(surface, 0.0, 1.0) * 255.0) << 16) | (hashId(id) & 0xFF000000u),
                          packSnorm2x16(octEncodeN(normal)));
     float z = dot(p - fr.camPos.xyz, fr.camForward.xyz);
     float k = clamp(log(max(z, fr.range.x) / fr.range.x) * fr.range.z, 0.0, 1.0);

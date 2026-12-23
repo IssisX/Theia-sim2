@@ -1,0 +1,57 @@
+// The labeled bodies at one displayed instant, and everything drawn on top of the particles.
+#pragma once
+#include <string>
+#include <vector>
+
+#include "core/recorder.h"
+#include "core/scenario.h"
+#include "engine/draw_list.h"
+
+namespace theia {
+
+struct SceneBody {
+    uint32_t id = 0;
+    ClumpKind kind = ClumpKind::Clump;
+    uint32_t slot = 0;       // membership value of its particles, 0 when unknown
+    uint32_t ordinal = 0;    // numbering within its kind, 1-based
+    Vec3f pos, vel;
+    float radius = 0;
+    double massLunar = 0, distance = 0;
+    OrbitalElements orbit;
+};
+
+struct Scene {
+    double time = 0;                 // code units
+    std::vector<SceneBody> bodies;   // Earth first
+    double planetMass = 1;           // M_earth
+    float planetRadius = 1, roche = 0;
+
+    bool hasEarth() const { return !bodies.empty(); }
+    const SceneBody& earth() const { return bodies.front(); }
+    const SceneBody* find(uint32_t id) const;
+};
+
+Scene sceneFromStaging(const Staging& s);
+// Moves the latest analyzed clumps ballistically to `time`.
+Scene sceneFromAnalysis(const std::vector<Clump>& clumps, const Outcome& outcome, double analyzedAt, double time);
+Scene sceneFromRecording(const Recorder& recorder, double time);
+
+// "EARTH", "THEIA", "CLUMP-1", "MOON-SEED", ...
+std::string bodyName(ClumpKind kind, uint32_t ordinal);
+// Ordinals are assigned per kind in order of mass.
+std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps);
+
+struct ScenePaint {
+    const Scene& scene;
+    uint32_t overlays = 0;             // OVERLAY_*
+    const Staging* staging = nullptr;  // before launch: approach arc, impact parameter, speed
+    bool aiming = false;               // slingshot active
+    Vec3f sling{};                     // where the finger has pulled the sling to
+    bool pulling = false;
+    const Recorder* history = nullptr;
+    uint32_t trackId = 0;
+    float escapeRadius = 0;
+};
+void paintScene(DrawList& d, const ScenePaint& p);
+
+}  // namespace theia

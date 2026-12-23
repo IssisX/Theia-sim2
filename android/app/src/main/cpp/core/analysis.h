@@ -60,6 +60,8 @@ public:
     // `material` and `mass` describe the particles once per run.
     void reset(std::span<const uint32_t> material, float particleMass);
     void analyze(const ParticleFrame& f, Analysis& out);
+    // Continues from an earlier snapshot, so clump identities survive a branch.
+    void restore(std::span<const uint8_t> membership, std::span<const Clump> clumps);
 
 private:
     uint32_t find(uint32_t i);
@@ -86,11 +88,17 @@ struct ImpactEvent {
 class EventDetector {
 public:
     void reset();
+    void restore(double time, double dissipated, const Analysis& analysis);
     // Feed snapshots in time order. Returns true and fills `event` when one is confirmed.
     bool feed(double time, double dissipated, const Vec3f& shockCenter, const Analysis& analysis, ImpactEvent& event);
 
 private:
-    struct Tracked { uint32_t id; double mass; bool impactor; };
+    struct Tracked {
+        uint32_t id;
+        double mass, gap;  // gap: surface-to-surface distance to Earth
+        bool impactor;
+    };
+    void track(const Analysis& a);
     std::vector<Tracked> previous_;
     bool have_ = false, active_ = false, impactSeen_ = false;
     double lastTime_ = 0, lastDissipated_ = 0;

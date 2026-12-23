@@ -1,0 +1,79 @@
+package com.issisx.theia.model
+
+/** Everything the interface shows, except the playhead, which moves every frame. */
+data class SimUiState(
+    val telemetry: Telemetry = Telemetry(),
+    val params: ImpactParams = ImpactParams(),
+    val preview: ApproachPreview = ApproachPreview(),
+    /** Earth first, then by mass. */
+    val bodies: List<Body> = emptyList(),
+    val trackedId: Int = 0,
+    val bookmarks: List<Bookmark> = emptyList(),
+    /** Shock-heating power over the recording, evenly spaced from 0 to endHours, each 0..1. */
+    val shockCurve: List<Float> = emptyList(),
+    val viewMode: ViewMode = ViewMode.THERMAL,
+    val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
+    val camera: CameraSnap = CameraSnap.AUTO,
+    val aiming: Boolean = false,
+    val aimTool: AimTool = AimTool.PULL,
+    val aimPlane: AimPlane = AimPlane.ORBITAL,
+    val haptics: Boolean = true,
+    val experiments: List<Experiment> = emptyList(),
+    /** The saved experiment this run came from or was saved as, if any. */
+    val currentExperimentId: Long? = null,
+    /** Set when the GPU cannot run the simulator; the interface shows it instead of the viewport. */
+    val fatalError: String? = null,
+)
+
+/** Everything the interface can do. */
+interface SimActions {
+    /** Before launch: updates the staged bodies and the approach at once. */
+    fun setParams(params: ImpactParams)
+    fun start()
+    fun pause()
+    fun resume()
+    /** Back to t = 0 with the current parameters. */
+    fun reset()
+
+    /** Shows the recorded moment nearest to `hours` and parks there. */
+    fun scrubTo(hours: Double)
+    /** Replays from the shown moment. Negative speeds run backward. */
+    fun replay(speed: Float)
+    fun stopReplay()
+    /** Leaves the replay and shows the live simulation again, paused. */
+    fun goLive()
+    /** Restarts live physics from the shown moment; the recording after it is discarded. */
+    fun branchHere()
+    /** Pace of live physics, 0.1..4; the GPU may not reach the faster settings. */
+    fun setSpeed(speed: Float)
+
+    fun setViewMode(mode: ViewMode)
+    fun setOverlay(overlay: Overlay, on: Boolean)
+    fun snapCamera(snap: CameraSnap)
+    /** Follows one body with the camera; 0 stops following. */
+    fun track(bodyId: Int)
+
+    fun setAiming(on: Boolean)
+    fun setAimTool(tool: AimTool)
+    fun setAimPlane(plane: AimPlane)
+
+    fun setHaptics(on: Boolean)
+
+    fun saveExperiment(name: String)
+    fun loadExperiment(id: Long)
+    fun renameExperiment(id: Long, name: String)
+    fun deleteExperiment(id: Long)
+
+    /** Pixels of the viewport covered by panels, so the scene can center in what is left. */
+    fun setViewportInsets(left: Int, top: Int, right: Int, bottom: Int)
+}
+
+/** How the window is laid out. */
+sealed interface Posture {
+    /** Narrow portrait: the cover screen. */
+    data object Cover : Posture
+    /** The unfolded main screen, near square. */
+    data object Unfolded : Posture
+    /** Half folded on a table; the hinge separates the picture from the controls. Values in pixels. */
+    data class Tabletop(val hingeTop: Int, val hingeBottom: Int) : Posture
+}

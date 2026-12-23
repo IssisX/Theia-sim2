@@ -28,8 +28,9 @@ void main() {
     vec3 color = scene.rgb;
     vec4 nb = texture(normalTex, vUv);
     float solid = length(nb.xyz);
+    vec3 n = nb.xyz / max(solid, 0.01);
+    vec3 bend = fwidth(n);
     if (solid > 0.01) {
-        vec3 n = nb.xyz / solid;
         vec3 v = vec3(-dot(ray, fr.camRight.xyz), -dot(ray, fr.camUp.xyz), cosView);
         vec3 l = vec3(dot(fr.sun.xyz, fr.camRight.xyz), dot(fr.sun.xyz, fr.camUp.xyz), -dot(fr.sun.xyz, fr.camForward.xyz));
         float nv = clamp(dot(n, v), 0.0, 1.0);
@@ -38,7 +39,9 @@ void main() {
         float glowLum = dot(scene.rgb, vec3(0.2126, 0.7152, 0.0722));
         color *= mix(1.0, 0.42 + 0.70 * nv, solid);
         vec3 crust = fr.surface.rgb * (nl * fr.surface.w);
-        float sheen = pow(nh, 70.0) * 0.55 + pow(nh, 14.0) * 0.07;
+        // Glints only survive where the surface is smooth at pixel scale; spray stays matte.
+        float smooth_ = exp(-14.0 * max(bend.x, max(bend.y, bend.z))) * solid * solid;
+        float sheen = (pow(nh, 70.0) * 0.40 + pow(nh, 14.0) * 0.06) * smooth_;
         color += solid * (crust + sheen * step(0.0, nl) * smoothstep(0.0, 0.2, nl) * vec3(1.0, 0.96, 0.9));
         color += solid * pow(1.0 - nv, 4.0) * (0.02 + 0.5 * min(glowLum, 1.0)) * scene.rgb;
     }

@@ -1,6 +1,7 @@
 // The GPU solver: Hilbert-sorted particles, implicit 8-ary tree, Barnes-Hut gravity and
 // grad-h SPH, integrated with kick-drift-kick leapfrog and a global adaptive step.
 #pragma once
+#include <array>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -43,7 +44,8 @@ public:
     GpuSim(vk::Device& device, const RadixSortPipelines& sort);
     ~GpuSim();
 
-    // Allocates for a particle count. The device must be idle.
+    // Takes effect with the next upload or restore. The device must be idle when the particle
+    // count changes, because that reallocates everything.
     void configure(const SimSettings& settings);
     const SimSettings& settings() const { return settings_; }
     uint32_t particles() const { return cfg_.n; }
@@ -52,13 +54,17 @@ public:
     // Fills a caller-owned upload buffer of stagingBytes() and records the copy to the GPU.
     VkDeviceSize stagingBytes() const { return VkDeviceSize(cfg_.n) * 72; }
     void recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const std::vector<ParticleInit>& particles);
-    void recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& state, double time,
-                       double radiated, double nextSnapshot);
+    // Resumes from a recorded moment; `at` supplies the clock and the energy ledger.
+    void recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& state,
+                       const gpu::SimState& at, double nextSnapshot);
 
     // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities.
     void recordSettleMode(VkCommandBuffer cmd);
     void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
+    // Shifts the bodies without touching their internal state, for dragging before launch.
+    void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
     void recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed);
+    void recordSnapshotInterval(VkCommandBuffer cmd, double interval);
 
     // Work is divided into slices so a step can span several display frames. `admit` is asked
     // before each slice and may stop recording; the next call resumes where this one ended.
@@ -72,8 +78,9 @@ public:
     bool recordStep(VkCommandBuffer cmd, const Admit& admit, const Mark& mark);
     void recordFullStep(VkCommandBuffer cmd);
     bool stepInProgress() const { return cursor_ != 0; }
-    bool driftRecorded() const { return cursor_ > driftIndex_; }
-    uint64_t stepsRecorded() const { return steps_; }
+    // Fraction of the step in progress that is done, given each pass's cost per particle.
+    // 1 when idle, and until the drift has moved the particles to their next positions.
+    double stepProgress(const std::array<double, kPassCount>& cost) const;
 
     const vk::Buffer& stateBuffer() const { return state_; }
     const vk::Buffer& snapshotData() const { return snapData_; }
@@ -92,7 +99,8 @@ private:
     void planStep();
     void recordSlice(VkCommandBuffer cmd, const Slice& s);
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
-    void resetState(VkCommandBuffer cmd, double time, double radiated, double nextSnapshot, float velocityKeep);
+    void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
+    void resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float velocityKeep);
     void copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging);
 
     vk::Device& device_;

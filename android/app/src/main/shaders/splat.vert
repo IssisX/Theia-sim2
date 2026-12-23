@@ -32,23 +32,27 @@ void main() {
     float h = p.posH.w;
     vUv = corner;
     vEmission = vAlbedo = vNormal = vec4(0.0);
-    if (z < fr.range.x) {
+
+    // Buried matter is seen only as a smooth glow, so a fixed subset of it can stand for the rest.
+    // Without this, overdraw inside a planet grows with resolution and dominates the frame.
+    float surface = float((p.attr.z >> 16) & 255u) / 255.0;
+    vec2 b = unpackHalf2x16(p.attr.y);
+    float condensed = smoothstep(0.03, 0.11, b.x);
+    float keep = mix(1.0, fr.quality.x, condensed * (1.0 - smoothstep(0.02, 0.12, surface)));
+    if (z < fr.range.x || float(p.attr.z >> 24) >= keep * 256.0) {
         gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
         return;
     }
 
     vec2 a = unpackHalf2x16(p.attr.x);
-    vec2 b = unpackHalf2x16(p.attr.y);
     float tempK = a.x * 1000.0, speed = a.y, rho = b.x, heating = b.y;
     uint mat = p.attr.z & 15u, phase = (p.attr.z >> 4) & 15u, clump = (p.attr.z >> 8) & 31u;
     bool escaping = (p.attr.z & (1u << 13)) != 0u;
-    float surface = float((p.attr.z >> 16) & 255u) / 255.0;
     bool iron = (mat & 1u) != 0u;
     float mass = fr.replay.z;
 
     // Column density through the kernel center: 0.557 m / h^2 for the Wendland C2 kernel.
     float column = 0.557 * mass / (h * h);
-    float condensed = smoothstep(0.03, 0.11, rho);
     vec3 emission = vec3(0.0), albedo = vec3(0.0);
     float kappa;
     uint mode = fr.mode.x;
@@ -61,8 +65,8 @@ void main() {
             float edge = smoothstep(0.10, 0.35, surface);
             float nv = clamp(-dot(n, normalize(rel)), 0.0, 1.0);
             float nl = max(dot(n, fr.sun.xyz), 0.0);
-            emission *= mix(1.5, 0.55 + 1.15 * nv * nv + 0.9 * nl * nl, edge);
-            emission += edge * pow(nl, 14.0) * vec3(0.9, 1.1, 1.2);
+            emission *= mix(1.2, 0.22 + 0.95 * nv * nv + 0.35 * nl, edge);
+            emission += edge * pow(nv, 9.0) * vec3(0.55, 1.15, 1.30) * bb.w * 0.6;
         }
         albedo = vec3(0.0015);
         kappa = iron ? 42.0 : mix(24.0, 6.5, condensed);
@@ -85,13 +89,16 @@ void main() {
     float pixel = z * 2.0 / (fr.camPos.w * fr.target.y);
     float grown = max(radius, 1.1 * pixel);
     float tau = kappa * column * (radius * radius) / (grown * grown);
-    tau = max(tau, 0.02 * condensed);
+    tau = max(tau, 0.02 * condensed) / keep;
+    // The fragment stage drops opacity below SPLAT_CUTOFF; end the quad exactly there.
+    float inner = sqrt(max(1.0 - pow(SPLAT_CUTOFF / tau, 1.0 / 6.0), 0.0));
+    vUv = corner * inner;
 
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
     vNormal = vec4(dot(n, fr.camRight.xyz), dot(n, fr.camUp.xyz), -dot(n, fr.camForward.xyz),
                    smoothstep(0.06, 0.3, surface) * condensed);
     vEmission = vec4(emission, tau);
     vAlbedo = vec4(albedo, z);
-    vec3 world = p.posH.xyz + (fr.camRight.xyz * corner.x + fr.camUp.xyz * corner.y) * grown;
+    vec3 world = p.posH.xyz + (fr.camRight.xyz * vUv.x + fr.camUp.xyz * vUv.y) * grown;
     gl_Position = fr.viewProj * vec4(world, 1.0);
 }

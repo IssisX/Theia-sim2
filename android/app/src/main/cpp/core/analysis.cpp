@@ -11,6 +11,7 @@ namespace {
 constexpr uint32_t kMinMembers = 12;
 constexpr double kRocheMoonDensity = 3300.0 / units::kDensityKgM3;
 constexpr double kMinEventMassLunar = 0.2;
+constexpr double kContactGap = 0.8;  // R_earth; farther out, a vanished clump dispersed instead of hitting
 
 }  // namespace
 
@@ -26,6 +27,16 @@ void ClumpFinder::reset(std::span<const uint32_t> material, float particleMass) 
     separated_ = true;
     prevMembership_.clear();
     prevIds_.clear();
+}
+
+void ClumpFinder::restore(std::span<const uint8_t> membership, std::span<const Clump> clumps) {
+    prevMembership_.assign(membership.begin(), membership.end());
+    prevIds_.clear();
+    separated_ = false;
+    for (const Clump& c : clumps) {
+        prevIds_.push_back(c.id);
+        separated_ = separated_ || c.kind == ClumpKind::Impactor;
+    }
 }
 
 uint32_t ClumpFinder::find(uint32_t i) {
@@ -256,6 +267,22 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
 
 void EventDetector::reset() { *this = {}; }
 
+void EventDetector::restore(double time, double dissipated, const Analysis& a) {
+    reset();
+    have_ = true;
+    lastTime_ = time;
+    lastDissipated_ = dissipated;
+    track(a);
+    impactSeen_ = std::none_of(previous_.begin(), previous_.end(), [](const Tracked& t) { return t.impactor; });
+}
+
+void EventDetector::track(const Analysis& a) {
+    previous_.clear();
+    for (const Clump& c : a.clumps)
+        if (c.kind != ClumpKind::Earth)
+            previous_.push_back({c.id, c.mass, c.distance - c.radius - a.outcome.planetRadius, c.kind == ClumpKind::Impactor});
+}
+
 bool EventDetector::feed(double time, double dissipated, const Vec3f& center, const Analysis& a, ImpactEvent& event) {
     const double power = have_ && time > lastTime_ ? (dissipated - lastDissipated_) / (time - lastTime_) : 0.0;
     have_ = true;
@@ -265,7 +292,7 @@ bool EventDetector::feed(double time, double dissipated, const Vec3f& center, co
     // A body that was separate in the previous snapshot and is gone now has hit something.
     for (const Tracked& t : previous_) {
         const bool alive = std::any_of(a.clumps.begin(), a.clumps.end(), [&](const Clump& c) { return c.id == t.id; });
-        if (alive || t.mass / units::kLunarMass < kMinEventMassLunar || active_) continue;
+        if (alive || active_ || t.mass / units::kLunarMass < kMinEventMassLunar || t.gap > kContactGap) continue;
         if (!impactSeen_ && !t.impactor) continue;
         active_ = true;
         pending_ = {};
@@ -274,9 +301,7 @@ bool EventDetector::feed(double time, double dissipated, const Vec3f& center, co
         pending_.time = time;
         pending_.position = center;
     }
-    previous_.clear();
-    for (const Clump& c : a.clumps)
-        if (c.kind != ClumpKind::Earth) previous_.push_back({c.id, c.mass, c.kind == ClumpKind::Impactor});
+    track(a);
 
     if (!active_) return false;
     if (power >= pending_.power) {

@@ -51,10 +51,10 @@ Palette build() {
     // Real iron does not glow cyan; the tint marks core material while w still follows temperature.
     const std::array<Stop, 6> iron = {{{0, {0.02f, 0.10f, 0.14f, 0.02f}},
                                        {1500, {0.02f, 0.28f, 0.40f, 0.12f}},
-                                       {3500, {0.04f, 0.62f, 0.88f, 1.0f}},
-                                       {5500, {0.20f, 0.88f, 1.00f, 2.4f}},
-                                       {9000, {0.70f, 0.97f, 1.00f, 5.0f}},
-                                       {16000, {0.92f, 0.98f, 1.00f, 10.0f}}}};
+                                       {3500, {0.00f, 0.50f, 0.86f, 1.2f}},
+                                       {5500, {0.00f, 0.70f, 1.00f, 2.5f}},
+                                       {9000, {0.45f, 0.92f, 1.00f, 6.0f}},
+                                       {16000, {0.90f, 0.98f, 1.00f, 12.0f}}}};
     const std::array<Stop, 7> velocity = {{{0.00f, hex(0x0A1626)},
                                            {0.15f, hex(0x12456B)},
                                            {0.32f, hex(0x178A8A)},

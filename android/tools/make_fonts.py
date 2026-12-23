@@ -21,7 +21,7 @@ def find(name):
 
 
 def to_ttf(path):
-    font = TTFont(path)
+    font = TTFont(path, recalcTimestamp=False)  # reproducible output
     font.flavor = None
     buf = io.BytesIO()
     font.save(buf)
@@ -33,7 +33,9 @@ for family, weights in {"sans": (400, 500, 600), "mono": (400, 500, 600)}.items(
         data = to_ttf(find(f"ibm-plex-{family}-latin-{w}-normal"))
         (main / "res/font" / f"plex_{family}_{w}.ttf").write_bytes(data)
 
-# Signed-distance atlas: printable ASCII plus a drawn Earth symbol in the DEL slot.
+# Signed-distance atlas: printable ASCII plus a drawn Earth symbol in the DEL slot. Three
+# characters no label needs are swapped for ones it does.
+SWAP = {"`": "\u00b0", "~": "\u00b7", "^": "\u2212"}  # degree, middle dot, minus
 CELL_W, CELL_H, COLS, PX, SPREAD, SS = 32, 48, 16, 34, 5.0, 8
 font = ImageFont.truetype(io.BytesIO(to_ttf(find("ibm-plex-mono-latin-600-normal"))), PX * SS)
 advance = font.getlength("0") / SS
@@ -46,7 +48,7 @@ for k in range(96):
     x0 = (CELL_W - advance) / 2 * SS
     y0 = (CELL_H * SS - (ascent + descent)) / 2
     if k < 95:
-        d.text((x0, y0), chr(32 + k), font=font, fill=255)
+        d.text((x0, y0), SWAP.get(chr(32 + k), chr(32 + k)), font=font, fill=255)
     else:
         cx, cy, r, w = CELL_W * SS / 2, CELL_H * SS * 0.52, 8.6 * SS, int(2.4 * SS)
         d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=255, width=w)

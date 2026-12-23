@@ -44,5 +44,5 @@ void main() {
     float h = clamp(fr.replay.w * pow(fr.replay.z / r.x, 1.0 / 3.0), cfg.hFloor, cfg.hMax);
     vec3 n = octDecode(mix(sa.xy, sb.xy, step(0.5, t)) * 2.0 - 1.0);
     uint clump = (t < 0.5 ? snapA[o + 5u] : snapB[o + 5u]) >> 24;
-    publish(i, p, h, v.xyz, r.x, tempK, r.y, mat, phaseOf(m, r.x, uth, tempK, pressure), clump, n, mix(sa.z, sb.z, t));
+    publish(i, i, p, h, v.xyz, r.x, tempK, r.y, mat, phaseOf(m, r.x, uth, tempK, pressure), clump, n, mix(sa.z, sb.z, t));
 }

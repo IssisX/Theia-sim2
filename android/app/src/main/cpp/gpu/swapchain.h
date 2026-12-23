@@ -1,0 +1,49 @@
+// Presentation to an Android window (or any other VkSurfaceKHR).
+#pragma once
+#include <optional>
+#include <vector>
+
+#include "gpu/device.h"
+
+namespace theia::vk {
+
+class Swapchain {
+public:
+    // Takes ownership of the surface.
+    Swapchain(Device& device, VkSurfaceKHR surface);
+    ~Swapchain();
+
+    // The surface's preferred 8-bit UNORM format; fixed for the lifetime of the surface.
+    VkFormat format() const { return format_.format; }
+    uint32_t width() const { return extent_.width; }
+    uint32_t height() const { return extent_.height; }
+
+    // (Re)creates images. The device must be idle. False while the surface has no area.
+    bool configure(uint32_t width, uint32_t height);
+    bool ready() const { return swapchain_ != VK_NULL_HANDLE; }
+
+    struct Frame {
+        uint32_t index = 0;
+        VkImage image = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkSemaphore acquired = VK_NULL_HANDLE, rendered = VK_NULL_HANDLE;
+    };
+    // Empty when the swapchain no longer matches the surface; configure() again then.
+    std::optional<Frame> acquire(uint32_t slot);
+    bool present(const Frame& frame);
+
+private:
+    void release();
+
+    Device& device_;
+    VkSurfaceKHR surface_;
+    VkSurfaceFormatKHR format_{};
+    VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
+    VkExtent2D extent_{};
+    std::vector<VkImage> images_;
+    std::vector<VkImageView> views_;
+    std::vector<VkSemaphore> rendered_;   // one per image: the presentation engine holds it until re-acquire
+    VkSemaphore acquired_[2]{};           // one per frame slot
+};
+
+}  // namespace theia::vk

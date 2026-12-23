@@ -117,7 +117,8 @@ void GpuSim::configure(const SimSettings& s) {
         auto nodeBuffer = [&] {
             return device_.createBuffer(VkDeviceSize(c.nodeCount) * 16, kStorage, vk::Memory::Device);
         };
-        config_ = device_.createBuffer(sizeof(gpu::SimConfig), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, vk::Memory::Upload);
+        config_ = device_.createBuffer(sizeof(gpu::SimConfig), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | kCopy,
+                                       vk::Memory::Device);
         state_ = device_.createBuffer(sizeof(gpu::SimState), kStorage | kCopy | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                                       vk::Memory::Device);
         pos_ = particleBuffer(16);
@@ -166,7 +167,6 @@ void GpuSim::configure(const SimSettings& s) {
         // resetState() leaves the snapshot counters alone, so they need a defined start.
         device_.immediate([&](VkCommandBuffer cmd) { vkCmdFillBuffer(cmd, state_.handle, 0, VK_WHOLE_SIZE, 0); });
     }
-    std::memcpy(config_.map, &cfg_, sizeof cfg_);
     planStep();
     cursor_ = 0;
     steps_ = 0;
@@ -188,6 +188,7 @@ void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging) {
         const VkBufferCopy region{c.offset, 0, c.size};
         vkCmdCopyBuffer(cmd, staging.handle, c.dst->handle, 1, &region);
     }
+    vkCmdUpdateBuffer(cmd, config_.handle, 0, sizeof cfg_, &cfg_);
     vkCmdFillBuffer(cmd, acc_.handle, 0, VK_WHOLE_SIZE, 0);
     vkCmdFillBuffer(cmd, thermo_.handle, 0, VK_WHOLE_SIZE, 0);
     vkCmdFillBuffer(cmd, surf_.handle, 0, VK_WHOLE_SIZE, 0);
@@ -196,24 +197,32 @@ void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging) {
     steps_ = 0;
 }
 
-void GpuSim::resetState(VkCommandBuffer cmd, double time, double radiated, double nextSnapshot, float keep) {
+void GpuSim::updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size) {
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdUpdateBuffer(cmd, state_.handle, offset, size, data);
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
+
+void GpuSim::resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float keep) {
     gpu::SimState s{};
-    s.timeHi = float(time);
-    s.timeLo = float(time - double(s.timeHi));
+    s.timeHi = from.timeHi;
+    s.timeLo = from.timeLo;
+    s.step = from.step;
     s.dtCandidate = 0x7F7FFFFFu;
     s.velocityKeep = keep;
     s.snapNext = float(nextSnapshot);
     s.snapInterval = keep == 1.0f ? float(settings_.snapshotInterval) : 0.0f;
     s.dispatchY = s.dispatchZ = 1;
-    s.radiated = float(radiated);
+    s.radiated = from.radiated;
+    s.radiatedLo = from.radiatedLo;
+    s.dissipated = from.dissipated;
+    s.dissipatedLo = from.dissipatedLo;
     // The snapshot counters survive: the host tracks them across launches.
     constexpr size_t kCounters = offsetof(gpu::SimState, snapCount), kAfter = offsetof(gpu::SimState, dispatchX);
-    vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    vkCmdUpdateBuffer(cmd, state_.handle, 0, kCounters, &s);
-    vkCmdUpdateBuffer(cmd, state_.handle, kAfter, sizeof s - kAfter, reinterpret_cast<const char*>(&s) + kAfter);
-    vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    updateState(cmd, 0, &s, kCounters);
+    updateState(cmd, kAfter, reinterpret_cast<const char*>(&s) + kAfter, sizeof s - kAfter);
 }
 
 void GpuSim::recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const std::vector<ParticleInit>& p) {
@@ -236,11 +245,11 @@ void GpuSim::recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const 
         meta[2 * i + 1] = q.material | (PHASE_MELT << 8);
     }
     copyParticles(cmd, staging);
-    resetState(cmd, 0.0, 0.0, 0.0, kSettleKeep);
+    resetState(cmd, {}, 0.0, kSettleKeep);
 }
 
-void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& s, double time,
-                           double radiated, double nextSnapshot) {
+void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& s,
+                           const gpu::SimState& at, double nextSnapshot) {
     const size_t n = cfg_.n;
     char* base = staging.as<char>();
     auto* pred = reinterpret_cast<Vec4f*>(base + 32 * n);
@@ -256,10 +265,8 @@ void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const
         meta[2 * i + 1] = s.material[i];
     }
     copyParticles(cmd, staging);
-    resetState(cmd, time, radiated, nextSnapshot, 1.0f);
+    resetState(cmd, at, nextSnapshot, 1.0f);
 }
-
-void GpuSim::recordSettleMode(VkCommandBuffer cmd) { resetState(cmd, 0.0, 0.0, 0.0, kSettleKeep); }
 
 void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor) {
     vk::computeBarrier(cmd);
@@ -269,17 +276,41 @@ void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f&
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
     dispatch(cmd, launch_, cfg_.n, push);
     vk::computeBarrier(cmd);
-    resetState(cmd, 0.0, 0.0, 0.0, 1.0f);
+    resetState(cmd, {}, 0.0, 1.0f);
     cursor_ = 0;
     steps_ = 0;
 }
 
+void GpuSim::recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor) {
+    vk::computeBarrier(cmd);
+    SimPush push;
+    push.a = 1;
+    push.v0 = {target.x, target.y, target.z, 0};
+    push.v1 = {impactor.x, impactor.y, impactor.z, 0};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
+    dispatch(cmd, launch_, cfg_.n, push);
+    vk::computeBarrier(cmd);
+}
+
 void GpuSim::recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed) {
-    vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    vkCmdUpdateBuffer(cmd, state_.handle, offsetof(gpu::SimState, snapAck), 4, &consumed);
-    vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    updateState(cmd, offsetof(gpu::SimState, snapAck), &consumed, 4);
+}
+
+void GpuSim::recordSnapshotInterval(VkCommandBuffer cmd, double interval) {
+    settings_.snapshotInterval = interval;
+    const float value = float(interval);
+    updateState(cmd, offsetof(gpu::SimState, snapInterval), &value, 4);
+}
+
+double GpuSim::stepProgress(const std::array<double, kPassCount>& cost) const {
+    if (cursor_ <= driftIndex_) return 1.0;
+    double done = 0, total = 0;
+    for (size_t i = driftIndex_ + 1; i < plan_.size(); ++i) {
+        const double c = cost[size_t(plan_[i].pass)] * plan_[i].count;
+        total += c;
+        if (i < cursor_) done += c;
+    }
+    return total > 0 ? done / total : 0.0;
 }
 
 void GpuSim::dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push) {

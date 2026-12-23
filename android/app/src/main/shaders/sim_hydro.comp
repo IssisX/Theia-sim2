@@ -73,7 +73,7 @@ void main() {
     aux[i].w = heat;
     // Color-field gradient times h: ~0 inside a body, ~0.5 at a free surface, pointing outward.
     // Iron reports the core-mantle boundary instead; w keeps the true exposure for cooling.
-    surf[i] = vec4((base == 1u ? core : normal) * -hi, length(normal) * hi);
+    surf[i] = vec4((base == 1u ? core : normal) * hi, length(normal) * hi);
 
     float dtCfl = cfg.cfl * 2.0 * hi / vsigMax;
     float dtAcc = 0.3 * sqrt(hi / max(length(total), 1e-12));
