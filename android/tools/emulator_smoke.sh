@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Starts the AVD "theia", installs an APK, opens the app, presses START and records what happened.
+# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, runs an impact and
+# goes through unfolded, tabletop and cover layout. Records screenshots and logs on the way.
 # Usage: emulator_smoke.sh APK OUTPUT_DIR
 set -euo pipefail
 apk=$1
@@ -12,14 +13,16 @@ export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 emulator -version | head -1
 emulator -avd theia -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -memory 4096 -cores 4 \
     > "$out/emulator.log" 2>&1 &
+emulator=$!
 
 section() { echo "::group::$1"; cat; echo "::endgroup::"; }
 
 finish() {
     grep -iE "vulkan|gpu|error|fatal|lavapipe|swiftshader" "$out/emulator.log" | head -60 | section "Emulator log" || true
-    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
-    adb logcat -d -s theia:V AndroidRuntime:E DEBUG:F vulkan:V 2>/dev/null | tail -150 | section "App log" || true
-    adb emu kill > /dev/null 2>&1 || true
+    # adb waits forever when there is no device.
+    timeout 30 adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    grep -E " (theia|AndroidRuntime|DEBUG|vulkan) *: " "$out/logcat.txt" | tail -150 | section "App log" || true
+    timeout 10 adb emu kill > /dev/null 2>&1 || true
 }
 trap finish EXIT
 
@@ -27,7 +30,7 @@ trap finish EXIT
 # take the text between the markers through "base64 -d" to get a JPEG.
 shot() {
     adb exec-out screencap -p > "$out/$1.png"
-    convert "$out/$1.png" -resize 1000x1000 -quality 75 "$out/$1.jpg" || return 0
+    convert "$out/$1.png" -resize 1100x1100 -quality 75 "$out/$1.jpg" || return 0
     { echo "BEGIN $1.jpg"; base64 -w 4000 "$out/$1.jpg"; echo "END $1.jpg"; } | section "Screenshot $1"
 }
 
@@ -38,7 +41,32 @@ alive() {
     exit 1
 }
 
-timeout 180 adb wait-for-device
+# Taps the control with this text. The dump fails while the screen keeps changing, so it is retried.
+tap() {
+    for _ in $(seq 12); do
+        adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" > /dev/null 2>&1 || true
+        adb shell cat /sdcard/ui.xml > "$out/ui.xml" 2>/dev/null || true
+        at=$(python3 - "$out/ui.xml" "$1" <<'PY'
+import re, sys
+label = re.escape(sys.argv[2])
+m = re.search(rf'(?:text|content-desc)="{label}"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', open(sys.argv[1]).read())
+if m:
+    x0, y0, x1, y1 = map(int, m.groups())
+    print((x0 + x1) // 2, (y0 + y1) // 2)
+PY
+)
+        [ -n "$at" ] && adb shell input tap $at && return
+        sleep 5
+    done
+    echo "::error title=Emulator::no \"$1\" on the screen"
+    shot missing
+    exit 1
+}
+
+# Number of the device state with this name, empty when the AVD has none.
+posture() { adb shell cmd device_state print-states | sed -n "s/.*identifier=\([0-9]*\), name='$1'.*/\1/p" | head -1; }
+
+timeout 180 adb wait-for-device || { kill -0 $emulator && echo "no device after 3 minutes" || echo "the emulator stopped"; exit 1; }
 timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
@@ -51,30 +79,49 @@ if [ -n "$version" ]; then
 else
     echo "::warning title=Emulator Vulkan::not reported"
 fi
+adb shell cmd device_state print-states | section "Postures" || true
+
+# The Fold 6 has 1856 x 2160 pixels unfolded and 968 x 2376 on the cover, both at 420 dpi.
+# Half of that keeps the layout and leaves the CPU driver a quarter of the pixels.
+adb shell wm size 928x1080
+adb shell wm density 210
+adb shell settings put system accelerometer_rotation 0
 
 adb install -r "$apk"
 adb logcat -c
 adb shell am start -W -n "$app/.MainActivity" | tee "$out/start.txt"
 sleep 15
-shot staged
+shot 1-staged
 alive "15 s after opening"
 
-adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-adb shell cat /sdcard/ui.xml > "$out/ui.xml" 2>/dev/null || true
-at=$(python3 - "$out/ui.xml" <<'PY'
-import re, sys
-m = re.search(r'(?:text|content-desc)="START"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', open(sys.argv[1]).read())
-if m:
-    x0, y0, x1, y1 = map(int, m.groups())
-    print((x0 + x1) // 2, (y0 + y1) // 2)
-PY
-)
-if [ -n "$at" ]; then
-    adb shell input tap $at
-    sleep 45
-    shot running
-    alive "45 s after START"
-    echo "::notice title=Emulator::the app opened, START was pressed, and it was still running 45 s later"
-else
-    echo "::warning title=Emulator::the app opened and stayed open, but no START button was found on the screen"
+tap START
+for second in 20 60 120; do
+    sleep $((second - ${before:-0}))
+    before=$second
+    shot "2-running-$second"
+    alive "$second s after START"
+done
+
+half=$(posture HALF_OPENED)
+if [ -n "$half" ]; then
+    adb shell cmd device_state state "$half"
+    adb shell settings put system user_rotation 1  # turns the hinge horizontal
+    sleep 8
+    shot 3-tabletop
+    adb shell cmd device_state state reset
+    adb shell settings put system user_rotation 0
+    alive "half folded"
 fi
+
+adb shell wm size 484x1188
+sleep 8
+shot 4-cover
+alive "on the cover screen"
+
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb shell am start -W -n "$app/.MainActivity" > /dev/null
+sleep 5
+shot 5-back
+alive "after leaving and coming back"
+echo "::notice title=Emulator::ran an impact, changed posture and size, left and came back without stopping"

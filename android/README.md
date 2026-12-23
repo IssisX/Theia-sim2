@@ -13,7 +13,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   hydrodynamics with variable smoothing length, the Tillotson equation of state for iron and silicate, artificial
   viscosity, shock heating and radiative cooling. A leapfrog integrator picks its step from the current
   sound-crossing time and acceleration, so steps shrink during core impacts.
-- **Particles:** 8,192 to 131,072, all of equal mass. Each quantity has its own packed buffer.
+- **Particles:** 8,192 to 131,072, all of equal mass. Position, velocity, mass, density, internal energy,
+  temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them.
 - **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
   The setup panel can set it to the real rate or turn it off.
 - **Smoothness:** each physics step is cut into slices that fit between display frames. When frames run late or

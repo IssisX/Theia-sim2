@@ -120,6 +120,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libpulse0 libnss3 libxkbfile1 libxcb-cursor0 libxdamage1 libxcomposite1 libxcursor1 libxi6 libxtst6 libgl1 libasound2t64 imagemagick > /dev/null
+          # avdmanager and the emulator disagree about the default folder.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           { yes || true; } | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$tools/avdmanager" create avd --name theia --package "$IMAGE" --device "7.6in Foldable"
