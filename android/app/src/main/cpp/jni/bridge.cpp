@@ -1,0 +1,4 @@
+// JNI entry points. Kotlin counterpart: com.issisx.theia.engine.NativeEngine.
+#include <jni.h>
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) { return JNI_VERSION_1_6; }
