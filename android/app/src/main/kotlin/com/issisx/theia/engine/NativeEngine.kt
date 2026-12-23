@@ -10,15 +10,18 @@ internal object NativeEngine {
     /** The order is part of the native contract. */
     enum class Command {
         START, PAUSE, RESUME, RESET, SCRUB, REPLAY, STOP_REPLAY, GO_LIVE, BRANCH, SPEED, VIEW_MODE, OVERLAYS, SNAP, TRACK,
-        AIMING, AIM_TOOL, AIM_PLANE, SOFTNESS,
+        AIMING, AIM_TOOL, AIM_PLANE, SOFTNESS, BACKGROUND,
     }
 
     init {
         System.loadLibrary("theia")
     }
 
-    /** [autoParticles] is the count measured for this device earlier, 0 to measure it. */
-    external fun create(autoParticles: Int): Long
+    /**
+     * [autoParticles] is the count measured for this device earlier, 0 to measure it. Recordings that are too large
+     * for memory go into [cacheFolder].
+     */
+    external fun create(autoParticles: Int, cacheFolder: String): Long
     external fun destroy(engine: Long)
     external fun setSurface(engine: Long, surface: Surface?, width: Int, height: Int, pxPerDp: Float)
 

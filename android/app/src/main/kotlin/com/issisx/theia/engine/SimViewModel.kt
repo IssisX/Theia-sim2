@@ -37,7 +37,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Owns the native engine, which outlives folding, rotation and trips to other apps. Main thread only. */
+/**
+ * Owns the native engine. Lives as long as the app's process and not only as long as its window, so that a run
+ * outlives folding, rotation and trips to other apps, even when Android takes the window apart meanwhile.
+ * Main thread only.
+ */
 class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private class Window(val surface: Surface, val width: Int, val height: Int, val pxPerDp: Float)
 
@@ -79,7 +83,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     softness = saved.softness, haptics = saved.haptics,
                 )
             }
-            engine = NativeEngine.create(saved.autoParticles)
+            engine = NativeEngine.create(saved.autoParticles, app.cacheDir.path)
             send(Command.VIEW_MODE, saved.viewMode.ordinal.toDouble())
             send(Command.OVERLAYS, maskOf(saved.overlays))
             send(Command.SOFTNESS, saved.softness.toDouble())
@@ -134,11 +138,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         ready.await()
         try {
             coroutineScope {
-                launch {
-                    watchHeat(getApplication()) { status, headroom ->
-                        if (engine != 0L) NativeEngine.setConditions(engine, status, headroom, displayHz())
-                    }
-                }
+                launch { followHeat(displayHz) }
                 launch {
                     while (true) {
                         read()
@@ -151,6 +151,51 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             haptics.rest()
             save { it.copy(lastParams = ui.value.params) }
         }
+    }
+
+    private suspend fun followHeat(displayHz: () -> Float) = watchHeat(getApplication()) { status, headroom ->
+        if (engine != 0L) NativeEngine.setConditions(engine, status, headroom, displayHz())
+    }
+
+    // --- Out of sight ---------------------------------------------------------------------------
+
+    /** True from the moment the app leaves the screen with a run going until it is back. */
+    internal val away: StateFlow<Boolean> get() = awayNow
+    private val awayNow = MutableStateFlow(false)
+
+    /** The app leaves the screen. False when there is no run that should go on. */
+    internal fun leave(): Boolean {
+        read()
+        if (!goingOn()) return false
+        NativeEngine.command(engine, Command.BACKGROUND.ordinal, 1.0)
+        awayNow.value = true
+        return true
+    }
+
+    /** The app is back on screen, or Android does not let it go on without one. */
+    internal fun comeBack() {
+        if (!awayNow.value) return
+        awayNow.value = false
+        if (engine != 0L) NativeEngine.command(engine, Command.BACKGROUND.ordinal, 0.0)
+    }
+
+    /**
+     * Keeps an eye on a run that goes on out of sight: heat protection as on screen, and [report] gets the
+     * simulated hours. Returns when the run has ended by itself, was paused, or cannot go on.
+     */
+    internal suspend fun followAway(report: (hours: Double) -> Unit) = coroutineScope {
+        val heat = launch { followHeat { 60f } }
+        while (true) {
+            read()
+            if (!goingOn()) break
+            report(ui.value.telemetry.hours)
+            delay(1000)
+        }
+        heat.cancel()
+    }
+
+    private fun goingOn() = engine != 0L && ui.value.run {
+        fatalError == null && (telemetry.mode == RunMode.RUNNING || telemetry.launchPending)
     }
 
     private fun onFrame(now: Long) {

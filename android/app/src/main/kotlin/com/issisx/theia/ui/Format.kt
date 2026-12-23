@@ -21,6 +21,9 @@ internal fun formatHours(hours: Double): String {
     return "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
 }
 
+/** How far a run has come while nobody was watching: "3.2 h simulated". */
+internal fun awayText(hours: Double): String = "${fixed(hours, 1)} h simulated"
+
 /** A conservation error in percent, signed, with precision that shrinks as it grows. */
 internal fun formatDrift(pct: Double): String {
     if (!pct.isFinite()) return "—"

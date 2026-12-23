@@ -53,6 +53,7 @@ private:
     // Render thread only.
     AChoreographer* choreographer_ = nullptr;
     bool scheduled_ = false, usable_ = false;
+    bool working_ = false;  // a run goes on without a window
     int64_t nextDue_ = 0;
     float frameRate_ = 0;
 

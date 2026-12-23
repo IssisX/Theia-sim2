@@ -34,8 +34,14 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   sorted or blended, which is also the cheapest way to draw.
 - **Nothing hidden:** glow only brightens what is there. Loose debris that is too thin to act as a fluid is drawn as
   the ball of rock or iron each particle stands for.
-- **Replay:** the GPU writes 24 bytes per particle at regular simulated times into at most 384 MB. Playback reads
-  those frames. "Branch from here" loads one back into the solver.
+- **Replay:** the GPU writes 24 bytes per particle at regular simulated times. The recording is a nameless file in the
+  app's cache, at most 4 GB and a quarter of the free storage, so 24 simulated hours of 262,144 particles fit with a
+  frame every 2.7 minutes. It is gone when the app ends. With little free storage it uses 384 MB of memory
+  instead. "Branch from here" loads a frame back into the solver.
+- **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
+  drawing. A silent notification shows how far it is and has a Stop button. At every full 24 simulated hours the run
+  pauses by itself. Heat protection stays on. The run also survives Android closing the app's window, but not Android
+  ending the whole app, or you doing so with "Force stop".
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.
@@ -48,7 +54,7 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | Checked | Result |
 | --- | --- |
 | 13 native test groups: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, quality control, display clock, framing and name tags, engine | pass |
-| 56 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
+| 57 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact, 16,384 particles, 12 simulated hours | energy drift 0.10 %, angular momentum drift 0.42 % |
 | Canonical impact with 4,096 / 8,192 / 16,384 / 32,768 particles, 6 simulated hours | energy drift 0.11 / 0.05 / 0.02 / 0.01 %, angular momentum drift 0.16 / 0.14 / 0.19 / 0.27 %, escaping 0.37 / 0.28 / 0.23 / 0.24 % |
 | Same runs, what orbits at the end | disk 0.91 / 1.63 / 0.88 / 1.48 lunar masses, largest moon seed none / 0.71 / none / 1.06; with 32,768 it is outside the Roche limit at 7.2 R⊕, e 0.11, 27 h |
@@ -62,6 +68,9 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | Same seed and settings twice, through the impact | all 34 recorded frames identical |
 | Branch from a scrubbed frame | the run continues, drift stays below 0.003 % |
 | Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
+| Same run with and without a window, leaving twice, through the impact | all 34 recorded frames identical, 0 validation errors |
+| Background run: heat, Stop, pause at the set hour | as described above |
+| Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 | Kotlin bridge against the real engine with a stand-in for the screen | 26 of 26 steps, including fold size changes and losing the surface |
 
@@ -84,7 +93,7 @@ particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed
 **On the real phone:** an early build ran on a Galaxy Z Fold 6 on 2026-12-23. It started, but physics was far too
 slow, the picture blurry, and the controls covered most of it. The solver, the look and the interface above are the
 answer to that report. **They have not run on the phone yet.** Also open: the frame rate and particle count it settles
-at, heat over a long run, the feel of the haptics, folding on the real hinge, and the colors on the OLED panel.
+at, how fast a run goes on with the screen off, whether other apps stay fluid meanwhile, heat over a long run, the feel of the haptics, folding on the real hinge, and the colors on the OLED panel.
 
 ## Get the APK
 

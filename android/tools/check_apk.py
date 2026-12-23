@@ -44,6 +44,7 @@ def check(apk, abis):
     expect("targetSdkVersion:'36'" in badging, "targets API 36")
     expect("launchable-activity: name='com.issisx.theia.MainActivity'" in badging, "launcher entry")
     expect("android.permission.VIBRATE" in badging, "vibration permission")
+    expect("android.permission.FOREGROUND_SERVICE_SPECIAL_USE" in badging, "permission to go on in the background")
     expect("android.permission.INTERNET" not in badging, "no internet permission")
     expect("application-debuggable" not in badging, "not debuggable")
     vulkan = f"uses-feature: name='android.hardware.vulkan.version' version='{0x403000}'"

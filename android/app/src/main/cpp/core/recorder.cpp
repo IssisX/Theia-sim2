@@ -1,66 +1,67 @@
 #include "core/recorder.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace theia {
+namespace {
 
-void Recorder::reset(uint32_t particles, size_t budgetBytes, double interval) {
-    if (particles != particles_) spare_.clear();
-    for (Snapshot& s : items_)
-        if (particles == particles_) recycle(s);
+constexpr size_t kFewest = 16;
+constexpr size_t kMost = 2048;  // finer than anyone can see, and every one costs a little on each frame
+constexpr size_t kLate = 8;
+
+}  // namespace
+
+void Recorder::reset(uint32_t particles, const Budget& budget, double interval) {
     items_.clear();
     particles_ = particles;
-    capacity_ = std::max<size_t>(budgetBytes / std::max<size_t>(bytesPerSnapshot(), 1), 16);
     interval_ = interval;
+    const size_t block = std::max<size_t>(bytesPerSnapshot(), 1);
+    const size_t storage = storageFor(budget.folder, budget.storage);
+    const bool file = storage > budget.memory;
+    capacity_ = std::clamp((file ? storage : budget.memory) / block, kFewest, kMost);
+    // Blocks of dropped snapshots come back late when the analyzer still reads them.
+    store_ = BlockStore::create(block, capacity_ + kLate, file ? budget.folder : std::string());
 }
 
-std::shared_ptr<uint32_t[]> Recorder::takeBlock() {
-    if (!spare_.empty()) {
-        std::shared_ptr<uint32_t[]> b = std::move(spare_.back());
-        spare_.pop_back();
-        return b;
+// Keeps the first, the last, every pinned and every second remaining snapshot.
+bool Recorder::thin() {
+    if (items_.size() < kFewest) return false;
+    std::vector<Snapshot> kept;
+    kept.reserve(items_.size());
+    bool keep = true;
+    for (size_t i = 0; i < items_.size(); ++i) {
+        if (keep || items_[i].pinned || i + 1 == items_.size()) kept.push_back(std::move(items_[i]));
+        keep = !keep;
     }
-    return std::shared_ptr<uint32_t[]>(new uint32_t[size_t(particles_) * SNAPSHOT_WORDS]);
-}
-
-void Recorder::recycle(Snapshot& s) {
-    // The analyzer may still be reading the block; then it is simply freed later.
-    if (s.words && s.words.use_count() == 1) spare_.push_back(std::move(s.words));
-    s.words.reset();
+    items_ = std::move(kept);
+    interval_ *= 2.0;
+    return true;
 }
 
 bool Recorder::append(double time, const gpu::SimState& state, const uint32_t* words) {
-    bool thinned = false;
-    if (items_.size() >= capacity_) {
-        // Keep the first, the last, every pinned and every second remaining snapshot.
-        std::vector<Snapshot> kept;
-        kept.reserve(capacity_);
-        bool keep = true;
-        for (size_t i = 0; i < items_.size(); ++i) {
-            Snapshot& s = items_[i];
-            if (keep || s.pinned || i + 1 == items_.size()) kept.push_back(std::move(s));
-            else recycle(s);
-            keep = !keep;
-        }
-        items_ = std::move(kept);
-        interval_ *= 2.0;
-        thinned = true;
-    }
+    bool thinned = items_.size() >= capacity_ && thin();
     Snapshot s;
     s.time = time;
     s.state = state;
     s.serial = nextSerial_++;
-    s.words = takeBlock();
+    s.words = store_->take();
+    if (!s.words && !thinned && thin()) {  // others have filled the phone: make do with what there is
+        thinned = true;
+        capacity_ = std::max(items_.size() * 2, kFewest);
+        s.words = store_->take();
+    }
+    if (!s.words) {
+        s.words.reset(new uint32_t[size_t(particles_) * SNAPSHOT_WORDS]);
+        s.spilled = true;
+    }
     std::memcpy(s.words.get(), words, bytesPerSnapshot());
     items_.push_back(std::move(s));
     return thinned;
 }
 
 void Recorder::truncate(double time) {
-    while (!items_.empty() && items_.back().time > time) {
-        recycle(items_.back());
-        items_.pop_back();
-    }
+    while (!items_.empty() && items_.back().time > time) items_.pop_back();
 }
 
 void Recorder::pinNearest(double time) {
