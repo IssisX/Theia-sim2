@@ -122,10 +122,8 @@ jobs:
       - name: Install the emulator
         run: |
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$tools/sdkmanager" --list 2> /dev/null | grep -oE 'system-images;android-3[6-9][^ ]*x86_64' | sort -u || true
-          { yes || true; } | "$tools/sdkmanager" emulator platform-tools "$IMAGE" | tail -5
-          "$tools/avdmanager" list device -c
-          echo no | "$tools/avdmanager" create avd --name theia --package "$IMAGE" --device pixel_fold
+          { yes || true; } | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name theia --package "$IMAGE" --device "7.6in Foldable"
       - name: Start the app and look at it
         run: bash android/tools/emulator_smoke.sh app-debug.apk smoke
       - uses: actions/upload-artifact@v7
