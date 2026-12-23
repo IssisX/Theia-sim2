@@ -3,8 +3,6 @@ package com.issisx.theia.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,8 +27,11 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -52,6 +53,11 @@ internal val Bookmark.title: String
 internal class Scrub {
     var hours by mutableStateOf<Double?>(null)
     var factor by mutableFloatStateOf(1f)
+
+    /** Where the event names stand above the trace, so that a finger can take hold of one and drag on. */
+    var names = emptyList<Name>()
+
+    class Name(val left: Float, val right: Float, val hours: Double)
 }
 
 /**
@@ -93,8 +99,9 @@ internal fun TimelineBar(screen: Screen, scrub: Scrub, traceTop: Dp, bottom: Dp,
                     down.consume()
                     val width = size.width.toFloat()
                     val ticks = marks.map { if (end > 0) (it.hours / end).toFloat() * width else 0f }
+                    val name = scrub.names.firstOrNull { down.position.y < traceTop.toPx() && down.position.x in it.left..it.right }
                     val hit = nearestMark(down.position.x, ticks, 10.dp.toPx())
-                    var target = if (hit >= 0) marks[hit].hours else hoursAt(down.position.x, width, end)
+                    var target = name?.hours ?: if (hit >= 0) marks[hit].hours else hoursAt(down.position.x, width, end)
                     var x = down.position.x
                     var moved = false
                     scrub.hours = target
@@ -165,7 +172,7 @@ internal fun Timeline(screen: Screen, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp)) {
             TimelineBar(screen, scrub, traceTop = 24.dp, bottom = 6.dp, Modifier.fillMaxSize())
-            BookmarkLabels(screen.state.bookmarks, t.endHours, screen.actions::scrubTo)
+            BookmarkLabels(screen.state.bookmarks, t.endHours, scrub, screen.actions::scrubTo)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(
@@ -181,12 +188,12 @@ internal fun Timeline(screen: Screen, modifier: Modifier = Modifier) {
     }
 }
 
-/** Event names above the trace, pushed apart so they never cover each other. */
+/** Event names above the trace, pushed apart so they never cover each other. The bar below takes their touches. */
 @Composable
-private fun BookmarkLabels(bookmarks: List<Bookmark>, endHours: Double, onJump: (Double) -> Unit) {
+private fun BookmarkLabels(bookmarks: List<Bookmark>, endHours: Double, scrub: Scrub, onJump: (Double) -> Unit) {
     Layout(
-        content = { for (mark in bookmarks) BookmarkLabel(mark) { onJump(mark.hours) } },
-        modifier = Modifier.fillMaxWidth().height(Touch),
+        content = { for (mark in bookmarks) BookmarkLabel(mark, held = scrub.hours == mark.hours) { onJump(mark.hours) } },
+        modifier = Modifier.fillMaxWidth().height(24.dp),
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
@@ -199,6 +206,7 @@ private fun BookmarkLabels(bookmarks: List<Bookmark>, endHours: Double, onJump: 
             if (endHours > 0) (bookmarks[it].hours / endHours).toFloat().coerceIn(0f, 1f) * width else 0f
         }
         val lefts = placeLabels(centers, chosen.map { widths[it] }, width.toFloat(), gap)
+        scrub.names = chosen.mapIndexed { n, i -> Scrub.Name(lefts[n], lefts[n] + widths[i], bookmarks[i].hours) }
         layout(width, height) {
             chosen.forEachIndexed { n, i -> placeables[i].place(lefts[n].roundToInt(), 0) }
         }
@@ -206,16 +214,22 @@ private fun BookmarkLabels(bookmarks: List<Bookmark>, endHours: Double, onJump: 
 }
 
 @Composable
-private fun BookmarkLabel(mark: Bookmark, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+private fun BookmarkLabel(mark: Bookmark, held: Boolean, onJump: () -> Unit) {
     Box(
-        Modifier.press(interaction, onClick = onClick).padding(horizontal = 4.dp),
+        Modifier
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick {
+                    onJump()
+                    true
+                }
+            }
+            .padding(horizontal = 4.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
         Txt(
             "${mark.title} ${formatHours(mark.hours)}",
-            size = 11.sp, weight = FontWeight.Medium, color = if (pressed) Ink.amber else Ink.text, maxLines = 1,
+            size = 11.sp, weight = FontWeight.Medium, color = if (held) Ink.amber else Ink.text, maxLines = 1,
         )
     }
 }

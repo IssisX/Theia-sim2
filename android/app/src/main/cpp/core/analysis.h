@@ -73,7 +73,19 @@ private:
     float mass_ = 0;
     bool separated_ = true;               // impactor has not touched the target yet
     bool incoming_ = true;                // and has not missed it either
-    std::vector<uint32_t> parent_, cellStart_, cellItems_, cellOf_, members_;
+    struct Cell {
+        int32_t x, y, z;
+        uint32_t first, count;  // items
+        bool whole;             // its particles are all linked to each other
+    };
+    struct Item {
+        Vec3f pos;
+        uint32_t particle;
+    };
+    std::vector<Cell> cells_;
+    std::vector<Item> items_;             // in cell order
+    std::vector<uint32_t> table_;         // hash table of the cells
+    std::vector<uint32_t> parent_, cellOf_;
     std::vector<uint8_t> prevMembership_;
     std::vector<uint32_t> prevIds_;
     std::vector<float> temps_;

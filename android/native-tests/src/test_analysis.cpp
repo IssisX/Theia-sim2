@@ -1,5 +1,6 @@
 // Clump finder and event detector on synthetic bodies with known orbits.
 #include <algorithm>
+#include <random>
 
 #include "check.h"
 #include "core/analysis.h"
@@ -109,6 +110,54 @@ TEST("analysis/clumps have the right orbit, composition and kind") {
     CHECK_NEAR(b.outcome.diskMassLunar, 0.100 / units::kLunarMass, 0.01);
     CHECK_NEAR(b.outcome.diskIronFraction, 0.15, 1e-3);
     CHECK_NEAR(b.outcome.moonSeedMassLunar, 0.060 / units::kLunarMass, 0.01);
+}
+
+TEST("analysis/bodies are exactly the particles that hang together") {
+    // Random balls, some touching, some only just apart, checked against every pair of particles.
+    const float link = 1.75f * std::cbrt(kMass / materials().mat[kSilicate].rho0);
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+    World w;
+    while (w.frame.size() < 3000) {
+        const Vec3f center{u(rng) * 2.5f, u(rng) * 2.5f, u(rng) * 2.5f};
+        const int count = 5 + int(300 * std::pow(std::abs(u(rng)), 4.0f));
+        const float radius = link * 0.4f * std::cbrt(float(count)) * (1.0f + 0.3f * u(rng));
+        for (int i = 0; i < count; ++i) {
+            Vec3f q;
+            do q = {u(rng), u(rng), u(rng)};
+            while (dot(q, q) > 1);
+            w.add({toDouble(center + q * radius), {0, 0, 0}, 1, 0});
+        }
+    }
+    const uint32_t n = uint32_t(w.frame.size());
+    std::vector<uint32_t> group(n, ~0u), size, queue;
+    for (uint32_t i = 0; i < n; ++i) {
+        if (group[i] != ~0u) continue;
+        const uint32_t g = uint32_t(size.size());
+        queue.assign(1, i);
+        group[i] = g;
+        for (size_t at = 0; at < queue.size(); ++at)
+            for (uint32_t j = 0; j < n; ++j) {
+                const Vec3f d = w.frame.pos[queue[at]] - w.frame.pos[j];
+                if (group[j] != ~0u || dot(d, d) >= link * link) continue;
+                group[j] = g;
+                queue.push_back(j);
+            }
+        size.push_back(uint32_t(queue.size()));
+    }
+
+    ClumpFinder finder;
+    finder.reset(w.material, kMass);
+    Analysis a;
+    finder.analyze(w.frame, a);
+    CHECK(a.clumps.size() > 5 && a.clumps.size() < size.size());
+    size_t wrong = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t slot = a.membership[i];
+        wrong += slot ? a.clumps[slot - 1].count != size[group[i]] : size[group[i]] > a.clumps.back().count;
+        for (uint32_t j = 0; j < i; ++j) wrong += slot && (slot == a.membership[j]) != (group[i] == group[j]);
+    }
+    CHECK(wrong == 0);
 }
 
 TEST("analysis/a body that will touch the planet again is neither moon seed nor disk") {

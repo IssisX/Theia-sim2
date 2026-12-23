@@ -1,6 +1,7 @@
 #include "core/analysis.h"
 
 #include <numeric>
+#include <utility>
 
 #include "core/materials.h"
 #include "core/units.h"
@@ -50,51 +51,83 @@ uint32_t ClumpFinder::find(uint32_t i) {
     return i;
 }
 
-// Friends-of-friends over condensed particles, using a hashed uniform grid.
+// Friends-of-friends over condensed particles. The cells of the grid are one linking length wide, so
+// friends share a cell or sit in neighboring ones. Inside a body nearly every cell hangs together, and
+// with its neighbors too: one comparison then stands for all pairs between them.
 void ClumpFinder::link(const ParticleFrame& f, float linkLength) {
+    constexpr uint32_t kNone = ~0u;
     const uint32_t n = uint32_t(f.size());
     const MaterialSet& set = materials();
-    constexpr uint32_t kNone = ~0u;
-    uint32_t buckets = 1024;
-    while (buckets < n) buckets *= 2;
-    const float inv = 1.0f / linkLength;
-    auto cell = [inv](float x) { return int32_t(std::floor(x * inv)); };
-    auto hash = [buckets](int32_t x, int32_t y, int32_t z) {
-        return (uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u) & (buckets - 1);
+    const float inv = 1.0f / linkLength, link2 = linkLength * linkLength;
+
+    // Neighboring cells land next to each other in the table, which keeps them close in memory.
+    uint32_t bits = 10;
+    while ((1u << bits) < 2 * n) ++bits;
+    const uint32_t bx = (bits + 2) / 3, by = (bits + 1) / 3, bz = bits / 3, mask = (1u << bits) - 1;
+    table_.assign(size_t(mask) + 1, kNone);
+    cells_.clear();
+    const auto low = [](int32_t v, uint32_t count) { return uint32_t(v) & ((1u << count) - 1); };
+    const auto lookUp = [&](int32_t x, int32_t y, int32_t z) -> uint32_t& {
+        uint32_t s = low(x, bx) | low(y, by) << bx | low(z, bz) << (bx + by);
+        while (table_[s] != kNone) {
+            const Cell& c = cells_[table_[s]];
+            if (c.x == x && c.y == y && c.z == z) break;
+            s = (s + 0x9E3779B1u) & mask;
+        }
+        return table_[s];
     };
+
     parent_.resize(n);
     std::iota(parent_.begin(), parent_.end(), 0u);
     cellOf_.assign(n, kNone);
-    cellStart_.assign(buckets + 1, 0);
     for (uint32_t i = 0; i < n; ++i) {
         if (f.rho[i] < 0.4f * set.mat[material_[i] & 1u].rho0) continue;  // gas and spray are not clumps
-        cellOf_[i] = hash(cell(f.pos[i].x), cell(f.pos[i].y), cell(f.pos[i].z));
-        ++cellStart_[cellOf_[i] + 1];
+        const auto cell = [inv](float v) { return int32_t(std::floor(v * inv)); };
+        const int32_t x = cell(f.pos[i].x), y = cell(f.pos[i].y), z = cell(f.pos[i].z);
+        uint32_t& c = lookUp(x, y, z);
+        if (c == kNone) {
+            c = uint32_t(cells_.size());
+            cells_.push_back({x, y, z, 0, 0, true});
+        }
+        cellOf_[i] = c;
+        ++cells_[c].count;
     }
-    for (uint32_t b = 0; b < buckets; ++b) cellStart_[b + 1] += cellStart_[b];
-    cellItems_.resize(cellStart_[buckets]);
-    std::vector<uint32_t> fill(cellStart_.begin(), cellStart_.end() - 1);
-    for (uint32_t i = 0; i < n; ++i)
-        if (cellOf_[i] != kNone) cellItems_[fill[cellOf_[i]]++] = i;
-
-    const float link2 = linkLength * linkLength;
+    uint32_t total = 0;
+    for (Cell& c : cells_) {
+        c.first = total;
+        total += std::exchange(c.count, 0);
+    }
+    items_.resize(total);
     for (uint32_t i = 0; i < n; ++i) {
         if (cellOf_[i] == kNone) continue;
-        const int32_t cx = cell(f.pos[i].x), cy = cell(f.pos[i].y), cz = cell(f.pos[i].z);
-        for (int32_t dz = -1; dz <= 1; ++dz)
-            for (int32_t dy = -1; dy <= 1; ++dy)
-                for (int32_t dx = -1; dx <= 1; ++dx) {
-                    const uint32_t b = hash(cx + dx, cy + dy, cz + dz);
-                    for (uint32_t k = cellStart_[b]; k < cellStart_[b + 1]; ++k) {
-                        const uint32_t j = cellItems_[k];
-                        if (j <= i) continue;
-                        const Vec3f d = f.pos[i] - f.pos[j];
-                        if (dot(d, d) >= link2) continue;
-                        const uint32_t a = find(i), c = find(j);
-                        if (a != c) parent_[std::max(a, c)] = std::min(a, c);  // lowest index wins: deterministic
-                    }
-                }
+        Cell& c = cells_[cellOf_[i]];
+        items_[c.first + c.count++] = {f.pos[i], i};
     }
+
+    const auto join = [&](const Item& a, const Item& b) {
+        const Vec3f d = a.pos - b.pos;
+        if (dot(d, d) >= link2) return false;
+        const uint32_t p = find(a.particle), q = find(b.particle);
+        if (p != q) parent_[std::max(p, q)] = std::min(p, q);  // lowest index wins: deterministic
+        return true;
+    };
+    for (Cell& c : cells_) {
+        const Item* own = &items_[c.first];
+        for (uint32_t a = 1; a < c.count; ++a)
+            for (uint32_t b = 0; b < a; ++b) join(own[a], own[b]);
+        for (uint32_t a = 1; a < c.count; ++a) c.whole = c.whole && find(own[a].particle) == find(own[0].particle);
+    }
+    for (const Cell& c : cells_)
+        for (int k = 14; k < 27; ++k) {  // the half of the 26 neighbors that comes after this cell
+            const uint32_t other = lookUp(c.x + k % 3 - 1, c.y + k / 3 % 3 - 1, c.z + k / 9 - 1);
+            if (other == kNone) continue;
+            const Cell& o = cells_[other];
+            const Item *own = &items_[c.first], *theirs = &items_[o.first];
+            const bool one = c.whole && o.whole;
+            bool done = one && find(own[0].particle) == find(theirs[0].particle);
+            for (uint32_t a = 0; a < c.count && !done; ++a)
+                for (uint32_t b = 0; b < o.count && !done; ++b) done = join(own[a], theirs[b]) && one;
+        }
 }
 
 void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
