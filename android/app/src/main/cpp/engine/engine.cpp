@@ -342,7 +342,8 @@ bool Engine::animating() const {
     return mode_ == RunMode::Running || playing_ || stageDirty_ || drifted_ || work_ != Work::None || launchPending_ ||
            (mode_ == RunMode::Staged && settleLeft_ > 0) || grabbing_ || reconfigure_ || !camera_.settled() ||
            !analyzer_.idle() || gridFade_ != float((overlays_ & OVERLAY_GRID) != 0) ||
-           rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0);
+           rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0) ||
+           newsFade_ < 1;
 }
 
 void Engine::drain() {
@@ -428,6 +429,7 @@ void Engine::takeAnalysis() {
     while (analyzer_.poll(r)) {
         if (r.event) {
             bookmarks_.push_back(*r.event);
+            newsFade_ = 0;
             THEIA_LOGI("%s at %.2f h, %.2f lunar masses", r.event->type == ImpactEvent::Type::PeakImpact ? "Impact" : "Collision",
                        units::hours(r.event->time), r.event->massLunar);
             recorder_.pinNearest(r.event->time);
@@ -823,6 +825,7 @@ void Engine::updateScene(double dt) {
     fade(gridFade_, OVERLAY_GRID);
     fade(rocheFade_, OVERLAY_ROCHE);
     fade(escapeFade_, OVERLAY_ESCAPE);
+    newsFade_ = std::min(newsFade_ + float(dt) * 2.5f, 1.0f);
 }
 
 void Engine::updateCamera(double dt) {
@@ -922,7 +925,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         for (auto e = bookmarks_.rbegin(); e != bookmarks_.rend() && shell < MAX_SHELLS; ++e) {
             const double age = shownTime() - e->time;
             if (age < 0 || age > kShockLife) continue;
-            const float f = float(std::min(1.0, age * 8.0) * std::pow(1.0 - age / kShockLife, 1.6) * eventStrength(*e));
+            float f = float(std::min(1.0, age * 8.0) * std::pow(1.0 - age / kShockLife, 1.6) * eventStrength(*e));
+            if (e == bookmarks_.rbegin()) f *= newsFade_;
             u.shell[shell] = {e->position.x, e->position.y, e->position.z, float(0.3 + 1.05 * age)};
             u.shellColor[shell++] = {1.10f * f, 0.60f * f, 0.24f * f, 3.0f};
         }

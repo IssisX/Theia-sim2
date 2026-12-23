@@ -285,6 +285,7 @@ private:
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
     float gridFade_ = 0, rocheFade_ = 0, escapeFade_ = 0;
+    float newsFade_ = 1;  // an event is known shortly after its peak: its shell must not pop up
     std::array<uint8_t, 64> labelMemory_{};
     bool aiming_ = false, grabbing_ = false, dragged_ = false;
     AimTool aimTool_ = AimTool::Pull;
