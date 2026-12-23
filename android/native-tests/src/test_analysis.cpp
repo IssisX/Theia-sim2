@@ -1,0 +1,243 @@
+// Clump finder and event detector on synthetic bodies with known orbits.
+#include <algorithm>
+
+#include "check.h"
+#include "core/analysis.h"
+#include "core/materials.h"
+#include "core/units.h"
+
+using namespace theia;
+
+namespace {
+
+constexpr float kMass = 0.001f;
+
+struct Body {
+    Vec3d pos, vel;
+    int count = 0, iron = 0;
+};
+
+// Lattice balls at the silicate reference spacing: the innermost `iron` particles are iron.
+struct World {
+    std::vector<uint32_t> material;
+    ParticleFrame frame;
+
+    void add(const Body& b) {
+        const MaterialSet& set = materials();
+        const float spacing = std::cbrt(kMass / set.mat[kSilicate].rho0);
+        std::vector<Vec3f> sites;
+        const int reach = int(std::cbrt(double(b.count))) + 2;
+        for (int x = -reach; x <= reach; ++x)
+            for (int y = -reach; y <= reach; ++y)
+                for (int z = -reach; z <= reach; ++z) sites.push_back(Vec3f{float(x), float(y), float(z)} * spacing);
+        std::stable_sort(sites.begin(), sites.end(), [](const Vec3f& a, const Vec3f& c) { return dot(a, a) < dot(c, c); });
+        for (int i = 0; i < b.count; ++i) {
+            const uint32_t m = i < b.iron ? kTargetCore : kTargetMantle;
+            material.push_back(m);
+            frame.pos.push_back(toFloat(b.pos) + sites[size_t(i)]);
+            frame.vel.push_back(toFloat(b.vel));
+            frame.rho.push_back(set.mat[m & 1u].rho0);
+            frame.u.push_back(0.02f);
+            frame.heating.push_back(0);
+        }
+    }
+};
+
+const Clump* near(const Analysis& a, const Vec3d& p) {
+    for (const Clump& c : a.clumps)
+        if (length(c.pos - p) < 0.3) return &c;
+    return nullptr;
+}
+
+Body planet(int count = 1000) { return {{0, 0, 0}, {0, 0, 0}, count, 300}; }
+
+}  // namespace
+
+TEST("analysis/clumps have the right orbit, composition and kind") {
+    const double planetMass = 1.0;
+    // A clump on a plunging orbit (periapsis under the surface) falls back and counts as planet.
+    const double fallMass = 0.030, mu0 = planetMass + fallMass;
+    const Body seed{{6.0, 0, 0}, {0, 0, 0}, 60, 15};
+    Body moon = seed, inner{{0, 2.0, 0}, {}, 40, 0}, plunge{{-7.0, 0, 0}, {}, 30, 0}, gone{{0, -8.0, 0}, {}, 20, 5};
+    moon.vel = {0, std::sqrt((mu0 + 0.060) / 6.0), 0};
+    inner.vel = {-std::sqrt((mu0 + 0.040) / 2.0), 0, 0};
+    plunge.vel = {0, -0.2 * std::sqrt((mu0 + fallMass) / 7.0), 0};
+    gone.vel = {2.0 * std::sqrt(2 * (mu0 + 0.020) / 8.0), 0, 0};
+    World w;
+    for (const Body& b : {planet(), moon, inner, plunge, gone}) w.add(b);
+    ClumpFinder finder;
+    finder.reset(w.material, kMass);
+    Analysis a;
+    finder.analyze(w.frame, a);  // first frame: the largest satellite is the intact impactor
+    CHECK(a.clumps.size() == 5);
+    if (a.clumps.size() != 5) return;
+    CHECK(a.clumps[0].kind == ClumpKind::Earth && a.clumps[0].id == 1);
+    CHECK(a.clumps[1].kind == ClumpKind::Impactor && a.clumps[1].id == 2);
+    CHECK_NEAR(a.clumps[0].mass, 1.0, 1e-6);
+    CHECK_NEAR(a.clumps[0].ironFraction, 0.3, 1e-6);
+
+    // Once the impactor has been seen to merge, satellites are ordinary clumps.
+    World alone;
+    alone.add(planet(1000 + 150));
+    ClumpFinder fresh;
+    fresh.reset(alone.material, kMass);
+    Analysis b;
+    fresh.analyze(alone.frame, b);
+    fresh.reset(w.material, kMass);
+    std::vector<uint8_t> none(w.frame.size(), 0);
+    fresh.restore(none, b.clumps);
+    fresh.analyze(w.frame, b);
+    CHECK_NEAR(b.outcome.planetMass, planetMass + fallMass, 1e-6);
+
+    const Clump *m = near(b, moon.pos), *i = near(b, inner.pos), *f = near(b, plunge.pos), *g = near(b, gone.pos);
+    CHECK(m && i && f && g);
+    if (!(m && i && f && g)) return;
+    std::printf("    roche %.3f, planet radius %.3f, moon a %.4f e %.2e T %.3f\n", b.outcome.rocheLimit,
+                b.outcome.planetRadius, m->orbit.semiMajor, m->orbit.eccentricity, m->orbit.period);
+    CHECK_NEAR(m->mass, 0.060, 1e-6);
+    CHECK_NEAR(m->ironFraction, 0.25, 1e-6);
+    CHECK_NEAR(m->orbit.semiMajor, 6.0, 0.02);
+    CHECK_LT(m->orbit.eccentricity, 5e-3);
+    CHECK_NEAR(m->orbit.period / (2 * kPi * std::sqrt(std::pow(m->orbit.semiMajor, 3) / (mu0 + 0.060))), 1.0, 1e-6);
+    CHECK_NEAR(m->distance, 6.0, 0.02);
+    CHECK(b.outcome.rocheLimit > 2.2 && b.outcome.rocheLimit < 5.0);
+    CHECK(m->kind == ClumpKind::MoonSeed);
+    CHECK(i->orbit.bound && i->orbit.periapsis > b.outcome.planetRadius && i->kind == ClumpKind::Clump);
+    CHECK(f->orbit.bound && f->orbit.periapsis < b.outcome.planetRadius && f->kind == ClumpKind::Clump);
+    CHECK(!g->orbit.bound && g->kind == ClumpKind::Escaping);
+    CHECK_NEAR(b.outcome.escapingPercent, 100.0 * 20 / 1150, 1e-3);
+    CHECK_NEAR(b.outcome.diskMassLunar, 0.100 / units::kLunarMass, 0.01);
+    CHECK_NEAR(b.outcome.diskIronFraction, 0.15, 1e-3);
+    CHECK_NEAR(b.outcome.moonSeedMassLunar, 0.060 / units::kLunarMass, 0.01);
+}
+
+TEST("analysis/identities survive motion and a swap of mass order") {
+    World first, second;
+    first.add(planet(1000));
+    ClumpFinder finder;
+    Analysis a, b;
+    for (const Body& s : {Body{{6, 0, 0}, {0, 0.4, 0}, 60, 0}, Body{{0, 5, 0}, {-0.45, 0, 0}, 40, 0}}) first.add(s);
+    finder.reset(first.material, kMass);
+    finder.analyze(first.frame, a);
+    CHECK(a.clumps.size() == 3);
+    if (a.clumps.size() != 3) return;
+    const uint32_t big = a.clumps[1].id, small = a.clumps[2].id;
+    CHECK(big != small);
+
+    // Both move; 25 particles pass from the larger to the smaller one.
+    second = first;
+    for (size_t k = 0; k < second.frame.size(); ++k) {
+        Vec3f& p = second.frame.pos[k];
+        if (k >= 1000 && k < 1025) p = first.frame.pos[1060 + (k - 1000)] + Vec3f{0, 0, 0.3f} + Vec3f{-1, 0, 0};
+        else if (k >= 1060) p = p + Vec3f{-1, 0, 0};
+        else if (k >= 1025) p = p + Vec3f{0, 1, 0};
+    }
+    finder.analyze(second.frame, b);
+    const Clump *lost = near(b, {6, 1, 0}), *won = near(b, {-1, 5, 0});
+    CHECK(lost && won);
+    if (!(lost && won)) return;
+    CHECK(won->count > lost->count);
+    CHECK(lost->id == big);
+    CHECK(won->id == small);
+}
+
+TEST("analysis/a new fragment does not take the id of a body that just vanished") {
+    World first, second;
+    first.add(planet());
+    first.add({{6, 0, 0}, {0, 0.4, 0}, 60, 0});
+    World alone;
+    alone.add(planet());
+    ClumpFinder finder;
+    Analysis a, b;
+    finder.reset(alone.material, kMass);
+    finder.analyze(alone.frame, a);
+    finder.reset(first.material, kMass);
+    finder.restore(std::vector<uint8_t>(first.frame.size(), 0), a.clumps);
+    finder.analyze(first.frame, a);
+    CHECK(a.clumps.size() == 2);
+    const uint32_t old = a.clumps.back().id;
+    // The satellite disperses into gas while unrelated planet matter condenses elsewhere.
+    second = first;
+    for (size_t k = 0; k < second.frame.size(); ++k) {
+        if (k >= 1000) second.frame.rho[k] *= 0.01f;
+        else if (k >= 960) second.frame.pos[k] = second.frame.pos[k] * 0.3f + Vec3f{0, 8, 0};
+    }
+    finder.analyze(second.frame, b);
+    CHECK(b.clumps.size() == 2);
+    CHECK(b.clumps.back().id != old);
+}
+
+namespace {
+
+Analysis scene(std::initializer_list<Clump> others) {
+    Analysis a;
+    Clump earth;
+    earth.id = 1;
+    earth.kind = ClumpKind::Earth;
+    earth.mass = 0.9;
+    a.clumps = {earth};
+    a.clumps.insert(a.clumps.end(), others);
+    a.outcome.planetRadius = 1.0;
+    return a;
+}
+
+Clump body(uint32_t id, ClumpKind kind, double lunar, double distance) {
+    Clump c;
+    c.id = id;
+    c.kind = kind;
+    c.mass = lunar * units::kLunarMass;
+    c.distance = distance;
+    c.radius = 0.3;
+    return c;
+}
+
+struct Feed {
+    EventDetector detector;
+    std::vector<ImpactEvent> events;
+    double time = 0, dissipated = 0;
+    void operator()(double power, const Analysis& a) {
+        time += 1.0;
+        dissipated += power;
+        ImpactEvent e;
+        if (detector.feed(time, dissipated, {float(time), 0, 0}, a, e)) events.push_back(e);
+    }
+};
+
+}  // namespace
+
+TEST("analysis/events: one peak impact, then one recollision") {
+    const Clump theia = body(2, ClumpKind::Impactor, 10, 1.6), moon = body(3, ClumpKind::Clump, 1.2, 1.5);
+    Feed f;
+    f(0, scene({theia}));
+    f(0, scene({theia}));
+    f(1, scene({}));       // merged on contact
+    f(5, scene({}));       // dissipation peak at t = 4
+    f(2, scene({}));
+    f(1, scene({moon}));
+    f(0.1, scene({moon}));
+    f(0.5, scene({}));
+    f(2, scene({}));       // second peak at t = 9
+    f(0.2, scene({}));
+    f(0.1, scene({}));
+    CHECK(f.events.size() == 2);
+    if (f.events.size() != 2) return;
+    CHECK(f.events[0].type == ImpactEvent::Type::PeakImpact);
+    CHECK_NEAR(f.events[0].time, 4.0, 1e-9);
+    CHECK_NEAR(f.events[0].power, 5.0, 1e-9);
+    CHECK_NEAR(f.events[0].massLunar, 10.0, 1e-6);
+    CHECK(f.events[1].type == ImpactEvent::Type::Recollision);
+    CHECK_NEAR(f.events[1].time, 9.0, 1e-9);
+    CHECK_NEAR(f.events[1].massLunar, 1.2, 1e-6);
+}
+
+TEST("analysis/events: a clump dispersing far away or a tiny one is silent") {
+    Feed f;
+    f(0, scene({body(2, ClumpKind::Impactor, 10, 1.6)}));
+    f(5, scene({}));
+    f(1, scene({}));
+    CHECK(f.events.size() == 1);
+    f(0, scene({body(3, ClumpKind::Clump, 1.0, 8.0), body(4, ClumpKind::Clump, 0.1, 1.4)}));
+    f(3, scene({}));
+    f(0.1, scene({}));
+    CHECK(f.events.size() == 1);
+}

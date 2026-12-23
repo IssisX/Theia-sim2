@@ -1,0 +1,220 @@
+// The GPU solver against brute force, conservation through a giant impact, and determinism.
+#include <algorithm>
+
+#include "core/materials.h"
+#include "core/units.h"
+#include "gpu.h"
+
+using namespace theia;
+
+namespace {
+
+void compareForces(const test::Sim& s, const test::Particles& p, const char* when) {
+    const size_t n = p.pos.size();
+    const double eps2 = s.sim.config().eps2;
+    double worstDensity = 0;
+    std::vector<double> gravity(n);
+    double potential = 0, directPotential = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3d xi{p.pos[i].x, p.pos[i].y, p.pos[i].z};
+        const double h = p.pred[i].w;
+        double rho = 0, phi = 0;
+        Vec3d a{};
+        for (size_t j = 0; j < n; ++j) {
+            const Vec3d d = xi - Vec3d{p.pos[j].x, p.pos[j].y, p.pos[j].z};
+            const double r2 = dot(d, d), m = p.pos[j].w;
+            if (r2 < 4 * h * h) {
+                const double q = std::sqrt(r2) / h, w = 1 - 0.5 * q;
+                rho += m * w * w * w * w * (2 * q + 1);
+            }
+            if (j != i) {
+                const double ir = 1.0 / std::sqrt(r2 + eps2);
+                phi -= m * ir;
+                a -= d * (m * ir * ir * ir);
+            }
+        }
+        rho *= 21.0 / (16.0 * kPi * h * h * h);
+        worstDensity = std::max(worstDensity, std::abs(p.thermo[i].x / rho - 1.0));
+        const Vec3d tree{p.grav[i].x, p.grav[i].y, p.grav[i].z};
+        gravity[i] = length(tree - a) / std::max(length(a), 1e-12);
+        potential += 0.5 * p.pos[i].w * p.grav[i].w;
+        directPotential += 0.5 * p.pos[i].w * phi;
+    }
+    // The pressure and viscosity forces are pairwise antisymmetric, so they sum to zero. (Tree
+    // gravity is not, which is where the little net momentum comes from.)
+    Vec3d net{};
+    double magnitude = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3d f = Vec3d{p.acc[i].x - p.grav[i].x, p.acc[i].y - p.grav[i].y, p.acc[i].z - p.grav[i].z} *
+                        double(p.pos[i].w);
+        net += f;
+        magnitude += length(f);
+    }
+    std::printf("    %s: net hydro force %.2e of the summed magnitudes\n", when, length(net) / magnitude);
+    CHECK_LT(length(net) / magnitude, 1e-5);
+    std::sort(gravity.begin(), gravity.end());
+    const double median = gravity[n / 2], p99 = gravity[n * 99 / 100];
+    std::printf("    %s: density worst %.2e; gravity median %.3f%% p99 %.3f%%; potential error %.2e\n", when,
+                worstDensity, 100 * median, 100 * p99, std::abs(potential / directPotential - 1));
+    CHECK_LT(worstDensity, 1e-4);
+    CHECK_LT(median, 0.004);
+    CHECK_LT(p99, 0.02);
+    CHECK_LT(std::abs(potential / directPotential - 1), 2e-3);
+}
+
+bool finite(const std::vector<Vec4f>& v) {
+    return std::all_of(v.begin(), v.end(), [](const Vec4f& a) {
+        return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z) && std::isfinite(a.w);
+    });
+}
+
+template <class T> bool sameBytes(const std::vector<T>& a, const std::vector<T>& b) {
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0;
+}
+
+void checkSame(const test::Particles& a, const test::Particles& b) {
+    CHECK(sameBytes(a.pos, b.pos));
+    CHECK(sameBytes(a.vel, b.vel));
+    CHECK(sameBytes(a.pred, b.pred));
+    CHECK(sameBytes(a.thermo, b.thermo));
+    CHECK(sameBytes(a.meta, b.meta));
+}
+
+}  // namespace
+
+// One impact serves both the force comparison and the conservation budget.
+TEST("solver/conservation and brute force through a 45 degree impact") {
+    test::Sim s(test::Sim::defaults(4096));
+    s.start(24);
+    s.steps(1);
+    const gpu::SimState first = s.state();
+    const double e0 = test::totalEnergy(first);
+    const Vec3d l0{first.angX, first.angY, first.angZ};
+    const double impactorMomentum = s.staging.impactor.mass * length(s.staging.impactor.vel);
+    compareForces(s, s.particles(), "at launch");
+
+    const double contact = s.staging.approach.contactTime;
+    const double end = contact + units::fromHours(1.5);
+    double worstE = 0, worstL = 0, worstP = 0, peakDensity = 0, minDt = 1e9;
+    int steps = 0, pinned = 0, pinnedRun = 0, longestPinned = 0;
+    bool compared = false;
+    gpu::SimState st = first;
+    vk::Device& dev = test::gpu().device;
+    vk::Buffer readback =
+        dev.createBuffer(sizeof st, VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
+    while (test::simTime(st) < end && steps < 4000) {
+        dev.immediate([&](VkCommandBuffer cmd) {
+            s.sim.recordFullStep(cmd);
+            vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+            const VkBufferCopy region{0, 0, sizeof st};
+            vkCmdCopyBuffer(cmd, s.sim.stateBuffer().handle, readback.handle, 1, &region);
+        });
+        dev.invalidate(readback);
+        st = *readback.as<gpu::SimState>();
+        ++steps;
+        const double e = test::totalEnergy(st);
+        worstE = std::max(worstE, std::abs(e - e0) / std::abs(e0));
+        worstL = std::max(worstL, length(Vec3d{st.angX, st.angY, st.angZ} - l0) / length(l0));
+        worstP = std::max(worstP, length(Vec3d{st.momX, st.momY, st.momZ}) / impactorMomentum);
+        peakDensity = std::max(peakDensity, double(st.peakDensity));
+        minDt = std::min(minDt, double(st.dt));
+        const bool atMin = st.dt <= 1.01f * s.sim.config().dtMin;
+        pinned += atMin;
+        pinnedRun = atMin ? pinnedRun + 1 : 0;
+        longestPinned = std::max(longestPinned, pinnedRun);
+        if (!std::isfinite(e)) break;
+        if (!compared && test::simTime(st) > contact + 0.6) {
+            compareForces(s, s.particles(), "during impact");
+            compared = true;
+        }
+    }
+    dev.destroy(readback);
+    const test::Particles p = s.particles();
+    std::printf("    %d steps to t=%.2f (contact %.2f), min dt %.4f, at dtMin %d\n", steps, test::simTime(st), contact,
+                minDt, pinned);
+    std::printf("    drift: energy %.4f%%, angular momentum %.4f%%, momentum %.2e of the impactor's\n", 100 * worstE,
+                100 * worstL, worstP);
+    std::printf("    E0=%.5f radiated=%.5f internal %.5f -> %.5f, peak density %.0f kg/m3\n", e0,
+                double(st.radiated), double(first.internal), double(st.internal),
+                peakDensity * units::kDensityKgM3);
+    CHECK(test::simTime(st) >= end);
+    CHECK(compared);
+    CHECK(st.internal > first.internal);  // the impact really happened
+    CHECK_LT(worstE, 0.002);
+    CHECK_LT(worstL, 0.005);
+    CHECK_LT(worstP, 5e-3);
+    CHECK_LT(longestPinned, 20);
+    CHECK(finite(p.pos) && finite(p.vel) && finite(p.thermo));
+    int crushed = 0;
+    for (size_t i = 0; i < p.pos.size(); ++i)
+        crushed += p.thermo[i].x > 4.0f * materials().mat[p.meta[i].bits & 1u].rho0;
+    CHECK(crushed == 0);
+    CHECK_LT(peakDensity, 4.0 * materials().mat[kIron].rho0);
+    CHECK_VALIDATION();
+}
+
+TEST("solver/same seed gives the same bits") {
+    test::Particles runs[2];
+    for (test::Particles& r : runs) {
+        test::Sim s(test::Sim::defaults(4096));
+        s.start(8);
+        s.steps(240);  // well past first contact, many re-sorts
+        CHECK(test::simTime(s.state()) > s.staging.approach.contactTime);
+        r = s.particles();
+    }
+    checkSame(runs[0], runs[1]);
+    CHECK_VALIDATION();
+}
+
+TEST("solver/sliced steps give the same bits as full steps") {
+    // More than one traversal slice per pass, so a step can stop inside a pass.
+    constexpr int kSteps = 18;
+    test::Sim whole(test::Sim::defaults(10000)), sliced(test::Sim::defaults(10000));
+    whole.start(4);
+    sliced.start(4);
+    whole.steps(kSteps);
+    Prng rng(99);
+    int done = 0, submissions = 0, stops = 0, midStep = 0;
+    while (done < kSteps && submissions < 2000) {
+        test::gpu().device.immediate([&](VkCommandBuffer cmd) {
+            const bool complete = sliced.sim.recordStep(
+                cmd,
+                [&](const GpuSim::Slice&) {
+                    const bool go = rng.uniform() < 0.6;
+                    stops += !go;
+                    return go;
+                },
+                nullptr);
+            done += complete;
+        });
+        midStep += sliced.sim.stepInProgress();
+        ++submissions;
+    }
+    std::printf("    %d submissions, %d stops, %d left a step in progress\n", submissions, stops, midStep);
+    CHECK(done == kSteps);
+    CHECK(midStep > kSteps);
+    checkSame(whole.particles(), sliced.particles());
+    CHECK(whole.state().step == sliced.state().step);
+    CHECK_VALIDATION();
+}
+
+TEST("solver/translate and settle mode move nothing but what they say") {
+    test::Sim s(test::Sim::defaults(2048));
+    s.start(4);
+    const test::Particles a = s.particles();
+    test::gpu().device.immediate(
+        [&](VkCommandBuffer cmd) { s.sim.recordTranslate(cmd, {1, 2, 3}, {-1, 0, 0}); });
+    const test::Particles b = s.particles();
+    double worst = 0;
+    for (size_t i = 0; i < a.pos.size(); ++i) {
+        const bool impactor = a.meta[i].bits & 2u;
+        const Vec3f d{b.pos[i].x - a.pos[i].x, b.pos[i].y - a.pos[i].y, b.pos[i].z - a.pos[i].z};
+        worst = std::max(worst, double(length(d - (impactor ? Vec3f{-1, 0, 0} : Vec3f{1, 2, 3}))));
+    }
+    CHECK_LT(worst, 1e-5);
+    CHECK(sameBytes(a.vel, b.vel));
+    test::gpu().device.immediate([&](VkCommandBuffer cmd) { s.sim.recordSettleMode(cmd); });
+    CHECK(s.state().velocityKeep < 1.0f);
+    CHECK_VALIDATION();
+}
