@@ -103,12 +103,12 @@ seen+=("opened")
 
 # The CPU driver takes minutes for what a phone does in seconds.
 tap START
-if logged "Impact at" 600; then
+if logged "Impact at" 780; then
     seen+=("impact")
     sleep 15
     shot 2-impact
 else
-    echo "::warning title=Emulator::no impact within 10 minutes"
+    echo "::warning title=Emulator::no impact within 13 minutes"
     shot 2-no-impact
 fi
 alive "around the impact"
@@ -133,20 +133,23 @@ shot 5-replay
 alive "after replaying and changing the view"
 seen+=("pause, view mode, camera and timeline taps")
 
-# The hinge is only reported while the screen has its own size.
+# Android takes the place of the hinge from this setting. It is an upright line in the middle of the
+# standing screen, at the screen's own size, and lies flat across it after the turn.
+adb shell wm size reset
+adb shell wm density reset
+read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | head -1)
+echo "Hinge setting so far: $(adb shell settings get global display_features)"
+adb shell "settings put global display_features 'fold-[$((width / 2)),0,$((width / 2)),$height]-half-opened'"
 half=$(posture HALF_OPENED)
-if [ -n "$half" ]; then
-    adb shell wm size reset
-    adb shell wm density reset
-    adb shell settings put system user_rotation 1  # turns the hinge horizontal
-    adb shell cmd device_state state "$half"
-    if logged "layout: Tabletop" 40; then seen+=("tabletop layout"); else echo "::warning title=Emulator::no tabletop layout"; fi
-    sleep 10
-    shot 6-tabletop
-    alive "half folded"
-    adb shell cmd device_state state reset
-    adb shell settings put system user_rotation 0
-fi
+[ -z "$half" ] || adb shell cmd device_state state "$half"
+adb shell settings put system user_rotation 1
+if logged "layout: Tabletop" 40; then seen+=("tabletop layout"); else echo "::warning title=Emulator::no tabletop layout"; fi
+sleep 10
+shot 6-tabletop
+alive "half folded"
+[ -z "$half" ] || adb shell cmd device_state state reset
+adb shell settings delete global display_features
+adb shell settings put system user_rotation 0
 
 adb shell wm size 484x1188
 adb shell wm density 210
