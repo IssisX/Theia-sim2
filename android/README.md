@@ -50,6 +50,8 @@ and the renderer run there and on the development machine on Mesa's CPU Vulkan d
 | Four impacts at the ends of the sliders, among them two halves head-on at 3 times escape speed, 4,096 particles | energy drift at most 0.063 %, angular momentum drift at most 0.22 % |
 | 131,072 particles | settles, starts and steps with 0 validation errors; no full impact run |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
+| Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
+| Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 39 recorded frames identical |
 | Branch from a scrubbed frame | the run continues, drift stays below 0.003 % |
 | Evenness at 60 frames per second: tenth of normal pace, tenth of normal replay speed, and a GPU far too slow for the chosen pace | no frame changes the picture more than 1.14 times as much as its neighbors do |
