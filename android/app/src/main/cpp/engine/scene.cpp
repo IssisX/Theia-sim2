@@ -74,6 +74,17 @@ public:
                });
     }
     void take(const Box& b) { taken_.push_back(b); }
+    // A drawn line. What is placed after it stays off it.
+    void takeLine(const Vec3f& from, const Vec3f& to) {
+        float ax, ay, bx, by, depth;
+        if (!d_.camera().project(from, ax, ay, depth) || !d_.camera().project(to, bx, by, depth)) return;
+        const float half = d_.dp(4);
+        const int n = std::clamp(int(std::hypot(bx - ax, by - ay) / (2 * half)), 1, 64);
+        for (int i = 0; i <= n; ++i) {
+            const float x = std::lerp(ax, bx, float(i) / float(n)), y = std::lerp(ay, by, float(i) / float(n));
+            take({x - half, y - half, x + half, y + half});
+        }
+    }
 
     // Tags cover neither bodies nor each other as long as there is room elsewhere.
     void addBody(float x, float y, float r) { bodies_.push_back({x, y, r}); }
@@ -281,7 +292,9 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
         if (d.camera().project(b, x, y, depth))
             tags.put({{x, y - d.dp(13), 0}, {x, y + d.dp(13), 0}, {x, y - d.dp(27), 0}, {x, y + d.dp(27), 0}},
                      format("%.1f km/s", units::kms(speed)), 10.0f, kAmber);
+        tags.takeLine(a, b);
     }
+    for (size_t i = 8; i < t.path.size(); i += 8) tags.takeLine(target + t.path[i - 8], target + t.path[i]);
     if (p.aiming) {
         d.circle(impactor, right, up, float(s.impactor.radius) * 1.28f, kAmber.withAlpha(p.pulling ? 1.0f : 0.65f),
                  {p.pulling ? 2.0f : 1.4f, 0.0f, 0.0f});

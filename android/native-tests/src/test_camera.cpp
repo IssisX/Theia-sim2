@@ -128,3 +128,45 @@ TEST("camera/name tags do not cover the planets") {
     CHECK(apart > 180);
     CHECK_NEAR(covered, 0, 0.5);
 }
+
+TEST("camera/name tags do not lie on the way of the blow") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr float kPx = 2.625f;
+    int crossed = 0, seen = 0;
+    for (const Panels& p : {kLayouts[0], kLayouts[1], kLayouts[4], kLayouts[6]})
+        for (float angle = 0; angle <= 85; angle += 5)
+            for (double turn : {-1.1, 0.0, 0.8, 2.4}) {
+                ImpactParams impact;
+                impact.angleDeg = angle;
+                ScenarioBuilder builder;
+                const Staging& staging = builder.stage(impact);
+                const Scene scene = sceneFromStaging(staging);
+                Camera camera = cameraFor(p, 4.0);
+                camera.jumpTo({{0.4, -0.2, 0}, camera.framingDistance(4.0, 1.0), turn, 0.45});
+                const CameraMatrices m = camera.matrices();
+                auto draw = [&](uint32_t overlays) {
+                    DrawList d;
+                    d.begin(lines.data(), glyphs.data(), m, kPx);
+                    ScenePaint paint{scene};
+                    paint.overlays = overlays;
+                    paint.staging = &staging;
+                    paintScene(d, paint);
+                    return d.glyphCount();
+                };
+                const uint32_t others = draw(0), all = draw(OVERLAY_LABELS);  // names come after the numbers of the approach
+                const Vec3f dir = normalize(toFloat(staging.impactor.vel - staging.target.vel));
+                const Vec3f from = toFloat(staging.impactor.pos) + dir * float(staging.impactor.radius);
+                float ax, ay, bx, by, depth;
+                CHECK(m.project(from, ax, ay, depth) && m.project(from + dir * 0.8f, bx, by, depth));
+                for (uint32_t i = others; i < all; ++i) {
+                    const float x = glyphs[i].rect.x + glyphs[i].rect.z / 2, y = glyphs[i].rect.y + glyphs[i].rect.w / 2;
+                    const float t = std::clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / std::max((bx - ax) * (bx - ax) + (by - ay) * (by - ay), 1.0f), 0.0f, 1.0f);
+                    crossed += std::hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)) < 4 * kPx;
+                    ++seen;
+                }
+            }
+    std::printf("    %d of %d letters lie on it\n", crossed, seen);
+    CHECK(seen > 1000);
+    CHECK_NEAR(crossed, 0, 0.5);
+}
