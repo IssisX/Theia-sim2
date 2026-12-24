@@ -16,7 +16,8 @@ android {
         applicationId = "com.issisx.theiaimpact3d"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
+        // Counts up with every workflow run: Android refuses to put an older build over a newer one.
+        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").getOrElse("1").toInt()
         // With the commit, so that a report says which build it comes from.
         versionName = "1.0 " + providers.environmentVariable("GITHUB_SHA").getOrElse("local").take(7)
         // Phones need only arm64-v8a. For an emulator on a PC, build with -Pabis=x86_64.
@@ -29,8 +30,9 @@ android {
 
     buildTypes {
         release {
-            // The debug key that Gradle creates on each machine: the app is installed by hand, not from a store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Unsigned, so that nobody installs a build whose key the next one does not have: tools/sign_apk.py signs
+            // what is handed out. -Psign=debug takes this machine's own key, for an app that is only ever built here.
+            if (providers.gradleProperty("sign").orNull == "debug") signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

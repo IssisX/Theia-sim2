@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, starts a run and saves it. Then come
+#   update      starts with the APK "before.apk" next to the new one, installs the new one over it, and looks for the
+#               settings and the saved run. Not among the parts that run without being asked for
 #   closing     closes the app in every way and looks what is there afterward
 #   impact      waits for a real impact, heats the phone, replays and branches
 #   postures    half folded and cover layout
@@ -83,6 +85,9 @@ if m:
 PY
 }
 
+# Prints the seed that the last look showed: the app starts with 4527, and this script adds to it.
+seed() { sed -n 's/.*text="\(4527[0-9]*\)".*/\1/p' "$out/ui.xml" | head -1; }
+
 # Waits for the control with this text and prints its center.
 locate() {
     for _ in $(seq 12); do
@@ -139,13 +144,17 @@ now() { adb shell "date '+%m-%d %H:%M:%S.000'"; }
 # Waits for a line of the app's own log, for one from now on if $3 is given. Usage: logged PATTERN SECONDS [SINCE]
 logged() { timeout "$2" adb logcat -s theia:I -m 1 ${3:+-T "$3"} -e "$1" 2>/dev/null | grep -E "$1"; }
 
-# Taps a control twice, as those ask for that would cost the run on screen, until the app has noted $2.
+# Taps a control until the app has noted $2. Twice at a time, as those ask for that would cost the run on screen.
+# With "once" as $3 a single time, for when nothing would be lost: a second tap would land on the picture then
+# and hide the controls.
 twice() {
-    local since; since=$(now)
+    local since again; since=$(now)
+    [ "${3:-}" = once ] && again= || again="; sleep 0.5; input tap"
     for _ in $(seq 4); do
         spot=$(locate "$1") || return
-        adb shell "input tap $spot; sleep 0.5; input tap $spot"
-        logged "$2" 20 "$since" > /dev/null && return
+        adb shell "input tap $spot${again:+$again $spot}"
+        # Long, because this device is slow: another pair of taps would land on what comes up in the meantime.
+        logged "$2" 60 "$since" > /dev/null && return
     done
     { echo "::error title=Emulator::\"$1\" does nothing"; shot stuck; } >&2
     return 1
@@ -242,7 +251,7 @@ adb shell wm size 928x1080
 adb shell wm density 210
 adb shell settings put system accelerometer_rotation 0
 
-adb install -r "$apk"
+if wants update; then adb install "$(dirname "$apk")/before.apk"; else adb install "$apk"; fi
 adb logcat -c
 adb shell am start -W -n "$activity" | tee "$out/start.txt"
 sleep 15
@@ -263,8 +272,14 @@ for _ in 1 2 3; do
     adb shell input keyevent KEYCODE_ENTER
     sleep 3
     look || true
-    if [ -n "$(center 45277)" ]; then seen+=("typing a seed"); break; fi
+    typed=$(seed)  # more than one 7 at the end when the first look came too early
+    if [ -n "$typed" ] && [ "$typed" != 4527 ]; then seen+=("typing a seed"); break; fi
 done
+[ -n "$typed" ] || { locate "Random seed" > /dev/null; typed=$(seed); }
+if wants update && { [ -z "$typed" ] || [ "$typed" = 4527 ]; }; then
+    echo "::error title=Emulator::no other seed could be typed, so the update would prove nothing about settings"
+    exit 1
+fi
 shot 1-menu
 press "Close menu"
 
@@ -280,6 +295,35 @@ seen+=("saving")
 press "Close menu"
 
 cover() { adb shell wm size 484x1188; adb shell wm density 210; sleep 10; }
+
+# --- The new build goes over the one before: settings, list and recording must still be there ---
+if wants update; then
+    version() { adb shell dumpsys package "$app" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1; }
+    before=$(version)
+    go_home
+    adb install -r "$apk"
+    after=$(version)
+    [ "$after" -gt "$before" ] || { echo "::error title=Emulator::version $after is not above $before"; exit 1; }
+    adb shell am start -W -n "$activity" > /dev/null
+    sleep 15
+    alive "after the update"
+    press Menu
+    locate "Random seed" > /dev/null
+    shot 1-updated
+    [ "$(seed)" = "$typed" ] || { echo "::error title=Emulator::the seed was $typed, and after the update it is $(seed)"; exit 1; }
+    press Runs Load
+    twice Load 'Loading\(id=[1-9].*: OK' once  # the app has just started, there is no run to lose
+    locate Resume > /dev/null
+    sleep 5
+    shot 1-updated-run
+    since=$(now)
+    press Resume
+    # It must go on, not only be shown.
+    logged " at [0-9.]+ h: " 90 "$since" > /dev/null || { echo "::error title=Emulator::the saved run does not go on after the update"; exit 1; }
+    press Pause
+    alive "with a run saved before the update"
+    seen+=("update from version $before to $after keeps the settings and the saved run, which goes on")
+fi
 
 # --- Closing the app ends the run, and it is there afterward, as is the saved one ---
 if wants closing; then

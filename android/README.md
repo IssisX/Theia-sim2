@@ -167,35 +167,35 @@ panel.
 Every push that touches `android/` builds the app:
 [Android workflow runs](https://github.com/IssisX/Theia-sim2/actions/workflows/android.yml).
 
-### Phone, browser only (not tried)
+### As an update of the app on the phone
 
-1. Sign in to GitHub in the browser and open the newest green run from the link above.
-2. Under **Artifacts**, tap `theia-apk`. It downloads as a zip.
-3. In **My Files**, open the zip, extract it, and tap `app-release.apk`.
-4. Allow My Files to install unknown apps when Android asks.
-
-If Samsung **Auto Blocker** stops the install, turn it off under Settings > Security and privacy,
-install, and turn it on again.
-
-### Phone, in Termux with `gh` (not tried)
+What the workflow leaves behind is **unsigned** (artifact `theia-apk-unsigned`), so it cannot be installed as it is.
+Android takes a build as an update, and keeps saved runs and settings, only if it carries the same key as the app on the
+phone and a higher version number. `tools/sign_apk.py` makes sure of both, or writes nothing:
 
 ```sh
-pkg install gh
-termux-setup-storage
-gh auth login
-run=$(gh run list -R IssisX/Theia-sim2 -w android.yml -s success -L 1 --json databaseId -q '.[0].databaseId')
-gh run download "$run" -R IssisX/Theia-sim2 -n theia-apk -D ~/storage/downloads/theia
-termux-open ~/storage/downloads/theia/app-release.apk
+export THEIA_KEYSTORE_PASSWORD=...
+python3 android/tools/sign_apk.py app-release-unsigned.apk HANDED_OUT_LAST.apk KEYSTORE Theia-Impact-3D.apk
 ```
 
-`gh run download` does not overwrite: delete `~/storage/downloads/theia` before the next one.
+It compares the new build with the APK handed out last: same app, higher version (the number of the workflow run), and
+the key with the fingerprint `cbdb95ac...`, which every APK handed out so far has. Only builds whose workflow run is
+green are signed. The key is with the owner, outside of this repository, and no signing key belongs in here. Without
+that key there is no update, only a new app: keep a copy of it.
+
+The result installs over the app with a tap in **My Files**, or with `adb install -r`. If Samsung **Auto Blocker** stops
+the install, turn it off under Settings > Security and privacy, install, and turn it on again.
+
+A commit with `[emulator update]` in its message lets the workflow do that on Android 16: it installs the build that was
+handed out before, changes a setting, saves a run, installs the new build over it, and looks for both. If that fails, the
+workflow run is red. Other parts may follow `update` in the brackets, not come before it.
 
 ### Over ADB (not tried)
 
 From a computer, with USB debugging on:
 
 ```sh
-adb install -r app-release.apk
+adb install -r Theia-Impact-3D.apk
 ```
 
 From Termux on the phone itself, over wireless debugging:
@@ -205,7 +205,7 @@ From Termux on the phone itself, over wireless debugging:
 3. Tap **Pair device with pairing code** and keep that dialog visible next to Termux (split screen).
 4. `adb pair localhost:PAIRING_PORT`, then type the code. The port is the one in the dialog.
 5. `adb connect localhost:PORT`. This port is the one on the main Wireless debugging page, not the pairing port.
-6. `adb install -r ~/storage/downloads/theia/app-release.apk`
+6. `adb install -r ~/storage/downloads/Theia-Impact-3D.apk`
 
 ### How it does on the phone
 
@@ -224,16 +224,12 @@ adb logcat -s theia
 ### "App not installed" or `INSTALL_FAILED_UPDATE_INCOMPATIBLE`
 
 The app is called **Theia Impact 3D** and has the id `com.issisx.theiaimpact3d`, so it installs next to any other
-Theia app. Only a copy of itself can be in the way: every workflow run signs its APK with a new throwaway key, and
-Android updates an app only when the key matches. Uninstall the old copy first:
+Theia app. Only a copy of itself can be in the way, one with another key: a build of your own, or one from a workflow run
+before number 72, which signed each APK with a throwaway key.
 
-```sh
-adb uninstall com.issisx.theiaimpact3d
-```
-
-or long-press the icon and choose Uninstall. **This deletes the saved runs and settings on the phone.**
-
-No signing key belongs in this repository.
+**Do not uninstall it to get around this: that deletes the saved runs and settings on the phone.** The key that is on the
+phone decides, so find out which APK was installed first. `INSTALL_FAILED_VERSION_DOWNGRADE` means that the app on the
+phone is the newer one.
 
 ## Build on a computer
 
@@ -242,12 +238,13 @@ Needs JDK 17 or newer (the workflow uses 21) and the Android SDK with these pack
 ```sh
 sdkmanager "platforms;android-36" "ndk;30.0.16248370" "cmake;3.31.5"
 cd android
-./gradlew assembleRelease      # app/build/outputs/apk/release/app-release.apk
+./gradlew assembleRelease -Psign=debug      # app/build/outputs/apk/release/app-release.apk
 ./gradlew testDebugUnitTest lintDebug
 ```
 
 `ANDROID_HOME` must point to the SDK, or `local.properties` must contain `sdk.dir=/path/to/sdk`.
-The workflow runs these Gradle tasks on Linux.
+The workflow runs these Gradle tasks on Linux, without `-Psign=debug`: that signs with the key of the computer, so such
+a build is no update for an app that was handed out (see above).
 
 The physics, data code and GPU solver also run without Android, on any Vulkan 1.3 driver. On Ubuntu 24.04:
 
@@ -301,7 +298,7 @@ mkdir -p ~/.gradle
 echo "android.aapt2FromMavenOverride=$PREFIX/bin/aapt2" >> ~/.gradle/gradle.properties
 git clone https://github.com/IssisX/Theia-sim2 && cd Theia-sim2/android
 printf 'sdk.dir=%s\ncmake.dir=%s\n' "$ANDROID_HOME" "$PREFIX" > local.properties
-./gradlew assembleRelease --no-daemon
+./gradlew assembleRelease -Psign=debug --no-daemon
 termux-open app/build/outputs/apk/release/app-release.apk
 ```
 
