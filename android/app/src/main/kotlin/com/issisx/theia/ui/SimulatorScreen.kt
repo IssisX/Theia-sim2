@@ -138,6 +138,14 @@ internal class UiMemory {
         item = if (item == which) null else which
     }
 
+    private var wasStaged: Boolean? = null
+
+    /** A run has other lines than a crash before its start. One left open there would keep the controls from folding. */
+    fun follow(staged: Boolean) {
+        if (wasStaged == !staged) item = null
+        wasStaged = staged
+    }
+
     fun openHome() {
         lab = false
         comparing = false
@@ -220,6 +228,9 @@ internal fun SimulatorContent(
         LaunchedEffect(state.experiments) {
             memory.deleted = memory.deleted.filter { id -> state.experiments.any { it.id == id } }.toSet()
         }
+
+        val staged = state.telemetry.mode == RunMode.STAGED
+        LaunchedEffect(memory, staged) { memory.follow(staged) }
 
         Box(Modifier.fillMaxSize().background(Ink.black)) {
             val fatal = state.fatalError

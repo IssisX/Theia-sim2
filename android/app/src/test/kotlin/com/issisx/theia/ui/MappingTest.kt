@@ -135,6 +135,19 @@ class MappingTest {
     }
 
     @Test
+    fun aStartClosesTheOpenLine() {
+        val memory = UiMemory()
+        memory.item = Item.MASS
+        memory.follow(staged = true)
+        assertEquals("kept when the window is made anew", Item.MASS, memory.item)
+        memory.follow(staged = false)
+        assertEquals(null, memory.item)
+        memory.toggle(Item.PARTICLES)
+        memory.follow(staged = false)
+        assertEquals(Item.PARTICLES, memory.item)
+    }
+
+    @Test
     fun aPageOpensAndClosesWithTheSameButton() {
         val memory = UiMemory()
         memory.open(Page.DATA)
