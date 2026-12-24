@@ -72,6 +72,8 @@ layout(push_constant) uniform Push {
     uint b;
     vec4 v0;
     vec4 v1;
+    vec4 v2;
+    vec4 v3;
 } pc;
 
 uint bitsOf(bvec4 b) { return uint(b.x) | uint(b.y) << 1 | uint(b.z) << 2 | uint(b.w) << 3; }

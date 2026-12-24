@@ -70,6 +70,8 @@ private object Keys {
     val cooling = floatPreferencesKey("cooling_boost")
     val seed = longPreferencesKey("seed")
     val particles = intPreferencesKey("particles")
+    val earthSpin = floatPreferencesKey("earth_spin")
+    val theiaSpin = floatPreferencesKey("theia_spin")
     val custom = listOf("x", "y", "z", "vx", "vy", "vz").map { floatPreferencesKey("custom_$it") }
 }
 
@@ -104,6 +106,8 @@ internal fun Preferences.toSettings(here: String): AppSettings {
             } else {
                 null
             },
+            earthSpin = this[Keys.earthSpin] ?: params.earthSpin,
+            theiaSpin = this[Keys.theiaSpin] ?: params.theiaSpin,
         ),
     )
 }
@@ -125,6 +129,8 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.cooling] = params.coolingBoost
     this[Keys.seed] = params.seed
     this[Keys.particles] = params.particles
+    this[Keys.earthSpin] = params.earthSpin
+    this[Keys.theiaSpin] = params.theiaSpin
     val launch = params.custom?.run { listOf(x, y, z, vx, vy, vz) }
     Keys.custom.forEachIndexed { i, key -> if (launch != null) this[key] = launch[i] else remove(key) }
 }

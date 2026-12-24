@@ -38,6 +38,9 @@ data class ImpactParams(
     val particles: Int = 0,
     /** Set by the slingshot; overrides angle and velocity. */
     val custom: CustomLaunch? = null,
+    /** Turns in 24 hours before the impact: above 0 with the orbit, below against it. */
+    val earthSpin: Float = 0f,
+    val theiaSpin: Float = 0f,
 ) {
     companion object {
         val ANGLE = 0f..85f
@@ -45,6 +48,7 @@ data class ImpactParams(
         val MASS_RATIO = 0.02f..0.5f
         val CORE_FRACTION = 0.05f..0.7f
         val COOLING = 0f..5000f
+        val SPIN = -9f..9f
         val PARTICLE_CHOICES = listOf(0, 10_000, 20_000, 50_000, 100_000, 150_000, 200_000, 250_000)
 
         /** The choice nearest to [count], which an old saved run or an older version may have left. */

@@ -88,6 +88,13 @@ internal fun coolingValue(boost: Float) = if (boost <= 0f) "off" else "×${forma
 
 internal fun shareText(fraction: Float) = "${(fraction * 100).roundToInt()} %"
 
+/** Length of a day for so many turns in 24 hours: "2.7 h", "−24 h" when turning against the orbit, or "none". */
+internal fun dayText(turns: Float): String {
+    if (turns == 0f) return "none"
+    val hours = 24f / abs(turns)
+    return "${if (turns < 0) "−" else ""}${fixed(hours, if (hours < 9.95f) 1 else 0)} h"
+}
+
 internal fun angleText(deg: Float) = "${deg.roundToInt()}°"
 
 /** Speed setting such as "0.1×", "1×", "2.5×", or "Max". */

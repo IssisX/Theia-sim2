@@ -23,6 +23,7 @@ class SettingsStoreTest {
         lastParams = ImpactParams(
             angleDeg = 12f, velocity = 2.1f, massRatio = 0.4f, coreFraction = 0.2f, coolingBoost = 0f,
             seed = -9, particles = 20_000, custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f),
+            earthSpin = 7.5f, theiaSpin = -3f,
         ),
     )
 

@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MappingTest {
-    private val scales = listOf(ANGLE_SCALE, VELOCITY_SCALE, MASS_SCALE, CORE_SCALE, COOLING_SCALE)
+    private val scales = listOf(ANGLE_SCALE, VELOCITY_SCALE, MASS_SCALE, CORE_SCALE, COOLING_SCALE, SPIN_SCALE)
 
     @Test
     fun slidersReachBothEndsAndStayInRange() {
@@ -24,7 +24,7 @@ class MappingTest {
         val p = ImpactParams()
         val pairs = listOf(
             ANGLE_SCALE to p.angleDeg, VELOCITY_SCALE to p.velocity, MASS_SCALE to p.massRatio,
-            CORE_SCALE to p.coreFraction, COOLING_SCALE to p.coolingBoost,
+            CORE_SCALE to p.coreFraction, SPIN_SCALE to p.earthSpin, COOLING_SCALE to p.coolingBoost,
         )
         for ((scale, value) in pairs) assertEquals(value, scale.value(scale.fraction(value)), 1e-4f)
     }
@@ -44,6 +44,14 @@ class MappingTest {
         assertFalse(ANGLE_SCALE.canStep(85f, 1))
         assertFalse(ANGLE_SCALE.canStep(0f, -1))
         assertTrue(ANGLE_SCALE.canStep(0f, 1))
+    }
+
+    @Test
+    fun spinStepsThroughNoneInBothDirections() {
+        assertEquals(0f, SPIN_SCALE.step(0.5f, -1), 1e-4f)
+        assertEquals(-0.5f, SPIN_SCALE.step(0f, -1), 1e-4f)
+        assertEquals(0f, SPIN_SCALE.step(-0.5f, 1), 1e-4f)
+        assertEquals("none", dayText(SPIN_SCALE.value(0.5f)))
     }
 
     @Test

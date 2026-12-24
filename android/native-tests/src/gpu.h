@@ -90,6 +90,10 @@ public:
         s.totalMass = p.totalMass;
         s.coolingBoost = p.coolingBoost;
         s.snapshotInterval = snapshotInterval;
+        theia::ScenarioBuilder builder;
+        staging = builder.stage(params);
+        s.target = {theia::toFloat(staging.target.pos), float(staging.target.spin)};
+        s.impactor = {theia::toFloat(staging.impactor.pos), float(staging.impactor.spin)};
         sim.configure(s);
         upload = gpu().device.createBuffer(sim.stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                            theia::vk::Memory::Upload);

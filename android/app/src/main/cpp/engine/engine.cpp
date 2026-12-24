@@ -37,8 +37,11 @@ constexpr double kShockLife = 3.2;        // code time a shock shell stays visib
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
 constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
 
-SimSettings settingsFor(const ImpactParams& p) {
+SimSettings settingsFor(const Staging& staging) {
+    const ImpactParams& p = staging.params;
     SimSettings s;
+    s.target = {toFloat(staging.target.pos), float(staging.target.spin)};
+    s.impactor = {toFloat(staging.impactor.pos), float(staging.impactor.spin)};
     s.particles = p.particleCount;
     s.totalMass = p.totalMass;
     s.coolingBoost = p.coolingBoost;
@@ -597,10 +600,12 @@ void Engine::applyStaging() {
     if (!p.particleCount) p.particleCount = autoParticles_;
     p = sanitized(p);
     const ImpactParams old = builder_.staging().params;
+    const double targetSpin = builder_.staging().target.spin, impactorSpin = builder_.staging().impactor.spin;
     const Staging& s = builder_.stage(p);
     if (p.particleCount != sim_->particles()) applyParticleCount(p.particleCount);
     rebuild_ |= p.massRatio != old.massRatio || p.coreFraction != old.coreFraction || p.totalMass != old.totalMass ||
-                p.seed != old.seed || p.coolingBoost != old.coolingBoost;
+                p.seed != old.seed || s.target.spin != targetSpin || s.impactor.spin != impactorSpin ||
+                p.coolingBoost != old.coolingBoost;
     if (rebuild_) work_ = Work::Upload;
     else if (work_ == Work::None && length(s.target.pos - placedTarget_) + length(s.impactor.pos - placedImpactor_) > 1e-9)
         work_ = Work::Translate;
@@ -609,7 +614,7 @@ void Engine::applyStaging() {
 
 void Engine::applyParticleCount(uint32_t n) {
     drain();
-    SimSettings settings = settingsFor(params_);
+    SimSettings settings = settingsFor(builder_.staging());
     settings.particles = n;
     sim_->configure(settings);
     snapshotsTaken_ = 0;
@@ -660,7 +665,7 @@ void Engine::prepareSolver() {
     measureParticleCount();
     if (stageDirty_) applyStaging();
     if (work_ == Work::Upload) {
-        sim_->configure(settingsFor(builder_.staging().params));
+        sim_->configure(settingsFor(builder_.staging()));
         builder_.particles(particles_);
         materials_.resize(particles_.size());
         for (size_t i = 0; i < particles_.size(); ++i) materials_[i] = particles_[i].material;
@@ -691,14 +696,18 @@ void Engine::beginRun() {
     const double reduced = s.target.mass * s.impactor.mass / (s.target.mass + s.impactor.mass);
     const double v = s.approach.hits ? s.approach.impactSpeed : s.escapeSpeed;
     // Drift of a nearly head-on run is measured against what a grazing one would carry.
-    angularScale_ = 0.1 * reduced * s.contactDistance * v;
+    // Spins against the orbit take away from the sum, not from what there is to get wrong.
+    const double orbit = length(cross(s.impactor.pos - s.target.pos, s.impactor.vel - s.target.vel)) * reduced;
+    angularScale_ = std::max(0.1 * reduced * s.contactDistance * v,
+                             orbit + std::abs(s.target.angularMomentum) + std::abs(s.impactor.angularMomentum));
     shockScale_ = 0.1 * reduced * v * v * v / s.contactDistance;  // about what a canonical impact peaks at
     launchPending_ = false;
     launchNow_ = true;
     mode_ = RunMode::Running;
     const ImpactParams& p = s.params;
-    THEIA_LOGI("Start with %u particles: %.0f degrees, speed %.2f, Theia %.2f, iron %.2f, cooling %.0f, seed %llu%s", p.particleCount,
-               p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.coolingBoost, static_cast<unsigned long long>(p.seed),
+    THEIA_LOGI("Start with %u particles: %.0f degrees, speed %.2f, Theia %.2f, iron %.2f, turning %.1f and %.1f times in 24 h, "
+               "cooling %.0f, seed %llu%s", p.particleCount,
+               p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.targetSpin, p.impactorSpin, p.coolingBoost, static_cast<unsigned long long>(p.seed),
                p.custom ? ", aimed by hand" : "");
 }
 
@@ -1014,7 +1023,7 @@ void Engine::open(SavedRun run) {
     builder_.stage(sanitized(params_));
     const uint32_t n = uint32_t(run.materials.size());
     if (n != sim_->particles()) applyParticleCount(n);
-    sim_->configure(settingsFor(params_));
+    sim_->configure(settingsFor(builder_.staging()));
     materials_ = std::move(run.materials);
     if (renderer_) renderer_->setMaterials(materials_);
     stageDirty_ = rebuild_ = drifted_ = launchPending_ = launchNow_ = false;

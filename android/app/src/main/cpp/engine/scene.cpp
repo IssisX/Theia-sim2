@@ -275,6 +275,23 @@ void orbitEllipse(DrawList& d, const Scene& s, const SceneBody& b) {
     d.polyline(path, s.earth().pos, c, c, {1.2f, 7.0f, 0.9f});
 }
 
+// Which way a body turns, on the side of its equator that is seen: the longer the arrow, the faster.
+void spinArrow(DrawList& d, const BodyState& b) {
+    if (b.spin == 0) return;
+    const Vec3f center = toFloat(b.pos), toEye = d.camera().eye - center;
+    const float facing = std::atan2(toEye.y, toEye.x), way = b.spin > 0 ? 1.0f : -1.0f;
+    const float half = std::min(0.35f + 1.1f * float(std::abs(b.spin)), 1.0f), radius = 1.1f * float(b.equator());
+    std::vector<Vec3f> path;
+    for (int i = 0; i <= 24; ++i) {
+        const float a = facing + way * half * (float(i) / 12.0f - 1.0f);
+        path.push_back(Vec3f{std::cos(a), std::sin(a), 0} * radius);
+    }
+    const Vec3f from = center + path[path.size() - 4], to = center + path.back();
+    path.resize(path.size() - 3);
+    d.polyline(path, center, kAmber.withAlpha(0.15f), kAmber, {2.0f, 0.0f, 0.1f});
+    d.arrow(from, to, kAmber, {2.0f, 0.0f, 0.1f});
+}
+
 void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Staging& s = *p.staging;
     const Vec3f target = toFloat(s.target.pos), impactor = toFloat(s.impactor.pos);
@@ -316,6 +333,8 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
                      format("misses by %.1f R\x7F", t.closestApproach - s.contactDistance), 10.0f, kBlue);
     }
 
+    spinArrow(d, s.target);
+    spinArrow(d, s.impactor);
     if (speed > 1e-4f) {
         const Vec3f dir = vel / speed;
         const Vec3f a = impactor + dir * float(s.impactor.radius), b = a + dir * (0.35f + 0.9f * speed);

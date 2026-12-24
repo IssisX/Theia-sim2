@@ -18,7 +18,8 @@ namespace {
 
 // Runs saved by one version of the app must open in every later one. Whatever changes below, in the snapshot
 // format or in the meaning of a value takes a new number here, and a way to read the old one.
-constexpr uint32_t kVersion = 1;
+// 2: how fast the bodies turn. Before it, none did.
+constexpr uint32_t kVersion = 2;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
 constexpr uint64_t kMostInfo = uint64_t(64) << 20;
@@ -39,6 +40,7 @@ class Values {
 public:
     std::vector<double> list;
     bool reading = false, ok = true;
+    uint32_t version = kVersion;
 
     template <class T> void operator()(T& v) {
         if (!reading) list.push_back(double(v));
@@ -64,6 +66,7 @@ void describe(Values& v, ImpactParams& p) {
     uint32_t seed[2] = {uint32_t(p.seed), uint32_t(p.seed >> 32)};  // a double does not hold 64 bits
     v.each(p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.totalMass, p.coolingBoost, seed[0], seed[1],
            p.particleCount, p.custom, p.customPos, p.customVel);
+    if (v.version >= 2) v.each(p.targetSpin, p.impactorSpin);
     p.seed = uint64_t(seed[1]) << 32 | seed[0];
 }
 
@@ -225,11 +228,11 @@ RunFile readRun(const std::string& path, SavedRun& run) {
     Header h{};
     if (file.handle < 0 || fstat(file.handle, &st) != 0 || !file.read(&h, sizeof h, 0)) return RunFile::Unreadable;
     const uint64_t info = h.values * sizeof(double) + h.particles;
-    if (std::memcmp(h.magic, kMagic, sizeof kMagic) != 0 || h.version != kVersion || h.words != SNAPSHOT_WORDS ||
+    if (std::memcmp(h.magic, kMagic, sizeof kMagic) != 0 || h.version < 1 || h.version > kVersion || h.words != SNAPSHOT_WORDS ||
         h.particles < kMinParticles || h.particles > kMaxParticles || !h.moments || h.values > kMostInfo / sizeof(double) ||
         h.firstBlock != aligned(sizeof h + info) || h.blockBytes != aligned(uint64_t(h.particles) * SNAPSHOT_WORDS * 4) ||
         uint64_t(st.st_size) != h.firstBlock + h.blockBytes * h.moments) {
-        THEIA_LOGE("%s is not a complete run of version %u", path.c_str(), kVersion);
+        THEIA_LOGE("%s is not a complete run of version 1 to %u", path.c_str(), kVersion);
         return RunFile::Unreadable;
     }
     std::vector<char> data(info);
@@ -239,6 +242,7 @@ RunFile readRun(const std::string& path, SavedRun& run) {
     }
     Values v;
     v.reading = true;
+    v.version = h.version;
     v.list.resize(h.values);
     std::memcpy(v.list.data(), data.data(), h.values * sizeof(double));
     SavedRun r;

@@ -21,6 +21,8 @@ constexpr double kContactStep = 0.15;     // kernel supports two bodies may clos
 constexpr float kListReach = 1.10f;        // room for what moves within a cycle
 constexpr float kSettleKeep = 0.90f;
 
+Vec4f spinOf(const BodySpin& s) { return {s.center.x, s.center.y, s.center.z, s.rate}; }
+
 }  // namespace
 
 const char* GpuSim::passName(Pass p) {
@@ -327,6 +329,8 @@ void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f&
     SimPush push;
     push.v0 = {target.x, target.y, target.z, 0};
     push.v1 = {impactor.x, impactor.y, impactor.z, 0};
+    push.v2 = spinOf(settings_.target);
+    push.v3 = spinOf(settings_.impactor);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
     dispatch(cmd, launch_, cfg_.n, push);
     vk::computeBarrier(cmd);
@@ -516,6 +520,8 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             }
             break;
         case Pass::Gravity:
+            push.v2 = spinOf(settings_.target);
+            push.v3 = spinOf(settings_.impactor);
             dispatch(cmd, gravity_, s.count, push);
             if (last) vk::computeBarrier(cmd);
             break;

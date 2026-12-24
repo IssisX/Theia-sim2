@@ -198,7 +198,7 @@ internal fun SimulatorContent(
             } else {
                 // One call site in every posture, so folding does not recreate the 3D surface.
                 viewport(upper) { memory.tapPicture(tabletop != null) }
-                val screen = Screen(state, actions, safeArea, playhead, legend, memory)
+                val screen = Screen(state, actions, safeArea, playhead, legend, memory, tabletop != null)
                 when (posture) {
                     is Posture.Cover -> PictureLayout(screen, narrow = true)
                     is Posture.Unfolded -> PictureLayout(screen, narrow = false)
@@ -223,6 +223,8 @@ internal class Screen(
     val playhead: () -> Float,
     val legend: (ViewMode) -> List<LegendBand>,
     val memory: UiMemory,
+    /** Half folded on a table. */
+    val tabletop: Boolean,
 )
 
 /** Tells the renderer how much of the picture is covered, when that changes. */

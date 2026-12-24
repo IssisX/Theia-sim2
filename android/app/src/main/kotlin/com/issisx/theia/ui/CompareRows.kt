@@ -34,6 +34,8 @@ internal fun inputRows(a: Experiment, b: Experiment): List<CompareRow> {
         row("Speed vs escape", speed(a), speed(b)),
         row("Theia share", shareText(p.massRatio), shareText(q.massRatio)),
         row("Iron core", shareText(p.coreFraction), shareText(q.coreFraction)),
+        row("Earth's day", dayText(p.earthSpin), dayText(q.earthSpin)),
+        row("Theia's day", dayText(p.theiaSpin), dayText(q.theiaSpin)),
         row("Cooling", "×${fixed(p.coolingBoost, 0)}", "×${fixed(q.coolingBoost, 0)}"),
         row("Seed", p.seed.toString(), q.seed.toString()),
         row("Particles", formatCount(a.particles.toLong()), formatCount(b.particles.toLong())),

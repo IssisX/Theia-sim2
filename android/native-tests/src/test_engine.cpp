@@ -450,6 +450,40 @@ TEST("engine/the slingshot aims and launches") {
     r.done();
 }
 
+// A launch by hand can turn the orbit around without moving a planet, and the spins have to follow.
+TEST("engine/spins follow the orbit when a launch by hand turns around") {
+    Rig r;
+    Engine& e = r.engine;
+    ImpactParams p;
+    p.custom = true;
+    p.customPos = {4.5f, 1.0f, 0.0f};
+    p.targetSpin = 8.0f;
+    double orbit[2] = {}, spin[2] = {}, launched[2] = {};
+    for (int way = 0; way < 2; ++way) {
+        p.customVel = {-0.9f, way ? -0.9f : 0.9f, 0.0f};
+        e.post([p](Engine& g) { g.setParams(p); });
+        r.frames(30);  // settled for the way before, only the velocity is new
+    }
+    for (int way = 1; way >= 0; --way) {
+        p.customVel.y = way ? -0.9f : 0.9f;
+        e.post([p](Engine& g) { g.setParams(p); });
+        r.launch();
+        const Staging s = e.staging();
+        spin[way] = s.target.spin;
+        orbit[way] = cross(s.impactor.pos - s.target.pos, s.impactor.vel - s.target.vel).z;
+        CHECK(r.until([&] { return e.liveState().angZ != 0; }));
+        launched[way] = e.liveState().angZ;
+        CHECK_NEAR(std::abs(launched[way]) / s.angularMomentum, 1.0, 0.03);
+        e.post([](Engine& g) { g.reset(); });
+        r.step();
+    }
+    std::printf("    orbit %.3f and %.3f, Earth's spin %.3f and %.3f, launched %.4f and %.4f\n", orbit[0], orbit[1], spin[0],
+                spin[1], launched[0], launched[1]);
+    CHECK(orbit[0] > 0 && spin[0] > 0 && launched[0] > 0);
+    CHECK(orbit[1] < 0 && spin[1] < 0 && launched[1] < 0);
+    r.done();
+}
+
 // A cycle of physics at 250,000 particles takes a phone several pictures, and whoever moves a slider looks at it meanwhile.
 TEST("engine/changed planets are in the next picture, and the solver waits until nobody changes them") {
     Rig r;

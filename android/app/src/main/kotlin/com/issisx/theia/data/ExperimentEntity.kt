@@ -1,5 +1,6 @@
 package com.issisx.theia.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -31,6 +32,9 @@ data class ParamColumns(
     val coolingBoost: Float,
     val seed: Long,
     val particles: Int,
+    // Since version 2. Before it, no planet turned.
+    @ColumnInfo(defaultValue = "0") val earthSpin: Float,
+    @ColumnInfo(defaultValue = "0") val theiaSpin: Float,
 )
 
 data class LaunchColumns(
@@ -61,6 +65,8 @@ internal fun Experiment.toEntity() = ExperimentEntity(
         coolingBoost = params.coolingBoost,
         seed = params.seed,
         particles = params.particles,
+        earthSpin = params.earthSpin,
+        theiaSpin = params.theiaSpin,
     ),
     custom = params.custom?.run { LaunchColumns(x, y, z, vx, vy, vz) },
     particles = particles,
@@ -91,6 +97,8 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
         seed = params.seed,
         particles = params.particles,
         custom = custom?.run { CustomLaunch(x, y, z, vx, vy, vz) },
+        earthSpin = params.earthSpin,
+        theiaSpin = params.theiaSpin,
     ),
     particles = particles,
     hours = hours,

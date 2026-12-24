@@ -43,6 +43,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Setup:** changed planets are in the next picture at any particle count. Their density, temperature and surface follow
   from the layers they are built of, so the picture does not wait for the solver. That starts a quarter of a second
   after the last change.
+- **Spin:** Earth and Theia can turn before they meet, with the orbit or against it, up to nine turns in 24 hours, which
+  is a day of 2.7 hours. Much faster, planets would not hold together. A turning planet is staged flattened, and while it
+  settles the solver pushes it outward as the turning would, so it stands still in front of you and still has the
+  right shape at the moment of START. Angular momentum counts the spins from the start.
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
@@ -98,11 +102,13 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 77 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
-| 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
+| 81 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
+| 63 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
+| A planet alone at nine turns a day, 16,384 particles, 3 simulated hours | keeps its spin within 0.04 % and its radius at the equator within 6.4 %; energy drift 0.13 %. At 65 % of the speed at which the equator would lift off it still held its shape, at 70 % it did not; the sliders reach 63 % for Earth and 67.5 % for Theia |
+| The canonical impact on an Earth that turns nine times a day, with the orbit, not at all, against it; 12,000 particles, 14 simulated hours, one run each | disk 2.63, 1.60, 0.35 lunar masses |
 | The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.13 %, angular momentum drift at most 0.35 %; in "Hit and run" Theia survives and escapes |
 | Impacts at the ends of the sliders, 10,000 particles, 4 simulated hours | energy drift at most 0.07 %, during the hardest impacts up to 0.4 %; angular momentum drift at most 0.54 % |
 | Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |
