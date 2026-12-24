@@ -33,9 +33,23 @@ interface ExperimentDao {
     suspend fun delete(id: Long)
 }
 
-@Database(entities = [ExperimentEntity::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
+@Dao
+interface LabCrashDao {
+    @Query("SELECT * FROM lab_crashes ORDER BY id")
+    fun all(): Flow<List<LabCrashEntity>>
+
+    @Insert
+    suspend fun add(crash: LabCrashEntity)
+}
+
+@Database(
+    entities = [ExperimentEntity::class, LabCrashEntity::class],
+    version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+)
 abstract class TheiaDatabase : RoomDatabase() {
     abstract fun experiments(): ExperimentDao
+    abstract fun labCrashes(): LabCrashDao
 
     companion object {
         @Volatile private var instance: TheiaDatabase? = null

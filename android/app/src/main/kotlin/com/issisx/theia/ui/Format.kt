@@ -1,6 +1,9 @@
 package com.issisx.theia.ui
 
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.LabState
+import com.issisx.theia.model.LabWait
+import com.issisx.theia.model.NightLab
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -26,6 +29,13 @@ internal fun formatHours(hours: Double): String {
 internal fun awayText(hours: Double): String = "${fixed(hours, 1)} h simulated"
 
 internal fun savingText(progress: Float): String = "Saving ${shareText(progress)}"
+
+/** What the lab is doing, "40° at 1.05×". */
+internal fun labText(lab: LabState): String = when (lab.waiting) {
+    LabWait.CHARGER -> "Waiting for the charger"
+    LabWait.BATTERY -> "Waiting: battery below ${NightLab.RESERVE} %"
+    null -> lab.running?.let { "${angleText(it.angleDeg)} at ${fixed(it.velocity, 2)}×" } ?: "Off"
+}
 
 /** The size of a file, "2.4 GB". */
 internal fun formatBytes(bytes: Long): String = when {

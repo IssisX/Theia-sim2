@@ -60,14 +60,13 @@ internal fun RunsPage(screen: Screen, wide: Boolean) {
     val shown = experiments.filter { it.id !in memory.deleted && it.id != memory.pendingDelete }
     val picked = memory.picked.filter { id -> shown.any { it.id == id } }
     val saves = screen.state.telemetry.mode != RunMode.STAGED
-    if (saves || picked.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gap), verticalAlignment = Alignment.CenterVertically) {
-            if (saves) SaveButton(screen, Modifier.weight(1f))
-            when (picked.size) {
-                1 -> Txt("Pick one more to compare", Modifier.weight(1f).padding(horizontal = 4.dp), size = 11.sp, color = Ink.soft)
-                2 -> Button("Compare the two", { memory.comparing = true }, Modifier.weight(1f), ButtonKind.PRIMARY)
-            }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gap), verticalAlignment = Alignment.CenterVertically) {
+        if (saves) SaveButton(screen, Modifier.weight(1f))
+        when (picked.size) {
+            1 -> Txt("Pick one more to compare", Modifier.weight(1f).padding(horizontal = 4.dp), size = 11.sp, color = Ink.soft)
+            2 -> Button("Compare the two", { memory.comparing = true }, Modifier.weight(1f), ButtonKind.PRIMARY)
         }
+        if (picked.isEmpty()) Button("Night lab", { memory.lab = true }, Modifier.weight(1f))
     }
     val pending = experiments.firstOrNull { it.id == memory.pendingDelete }
     if (pending != null) {

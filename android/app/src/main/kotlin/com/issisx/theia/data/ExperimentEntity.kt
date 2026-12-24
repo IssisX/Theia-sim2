@@ -57,65 +57,62 @@ internal fun Experiment.toEntity() = ExperimentEntity(
     id = id,
     name = name,
     savedAtMillis = savedAtMillis,
-    params = ParamColumns(
-        angleDeg = params.angleDeg,
-        velocity = params.velocity,
-        massRatio = params.massRatio,
-        coreFraction = params.coreFraction,
-        coolingBoost = params.coolingBoost,
-        seed = params.seed,
-        particles = params.particles,
-        earthSpin = params.earthSpin,
-        theiaSpin = params.theiaSpin,
-    ),
+    params = params.toColumns(),
     custom = params.custom?.run { LaunchColumns(x, y, z, vx, vy, vz) },
     particles = particles,
     hours = hours,
     branchedAtHours = branchedAtHours,
-    outcome = OutcomeColumns(
-        diskMassLunar = outcome.diskMassLunar.orZero(),
-        diskIronPct = outcome.diskIronPct.orZero(),
-        escapingPct = outcome.escapingPct.orZero(),
-        peakTempK = outcome.peakTempK.orZero(),
-        moonSeedMassLunar = outcome.moonSeedMassLunar.orZero(),
-        planetMass = outcome.planetMass.orZero(),
-        energyDriftPct = outcome.energyDriftPct.orZero(),
-        angularMomentumDriftPct = outcome.angularMomentumDriftPct.orZero(),
-    ),
+    outcome = outcome.toColumns(),
 )
 
 internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
     id = id,
     name = name,
     savedAtMillis = savedAtMillis,
-    params = ImpactParams(
-        angleDeg = params.angleDeg,
-        velocity = params.velocity,
-        massRatio = params.massRatio,
-        coreFraction = params.coreFraction,
-        coolingBoost = params.coolingBoost,
-        seed = params.seed,
-        particles = params.particles,
-        custom = custom?.run { CustomLaunch(x, y, z, vx, vy, vz) },
-        earthSpin = params.earthSpin,
-        theiaSpin = params.theiaSpin,
-    ),
+    params = params.toModel(custom?.run { CustomLaunch(x, y, z, vx, vy, vz) }),
     particles = particles,
     hours = hours,
     branchedAtHours = branchedAtHours,
-    outcome = outcome.run {
-        OutcomeMetrics(
-            diskMassLunar = diskMassLunar,
-            diskIronPct = diskIronPct,
-            escapingPct = escapingPct,
-            peakTempK = peakTempK,
-            moonSeedMassLunar = moonSeedMassLunar,
-            planetMass = planetMass,
-            energyDriftPct = energyDriftPct,
-            angularMomentumDriftPct = angularMomentumDriftPct,
-        )
-    },
+    outcome = outcome.toModel(),
     fileBytes = fileBytes,
+)
+
+internal fun ImpactParams.toColumns() =
+    ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin)
+
+internal fun ParamColumns.toModel(custom: CustomLaunch? = null) = ImpactParams(
+    angleDeg = angleDeg,
+    velocity = velocity,
+    massRatio = massRatio,
+    coreFraction = coreFraction,
+    coolingBoost = coolingBoost,
+    seed = seed,
+    particles = particles,
+    custom = custom,
+    earthSpin = earthSpin,
+    theiaSpin = theiaSpin,
+)
+
+internal fun OutcomeMetrics.toColumns() = OutcomeColumns(
+    diskMassLunar = diskMassLunar.orZero(),
+    diskIronPct = diskIronPct.orZero(),
+    escapingPct = escapingPct.orZero(),
+    peakTempK = peakTempK.orZero(),
+    moonSeedMassLunar = moonSeedMassLunar.orZero(),
+    planetMass = planetMass.orZero(),
+    energyDriftPct = energyDriftPct.orZero(),
+    angularMomentumDriftPct = angularMomentumDriftPct.orZero(),
+)
+
+internal fun OutcomeColumns.toModel() = OutcomeMetrics(
+    diskMassLunar = diskMassLunar,
+    diskIronPct = diskIronPct,
+    escapingPct = escapingPct,
+    peakTempK = peakTempK,
+    moonSeedMassLunar = moonSeedMassLunar,
+    planetMass = planetMass,
+    energyDriftPct = energyDriftPct,
+    angularMomentumDriftPct = angularMomentumDriftPct,
 )
 
 /** SQLite stores NaN as NULL, which a required column rejects: the save would fail. */

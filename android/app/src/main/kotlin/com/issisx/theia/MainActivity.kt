@@ -81,7 +81,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(posture) { NativeEngine.note("layout: $posture") }
             val view = LocalView.current
             SideEffect {
-                view.keepScreenOn = state.telemetry.mode == RunMode.RUNNING || state.telemetry.playing
+                // The night lab is for a dark phone.
+                view.keepScreenOn = (state.telemetry.mode == RunMode.RUNNING || state.telemetry.playing) && state.lab.running == null
                 // The cover layout is made for portrait; the open one turns freely.
                 requestedOrientation = if (posture is Posture.Cover) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

@@ -13,6 +13,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.issisx.theia.data.AppSettings
 import com.issisx.theia.data.ExperimentRepository
+import com.issisx.theia.data.LabRepository
 import com.issisx.theia.data.SettingsStore
 import com.issisx.theia.engine.NativeEngine.Command
 import com.issisx.theia.engine.NativeEngine.RunFile
@@ -23,12 +24,18 @@ import com.issisx.theia.model.Covered
 import com.issisx.theia.model.Experiment
 import com.issisx.theia.model.Filing
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.LabCell
+import com.issisx.theia.model.LabCrash
+import com.issisx.theia.model.NightLab
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.SimUiState
+import com.issisx.theia.model.Telemetry
 import com.issisx.theia.model.ViewMode
+import com.issisx.theia.model.holdsBack
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineStart
@@ -71,6 +78,9 @@ private enum class Copy { NONE, EARLIER, ALL }
 /** How large the copy of a run that goes on may become: with 250,000 particles about 40 moments, evenly spread. */
 private const val EARLIER_BYTES = 256L shl 20
 
+/** A pace that no phone reaches: as fast as it goes. */
+private const val FULL_SPEED = 1000.0
+
 /**
  * Owns the native engine. Lives as long as the app's process and not only as long as its window, so that a run
  * outlives folding, rotation and trips to other apps, even when Android takes the window apart meanwhile.
@@ -81,6 +91,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     private val store = SettingsStore(app)
     private val runs = ExperimentRepository(app)
+    private val labRuns = LabRepository(app)
     private val haptics = Haptics(app)
 
     private var engine = 0L
@@ -129,6 +140,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         }
         viewModelScope.launch(quietly) {
             runs.experiments.collect { list -> ui.update { it.copy(experiments = list) } }
+        }
+        viewModelScope.launch(quietly) {
+            labRuns.crashes.collect { list -> ui.update { it.copy(lab = it.lab.copy(crashes = list)) } }
         }
     }
 
@@ -214,6 +228,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         try {
             coroutineScope {
                 launch { followHeat(displayHz) }
+                launch { followPower() }
                 launch {
                     while (true) {
                         read()
@@ -225,7 +240,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         } finally {
             onScreen.value = false
             haptics.rest()
-            save { it.copy(lastParams = ui.value.params) }
+            val own = lab?.own ?: ui.value.params
+            save { it.copy(lastParams = own) }
         }
     }
 
@@ -288,6 +304,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal fun goesOn(): Boolean {
         read()
         if (engine == 0L || ui.value.fatalError != null) return false
+        if (lab != null) return true
         val t = ui.value.telemetry
         // Without particles the engine still waits for the GPU driver, and what the buttons asked for waits with it.
         if (t.particles == 0 || SystemClock.uptimeMillis() < expectedBy) return expected
@@ -310,7 +327,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.readClock(engine, clock)
         playhead = if (clock[1] > 0) (clock[0] / clock[1]).toFloat() else 0f
         val live = ui.value.telemetry.run { mode == RunMode.RUNNING || playing }
-        if (live && ui.value.haptics) haptics.follow(clock[2].toInt(), clock[3].toFloat())
+        if (live && ui.value.haptics && lab == null) haptics.follow(clock[2].toInt(), clock[3].toFloat())
         else haptics.rest()
         if (!live && !watching) moving.value = false
     }
@@ -319,6 +336,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (engine == 0L) return
         if (reads++ % 10 == 0 && ui.value.fatalError == null) NativeEngine.failure(engine)?.let(::giveUp)
         val s = decodeState(values, NativeEngine.read(engine, values))
+        latest = s
         if (unconfirmed == s.params || SystemClock.uptimeMillis() > confirmBy) unconfirmed = null
         ui.update {
             val aimed = unconfirmed == null && s.params != it.params  // changed by the slingshot
@@ -343,10 +361,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     private var measured = 0
+    private var latest: EngineState? = null
 
     /** The GPU does no more. What is recorded of a run does not depend on it, so the next start can bring that back. */
     private fun giveUp(why: String) {
         ui.update { it.copy(fatalError = why) }
+        if (lab != null) return endLab()
         keep()
         viewModelScope.launch {
             saves.first { it == 0 }
@@ -421,11 +441,17 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     /** For all that changes the run on screen. Nothing does while another one is about to take its place. */
     private inline fun change(sameRun: Boolean = false, action: () -> Unit) {
         if (ui.value.filing is Filing.Loading) return
+        endLab()
         moveOn(sameRun)
         action()
     }
 
     override fun setParams(params: ImpactParams) = change {
+        particlesBefore = null
+        set(params)
+    }
+
+    private fun set(params: ImpactParams) {
         ui.update { it.copy(params = params) }
         push(params)
     }
@@ -444,6 +470,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     /** Pauses without being felt, for the button in the notification. */
     internal fun stop(andKeep: Boolean = awayNow.value) {
+        if (lab != null && andKeep) return endLab(putBack = true)  // half a crash is worth nothing to anyone
+        endLab()
         expect(false)
         interrupted = false
         send(Command.PAUSE)
@@ -461,6 +489,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         change {
             expect(false)
             send(Command.RESET)
+            val before = particlesBefore
+            if (before != null) setParams(ui.value.params.copy(particles = before))
         }
     }
 
@@ -477,6 +507,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun goLive() = tap { if (interrupted) goOn() else send(Command.GO_LIVE) }
 
     private fun lookBack() {
+        endLab()
         if (!interrupted && goesOn()) interrupted = true
         expect(false)
     }
@@ -608,10 +639,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     private fun open(file: File, id: Long) = filing(Filing.Loading(id)) { engine ->
+        endLab()
         expect(false)
         val result = RunFile.entries[io { NativeEngine.openRun(engine, file.path) }]
         if (result == RunFile.OK) {
             unconfirmed = null  // the settings are those of the opened run now
+            particlesBefore = null
             read()
             moveOn()
             if (id == KEPT) {
@@ -673,7 +706,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     private var copy = Copy.NONE
-    private val unsaved: Boolean get() = ui.value.run { currentExperimentId == null && telemetry.mode != RunMode.STAGED }
+    private val unsaved: Boolean get() = ui.value.run { currentExperimentId == null && telemetry.mode != RunMode.STAGED } && lab == null
     private val keepable: Boolean get() = engine != 0L && copy != Copy.ALL && unsaved
 
     /** Does [work] on the file of a run unless one is being worked on already, and shows for a while why it failed. */
@@ -699,12 +732,19 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             }
             savesNow.update { it - more }
             NativeEngine.note("$what: $result after ${(SystemClock.uptimeMillis() - began) / 1000.0} s")
-            ui.update { it.copy(filing = null, fileProblem = fileProblem(what, result)) }
-            problemShown = launch {
-                onScreen.first { it }  // out of sight it would pass unread
-                delay(10_000)
-                ui.update { it.copy(fileProblem = null) }
-            }
+            ui.update { it.copy(filing = null) }
+            fileProblem(what, result)?.let(::show)
+        }
+    }
+
+    /** Tells of a problem for a while. */
+    private fun show(problem: String) {
+        problemShown?.cancel()
+        ui.update { it.copy(fileProblem = problem) }
+        problemShown = viewModelScope.launch {
+            onScreen.first { it }  // out of sight it would pass unread
+            delay(10_000)
+            ui.update { it.copy(fileProblem = null) }
         }
     }
 
@@ -723,6 +763,142 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         deleted += id
         if (ui.value.currentExperimentId == id) moveOn()
         viewModelScope.launch(quietly) { withContext(NonCancellable) { io { runs.delete(id) } } }
+    }
+
+    // --- Night lab ------------------------------------------------------------------------------
+
+    /** The lab at work, and what it has to put back when it ends. */
+    private class Lab(val own: ImpactParams, val ownPace: Float, val withoutCharger: Boolean) {
+        var work: Job? = null
+    }
+
+    private var lab: Lab? = null
+
+    /** The user's own choice while a run of the lab, with few particles, is still on screen. */
+    private var particlesBefore: Int? = null
+
+    override fun startLab(withoutCharger: Boolean) = tap {
+        val now = ui.value
+        val power = now.lab.power
+        if (engine == 0L || now.fatalError != null || now.filing != null || lab != null || power == null) return@tap
+        if (power.holdsBack(withoutCharger) != null) return@tap
+        moveOn()
+        if (now.aiming) setAiming(false)
+        expect(false)
+        send(Command.SPEED, FULL_SPEED)
+        NativeEngine.note("Night lab begins, ${power.percent} %, ${if (power.plugged) "charger" else "no charger"}")
+        val begun = Lab(now.params, now.telemetry.speed, withoutCharger)
+        lab = begun
+        supply()
+        begun.work = viewModelScope.launch {
+            try {
+                coroutineScope {
+                    launch { followPower() }
+                    while (true) crash(begun)
+                }
+            } catch (end: CancellationException) {
+                throw end
+            } catch (failure: Exception) {
+                NativeEngine.note("Night lab: $failure")
+                endLab(putBack = true)
+                show("The night lab stopped: its result could not be stored")
+            }
+        }
+    }
+
+    override fun stopLab() = tap { endLab(putBack = true) }
+
+    /**
+     * Whoever takes the run on screen into their own hands ends the lab, whose crash is an ordinary run from then on.
+     * With [putBack] the settings from before the lab take its place.
+     */
+    private fun endLab(putBack: Boolean = false) {
+        val ended = lab ?: return
+        lab = null
+        ended.work?.cancel()
+        ui.update { it.copy(lab = it.lab.copy(running = null, waiting = null)) }
+        send(Command.SHARE, 1.0)
+        send(Command.SPEED, ended.ownPace.toDouble())
+        NativeEngine.note("Night lab ends")
+        if (putBack) {
+            expect(false)
+            send(Command.RESET)
+            set(ended.own)
+        } else {
+            particlesBefore = ended.own.particles
+        }
+    }
+
+    override fun openLabCell(cell: LabCell) = tap {
+        val world = lab?.own ?: ui.value.params
+        change {
+            expect(false)
+            send(Command.RESET)
+            setParams(NightLab.params(world, cell, round = 0).copy(particles = particlesBefore ?: world.particles))
+        }
+    }
+
+    private suspend fun followPower() = watchPower(getApplication()) { power ->
+        ui.update { it.copy(lab = it.lab.copy(power = power)) }
+        supply()
+    }
+
+    /**
+     * Gives the lab the phone's power or takes it away, in whatever it is doing: the engine holds planets that settle and
+     * a run on its way just the same, and goes on from there.
+     */
+    private fun supply() {
+        val why = ui.value.lab.power?.holdsBack((lab ?: return).withoutCharger)
+        send(Command.SHARE, if (why == null) NightLab.GPU_SHARE else 0.0)
+        ui.update { it.copy(lab = it.lab.copy(waiting = why)) }
+    }
+
+    /** One crash of the lab, from the planets to its result in the database. */
+    private suspend fun crash(lab: Lab) {
+        val done = NightLab.map(ui.value.lab.crashes, lab.own)
+        val cell = NightLab.next(done)
+        val params = NightLab.params(lab.own, cell, round = done[cell]?.crashes ?: 0)
+        ui.update { it.copy(lab = it.lab.copy(running = cell)) }
+        send(Command.RESET)
+        engineIs { it.mode == RunMode.STAGED && !it.launchPending }
+        set(params)
+        send(Command.START)
+        var seconds = 0.0
+        var then = SystemClock.elapsedRealtime()
+        engineIs { it.mode == RunMode.RUNNING }
+        while (true) {
+            if (ui.value.lab.waiting != null) {
+                ui.first { it.lab.waiting == null }
+                then = SystemClock.elapsedRealtime()
+            }
+            val now = SystemClock.elapsedRealtime()
+            seconds += (now - then) / 1000.0
+            then = now
+            read()
+            val s = latest ?: continue
+            val fate = NightLab.fate(s.bodies, params)
+            // Out of sight the engine pauses by itself at the end of the day.
+            if (NightLab.judged(s.runHours, fate, s.bookmarks) || s.telemetry.mode != RunMode.RUNNING) {
+                val known = ui.value.lab.crashes.size
+                withContext(NonCancellable) { labRuns.add(LabCrash(params, s.runHours, seconds, s.runOutcome, fate)) }
+                NativeEngine.note(
+                    "Night lab: ${params.angleDeg} degrees at ${params.velocity}, seed ${params.seed}, ${s.runHours} h in $seconds s: " +
+                        "disk ${s.runOutcome.diskMassLunar}, $fate",
+                )
+                ui.first { it.lab.crashes.size > known }
+                return
+            }
+            delay(1000)
+        }
+    }
+
+    /** Waits until the engine reports what it was asked for. */
+    private suspend fun engineIs(so: (Telemetry) -> Boolean) {
+        while (true) {
+            read()
+            if (so(ui.value.telemetry)) return
+            delay(50)
+        }
     }
 
     override fun copyReport() = tap {

@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Covered
+import com.issisx.theia.model.LabCell
 import com.issisx.theia.model.Posture
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
@@ -73,9 +74,10 @@ fun SimulatorScreen(
     val memory = rememberSaveable(saver = UiMemory.Saver) { UiMemory() }
     val flat = posture !is Posture.Tabletop
     val aiming = state.aiming && state.telemetry.mode == RunMode.STAGED
-    back(memory.comparing || aiming || flat && (memory.stripHidden || memory.panel != Panel.NONE)) {
+    back(memory.comparing || memory.lab || aiming || flat && (memory.stripHidden || memory.panel != Panel.NONE)) {
         when {
             memory.comparing -> memory.comparing = false
+            memory.lab -> memory.lab = false
             flat && memory.stripHidden -> memory.stripHidden = false
             flat && memory.panel != Panel.NONE -> memory.panel = Panel.NONE
             else -> actions.setAiming(false)
@@ -103,6 +105,9 @@ internal class UiMemory {
     /** Saved runs picked for comparison, at most two, oldest pick first. */
     var picked by mutableStateOf(listOf<Long>())
     var comparing by mutableStateOf(false)
+    /** The night lab is open, and which of its squares. */
+    var lab by mutableStateOf(false)
+    var labCell by mutableStateOf<LabCell?>(null)
     /** A deleted run that can still be brought back, and runs already handed to the app. */
     var pendingDelete by mutableStateOf<Long?>(null)
     var deleted by mutableStateOf(setOf<Long>())
@@ -114,6 +119,12 @@ internal class UiMemory {
     /** A tap on the picture closes what is open, then hides the strip, then brings it back. */
     fun tapPicture(tabletop: Boolean) {
         if (panel != Panel.NONE && !tabletop) panel = Panel.NONE else stripHidden = !stripHidden
+    }
+
+    fun openSetup() {
+        lab = false
+        tab = Tab.SETUP
+        panel = Panel.MENU
     }
 
     fun pick(id: Long) {
@@ -138,7 +149,7 @@ internal class UiMemory {
             save = {
                 listOf(
                     it.tab.ordinal, it.panel.ordinal, it.stripHidden, it.replaySpeed,
-                    it.replayDirection, it.picked.toLongArray(), it.comparing,
+                    it.replayDirection, it.picked.toLongArray(), it.comparing, it.lab,
                 )
             },
             restore = { v ->
@@ -150,6 +161,7 @@ internal class UiMemory {
                     replayDirection = v[4] as Int
                     picked = (v[5] as LongArray).toList()
                     comparing = v[6] as Boolean
+                    lab = v[7] as Boolean
                 }
             },
         )
@@ -204,6 +216,7 @@ internal fun SimulatorContent(
                     is Posture.Unfolded -> PictureLayout(screen, narrow = false)
                     is Posture.Tabletop -> TabletopLayout(screen, posture)
                 }
+                if (memory.lab) LabScreen(screen, upper.blockTouches(), tabletop != null)
                 if (memory.comparing) {
                     val pair = memory.picked.mapNotNull { id -> state.experiments.firstOrNull { it.id == id } }
                     if (pair.size == 2) {

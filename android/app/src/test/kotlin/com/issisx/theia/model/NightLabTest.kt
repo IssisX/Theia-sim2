@@ -1,0 +1,73 @@
+package com.issisx.theia.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NightLabTest {
+    private val world = ImpactParams(massRatio = 0.1f, earthSpin = 4f)
+
+    private fun crash(cell: LabCell, round: Int = 0, disk: Double = 1.0, fate: Fate = Fate.BROKEN, of: ImpactParams = world) = LabCrash(
+        NightLab.params(of, cell, round), 12.0, 200.0, OutcomeMetrics(disk, 5.0, 1.0, 9000.0, 0.5, 1.0, 0.1, 0.1), fate,
+    )
+
+    private fun body(kind: BodyKind, mass: Double, periapsis: Double, period: Double = 20.0) =
+        Body(3, kind, "", mass, 10.0, 6.0, periapsis, 0.5, period, 0.0, 30.0, 3000.0)
+
+    @Test fun `a map cut short still covers everything`() {
+        val done = ArrayList<LabCrash>()
+        repeat(NightLab.cells.size) { done += crash(NightLab.next(NightLab.map(done, world))) }
+        assertEquals(NightLab.cells.toSet(), NightLab.map(done, world).keys)
+        val early = NightLab.map(done.take(16), world).keys
+        assertEquals(setOf(0, 2, 4, 6), early.map { it.row }.toSet())
+        assertEquals(setOf(0, 2, 4, 6), early.map { it.column }.toSet())
+        // Then a second round, with other seeds.
+        val again = NightLab.next(NightLab.map(done, world))
+        assertEquals(LabCell(0, 0), again)
+        assertEquals(world.seed + 1, NightLab.params(world, again, round = 1).seed)
+    }
+
+    @Test fun `other planets have a map of their own`() {
+        val cell = LabCell(3, 1)
+        val crashes = listOf(crash(cell, disk = 1.0), crash(cell, 1, disk = 2.0), crash(cell, disk = 9.0, of = world.copy(earthSpin = 0f)))
+        val result = NightLab.map(crashes, world).getValue(cell)
+        assertEquals(2, result.crashes)
+        assertEquals(1.5, result.diskMassLunar, 1e-9)
+        // Angle, speed, seed and particles are not what makes a world.
+        assertEquals(1, NightLab.map(crashes, world.copy(earthSpin = 0f, angleDeg = 3f, velocity = 2.7f, seed = 9, particles = 250_000)).size)
+        assertTrue(NightLab.map(crashes, world.copy(coreFraction = 0.4f)).isEmpty())
+        assertNull(NightLab.params(world.copy(custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f)), cell, 0).custom)
+    }
+
+    @Test fun `knows what has become of Theia`() {
+        val earth = body(BodyKind.EARTH, 75.0, 0.0)
+        fun fate(vararg others: Body) = NightLab.fate(listOf(earth, *others), world)
+        assertEquals(Fate.BROKEN, fate())
+        assertEquals(Fate.BROKEN, fate(body(BodyKind.MOON_SEED, 1.2, 3.5)))
+        assertEquals(Fate.GONE, fate(body(BodyKind.ESCAPING, 7.0, 1.0, Double.POSITIVE_INFINITY)))
+        assertEquals(Fate.COMING_BACK, fate(body(BodyKind.CLUMP, 7.0, 1.2), body(BodyKind.MOON_SEED, 0.3, 4.0)))
+        assertEquals(Fate.BROKEN, fate(body(BodyKind.MOON_SEED, 7.0, 6.0)))  // a whole moon stays in orbit
+    }
+
+    @Test fun `waits for the second hit but not forever`() {
+        fun event(hours: Double, mass: Double) = Bookmark(hours, EventKind.RECOLLISION, 1f, mass)
+        assertFalse(NightLab.judged(11.9, Fate.BROKEN, emptyList()))
+        assertTrue(NightLab.judged(12.0, Fate.BROKEN, listOf(event(0.7, 10.0))))
+        assertFalse(NightLab.judged(12.0, Fate.BROKEN, listOf(event(0.7, 10.0), event(8.0, 6.0))))
+        assertTrue(NightLab.judged(14.0, Fate.BROKEN, listOf(event(0.7, 10.0), event(8.0, 6.0))))
+        assertTrue(NightLab.judged(12.0, Fate.BROKEN, listOf(event(11.0, 0.2))))  // small pieces fall all the time
+        assertFalse(NightLab.judged(20.0, Fate.COMING_BACK, emptyList()))
+        assertTrue(NightLab.judged(23.6, Fate.COMING_BACK, emptyList()))
+        assertTrue(NightLab.LAST < 24)  // where a run out of sight pauses by itself
+    }
+
+    @Test fun `needs the charger or the user's word, and some battery in any case`() {
+        assertNull(Power(plugged = true, percent = 80).holdsBack(withoutCharger = false))
+        assertEquals(LabWait.CHARGER, Power(plugged = false, percent = 80).holdsBack(withoutCharger = false))
+        assertNull(Power(plugged = false, percent = 80).holdsBack(withoutCharger = true))
+        assertEquals(LabWait.BATTERY, Power(plugged = false, percent = 14).holdsBack(withoutCharger = true))
+        assertEquals(LabWait.BATTERY, Power(plugged = true, percent = 14).holdsBack(withoutCharger = false))
+    }
+}
