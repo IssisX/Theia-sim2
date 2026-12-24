@@ -13,7 +13,8 @@ struct ImpactParams {
     float massRatio = 0.13f;      // impactor mass / total mass
     float coreFraction = 0.30f;   // iron mass fraction of both bodies
     float totalMass = 1.02f;      // M_earth
-    // Turns in 24 hours before they meet, about the axis of the approach: above 0 with the orbit, below against it.
+    // Turns in 24 hours before they meet: above 0 the way Theia goes around Earth, below against it. The axis always
+    // stands upright on the grid plane, also when a launch by hand comes in at a slant. Straight in counts as with.
     float targetSpin = 0.0f, impactorSpin = 0.0f;
     float coolingBoost = 500.0f; // multiplier on physical radiative cooling
     uint64_t seed = 4527;

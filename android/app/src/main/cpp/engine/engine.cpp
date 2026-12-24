@@ -600,10 +600,11 @@ void Engine::applyStaging() {
     if (!p.particleCount) p.particleCount = autoParticles_;
     p = sanitized(p);
     const ImpactParams old = builder_.staging().params;
+    const double targetSpin = builder_.staging().target.spin, impactorSpin = builder_.staging().impactor.spin;
     const Staging& s = builder_.stage(p);
     if (p.particleCount != sim_->particles()) applyParticleCount(p.particleCount);
     rebuild_ |= p.massRatio != old.massRatio || p.coreFraction != old.coreFraction || p.totalMass != old.totalMass ||
-                p.seed != old.seed || p.targetSpin != old.targetSpin || p.impactorSpin != old.impactorSpin ||
+                p.seed != old.seed || s.target.spin != targetSpin || s.impactor.spin != impactorSpin ||
                 p.coolingBoost != old.coolingBoost;
     if (rebuild_) work_ = Work::Upload;
     else if (work_ == Work::None && length(s.target.pos - placedTarget_) + length(s.impactor.pos - placedImpactor_) > 1e-9)

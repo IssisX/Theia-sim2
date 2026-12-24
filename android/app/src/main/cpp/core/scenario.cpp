@@ -125,6 +125,9 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
         approachFromContact(p.angleDeg * kPi / 180.0, p.velocity * s.escapeSpeed, mu, s.contactDistance,
                             kStartSeparation * s.contactDistance, rel, vel);
     }
+    // A launch by hand can go around the other way, and the spins are given against its orbit.
+    if (cross(rel, vel).z < 0)
+        for (BodyState* b : {&s.target, &s.impactor}) b->spin = -b->spin, b->angularMomentum = -b->angularMomentum;
     const double f1 = s.impactor.mass / mu, f2 = s.target.mass / mu;
     s.target.pos = rel * -f1;
     s.target.vel = vel * -f1;
