@@ -26,6 +26,12 @@ finish() {
     # adb waits forever when there is no device.
     timeout 30 adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
     grep -E " (theia|AndroidRuntime|DEBUG|vulkan) *: " "$out/logcat.txt" | tail -150 | section "App log" || true
+    if grep -E "ANR in $app|Reason: " "$out/logcat.txt" > "$out/anr.txt"; then
+        section "Android found the app not responding" < "$out/anr.txt"
+        timeout 30 adb root > /dev/null 2>&1 && sleep 3 || true
+        timeout 30 adb shell 'cat /data/anr/$(ls -t /data/anr | head -1)' 2>/dev/null |
+            sed -n '/^"main"/,/^$/p; /^"theia-render"/,/^$/p' | section "What it was doing" || true
+    fi
     timeout 10 adb emu kill > /dev/null 2>&1 || true
 }
 trap finish EXIT
@@ -129,16 +135,20 @@ moves_on() {
     return 1
 }
 
-# Waits until nothing of a closed app works any more: no service, no notification, no thread of the engine.
+# Waits until nothing of a closed app works any more: no thread of the engine, no notification, no service at work.
 ended() {
     for _ in $(seq 12); do
         pid=$(adb shell pidof "$app" || true)
         [ -n "$pid" ] && engine=$(adb shell ps -T -p "$pid" | grep -c theia-render || true) || engine=0
-        service=$(adb shell dumpsys activity services "$app" | grep -c "ServiceRecord{" || true)
+        adb shell dumpsys activity services "$app" > "$out/services.txt" || true
+        # Android may keep a line about a service that is neither started nor in a process.
+        service=$(grep -cE "app=ProcessRecord|started=true|startRequested=true|Restarting service|Pending service" "$out/services.txt" || true)
         [ "$engine" = 0 ] && [ "$service" = 0 ] && [ -z "$(progress)" ] && seen+=("run ends $1") && return
         sleep 5
     done
-    echo "::error title=Emulator::the run does not end $1 (engine $engine, service $service, notification \"$(progress)\")"
+    echo "::error title=Emulator::the run does not end $1 (process \"$pid\", engine $engine, service $service, notification \"$(progress)\")"
+    section "Services" < "$out/services.txt"
+    adb logcat -d -s ActivityManager ActivityTaskManager theia | grep -E "theia|issisx" | tail -40 | section "What Android did" || true
     shot not-ended
     exit 1
 }

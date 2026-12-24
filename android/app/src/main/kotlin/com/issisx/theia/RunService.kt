@@ -70,8 +70,8 @@ class RunService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         Log.i("theia", "Swiped away")
+        finish()  // first, or Android would start the service again if it ends the app while the run is being closed
         app.close()
-        finish()
     }
 
     private fun follow(model: SimViewModel) {
