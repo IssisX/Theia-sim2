@@ -30,8 +30,8 @@ class DrawList {
 public:
     void begin(gpu::LineSegment* lines, gpu::Glyph* glyphs, const CameraMatrices& camera, float pxPerDp);
 
-    // World space.
-    void line(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style);
+    // World space. `goesOn`: starts where the last line ended, and shares its corners there.
+    void line(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style, bool goesOn = false);
     void polyline(std::span<const Vec3f> points, const Vec3f& offset, const Color& from, const Color& to,
                   const LineStyle& style);
     void circle(const Vec3f& center, const Vec3f& u, const Vec3f& v, float radius, const Color& c, const LineStyle& style,
@@ -51,13 +51,15 @@ public:
     uint32_t glyphCount() const { return glyphCount_; }
 
 private:
-    void segment(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style, float phase);
+    void segment(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style, float phase,
+                 bool goesOn);
 
     gpu::LineSegment* lines_ = nullptr;
     gpu::Glyph* glyphs_ = nullptr;
     CameraMatrices camera_;
     float pxPerDp_ = 1;
     uint32_t lineCount_ = 0, glyphCount_ = 0;
+    bool wentOn_ = false;  // whether the last line did
 };
 
 // The atlas slot of the Earth symbol, usable inside label strings.

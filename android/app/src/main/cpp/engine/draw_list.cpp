@@ -18,18 +18,21 @@ void DrawList::begin(gpu::LineSegment* lines, gpu::Glyph* glyphs, const CameraMa
     lineCount_ = glyphCount_ = 0;
 }
 
-void DrawList::segment(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& s, float phase) {
+void DrawList::segment(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& s, float phase,
+                       bool goesOn) {
     if (lineCount_ >= Renderer::kMaxLines) return;
+    if (goesOn) lines_[lineCount_ - 1].extra.w = wentOn_ ? 3.0f : 2.0f;  // written whole: this memory is slow to read
+    wentOn_ = goesOn;
     gpu::LineSegment& l = lines_[lineCount_++];
     l.a = {a.x, a.y, a.z, s.widthDp * pxPerDp_ * 0.5f};
     l.b = {b.x, b.y, b.z, s.dashDp * pxPerDp_};
     l.colorA = {ca.r, ca.g, ca.b, ca.a};
     l.colorB = {cb.r, cb.g, cb.b, cb.a};
-    l.extra = {0, s.occlusion, phase, 0};
+    l.extra = {0, s.occlusion, phase, goesOn ? 1.0f : 0.0f};
 }
 
-void DrawList::line(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style) {
-    segment(a, b, ca, cb, style, 0);
+void DrawList::line(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style, bool goesOn) {
+    segment(a, b, ca, cb, style, 0, goesOn);
 }
 
 void DrawList::polyline(std::span<const Vec3f> p, const Vec3f& offset, const Color& from, const Color& to,
@@ -43,7 +46,7 @@ void DrawList::polyline(std::span<const Vec3f> p, const Vec3f& offset, const Col
         auto blend = [&](float f) {
             return Color{mix(from.r, to.r, f), mix(from.g, to.g, f), mix(from.b, to.b, f), mix(from.a, to.a, f)};
         };
-        segment(p[i - 1] + offset, p[i] + offset, blend(f0), blend(f1), style, phase);
+        segment(p[i - 1] + offset, p[i] + offset, blend(f0), blend(f1), style, phase, i > 1);
         if (style.dashDp <= 0) continue;
         float x, y;
         const bool next = camera_.project(p[i] + offset, x, y, depth);

@@ -1,40 +1,72 @@
 #version 460
-// Antialiased segments of constant pixel width, clipped against the near plane.
+// Antialiased segments with a width in pixels, clipped against the near plane. Where one goes on from
+// the last, the two meet in the same corners: no pixel there is painted twice, and none is left out.
 #include "render_common.glsl"
 layout(std430, set = 2, binding = 0) readonly buffer LineBlock { LineSegment seg[]; };
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec4 vShape;   // across (px), half width (px), along (px), dash period (px)
 layout(location = 2) out vec2 vDepth;   // view depth, occlusion strength
 
+float depthOf(vec3 p) { return dot(p - fr.camPos.xyz, fr.camForward.xyz); }
+
+// The point itself, or where the way from it to `to` passes the near plane.
+vec3 inFront(vec3 p, vec3 to) {
+    float z = depthOf(p), n = fr.range.x;
+    return z < n ? mix(p, to, (n - z) / (depthOf(to) - z)) : p;
+}
+
+vec2 pixel(vec3 p) {
+    vec4 c = fr.viewProj * vec4(p, 1.0);
+    return (c.xy / c.w * 0.5 + 0.5) * fr.output_.xy;
+}
+
 void main() {
-    LineSegment s = seg[gl_VertexIndex / 6];
+    uint i = gl_VertexIndex / 6;
+    LineSegment s = seg[i];
     const vec2 q[6] = vec2[](vec2(0, -1), vec2(1, -1), vec2(0, 1), vec2(0, 1), vec2(1, -1), vec2(1, 1));
     vec2 c = q[gl_VertexIndex % 6];
-    vec2 size = fr.output_.xy;
-    vec2 pa, pb;
-    float za = 0.0, zb = 0.0;
+    bool end = c.x > 0.5, joined = (uint(s.extra.w) & (end ? 2u : 1u)) != 0u;
+
+    // This corner's end of the segment, and the points before and after it on the way.
+    vec3 here = end ? s.b.xyz : s.a.xyz, before = end ? s.a.xyz : here, after = end ? here : s.b.xyz;
+    float halfWidth = s.a.w, z = 0.0;
+    vec2 p, p0, p1;
     if (s.extra.x > 0.5) {
-        pa = s.a.xy;
-        pb = s.b.xy;
+        p = here.xy;
+        p0 = before.xy;
+        p1 = after.xy;
     } else {
-        vec3 a = s.a.xyz, b = s.b.xyz;
-        za = dot(a - fr.camPos.xyz, fr.camForward.xyz);
-        zb = dot(b - fr.camPos.xyz, fr.camForward.xyz);
-        float n = fr.range.x;
-        if (za < n && zb < n) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
-        if (za < n) { a = mix(a, b, (n - za) / (zb - za)); za = n; }
-        if (zb < n) { b = mix(a, b, (n - za) / (zb - za)); zb = n; }
-        vec4 ca = fr.viewProj * vec4(a, 1.0), cb = fr.viewProj * vec4(b, 1.0);
-        pa = (ca.xy / ca.w * 0.5 + 0.5) * size;
-        pb = (cb.xy / cb.w * 0.5 + 0.5) * size;
+        vec3 other = end ? before : after;
+        if (depthOf(here) < fr.range.x) {
+            if (depthOf(other) < fr.range.x) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
+            here = inFront(here, other);
+            if (end) after = here; else before = here;
+            joined = false;
+        }
+        if (joined && end) {
+            after = seg[i + 1].b.xyz;
+            halfWidth = seg[i + 1].a.w;
+        } else if (joined) {
+            before = seg[i - 1].a.xyz;
+        }
+        z = depthOf(here);
+        p = pixel(here);
+        p0 = pixel(inFront(before, here));
+        p1 = pixel(inFront(after, here));
     }
-    vec2 dir = pb - pa;
-    float len = length(dir);
-    dir = len > 1e-4 ? dir / len : vec2(1.0, 0.0);
-    float half_ = s.a.w + 1.0;
-    vec2 p = mix(pa, pb, c.x) + dir * (c.x * 2.0 - 1.0) * 0.5 + vec2(-dir.y, dir.x) * c.y * half_;
-    vColor = mix(s.colorA, s.colorB, c.x);
-    vShape = vec4(c.y * half_, s.a.w, c.x * len + s.extra.z, s.b.w);
-    vDepth = vec2(mix(za, zb, c.x), s.extra.y);
-    gl_Position = vec4(p / size * 2.0 - 1.0, 0.0, 1.0);
+    vec2 u = p - p0, v = p1 - p;
+    float lu = length(u), lv = length(v);
+    bool hasU = lu > 1e-3, hasV = lv > 1e-3;
+    u = hasU ? u / lu : vec2(0.0);
+    v = hasV ? v / lv : vec2(0.0);
+    vec2 along = hasU || hasV ? u + v : vec2(1.0, 0.0);
+    // Between two segments the corner lies on the line that halves their angle, on sharp turns not all the way out.
+    vec2 across = vec2(-along.y, along.x) / (hasU && hasV ? max(1.0 + dot(u, v), 0.5) : 1.0);
+    if (!joined) p += along * (end ? 0.5 : -0.5);
+    p += across * (c.y * (halfWidth + 1.0));
+
+    vColor = end ? s.colorB : s.colorA;
+    vShape = vec4(c.y * (halfWidth + 1.0), halfWidth, (end ? lu : 0.0) + s.extra.z, s.b.w);
+    vDepth = vec2(z, s.extra.y);
+    gl_Position = vec4(p / fr.output_.xy * 2.0 - 1.0, 0.0, 1.0);
 }

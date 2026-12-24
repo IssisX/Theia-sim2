@@ -86,11 +86,11 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 
 | Checked | Result |
 | --- | --- |
-| 68 native tests: EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing and name tags, engine | pass |
+| 69 native tests: EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
 | 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
-| Canonical impact with 250,000 particles, 3.2 simulated hours | energy drift 0.01 %, angular momentum drift 0.09 %, 0 validation errors |
+| Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
 | The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.13 %, angular momentum drift at most 0.35 %; in "Hit and run" Theia survives and escapes |
 | Impacts at the ends of the sliders, 10,000 particles, 4 simulated hours | energy drift at most 0.07 %, during the hardest impacts up to 0.4 %; angular momentum drift at most 0.54 % |
 | Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |
@@ -98,7 +98,7 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | Solver before and after that rework, six random arrangements of 16,384 particles, 6 simulated hours | disk 1.65 and 1.66 lunar masses, largest moon seed 1.01 and 1.08, energy drift at most 0.09 and 0.02 % |
 | The step length in use against a fifth of it, 8,192 particles, an hour after contact | shock heat 2 and 4 % higher in the two hardest impacts, 7 % in the usual one, 38 % in a grazing one that hardly heats; molten share at most 1.4 points apart |
 | Waiting for the GPU driver at the first start and at later ones, Mesa's open driver for the Adreno 750 on a computer | 530 ms, then 20 ms; not measured on a phone |
-| That 250,000 run saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
+| A run of 250,000 particles saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
 | The app's own logic for saving, loading, deleting, leaving and closing, with stand-ins for Android | every step as described above, also with a damaged file, a full database, the app closed in the middle of a save, and the app ended by Android while a run was paused |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |

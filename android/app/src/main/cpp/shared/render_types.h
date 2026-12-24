@@ -67,6 +67,7 @@ struct LineSegment {
     VEC4 colorA;
     VEC4 colorB;
     VEC4 extra;   // x: 1 = coordinates are already pixels, y: occlusion strength, z: dash phase
+                  // w: 1 = starts where the segment before ended, 2 = the next one starts where this ends, 3 = both
 };
 
 struct Glyph {

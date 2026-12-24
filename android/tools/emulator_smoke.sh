@@ -240,12 +240,19 @@ sleep 10
 adb shell input keyevent KEYCODE_APP_SWITCH
 sleep 8
 shot 2-recent-apps
-for _ in 1 2 3; do  # the first touch may only close a tip that Android shows there
-    adb shell input swipe 242 640 242 60 150
+closed="swiping it away"
+for ms in 150 300 600; do  # the first touch may only close a tip that Android shows there
+    adb shell input swipe 242 760 242 40 $ms
     sleep 3
-    adb shell am stack list | grep -q ": $app/" || break
+    task=$(adb shell am stack list | sed -n "s|.*taskId=\([0-9]*\): $app/.*|\1|p" | head -1)
+    [ -n "$task" ] || break
 done
+if [ -n "$task" ]; then  # the slow launcher takes none of them for a swipe: ask Android for what it would have asked
+    closed="closing it in the recent apps"
+    adb shell am stack remove "$task"
+fi
 ended "when the app is swiped away"
+seen+=("$closed")
 shot 2-swiped-away
 
 load

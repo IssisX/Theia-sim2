@@ -198,13 +198,26 @@ void gridNumbers(DrawList& d) {
     }
 }
 
+// Where a body is between two moments that know its place and its speed.
+Vec3f between(const Vec3f& p0, const Vec3f& v0, const Vec3f& p1, const Vec3f& v1, float t, float duration) {
+    const float t2 = t * t, t3 = t2 * t;
+    return p0 * (2 * t3 - 3 * t2 + 1) + v0 * ((t3 - 2 * t2 + t) * duration) + p1 * (3 * t2 - 2 * t3) + v1 * ((t3 - t2) * duration);
+}
+
 void trails(DrawList& d, const ScenePaint& p) {
     constexpr size_t kWindow = 72;
     const Recorder& h = *p.history;
     if (h.size() < 2 || !p.scene.hasEarth()) return;
     const size_t end = h.indexAt(p.scene.time), begin = end + 1 > kWindow ? end + 1 - kWindow : 0;
-    const Vec3f earth = p.scene.earth().pos;
-    std::vector<Vec3f> path;
+    const SceneBody& earth = p.scene.earth();
+    // The old end moves on with the time shown, not in jumps from one recorded moment to the next.
+    double oldest = h[begin].time;
+    if (begin > 0) {
+        const double next = end + 1 < h.size() ? h[end + 1].time - h[end].time : h.interval();
+        oldest = std::lerp(oldest, h[begin + 1].time, std::clamp((p.scene.time - h[end].time) / next, 0.0, 1.0));
+    }
+    struct Point { double time; Vec3f pos, vel; };  // seen from Earth
+    std::vector<Point> path;
     int drawn = 0;
     for (const SceneBody& b : p.scene.bodies) {
         if (b.kind == ClumpKind::Earth) continue;
@@ -212,17 +225,35 @@ void trails(DrawList& d, const ScenePaint& p) {
         path.clear();
         for (size_t i = begin; i <= end; ++i) {
             const Snapshot& s = h[i];
-            if (s.clumps.empty()) continue;
             for (const Clump& c : s.clumps)
-                if (c.id == b.id) path.push_back(toFloat(c.pos - s.clumps[0].pos));
+                if (c.id == b.id && s.time < p.scene.time)
+                    path.push_back({s.time, toFloat(c.pos - s.clumps[0].pos), toFloat(c.vel - s.clumps[0].vel)});
         }
-        path.push_back(b.pos - earth);
+        path.push_back({p.scene.time, b.pos - earth.pos, b.vel - earth.vel});
         const Color c = bodyColor(b.kind);
-        // Newest end is widest and brightest.
+        const double start = std::max(oldest, path[0].time), span = std::max(p.scene.time - start, 1e-9);
+        Vec3f from = path[0].pos;
+        float f0 = 0;
+        bool goesOn = false;
         for (size_t i = 1; i < path.size(); ++i) {
-            const float f0 = float(i - 1) / float(path.size() - 1), f1 = float(i) / float(path.size() - 1);
-            d.line(earth + path[i - 1], earth + path[i], c.withAlpha(0.55f * f0 * f0), c.withAlpha(0.55f * f1 * f1),
-                   {0.6f + 2.6f * f1, 0.0f, 0.8f});
+            const Point &a = path[i - 1], &z = path[i];
+            const float duration = float(z.time - a.time), speeds = length(a.vel) * length(z.vel);
+            const float turn = speeds > 0 ? std::acos(std::clamp(dot(a.vel, z.vel) / speeds, -1.0f, 1.0f)) : 0;
+            const int pieces = std::clamp(int(std::ceil(turn / 0.03f)), 1, 16);  // corners too flat to be seen
+            for (int k = 1; k <= pieces; ++k) {
+                const float t = float(k) / float(pieces);
+                const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
+                // Newest end is widest and brightest.
+                const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
+                if (f1 > 0) {
+                    const bool inside = length(from - path.back().pos) < 2 * b.radius;  // there the body hides it for good
+                    d.line(earth.pos + from, earth.pos + to, c.withAlpha(0.55f * f0 * f0), c.withAlpha(0.55f * f1 * f1),
+                           {0.6f + 2.6f * f0, 0.0f, inside ? 1.0f : 0.8f}, goesOn);
+                    goesOn = true;
+                }
+                from = to;
+                f0 = f1;
+            }
         }
     }
 }
@@ -393,9 +424,7 @@ Scene sceneFromRecording(const Recorder& recorder, double time) {
         };
         const Clump *ca = match(a), *cb = match(b);
         if (ca && cb) {
-            const float t2 = t * t, t3 = t2 * t;
-            body.pos = toFloat(ca->pos) * (2 * t3 - 3 * t2 + 1) + toFloat(ca->vel) * ((t3 - 2 * t2 + t) * dt) +
-                       toFloat(cb->pos) * (3 * t2 - 2 * t3) + toFloat(cb->vel) * ((t3 - t2) * dt);
+            body.pos = between(toFloat(ca->pos), toFloat(ca->vel), toFloat(cb->pos), toFloat(cb->vel), t, dt);
             body.vel = lerp(toFloat(ca->vel), toFloat(cb->vel), t);
         } else {
             body.pos += body.vel * float(time - near.time);

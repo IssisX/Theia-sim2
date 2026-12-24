@@ -170,3 +170,67 @@ TEST("camera/name tags do not lie on the way of the blow") {
     CHECK(seen > 1000);
     CHECK_NEAR(crossed, 0, 0.5);
 }
+
+// Late in a run the recorded moments lie far apart. The way between them is known all the same.
+TEST("camera/a trail follows the curve a body flew") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr double kRadius = 5.0, kPeriod = 60.0;
+    auto moon = [&](double time) {
+        const double a = 2 * kPi * time / kPeriod, speed = 2 * kPi * kRadius / kPeriod;
+        Clump c;
+        c.id = 2;
+        c.kind = ClumpKind::MoonSeed;
+        c.radius = 0.2;
+        c.pos = {kRadius * std::cos(a), kRadius * std::sin(a), 0};
+        c.vel = {-speed * std::sin(a), speed * std::cos(a), 0};
+        return c;
+    };
+    Clump earth;
+    earth.id = 1;
+    earth.kind = ClumpKind::Earth;
+    earth.radius = 1;
+    Recorder history;
+    history.reset(1, {4096, {}, 0}, 3.0);
+    const std::vector<uint32_t> words(SNAPSHOT_WORDS);
+    for (double time : {0.0, 3.0, 6.0, 9.0, 9.5, 12.0, 15.0, 18.0}) {  // one of them kept for a bookmark
+        history.append(time, {}, words.data());
+        Snapshot& s = *history.find(history.back().serial);
+        s.clumps = {earth, moon(time)};
+        s.analyzed = true;
+    }
+    const CameraMatrices m = cameraFor(kLayouts[0], 6.0).matrices();
+    for (double time : {16.5, 18.0}) {
+        const Scene scene = sceneFromRecording(history, time);
+        DrawList d;
+        d.begin(lines.data(), glyphs.data(), m, 2.625f);
+        ScenePaint paint{scene};
+        paint.overlays = OVERLAY_TRAILS;
+        paint.history = &history;
+        paintScene(d, paint);
+        const uint32_t n = d.lineCount();
+        CHECK(n > 20);
+        double off = 0, turn = 0;
+        int apart = 0, darker = 0;
+        for (uint32_t i = 0; i < n; ++i) {
+            const gpu::LineSegment& l = lines[i];
+            off = std::max({off, std::abs(std::hypot(l.a.x, l.a.y) - kRadius), std::abs(std::hypot(l.b.x, l.b.y) - kRadius)});
+            darker += l.colorB.w <= l.colorA.w;
+            CHECK_NEAR(l.extra.w, (i > 0 ? 1 : 0) + (i + 1 < n ? 2 : 0), 0);  // shares its corners with its neighbors
+            if (i == 0) continue;
+            const gpu::LineSegment& before = lines[i - 1];
+            apart += before.b.x != l.a.x || before.b.y != l.a.y || before.colorB.w != l.colorA.w;
+            const Vec3f u = normalize(Vec3f{before.b.x - before.a.x, before.b.y - before.a.y, 0}),
+                        v = normalize(Vec3f{l.b.x - l.a.x, l.b.y - l.a.y, 0});
+            turn = std::max(turn, std::acos(std::clamp(double(dot(u, v)), -1.0, 1.0)) * 180 / kPi);
+        }
+        const Vec3d now = moon(time).pos;
+        std::printf("    %u lines, at most %.4f off the orbit, corners of %.1f degrees\n", n, off, turn);
+        CHECK_NEAR(off, 0, 0.01);
+        CHECK_NEAR(turn, 0, 3.0);
+        CHECK_NEAR(apart, 0, 0);
+        CHECK_NEAR(darker, 0, 0);
+        CHECK_NEAR(lines[n - 1].b.x, now.x, 0.01);
+        CHECK_NEAR(lines[n - 1].b.y, now.y, 0.01);
+    }
+}
