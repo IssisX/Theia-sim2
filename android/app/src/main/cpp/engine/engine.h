@@ -134,6 +134,7 @@ public:
     void setSpeed(float speed);  // 1 = normal; anything above what the GPU can do = as fast as it goes
     // On: a run goes on at full speed while there is nothing to draw into, and pauses at the next full day.
     void setBackground(bool on);
+    void setShare(float share);  // of the GPU time that drawing and physics may take: 1 = all of it
 
     void setViewMode(uint32_t mode);
     void setOverlays(uint32_t mask);
@@ -287,6 +288,7 @@ private:
     float speed_ = 1;
     double branchedAt_ = -1;
     bool background_ = false, wasHidden_ = false;
+    float share_ = 1;
     double backgroundEnd_ = 0;               // code time
     double rest_ = 0, hiddenMs_ = 10;        // hiddenMs_: measured GPU time of one portion
 

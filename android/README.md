@@ -84,6 +84,12 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   drawing. A silent notification shows how far it is and has a Stop button. **Swiping the app away from the recent apps
   stops the run and closes the app.** At every full 24 simulated hours the run pauses by itself. Heat protection stays
   on. The run also survives Android closing the app's window.
+- **Night lab:** crash after crash without you, 20,000 particles each, over 8 angles and 7 speeds, with the planets you
+  have in Setup. In the morning a map shows how many Moon masses each crash left in orbit, or that Theia flew off or is
+  still circling. A tap opens one of them in Setup. It starts with every second angle and speed, so a short night gives
+  a coarse map of everything, and the next night goes on where this one stopped. It leaves the GPU idle 30 % of the time
+  and runs only on the charger: pull the plug and it pauses until the phone charges again. A box you have to tick lets
+  it run on battery, and even then it stops at 15 %, so that the alarm still rings.
 - **Nothing to lose:** a run that was never saved is there again at the next start, paused. It is written to a file when
   the app is closed, when you leave it paused, when the phone restarts and when the GPU driver stops responding. While a
   run goes on, the app also makes a smaller copy, 256 MB at most: every minute at first, every ten minutes in the end.
@@ -102,8 +108,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 81 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
-| 63 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
+| 83 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
+| 71 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -143,6 +149,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Android 16 emulator: app closed from the home screen or taken out of the recent apps in the middle of a run | the run stops at once and the process ends |
 | Android 16 emulator: after that, after Android ended the app out of sight, after a crash while the run stood paused, and after a restart of the phone in the middle of a run | at the next start the run that was never saved is there again, paused where it was |
 | Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
+| Night lab in the app's own logic with the real engine: next crash with the screen off, charger pulled and back, box ticked, battery low, Stop, taking a crash over, 30 fixed steps and three robots | all as described above |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 
 **How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the
@@ -155,6 +162,23 @@ largest fragment falls back, and that changes with every detail. Random arrangem
 | The first, slower solver, 6 arrangements | 1.1 to 1.9, mean 1.5 | 0.3 to 1.3, mean 0.6 |
 
 So the faster solver shows no loss.
+
+**The night lab's first map,** computed on a computer with 10,000 particles, one crash each, Theia 13 % of the mass.
+Moon masses in orbit after 12 hours; *gone*: Theia survived and flew off; *back*: it is still circling and will hit
+again.
+
+| Speed | 10° | 20° | 30° | 40° | 50° | 60° | 70° | 80° |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2.00× | 0.0 | gone | gone | gone | gone | gone | gone | gone |
+| 1.70× | 0.0 | 0.0 | gone | gone | gone | gone | gone | gone |
+| 1.40× | 0.0 | 0.0 | 0.3 | gone | gone | gone | gone | gone |
+| 1.20× | 0.0 | 0.0 | 0.1 | 0.5 | gone | gone | gone | gone |
+| 1.10× | 0.0 | 0.0 | 0.1 | 1.0 | back | gone | gone | gone |
+| 1.05× | 0.0 | 0.0 | 0.1 | 1.3 | back | back | back | back |
+| 1.00× | 0.0 | 0.0 | 0.0 | 1.2 | 2.3 | back | back | back |
+
+Moon material stays up in a narrow band only: slow, and off center by 40 to 50°. That is where the published runs find
+it too. The phone plays each crash on for as long as Theia is coming back, up to 23.5 hours, so *back* gets rarer there.
 
 [Published runs](https://www2.boulder.swri.edu/~robin/canup2004a.pdf) of this kind of impact with 20,000 to 120,000
 particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed survives in one piece is

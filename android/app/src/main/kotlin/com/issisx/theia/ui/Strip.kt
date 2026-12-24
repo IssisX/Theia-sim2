@@ -391,7 +391,7 @@ internal fun FileLine(state: SimUiState) {
     val text = when (filing) {
         is Filing.Saving -> savingText(filing.progress)
         is Filing.Loading -> "Opening"
-        null -> problem ?: return
+        null -> problem ?: if (state.lab.running != null) "Night lab: ${labText(state.lab)}" else return
     }
-    Txt(text, size = 12.sp, color = if (filing == null) Ink.red else Ink.text, align = TextAlign.Start, shadow = true)
+    Txt(text, size = 12.sp, color = if (problem != null && filing == null) Ink.red else Ink.text, align = TextAlign.Start, shadow = true)
 }

@@ -18,6 +18,7 @@ public:
         bool simulating = false;
         float displayHz = 120;
         int thermalStatus = 0;
+        double share = 1;        // of the GPU time that may be used at all
     };
     struct Plan {
         float targetFps = 60;

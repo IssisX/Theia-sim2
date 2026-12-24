@@ -36,7 +36,7 @@ const Governor::Plan& Governor::update(const Input& in) {
     plan_.halt = in.thermalStatus >= kThermalEmergency;
 
     const double frameMs = 1000.0 / plan_.targetFps;
-    const double available = frameMs * kGpuUtilization - in.drawMs;
+    const double available = frameMs * kGpuUtilization * in.share - in.drawMs;
     // Physics keeps a quarter of the frame, also when drawing alone takes longer than planned.
     const double quarter = std::max(frameMs * 0.25, in.drawMs / 3.0);
     plan_.solverMs = plan_.halt ? 0.0 : std::max(available, quarter) * plan_.duty;

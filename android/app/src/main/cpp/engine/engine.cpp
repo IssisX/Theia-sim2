@@ -284,6 +284,7 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.simulating = mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0);
     gov.displayHz = displayHz_;
     gov.thermalStatus = thermalStatus_;
+    gov.share = share_;
     governor_.update(gov);
     const bool ready = prepareTargets();
     prepareSolver();
@@ -436,7 +437,8 @@ bool Engine::workHidden(Slot& s, double dt) {
         rest_ = kTooHotRest;
         return true;
     }
-    rest_ = plan.duty < 0.98f ? hiddenMs_ * 1e-3 / plan.duty : 0.0;  // counted from here, while the GPU works
+    const double busy = plan.duty * share_;
+    rest_ = busy < 0.98 ? hiddenMs_ * 1e-3 / busy : 0.0;  // counted from here, while the GPU works
     prepareSolver();
 
     s.drawn = s.drawnLast = false;
@@ -854,6 +856,8 @@ void Engine::resume() {
 }
 
 void Engine::setSpeed(float speed) { speed_ = std::clamp(speed, 0.02f, 1000.0f); }
+
+void Engine::setShare(float share) { share_ = std::clamp(share, 0.1f, 1.0f); }
 
 void Engine::reset() {
     mode_ = RunMode::Staged;

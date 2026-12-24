@@ -50,6 +50,16 @@ TEST("governor/hard balls stay sharp, however many there are") {
     CHECK(run(g, in, 0.1).renderScale == Governor::kScales[Governor::kSharp]);
 }
 
+TEST("governor/part of the GPU is for drawing and physics together") {
+    Governor g;
+    Governor::Input in = frame(3.0, true);
+    const double all = run(g, in, 5).solverMs + 3.0;
+    in.share = 0.7;
+    const Governor::Plan part = run(g, in, 5);
+    CHECK_NEAR((part.solverMs + 3.0) / all, 0.7, 1e-6);
+    CHECK(part.duty == 1.0f);  // which is about heat alone
+}
+
 TEST("governor/a warm phone runs at full speed") {
     for (int status : {kThermalNone, kThermalLight, kThermalModerate}) {
         Governor g;

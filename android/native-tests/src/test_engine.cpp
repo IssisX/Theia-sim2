@@ -751,6 +751,36 @@ TEST("engine/a run in the background respects heat, pauses when told and ends by
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("engine/one run after another out of sight, with part of the GPU") {
+    WindowRig r(Rig::options(1e-3));
+    if (!r.ok) return;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.setShare(0.7f); });
+    e.post([](Engine& g) { g.start(); });
+    r.step();
+    r.leave();
+    for (float angle : {30.0f, 60.0f}) {  // what the app's night lab sends, with nothing to draw into all along
+        e.post([](Engine& g) { g.reset(); });
+        CHECK(!r.step());
+        CHECK(e.published().telemetry.mode == RunMode::Staged && !e.published().telemetry.launchPending);
+        ImpactParams p = e.published().params;
+        p.angleDeg = angle;
+        e.post([p](Engine& g) { g.setParams(p); });
+        e.post([](Engine& g) { g.start(); });
+        CHECK(r.until([&] { return e.mode() == RunMode::Running; }));
+        double least = 1e9;
+        CHECK(r.until([&] {
+            if (r.hours() > 0.02) least = std::min(least, e.rest());
+            return r.hours() > 0.05;
+        }));
+        CHECK(least > 0);
+        CHECK(r.hours() < 1 && e.published().params.angleDeg == angle);
+    }
+    e.post([](Engine& g) { g.setShare(1); });
+    CHECK(r.step() && e.rest() == 0);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("engine/liquid skin and cut open change the picture, in every view and softness, and nothing stays behind") {
     Rig r;
     Engine& e = r.engine;

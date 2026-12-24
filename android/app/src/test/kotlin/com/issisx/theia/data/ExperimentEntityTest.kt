@@ -2,7 +2,11 @@ package com.issisx.theia.data
 
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.Experiment
+import com.issisx.theia.model.Fate
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.LabCell
+import com.issisx.theia.model.LabCrash
+import com.issisx.theia.model.NightLab
 import com.issisx.theia.model.OutcomeMetrics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -58,5 +62,11 @@ class ExperimentEntityTest {
     @Test fun `an undefined result is stored as zero`() {
         val odd = run.copy(outcome = run.outcome.copy(diskIronPct = Double.NaN))
         assertEquals(0.0, odd.toEntity().outcome.diskIronPct, 0.0)
+    }
+
+    @Test fun `a crash of the lab comes back as it was`() {
+        val crash = LabCrash(NightLab.params(ImpactParams(earthSpin = -3.5f), LabCell(4, 1), 2), 12.3, 217.5, run.outcome, Fate.COMING_BACK)
+        assertEquals(crash, crash.toEntity().toModel())
+        assertEquals(0L, crash.toEntity().id)
     }
 }

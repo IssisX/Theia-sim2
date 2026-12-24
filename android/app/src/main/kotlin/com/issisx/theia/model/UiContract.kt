@@ -26,6 +26,7 @@ data class SimUiState(
     val aimPlane: AimPlane = AimPlane.ORBITAL,
     val haptics: Boolean = true,
     val experiments: List<Experiment> = emptyList(),
+    val lab: LabState = LabState(),
     /** The saved run that is on screen, until it goes on or gives way to something else. */
     val currentExperimentId: Long? = null,
     /** While this is set, no other run can be saved or loaded. */
@@ -87,6 +88,13 @@ interface SimActions {
     fun loadExperiment(id: Long)
     fun renameExperiment(id: Long, name: String)
     fun deleteExperiment(id: Long)
+
+    /** Runs crash after crash with the present settings until told to stop. Needs the charger, or the user's word. */
+    fun startLab(withoutCharger: Boolean)
+    /** Stops the lab and brings back the settings from before it. */
+    fun stopLab()
+    /** Back to t = 0 with the settings of a crash of the lab, but the user's own particle count. */
+    fun openLabCell(cell: LabCell)
 
     /** What panels cover, so the scene centers in the rest and its labels stay readable. */
     fun setCovered(area: Covered)

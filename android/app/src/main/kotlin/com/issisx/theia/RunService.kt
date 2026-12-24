@@ -18,6 +18,7 @@ import com.issisx.theia.engine.saves
 import com.issisx.theia.model.Filing
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.ui.awayText
+import com.issisx.theia.ui.labText
 import com.issisx.theia.ui.savingText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -96,8 +97,10 @@ class RunService : Service() {
             }
             var shown = ""
             model.followAway { state ->
-                awake.acquire(60_000)  // renewed every second, so a mishap cannot keep the phone awake
-                val news = "${titleOf(state, going = true)}, ${awayText(state.telemetry.hours)}"
+                // Renewed every second, so a mishap cannot keep the phone awake. Nor does a lab that waits: the charger
+                // wakes the phone.
+                if (state.lab.waiting == null) awake.acquire(60_000) else if (awake.isHeld) awake.release()
+                val news = "${titleOf(state, going = true)}, ${textOf(state)}"
                 if (news != shown) {
                     notices.notify(NOTICE, notice(state, going = true))
                     Log.i("theia", "In the background: $news")
@@ -105,7 +108,7 @@ class RunService : Service() {
                 shown = news
             }
             following = false
-            awake.release()
+            if (awake.isHeld) awake.release()
             val state = model.state.value
             if (state.fatalError == null) notices.notify(NOTICE, notice(state, going = false)) else finish()
         }
@@ -129,8 +132,11 @@ class RunService : Service() {
 
     private fun titleOf(state: SimUiState, going: Boolean): String {
         val filing = state.filing
-        return if (filing is Filing.Saving) savingText(filing.progress) else if (going) "Simulating" else "Simulation done"
+        return if (filing is Filing.Saving) savingText(filing.progress) else if (state.lab.running != null) "Night lab"
+        else if (going) "Simulating" else "Simulation done"
     }
+
+    private fun textOf(state: SimUiState) = if (state.lab.running != null) labText(state.lab) else awayText(state.telemetry.hours)
 
     override fun onDestroy() {
         super.onDestroy()
@@ -145,7 +151,7 @@ class RunService : Service() {
 
     private fun notice(state: SimUiState, going: Boolean) = notice(
         titleOf(state, going),
-        awayText(state.telemetry.hours) + if (going) ". Swipe the app away to end it." else ". Tap to watch.",
+        textOf(state) + if (going) ". Swipe the app away to end it." else ". Tap to watch.",
         going, stoppable = going,
     )
 
