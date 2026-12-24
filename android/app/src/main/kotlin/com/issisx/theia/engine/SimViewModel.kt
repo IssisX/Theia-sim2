@@ -98,7 +98,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     softness = saved.softness, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen, haptics = saved.haptics,
                 )
             }
-            engine = NativeEngine.create(saved.autoParticles, app.cacheDir.path)
+            engine = NativeEngine.create(saved.autoParticles, app.cacheDir.path, app.codeCacheDir.path)
             send(Command.VIEW_MODE, saved.viewMode.ordinal.toDouble())
             send(Command.OVERLAYS, maskOf(saved.overlays))
             send(Command.SOFTNESS, saved.softness.toDouble())
@@ -200,11 +200,11 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     // --- Out of sight ---------------------------------------------------------------------------
 
-    /** True from the moment the app leaves the screen with a run going until it is back. */
+    /** True from the moment something else comes in front of the app with a run going until the app is back. */
     internal val away: StateFlow<Boolean> get() = awayNow
     private val awayNow = MutableStateFlow(false)
 
-    /** The app leaves the screen. False when there is nothing that should go on. */
+    /** Something else comes in front of the app. False when there is nothing that should go on. */
     internal fun leave(): Boolean {
         if (!goesOn() && ui.value.filing !is Filing.Saving) {
             keep()

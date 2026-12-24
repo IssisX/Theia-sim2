@@ -149,6 +149,7 @@ internal fun Approach(screen: Screen, short: Boolean, modifier: Modifier) {
     Txt(
         when {
             !p.hits -> if (short) "Misses" else "Misses by ${fixed(p.missDistance, 1)} R⊕"
+            p.impactSpeedKms == 0f -> ""  // the planets are not there yet
             short -> speed
             else -> "${angleText(p.impactAngleDeg)} at $speed"
         },

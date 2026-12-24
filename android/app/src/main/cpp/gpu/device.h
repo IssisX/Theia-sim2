@@ -49,8 +49,14 @@ struct Binding {
 class Device {
 public:
     ~Device();
-    // Fills error() and returns false when the device cannot run the app.
-    bool init(const std::vector<const char*>& instanceExtensions, bool presentable, bool validation);
+    // Fills error() and returns false when the device cannot run the app. With a file, the pipelines that the
+    // driver has translated for this GPU stay there, and the next start does not wait for them again.
+    bool init(const std::vector<const char*>& instanceExtensions, bool presentable, bool validation,
+              const std::string& pipelineFile = {});
+    // Call when all pipelines exist. Until then there is no file: should a driver ever fail on what it wrote
+    // itself, the next start does without.
+    bool keepPipelines();
+    bool hadPipelines() const { return hadPipelines_; }  // of an earlier start
     const std::string& error() const { return error_; }
 
     VkInstance instance() const { return instance_; }
@@ -98,6 +104,7 @@ public:
     void waitIdle() const { vkDeviceWaitIdle(device_); }
 
 private:
+    std::vector<char> takePipelines() const;
     VkCommandBuffer beginImmediate();
     void endImmediate(VkCommandBuffer cmd);
     int findMemory(uint32_t bits, VkMemoryPropertyFlags flags) const;
@@ -117,6 +124,9 @@ private:
     VkPhysicalDeviceMemoryProperties memProps_{};
     VkCommandPool immediatePool_ = VK_NULL_HANDLE;
     VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
+    std::string pipelineFile_;
+    size_t pipelineBytes_ = 0;  // that are in the file
+    bool hadPipelines_ = false;
     std::string error_;
     int validationErrors_ = 0;
 };

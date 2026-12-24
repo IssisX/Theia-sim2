@@ -1,9 +1,11 @@
 #include "gpu/device.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
+#include "core/checksum.h"
 #include "core/log.h"
 
 namespace theia::vk {
@@ -24,6 +26,14 @@ bool hasLayer(const char* name) {
     return std::any_of(layers.begin(), layers.end(), [&](const auto& l) { return !std::strcmp(l.layerName, name); });
 }
 
+// The file with translated pipelines: this, then the driver's data.
+struct PipelineFile {
+    char magic[8];
+    uint64_t bytes, checksum;
+};
+constexpr char kPipelineMagic[8] = {'T', 'H', 'E', 'I', 'A', 'P', 'I', 'P'};
+constexpr uint64_t kMostPipelineBytes = uint64_t(64) << 20;
+
 }  // namespace
 
 VKAPI_ATTR VkBool32 VKAPI_CALL Device::onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
@@ -36,7 +46,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL Device::onMessage(VkDebugUtilsMessageSeverityFlag
     return VK_FALSE;
 }
 
-bool Device::init(const std::vector<const char*>& instanceExtensions, bool presentable, bool validation) {
+bool Device::init(const std::vector<const char*>& instanceExtensions, bool presentable, bool validation,
+                  const std::string& pipelineFile) {
     uint32_t loaderVersion = VK_API_VERSION_1_0;
     vkEnumerateInstanceVersion(&loaderVersion);
     if (loaderVersion < VK_API_VERSION_1_3) {
@@ -139,10 +150,16 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     pool.queueFamilyIndex = family_;
     check(vkCreateCommandPool(device_, &pool, nullptr, &immediatePool_), "vkCreateCommandPool");
+    pipelineFile_ = pipelineFile;
+    const std::vector<char> stored = takePipelines();
+    hadPipelines_ = !stored.empty();
     VkPipelineCacheCreateInfo cache{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    cache.initialDataSize = stored.size();
+    cache.pInitialData = stored.data();
     vkCreatePipelineCache(device_, &cache, nullptr, &pipelineCache_);
-    THEIA_LOGI("GPU: %s, Vulkan %u.%u.%u", props_.deviceName, VK_API_VERSION_MAJOR(props_.apiVersion),
-               VK_API_VERSION_MINOR(props_.apiVersion), VK_API_VERSION_PATCH(props_.apiVersion));
+    THEIA_LOGI("GPU: %s, Vulkan %u.%u.%u, %zu bytes of pipelines from an earlier start", props_.deviceName,
+               VK_API_VERSION_MAJOR(props_.apiVersion), VK_API_VERSION_MINOR(props_.apiVersion),
+               VK_API_VERSION_PATCH(props_.apiVersion), stored.size());
     return true;
 }
 
@@ -159,6 +176,49 @@ Device::~Device() {
         if (destroy) destroy(instance_, messenger_, nullptr);
     }
     if (instance_) vkDestroyInstance(instance_, nullptr);
+}
+
+// Drivers must cope with data of another GPU or driver, but not with damaged data. Neither gets that far.
+std::vector<char> Device::takePipelines() const {
+    std::FILE* file = pipelineFile_.empty() ? nullptr : std::fopen(pipelineFile_.c_str(), "rb");
+    if (!file) return {};
+    std::vector<char> data;
+    PipelineFile head{};
+    if (std::fread(&head, sizeof head, 1, file) == 1 && !std::memcmp(head.magic, kPipelineMagic, sizeof kPipelineMagic) &&
+        head.bytes <= kMostPipelineBytes) {
+        data.resize(size_t(head.bytes));
+        data.resize(std::fread(data.data(), 1, data.size(), file));
+    }
+    std::fclose(file);
+    std::remove(pipelineFile_.c_str());
+    VkPipelineCacheHeaderVersionOne made{};
+    if (data.size() < sizeof made || data.size() != head.bytes || checksum(data.data(), data.size()) != head.checksum) return {};
+    std::memcpy(&made, data.data(), sizeof made);
+    const bool ours = made.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE && made.vendorID == props_.vendorID &&
+                      made.deviceID == props_.deviceID &&
+                      !std::memcmp(made.pipelineCacheUUID, props_.pipelineCacheUUID, VK_UUID_SIZE);
+    return ours ? data : std::vector<char>{};
+}
+
+bool Device::keepPipelines() {
+    size_t bytes = 0;
+    if (pipelineFile_.empty() || vkGetPipelineCacheData(device_, pipelineCache_, &bytes, nullptr) != VK_SUCCESS ||
+        bytes == pipelineBytes_ || bytes > kMostPipelineBytes)
+        return false;
+    std::vector<char> data(bytes);
+    if (vkGetPipelineCacheData(device_, pipelineCache_, &bytes, data.data()) != VK_SUCCESS) return false;
+    PipelineFile head{{}, bytes, checksum(data.data(), bytes)};
+    std::memcpy(head.magic, kPipelineMagic, sizeof kPipelineMagic);
+    // Under another name until it is whole: the app can end at any time.
+    const std::string draft = pipelineFile_ + ".new";
+    std::FILE* file = std::fopen(draft.c_str(), "wb");
+    if (!file) return false;
+    bool ok = std::fwrite(&head, sizeof head, 1, file) == 1 && std::fwrite(data.data(), 1, bytes, file) == bytes;
+    ok &= std::fclose(file) == 0;
+    ok = ok && std::rename(draft.c_str(), pipelineFile_.c_str()) == 0;
+    if (ok) pipelineBytes_ = bytes;
+    else std::remove(draft.c_str());
+    return ok;
 }
 
 int Device::findMemory(uint32_t bits, VkMemoryPropertyFlags flags) const {

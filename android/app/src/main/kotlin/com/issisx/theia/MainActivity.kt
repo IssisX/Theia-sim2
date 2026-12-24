@@ -99,8 +99,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
+    override fun onResume() {
+        super.onResume()
         model.comeBack()
     }
 
@@ -110,8 +110,9 @@ class MainActivity : ComponentActivity() {
         if (!asking && model.goesOn()) Toast.makeText(this, "Still simulating. Swipe the app away to end it.", Toast.LENGTH_LONG).show()
     }
 
-    override fun onStop() {
-        super.onStop()
+    /** Not in onStop: that can come ten seconds after the app has gone, and a service may only start in the first five. */
+    override fun onPause() {
+        super.onPause()
         if (!isChangingConfigurations && !isFinishing && model.leave()) RunService.start(this)
     }
 

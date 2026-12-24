@@ -13,6 +13,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   smoothing length, the Tillotson equation of state for iron and silicate, artificial viscosity, shock heating and
   radiative cooling. A leapfrog integrator picks its step from the current sound-crossing time and acceleration, so
   steps shrink during core impacts.
+- **Nobody holds up the rest without need:** all particles share one step, so the most demanding one sets it. Two
+  things made a few of them demand too much. Viscosity now counts only as far as it acts, not where core and mantle
+  slide past each other. And rock at the point where its last liquid boils off no longer passes for something stiffer
+  than solid rock: the Tillotson formula gave such a wisp a sound speed of 100 km/s and more.
 - **Gravity in three stages:** groups of 64 neighboring particles walk the tree together and turn the pull of all that
   is far away into one Taylor series. Each leaf of eight particles takes that series over, adds what is far from it
   alone, and keeps a short list of the rest. A particle reads the series and adds up its leaf's list. A mass joins a
@@ -25,6 +29,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   up the others. The searches therefore only set bits and turn them into lists afterward. And no particle reaches
   further than its list of 128 neighbors lasts. Without that limit a few loose ones, whose reach is wide because
   matter around them is thin, had up to 35,000, nearly all at the rim of their reach where nothing is felt.
+- **Quick to open:** what the GPU driver makes of the app's shaders stays in the app's code cache, so only the first
+  start after an update waits for it. Damaged data, or data of another driver, is not used.
 - **Particles:** 10,000 to 250,000, all of equal mass. Position, velocity, mass, density, internal energy,
   temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them.
 - **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
@@ -78,7 +84,7 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 
 | Checked | Result |
 | --- | --- |
-| 65 native tests: EOS, planet builder, orbits, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing and name tags, engine | pass |
+| 67 native tests: EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing and name tags, engine | pass |
 | 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.01 / 0.02 / 0.05 / 0.06 %, angular momentum drift 0.12 / 0.15 / 0.18 / 0.14 %, escaping 0.23 / 0.21 / 0.24 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.45 / 1.68 / 1.69 / 1.72 lunar masses |
@@ -86,6 +92,10 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.05 %, angular momentum drift at most 0.24 %; in "Hit and run" Theia survives and escapes |
 | Impacts at the ends of the sliders, 4 simulated hours | energy drift at most 0.22 %, angular momentum drift at most 0.55 % |
 | Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |
+| Work of such a round for groups of 128 particles in step, counted from the real list lengths and Mesa's open compiler for the Adreno 750 | 2.8 times less than before the search was made for lockstep after an impact, 1.9 times less before it; time not measured on a phone GPU |
+| Solver before and after that rework, six random arrangements of 16,384 particles, 6 simulated hours | disk 1.65 and 1.66 lunar masses, largest moon seed 1.01 and 1.08, energy drift at most 0.09 and 0.02 % |
+| The step length in use against a fifth of it, 8,192 particles, an hour after contact | shock heat 2 and 4 % higher in the two hardest impacts, 7 % in the usual one, 38 % in a grazing one that hardly heats; molten share at most 1.4 points apart |
+| Waiting for the GPU driver at the first start and at later ones, Mesa's open driver for the Adreno 750 on a computer | 530 ms, then 20 ms; not measured on a phone |
 | That 250,000 run saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
 | The app's own logic for saving, loading, deleting, leaving and closing, with stand-ins for Android | every step as described above, also with a damaged file, a full database, the app closed in the middle of a save, and the app ended by Android while a run was paused |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
@@ -93,9 +103,9 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, bit for bit |
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
-| Same seed and settings twice, through the impact | all 34 recorded frames identical |
+| Same seed and settings twice, through the impact | all 27 recorded frames identical |
 | Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
-| Same run with and without a window, leaving twice, through the impact | all 34 recorded frames identical, 0 validation errors |
+| Same run with and without a window, leaving twice, through the impact | all 27 recorded frames identical, 0 validation errors |
 | Background run: heat, Stop, pause at the set hour | as described above |
 | Android 16 emulator: app left for the home screen, screen off, window closed by Android, Stop in the notification | the run goes on in each case, its picture is back on return, Stop pauses it |
 | Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |

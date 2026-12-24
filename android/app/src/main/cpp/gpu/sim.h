@@ -23,7 +23,7 @@ struct SimSettings {
     double coolingBoost = 500;
     double snapshotInterval = 0.1;  // code time
     float theta = 0.55f;
-    float cfl = 0.4f;
+    float cfl = 0.5f;
 };
 
 struct SimPush {

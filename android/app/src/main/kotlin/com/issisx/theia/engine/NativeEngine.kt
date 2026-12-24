@@ -23,9 +23,10 @@ internal object NativeEngine {
 
     /**
      * [autoParticles] is the count measured for this device earlier, 0 to measure it. Recordings that are too large
-     * for memory go into [cacheFolder].
+     * for memory go into [cacheFolder], and [codeFolder] keeps what the GPU driver has translated, so that only the
+     * first start waits for it.
      */
-    external fun create(autoParticles: Int, cacheFolder: String): Long
+    external fun create(autoParticles: Int, cacheFolder: String, codeFolder: String): Long
     external fun destroy(engine: Long)
     external fun setSurface(engine: Long, surface: Surface?, width: Int, height: Int, pxPerDp: Float)
 

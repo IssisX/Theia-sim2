@@ -129,9 +129,10 @@ using namespace theia;
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) { return JNI_VERSION_1_6; }
 
-NATIVE(jlong, create)(JNIEnv* env, jobject, jint autoParticles, jstring cacheFolder) {
+NATIVE(jlong, create)(JNIEnv* env, jobject, jint autoParticles, jstring cacheFolder, jstring codeFolder) {
     Engine::Options o;
     o.recorder.folder = text(env, cacheFolder);
+    o.pipelineFile = text(env, codeFolder) + "/pipelines";
     o.autoParticles = uint32_t(std::max(autoParticles, 0));
     return reinterpret_cast<jlong>(new Host(o));
 }

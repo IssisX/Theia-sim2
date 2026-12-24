@@ -84,6 +84,7 @@ public:
         double solverMs = 0;          // headless runs: fixed physics budget per frame, 0 = governed
         double backgroundHours = 24;  // a run nobody watches pauses at every multiple of this, in simulated time
         float renderScale = 0;        // headless runs: fixed resolution, 0 = governed
+        std::string pipelineFile;     // keeps what the GPU driver has translated for the next start
     };
     explicit Engine(const Options& options);
     ~Engine();

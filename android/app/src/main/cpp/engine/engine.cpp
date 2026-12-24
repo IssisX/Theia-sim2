@@ -61,7 +61,7 @@ double ease(double rate, double dt) { return 1.0 - std::exp(-rate * dt); }
 Engine::Engine(const Options& options) : options_(options) { params_.particleCount = 0; }
 
 bool Engine::init(const std::vector<const char*>& extensions, bool presentable) {
-    if (!device_.init(extensions, presentable, options_.validation)) return false;
+    if (!device_.init(extensions, presentable, options_.validation, options_.pipelineFile)) return false;
     sortPipelines_ = std::make_unique<RadixSortPipelines>(device_);
     sim_ = std::make_unique<GpuSim>(device_, *sortPipelines_);
     for (Slot& s : slots_) {
@@ -144,6 +144,7 @@ void Engine::ensureRenderer(VkFormat format) {
     format_ = format;
     renderer_.reset();
     renderer_ = std::make_unique<Renderer>(device_, *sortPipelines_, format, labelFont());
+    device_.keepPipelines();
     if (sim_->particles()) {
         renderer_->bindSim(*sim_);
         if (materials_.size() == sim_->particles()) renderer_->setMaterials(materials_);
@@ -700,7 +701,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
 
     stamp();
     double spent = 0;  // nanoseconds
-    const double budget = (options_.solverMs > 0 ? options_.solverMs : hidden() ? kBackgroundMs : governor_.plan().solverMs) * 1e6;
+    const double budget = (options_.solverMs > 0 ? options_.solverMs : background_ ? kBackgroundMs : governor_.plan().solverMs) * 1e6;
     const GpuSim::Mark mark = [&](const GpuSim::Slice& slice) {
         s.marks.push_back(slice);
         spent += passNs_[size_t(slice.pass)] * slice.count;

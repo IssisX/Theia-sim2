@@ -26,10 +26,10 @@ finish() {
     # adb waits forever when there is no device.
     timeout 30 adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
     grep -E " (theia|AndroidRuntime|DEBUG|vulkan) *: " "$out/logcat.txt" | tail -150 | section "App log" || true
-    if grep -E "ANR in $app|Reason: " "$out/logcat.txt" > "$out/anr.txt"; then
+    if grep -A 5 "ANR in $app" "$out/logcat.txt" > "$out/anr.txt"; then
         section "Android found the app not responding" < "$out/anr.txt"
         timeout 30 adb root > /dev/null 2>&1 && sleep 3 || true
-        timeout 30 adb shell 'cat /data/anr/$(ls -t /data/anr | head -1)' 2>/dev/null |
+        timeout 30 adb shell "cat \$(grep -l 'Cmd line: $app' /data/anr/* | tail -1)" 2>/dev/null |
             sed -n '/^"main"/,/^$/p; /^"theia-render"/,/^$/p' | section "What it was doing" || true
     fi
     timeout 10 adb emu kill > /dev/null 2>&1 || true

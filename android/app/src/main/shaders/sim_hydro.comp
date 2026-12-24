@@ -10,7 +10,7 @@ layout(local_size_x = 64) in;
 vec3 xi, vi;
 float pushI, rhoI, soundI, shearI, ironI, invHi, ni;
 vec3 a = vec3(0.0), curl = vec3(0.0), normal = vec3(0.0), core = vec3(0.0);
-float div = 0.0, heat = 0.0, vsigMax;
+float div = 0.0, heat = 0.0, paceMax;
 
 // Four neighbors at once. Pairs out of reach, the particle itself and the void particle add nothing.
 void force(uvec4 j) {
@@ -31,9 +31,13 @@ void force(uvec4 j) {
     vec4 gm = 0.5 * (gi + gj);
     vec4 approach = min(vr / max(r, 1e-6), 0.0);
     vec4 vsig = soundI + m.sound - cfg.betaVisc * approach;
-    vec4 top = vsig * vec4(lessThan(gm, vec4(0.0)));
-    vsigMax = max(vsigMax, max(max(top.x, top.y), max(top.z, top.w)));
-    vec4 visc = -0.5 * cfg.alphaVisc * (shearI + m.shear) * vsig * approach / (rhoI + m.rho);
+    vec4 share = 0.5 * (shearI + m.shear);  // of the viscosity that this pair gets
+    // What a step has to follow: sound, the approach itself, and viscosity as far as it acts. Else a few hundred
+    // particles that only slide past each other where core and mantle meet would shorten everyone's step.
+    vec4 pace = soundI + m.sound - approach * (1.0 + (cfg.betaVisc - 1.0) * share);
+    pace *= vec4(lessThan(gm, vec4(0.0)));
+    paceMax = max(paceMax, max(max(pace.x, pace.y), max(pace.z, pace.w)));
+    vec4 visc = -cfg.alphaVisc * share * vsig * approach / (rhoI + m.rho);
     vec4 viscous = visc * gm;
     vec4 s = pushI * gi + m.push * gj + viscous;
     a -= vec3(dot(s, dx), dot(s, dy), dot(s, dz));
@@ -64,7 +68,7 @@ void main() {
     invHi = own.invH.x;
     float hi = 1.0 / invHi;
     ni = WENDLAND * invHi * invHi * invHi * invHi * invHi;
-    vsigMax = 2.0 * soundI;
+    paceMax = 2.0 * soundI;
 
     if (walk) {
         int lvl = int(cfg.levels) - 1;
@@ -100,7 +104,7 @@ void main() {
     // Iron reports the core-mantle boundary instead; w keeps the true exposure for cooling.
     if (pc.b == 1u) surf[i] = vec4(ironI == 1.0 ? core : normal, length(normal)) * (m * hi);
 
-    float dtCfl = cfg.cfl * 2.0 * hi / vsigMax;
+    float dtCfl = cfg.cfl * 2.0 * hi / paceMax;
     float dtAcc = 0.3 * sqrt(hi / max(length(a * m + grav[i].xyz), 1e-12));
     atomicMin(st.dtCandidate, floatBitsToUint(clamp(min(dtCfl, dtAcc), 1e-7, 1.0)));
 }

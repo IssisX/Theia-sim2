@@ -61,6 +61,18 @@ TEST("eos/sound speed is dP/drho at constant entropy") {
     }
 }
 
+TEST("eos/a wisp of vapor is no stiffer than rock") {
+    for (int k = 0; k < 2; ++k) {
+        const Material& m = materials().mat[k];
+        double fastest = 0;
+        for (double eta = 1e-6; eta < 0.2; eta *= 1.2)
+            for (double gap = 1e-7; gap < 1; gap *= 1.3)  // below the energy at which the last liquid is gone
+                fastest = std::max(fastest, double(evalTillotson(m, float(eta * m.rho0), float(m.ucv * (1 - gap))).soundSpeed));
+        std::printf("    material %d: at most %.1f km/s\n", k, units::kms(fastest));
+        CHECK_LT(units::kms(fastest), 12.0);
+    }
+}
+
 TEST("eos/pressure is continuous across regime boundaries") {
     for (int k = 0; k < 2; ++k) {
         const Material& m = materials().mat[k];

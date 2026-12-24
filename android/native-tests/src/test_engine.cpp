@@ -97,7 +97,7 @@ TEST("engine/a run repeats bit for bit, however it was set up and however fast f
     CHECK(b.runTo(0.85));
     b.engine.waitForAnalysis();
 
-    checkSameRecording(a.engine.recorder(), b.engine.recorder(), 30);
+    checkSameRecording(a.engine.recorder(), b.engine.recorder(), 25);
     CHECK(a.engine.bookmarks().size() == 1 && b.engine.bookmarks().size() == 1);
     if (!a.engine.bookmarks().empty() && !b.engine.bookmarks().empty())
         CHECK(a.engine.bookmarks()[0].time == b.engine.bookmarks()[0].time);
@@ -534,7 +534,7 @@ TEST("engine/a run goes on bit for bit without a window, and the picture is ther
     r.leave();
     CHECK(r.until([&] { return r.hours() >= 0.85; }));
     e.waitForAnalysis();
-    checkSameRecording(seen.engine.recorder(), e.recorder(), 30);
+    checkSameRecording(seen.engine.recorder(), e.recorder(), 25);
     CHECK(e.bookmarks().size() == 1);
 
     // Without permission to go on, a run without a window stands still.

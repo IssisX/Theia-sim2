@@ -100,6 +100,9 @@ EOS_FN EosResult evalTillotson(Material m, float rho, float u) {
     // Floors: condensed matter never falls below a fraction of its bulk sound speed, and
     // vapor never below its ideal-gas value, so the CFL condition stays meaningful.
     float bulk = m.A / m.rho0;
+    // Where the last liquid boils off, the condensed form's tension ends within a hair of energy. In thin matter that
+    // slope alone passed for sound at 100 km/s and more, and a single such particle held up everyone's step.
+    if (rho < m.rho0) c2 = min(c2, bulk + (m.a + m.b) * (1.0f + m.a + m.b) * u);
     float floorC2 = max(m.a * (1.0f + m.a) * u, bulk * (rho > 0.8f * m.rho0 ? 0.25f : 0.0025f));
     EosResult r;
     r.pressure = p;

@@ -15,15 +15,16 @@ void accumulate(inout float hi, inout float lo, float x) {
     lo = err;
 }
 
-// The next step size. A cycle keeps the size it began with unless the limit drops by a tenth:
-// equal steps make the work done around the gravity kicks cancel, so energy does not drift.
+// The next step size. A cycle keeps the size it began with unless the limit drops by two fifths. Only with equal
+// steps does the work done around its two gravity kicks cancel, so each cycle that gets shorter on the way costs a
+// little energy, while the limit has room for the few steps that are too long until the next one begins.
 void nextStep(bool lastOfCycle) {
     accumulate(st.timeHi, st.timeLo, st.dt);
     if (st.dt > 0.0) st.step += 1u;
     st.cycleTime += st.dt;
     float next = clamp(uintBitsToFloat(st.dtCandidate), cfg.dtMin, cfg.dtMax);
     if (st.timeHi < st.approachEnd) next = min(next, st.approachStep);
-    if (!lastOfCycle) next = next < 0.9 * st.dt ? next : st.dt;
+    if (!lastOfCycle) next = next < 0.6 * st.dt ? next : st.dt;
     else if (st.dt > 0.0) next = min(next, 1.3 * st.dt);
     st.dtPrev = st.dt;
     st.dt = next;

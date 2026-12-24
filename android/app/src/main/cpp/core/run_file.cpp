@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <cstring>
 
+#include "core/checksum.h"
 #include "core/log.h"
 
 namespace theia {
@@ -32,12 +33,6 @@ struct Header {
 static_assert(sizeof(Header) == 56);
 
 uint64_t aligned(uint64_t bytes) { return (bytes + kAlign - 1) / kAlign * kAlign; }
-
-uint64_t checksum(const char* data, size_t bytes) {  // FNV-1a
-    uint64_t h = 0xcbf29ce484222325u;
-    for (size_t i = 0; i < bytes; ++i) h = (h ^ uint8_t(data[i])) * 0x100000001b3u;
-    return h;
-}
 
 // Goes through the same list of values whether it writes or reads, so the two cannot differ.
 class Values {
