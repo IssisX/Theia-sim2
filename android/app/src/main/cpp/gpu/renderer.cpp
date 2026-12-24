@@ -67,29 +67,40 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     drawPL_ = device.createPipelineLayout(draw, 0, VS | FS);
     bloomPL_ = device.createPipelineLayout({&bloomLayout_, 1}, 16, FS);
 
-    publishLive_ = device.createCompute("publish_live.comp", publishLivePL_);
-    publishReplay_ = device.createCompute("publish_replay.comp", publishReplayPL_);
-    using Blend = vk::Device::GraphicsDesc::Blend;
+    using Desc = vk::Device::GraphicsDesc;
+    using Blend = Desc::Blend;
     constexpr VkFormatFeatureFlags kDrawn = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     ballFormat_ = device.supports(VK_FORMAT_B10G11R11_UFLOAT_PACK32, kDrawn) ? VK_FORMAT_B10G11R11_UFLOAT_PACK32 : kHdr;
-    vk::Device::GraphicsDesc ball{"ball.vert", "ball.frag", drawPL_, {ballFormat_}, Blend::None};
+    Desc ball{"ball.vert", "ball.frag", drawPL_, {ballFormat_}, Blend::None};
     ball.depthFormat = kBallDepth;
-    ball_ = device.createGraphics(ball);
-    ball.colorFormats.push_back(ballFormat_);
-    ballGlowing_ = device.createGraphics(ball);
-    skinAcross_ = device.createGraphics({"fullscreen.vert", "skin_across.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
-    skinDown_ = device.createGraphics({"fullscreen.vert", "skin_down.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
-    splat_ = device.createGraphics({"splat.vert", "splat.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied});
-    bloomSource_ = device.createGraphics({"fullscreen.vert", "bloom_source.frag", drawPL_, {kHdr}, Blend::None});
-    bloomDown_ = device.createGraphics({"fullscreen.vert", "bloom_down.frag", bloomPL_, {kHdr}, Blend::None});
-    bloomUp_ = device.createGraphics({"fullscreen.vert", "bloom_up.frag", bloomPL_, {kHdr}, Blend::Additive});
-    composite_ = device.createGraphics({"fullscreen.vert", "composite.frag", drawPL_, {outputFormat}, Blend::None});
-    compositeBalls_ = device.createGraphics({"fullscreen.vert", "composite.frag", drawPL_, {kLdr}, Blend::None});
-    smooth_ = device.createGraphics({"fullscreen.vert", "smooth.frag", bloomPL_, {outputFormat}, Blend::None});
-    grid_ = device.createGraphics({"grid.vert", "grid.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
-    torus_ = device.createGraphics({"torus.vert", "torus.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
-    line_ = device.createGraphics({"line.vert", "line.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
-    text_ = device.createGraphics({"text.vert", "text.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
+    Desc glowing = ball;
+    glowing.colorFormats.push_back(ballFormat_);
+    auto compute = [&device](VkPipeline& p, const char* shader, VkPipelineLayout layout) {
+        return [&device, &p, shader, layout] { p = device.createCompute(shader, layout); };
+    };
+    auto drawn = [&device](VkPipeline& p, const Desc& desc) {
+        return [&device, &p, desc] { p = device.createGraphics(desc); };
+    };
+    const std::function<void()> all[] = {
+        compute(publishLive_, "publish_live.comp", publishLivePL_),
+        compute(publishReplay_, "publish_replay.comp", publishReplayPL_),
+        drawn(ball_, ball),
+        drawn(ballGlowing_, glowing),
+        drawn(skinAcross_, {"fullscreen.vert", "skin_across.frag", drawPL_, {kHdr, ballFormat_}, Blend::None}),
+        drawn(skinDown_, {"fullscreen.vert", "skin_down.frag", drawPL_, {kHdr, ballFormat_}, Blend::None}),
+        drawn(splat_, {"splat.vert", "splat.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied}),
+        drawn(bloomSource_, {"fullscreen.vert", "bloom_source.frag", drawPL_, {kHdr}, Blend::None}),
+        drawn(bloomDown_, {"fullscreen.vert", "bloom_down.frag", bloomPL_, {kHdr}, Blend::None}),
+        drawn(bloomUp_, {"fullscreen.vert", "bloom_up.frag", bloomPL_, {kHdr}, Blend::Additive}),
+        drawn(composite_, {"fullscreen.vert", "composite.frag", drawPL_, {outputFormat}, Blend::None}),
+        drawn(compositeBalls_, {"fullscreen.vert", "composite.frag", drawPL_, {kLdr}, Blend::None}),
+        drawn(smooth_, {"fullscreen.vert", "smooth.frag", bloomPL_, {outputFormat}, Blend::None}),
+        drawn(grid_, {"grid.vert", "grid.frag", drawPL_, {outputFormat}, Blend::Premultiplied}),
+        drawn(torus_, {"torus.vert", "torus.frag", drawPL_, {outputFormat}, Blend::Premultiplied}),
+        drawn(line_, {"line.vert", "line.frag", drawPL_, {outputFormat}, Blend::Premultiplied}),
+        drawn(text_, {"text.vert", "text.frag", drawPL_, {outputFormat}, Blend::Premultiplied}),
+    };
+    vk::together(all);
 
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;

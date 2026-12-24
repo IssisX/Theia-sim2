@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 #include "core/checksum.h"
 #include "core/log.h"
@@ -413,6 +414,17 @@ VkPipelineLayout Device::createPipelineLayout(std::span<const VkDescriptorSetLay
     VkPipelineLayout l;
     check(vkCreatePipelineLayout(device_, &ci, nullptr, &l), "vkCreatePipelineLayout");
     return l;
+}
+
+void together(std::span<const std::function<void()>> jobs) {
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        for (size_t i; (i = next++) < jobs.size();) jobs[i]();
+    };
+    std::vector<std::thread> helpers(std::min<size_t>({jobs.size(), std::max(std::thread::hardware_concurrency(), 1u), 6}) - 1);
+    for (std::thread& t : helpers) t = std::thread(work);
+    work();
+    for (std::thread& t : helpers) t.join();
 }
 
 VkShaderModule Device::createModule(std::string_view name) {

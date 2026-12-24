@@ -97,7 +97,7 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | Work of such a round for groups of 128 particles in step, counted from the real list lengths and Mesa's open compiler for the Adreno 750 | 2.8 times less than before the search was made for lockstep after an impact, 1.9 times less before it; time not measured on a phone GPU |
 | Solver before and after that rework, six random arrangements of 16,384 particles, 6 simulated hours | disk 1.65 and 1.66 lunar masses, largest moon seed 1.01 and 1.08, energy drift at most 0.09 and 0.02 % |
 | The step length in use against a fifth of it, 8,192 particles, an hour after contact | shock heat 2 and 4 % higher in the two hardest impacts, 7 % in the usual one, 38 % in a grazing one that hardly heats; molten share at most 1.4 points apart |
-| Waiting for the GPU driver at the first start and at later ones, Mesa's open driver for the Adreno 750 on a computer | 530 ms, then 20 ms; not measured on a phone |
+| Waiting for the GPU driver at the first start and at later ones, Mesa's open driver for the Adreno 750 on a computer | 155 ms on four processor cores, then 10 ms; not measured on a phone |
 | A run of 250,000 particles saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
 | The app's own logic for saving, loading, deleting, leaving and closing, with stand-ins for Android | every step as described above, also with a damaged file, a full database, the app closed in the middle of a save, and the app ended by Android while a run was paused |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |

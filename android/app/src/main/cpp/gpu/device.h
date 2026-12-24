@@ -2,6 +2,8 @@
 #pragma once
 #include <vulkan/vulkan.h>
 
+#include <atomic>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -128,8 +130,12 @@ private:
     size_t pipelineBytes_ = 0;  // that are in the file
     bool hadPipelines_ = false;
     std::string error_;
-    int validationErrors_ = 0;
+    std::atomic<int> validationErrors_ = 0;
 };
+
+// Does all of it on several threads and returns when it is done. For pipelines: a driver takes long to translate a
+// program, but it takes several at a time. The longest ones go first.
+void together(std::span<const std::function<void()>> jobs);
 
 // Global memory barrier. A handful of coarse barriers beats dozens of per-buffer ones here:
 // every solver pass consumes what the previous one produced.

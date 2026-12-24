@@ -52,26 +52,20 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     auxLayout_ = device.createSetLayout(aux);
     const VkDescriptorSetLayout layouts[] = {setLayout_, auxLayout_};
     layout_ = device.createPipelineLayout(layouts, sizeof(SimPush), VK_SHADER_STAGE_COMPUTE_BIT);
-    kickdrift_ = device.createCompute("sim_kickdrift.comp", layout_);
-    keys_ = device.createCompute("sim_keys.comp", layout_);
-    gather_ = device.createCompute("sim_gather.comp", layout_);
-    gatherMeta_ = device.createCompute("sim_gathermeta.comp", layout_);
-    leaf_ = device.createCompute("sim_leaf.comp", layout_);
-    upward_ = device.createCompute("sim_upward.comp", layout_);
-    hmax_ = device.createCompute("sim_hmax.comp", layout_);
-    groups_ = device.createCompute("sim_groups.comp", layout_);
-    leaves_ = device.createCompute("sim_leaves.comp", layout_);
-    lists_ = device.createCompute("sim_lists.comp", layout_);
-    fit_ = device.createCompute("sim_fit.comp", layout_);
-    density_ = device.createCompute("sim_density.comp", layout_);
-    gravity_ = device.createCompute("sim_gravity.comp", layout_);
-    hydro_ = device.createCompute("sim_hydro.comp", layout_);
-    kick_ = device.createCompute("sim_kick.comp", layout_);
-    diag_ = device.createCompute("sim_diag.comp", layout_);
-    advance_ = device.createCompute("sim_advance.comp", layout_);
-    snapshot_ = device.createCompute("sim_snapshot.comp", layout_);
-    launch_ = device.createCompute("sim_launch.comp", layout_);
-    path_ = device.createCompute("sim_path.comp", layout_);
+    auto program = [this](VkPipeline& p, const char* shader) {
+        return [this, &p, shader] { p = device_.createCompute(shader, layout_); };
+    };
+    const std::function<void()> all[] = {
+        program(gravity_, "sim_gravity.comp"), program(leaves_, "sim_leaves.comp"),
+        program(groups_, "sim_groups.comp"), program(lists_, "sim_lists.comp"), program(hydro_, "sim_hydro.comp"),
+        program(density_, "sim_density.comp"), program(fit_, "sim_fit.comp"),
+        program(kickdrift_, "sim_kickdrift.comp"), program(keys_, "sim_keys.comp"),
+        program(gather_, "sim_gather.comp"), program(gatherMeta_, "sim_gathermeta.comp"),
+        program(leaf_, "sim_leaf.comp"), program(upward_, "sim_upward.comp"), program(hmax_, "sim_hmax.comp"),
+        program(kick_, "sim_kick.comp"), program(diag_, "sim_diag.comp"), program(advance_, "sim_advance.comp"),
+        program(snapshot_, "sim_snapshot.comp"), program(launch_, "sim_launch.comp"), program(path_, "sim_path.comp"),
+    };
+    vk::together(all);
 }
 
 GpuSim::~GpuSim() {
