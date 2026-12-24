@@ -63,8 +63,12 @@ Engine::Engine(const Options& options) : options_(options) { params_.particleCou
 
 bool Engine::init(const std::vector<const char*>& extensions, bool presentable) {
     if (!device_.init(extensions, presentable, options_.validation, options_.pipelineFile)) return false;
-    sortPipelines_ = std::make_unique<RadixSortPipelines>(device_);
-    sim_ = std::make_unique<GpuSim>(device_, *sortPipelines_);
+    try {
+        sortPipelines_ = std::make_unique<RadixSortPipelines>(device_);
+        sim_ = std::make_unique<GpuSim>(device_, *sortPipelines_);
+    } catch (const vk::Refused&) {
+        return false;
+    }
     for (Slot& s : slots_) {
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = device_.queueFamily();
@@ -153,11 +157,17 @@ void Engine::ensureRenderer(VkFormat format) {
     for (Slot& s : slots_) s.snapA = s.snapB = s.membership = 0;
 }
 
-void Engine::attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp) {
+bool Engine::attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp) {
     detachSurface();
     swapchain_ = std::make_unique<vk::Swapchain>(device_, surface);
-    ensureRenderer(swapchain_->format());
+    try {
+        ensureRenderer(swapchain_->format());
+    } catch (const vk::Refused&) {
+        swapchain_.reset();
+        return false;
+    }
     resize(width, height, pxPerDp);
+    return true;
 }
 
 void Engine::detachSurface() {

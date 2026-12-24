@@ -47,8 +47,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   the phone's GPU after every update and picks the most particles that play at normal pace with room to spare.
 - **Vibration** marks impacts as they happen, one buzz for each. Every page of the menu has the switch for it.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
-  rock in front of it. The Fuzziness setting blends that into a glowing volume. At 0, the default, nothing is blurred,
-  sorted or blended, which is also the cheapest way to draw.
+  rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
+  that into a glowing volume. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way
+  to draw.
 - **The menu** is one low sheet across the bottom, so the picture keeps its whole width. Dragging a slider sets it; in
   the setup a tap on its left or right half moves it one step.
 - **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
@@ -64,7 +65,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Saved runs:** Save keeps the whole recording and all that the solver needs in one file per run, in the app's own
   storage. Load opens that file in place, so it takes no time to copy: the run is back as it was left, paused, ready to
   replay, branch or go on. A file takes at most half of the free storage; if that is not enough it keeps fewer frames,
-  evenly spread. Runs saved by the first versions of the app hold only settings and results.
+  evenly spread. A save is always finished, also when the app is swiped away or the run is stopped meanwhile. Runs
+  saved by the first versions of the app hold only settings and results.
 - **Last in line:** the app asks the GPU driver to put it behind everything else that draws. Other apps, and the
   app's own controls, which Android draws, need not wait until a portion of physics is through.
 - **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
@@ -97,9 +99,11 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | Work of such a round for groups of 128 particles in step, counted from the real list lengths and Mesa's open compiler for the Adreno 750 | 2.8 times less than before the search was made for lockstep after an impact, 1.9 times less before it; time not measured on a phone GPU |
 | Solver before and after that rework, six random arrangements of 16,384 particles, 6 simulated hours | disk 1.65 and 1.66 lunar masses, largest moon seed 1.01 and 1.08, energy drift at most 0.09 and 0.02 % |
 | The step length in use against a fifth of it, 8,192 particles, an hour after contact | shock heat 2 and 4 % higher in the two hardest impacts, 7 % in the usual one, 38 % in a grazing one that hardly heats; molten share at most 1.4 points apart |
-| Waiting for the GPU driver at the first start and at later ones, Mesa's open driver for the Adreno 750 on a computer | 155 ms on four processor cores, then 10 ms; not measured on a phone |
+| Waiting for the GPU driver at the first start and at later ones, Mesa's open driver for the Adreno 750 on a computer | 530 ms, then 20 ms; not measured on a phone |
+| A stand-in GPU driver that refuses one of the app's shaders | refused once, the app runs, because it asks a second time without the driver's optimizer; refused twice, the app names the shader instead of crashing |
 | A run of 250,000 particles saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
-| The app's own logic for saving, loading, deleting, leaving and closing, with stand-ins for Android | every step as described above, also with a damaged file, a full database, the app closed in the middle of a save, and the app ended by Android while a run was paused |
+| The app's own logic for saving, loading, deleting, leaving and closing, and its background service, with stand-ins for Android | every step as described above, also with a damaged file, a full database, the app ended by Android while a run was paused, and the app left, stopped, swiped away or opened again in the middle of a save |
+| The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
 | Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, bit for bit |
@@ -170,6 +174,13 @@ From a computer, with USB debugging on:
 
 ```sh
 adb install -r app-release.apk
+```
+
+How fast a run really goes is in the app's log, every ten seconds: simulated hours and steps per second, pictures, and
+the GPU time of each pass.
+
+```sh
+adb logcat -s theia
 ```
 
 From Termux on the phone itself, over wireless debugging:

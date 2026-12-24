@@ -35,6 +35,7 @@ private:
         float pxPerDp = 1;
     };
     void run(std::promise<void> started);
+    void giveUp();
     void retarget();
     void letGo(std::unique_lock<std::mutex>& lock);
     void schedule();

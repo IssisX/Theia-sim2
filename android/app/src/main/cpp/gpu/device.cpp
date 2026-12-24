@@ -4,13 +4,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <thread>
+#include <mutex>
 
 #include "core/checksum.h"
 #include "core/log.h"
 
 namespace theia::vk {
 namespace {
+
+// Held while the driver translates programs or handles what it has kept of them. Qualcomm's compiler crashes when two
+// threads are in it, and for a moment there can be two simulators: one that closes and one that opens.
+std::mutex compiler;
 
 // Vulkan errors past initialization (device loss, exhausted memory) are not recoverable here.
 void check(VkResult r, const char* what) {
@@ -184,17 +188,21 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     VkPipelineCacheCreateInfo cache{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     cache.initialDataSize = stored.size();
     cache.pInitialData = stored.data();
-    vkCreatePipelineCache(device_, &cache, nullptr, &pipelineCache_);
-    THEIA_LOGI("GPU: %s, Vulkan %u.%u.%u, %s, %zu bytes of pipelines from an earlier start", props_.deviceName,
-               VK_API_VERSION_MAJOR(props_.apiVersion), VK_API_VERSION_MINOR(props_.apiVersion),
-               VK_API_VERSION_PATCH(props_.apiVersion), givesWay ? "gives way to others" : "same rank as others",
-               stored.size());
+    {
+        std::lock_guard one(compiler);
+        vkCreatePipelineCache(device_, &cache, nullptr, &pipelineCache_);
+    }
+    THEIA_LOGI("GPU: %s, driver %s, Vulkan %u.%u.%u, %s, %zu bytes of pipelines from an earlier start",
+               props_.deviceName, driverVersion().c_str(), VK_API_VERSION_MAJOR(props_.apiVersion),
+               VK_API_VERSION_MINOR(props_.apiVersion), VK_API_VERSION_PATCH(props_.apiVersion),
+               givesWay ? "gives way to others" : "same rank as others", stored.size());
     return true;
 }
 
 Device::~Device() {
     if (device_) {
         vkDeviceWaitIdle(device_);
+        std::lock_guard one(compiler);
         vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
         vkDestroyCommandPool(device_, immediatePool_, nullptr);
         vkDestroyDevice(device_, nullptr);
@@ -230,6 +238,7 @@ std::vector<char> Device::takePipelines() const {
 }
 
 bool Device::keepPipelines() {
+    std::lock_guard one(compiler);
     size_t bytes = 0;
     if (pipelineFile_.empty() || vkGetPipelineCacheData(device_, pipelineCache_, &bytes, nullptr) != VK_SUCCESS ||
         bytes == pipelineBytes_ || bytes > kMostPipelineBytes)
@@ -416,17 +425,6 @@ VkPipelineLayout Device::createPipelineLayout(std::span<const VkDescriptorSetLay
     return l;
 }
 
-void together(std::span<const std::function<void()>> jobs) {
-    std::atomic<size_t> next{0};
-    auto work = [&] {
-        for (size_t i; (i = next++) < jobs.size();) jobs[i]();
-    };
-    std::vector<std::thread> helpers(std::min<size_t>({jobs.size(), std::max(std::thread::hardware_concurrency(), 1u), 6}) - 1);
-    for (std::thread& t : helpers) t = std::thread(work);
-    work();
-    for (std::thread& t : helpers) t.join();
-}
-
 VkShaderModule Device::createModule(std::string_view name) {
     const std::span<const uint32_t> code = embeddedShader(name);
     if (code.empty()) {
@@ -441,7 +439,31 @@ VkShaderModule Device::createModule(std::string_view name) {
     return m;
 }
 
+// The way Qualcomm, ARM and Mesa pack it.
+std::string Device::driverVersion() const {
+    const uint32_t v = props_.driverVersion;
+    return std::to_string(v >> 22) + "." + std::to_string(v >> 12 & 0x3FF) + "." + std::to_string(v & 0xFFF);
+}
+
+// A driver may refuse a program that is in order. Often its optimizer is what fails, so there is a second try without.
+VkPipeline Device::translated(std::string_view shader, VkPipelineCreateFlags& flags,
+                              const std::function<VkResult(VkPipeline*)>& create) {
+    const std::string name(shader);
+    VkPipeline p = VK_NULL_HANDLE;
+    VkResult r = create(&p);
+    if (r == VK_SUCCESS && p) return p;
+    THEIA_LOGE("The driver refuses %s: %d. Trying without its optimizer.", name.c_str(), int(r));
+    flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+    p = VK_NULL_HANDLE;
+    r = create(&p);
+    if (r == VK_SUCCESS && p) return p;
+    error_ = "The graphics driver refuses a part of the app: " + name + ", error " + std::to_string(int(r)) + ", " +
+             props_.deviceName + ", driver " + driverVersion() + ".";
+    throw Refused{};
+}
+
 VkPipeline Device::createCompute(std::string_view shader, VkPipelineLayout layout) {
+    std::lock_guard one(compiler);
     const VkShaderModule module = createModule(shader);
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
@@ -449,13 +471,15 @@ VkPipeline Device::createCompute(std::string_view shader, VkPipelineLayout layou
     ci.stage.module = module;
     ci.stage.pName = "main";
     ci.layout = layout;
-    VkPipeline p;
-    check(vkCreateComputePipelines(device_, pipelineCache_, 1, &ci, nullptr, &p), "vkCreateComputePipelines");
+    const VkPipeline p = translated(shader, ci.flags, [&](VkPipeline* out) {
+        return vkCreateComputePipelines(device_, pipelineCache_, 1, &ci, nullptr, out);
+    });
     vkDestroyShaderModule(device_, module, nullptr);
     return p;
 }
 
 VkPipeline Device::createGraphics(const GraphicsDesc& d) {
+    std::lock_guard one(compiler);
     const VkShaderModule vs = createModule(d.vertex), fs = createModule(d.fragment);
     VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                  {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
@@ -515,8 +539,9 @@ VkPipeline Device::createGraphics(const GraphicsDesc& d) {
     ci.pColorBlendState = &cb;
     ci.pDynamicState = &ds2;
     ci.layout = d.layout;
-    VkPipeline p;
-    check(vkCreateGraphicsPipelines(device_, pipelineCache_, 1, &ci, nullptr, &p), "vkCreateGraphicsPipelines");
+    const VkPipeline p = translated(d.fragment, ci.flags, [&](VkPipeline* out) {
+        return vkCreateGraphicsPipelines(device_, pipelineCache_, 1, &ci, nullptr, out);
+    });
     vkDestroyShaderModule(device_, vs, nullptr);
     vkDestroyShaderModule(device_, fs, nullptr);
     return p;

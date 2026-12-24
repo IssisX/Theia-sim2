@@ -2,7 +2,6 @@
 #pragma once
 #include <vulkan/vulkan.h>
 
-#include <atomic>
 #include <functional>
 #include <span>
 #include <string>
@@ -47,6 +46,9 @@ struct Binding {
     VkSampler sampler = VK_NULL_HANDLE;
     VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 };
+
+// Thrown when the driver refuses one of the app's GPU programs. Device::error() says which.
+struct Refused {};
 
 class Device {
 public:
@@ -106,6 +108,9 @@ public:
     void waitIdle() const { vkDeviceWaitIdle(device_); }
 
 private:
+    std::string driverVersion() const;
+    VkPipeline translated(std::string_view shader, VkPipelineCreateFlags& flags,
+                          const std::function<VkResult(VkPipeline*)>& create);
     std::vector<char> takePipelines() const;
     VkCommandBuffer beginImmediate();
     void endImmediate(VkCommandBuffer cmd);
@@ -130,12 +135,8 @@ private:
     size_t pipelineBytes_ = 0;  // that are in the file
     bool hadPipelines_ = false;
     std::string error_;
-    std::atomic<int> validationErrors_ = 0;
+    int validationErrors_ = 0;
 };
-
-// Does all of it on several threads and returns when it is done. For pipelines: a driver takes long to translate a
-// program, but it takes several at a time. The longest ones go first.
-void together(std::span<const std::function<void()>> jobs);
 
 // Global memory barrier. A handful of coarse barriers beats dozens of per-buffer ones here:
 // every solver pass consumes what the previous one produced.

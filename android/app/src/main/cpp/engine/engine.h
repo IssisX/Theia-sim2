@@ -102,7 +102,7 @@ public:
     FrameClock frameClock() const;
 
     // --- Render thread: output ----------------------------------------------------------------
-    void attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp);
+    bool attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp);  // false: see error()
     void resize(uint32_t width, uint32_t height, float pxPerDp);
     void detachSurface();
     void attachOffscreen(uint32_t width, uint32_t height, float pxPerDp);

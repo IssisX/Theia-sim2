@@ -79,9 +79,19 @@ void Host::retarget() {
             THEIA_LOGE("vkCreateAndroidSurfaceKHR failed: %d", int(r));
             return;
         }
-        engine_.attachSurface(surface, t.width, t.height, t.pxPerDp);
+        if (!engine_.attachSurface(surface, t.width, t.height, t.pxPerDp)) {
+            giveUp();
+            return;
+        }
     }
     schedule();
+}
+
+void Host::giveUp() {
+    THEIA_LOGE("GPU setup failed: %s", engine_.error().c_str());
+    usable_ = false;
+    std::lock_guard lock(mutex_);
+    initError_ = engine_.error();
 }
 
 void Host::run(std::promise<void> started) {
@@ -97,11 +107,7 @@ void Host::run(std::promise<void> started) {
     started.set_value();
 
     usable_ = engine_.init({VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME}, true);
-    if (!usable_) {
-        THEIA_LOGE("GPU setup failed: %s", engine_.error().c_str());
-        std::lock_guard lock(mutex_);
-        initError_ = engine_.error();
-    }
+    if (!usable_) giveUp();
     while (!quit_) {
         retarget();
         const bool woken = woken_.exchange(false);
