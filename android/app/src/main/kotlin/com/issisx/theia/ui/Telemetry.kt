@@ -2,15 +2,13 @@ package com.issisx.theia.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -20,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -30,55 +27,51 @@ import com.issisx.theia.model.Body
 import com.issisx.theia.model.BodyKind
 import com.issisx.theia.model.Telemetry
 
-private class Stat(val label: String, val value: String, val color: Color = Ink.text)
-
-/** One labeled number, as high as a control. */
-@Composable
-internal fun Reading(label: String, value: String, modifier: Modifier = Modifier, color: Color = Ink.text) {
-    Column(modifier.heightIn(min = Cell), verticalArrangement = Arrangement.Center) {
-        Txt(label, size = 10.sp, color = Ink.soft, maxLines = 1)
-        Txt(value, size = 13.sp, color = color, weight = FontWeight.Medium, maxLines = 1)
-    }
-}
+internal class Stat(val label: String, val value: String, val color: Color = Ink.text)
 
 /** The two numbers that say whether the physics can be trusted. */
 private fun drifts(t: Telemetry) = listOf("Energy drift" to t.energyDriftPct, "Spin drift" to t.angularMomentumDriftPct)
     .map { (label, value) -> Stat(label, formatDrift(value), if (driftIsBad(value)) Ink.red else Ink.text) }
 
+/** What the run has come to: the Moon that may be, what is in orbit and what is lost, then everything else. */
 @Composable
-private fun Readings(items: List<Stat>, columns: Int, modifier: Modifier = Modifier) {
-    ChoiceGrid(items, columnsForWords(columns), modifier) { stat, cell -> Reading(stat.label, stat.value, cell, stat.color) }
-}
-
-@Composable
-internal fun Conservation(t: Telemetry) = Readings(drifts(t), 2)
-
-/** What the run has come to, the moments worth going back to, and the bodies in it. */
-@Composable
-internal fun DataPage(screen: Screen, wide: Boolean) {
-    val state = screen.state
-    val t = state.telemetry
-    val results = listOf(
-        Stat("Disk, Moons", formatMass(t.diskMassLunar)),
-        Stat("Moon seed", formatMass(t.moonSeedMassLunar), Ink.cyan),
-        Stat("Disk iron", formatPercent(t.diskIronPct), Ink.cyan),
-        Stat("Escaping", formatPercent(t.escapingPct), Ink.blue),
-        Stat("Vapor", formatPercent(t.vaporPct)),
-        Stat("Melt", formatPercent(t.meltPct)),
-        Stat("Hottest", "${formatCount(t.peakTempK.toLong())} K"),
-    )
-    val engine = listOf(Stat("Frames/s", fixed(t.fps, 0)), Stat("Steps/s", fixed(t.stepsPerSecond, 0)))
-    Readings(results + drifts(t) + engine, if (wide) 6 else 4)
-    if (state.bookmarks.isNotEmpty()) {
-        FitGrid(if (wide) 5 else 3, Modifier.fillMaxWidth()) {
-            for (mark in state.bookmarks) {
-                Chip("${mark.title} ${formatHours(mark.hours)}", false, { screen.actions.scrubTo(mark.hours) }, role = Role.Button)
-            }
+internal fun DataPage(screen: Screen) {
+    val t = screen.state.telemetry
+    val (seed, disk, escaping) = results(t)
+    Big(screen, "Moon seed, in Moons", seed.value, First, seed.color)
+    if (screen.low) {
+        Row {
+            for (stat in listOf(disk, escaping)) Box(Modifier.weight(1f)) { Big(screen, stat.label, stat.value, Third, stat.color) }
         }
+    } else {
+        for (stat in listOf(disk, escaping)) Big(screen, stat.label, stat.value, Third, stat.color)
     }
-    BodyList(screen, wide)
-    Button("Copy report", screen.actions::copyReport)
+    if (screen.state.bodies.isNotEmpty()) BodyList(screen)
+    if (screen.state.bookmarks.isNotEmpty()) HitList(screen)
+    Column {
+        Heading("Rock")
+        Facts(screen, rock(t))
+    }
+    Column {
+        Heading("Checks")
+        Facts(screen, drifts(t) + listOf(Stat("Frames/s", fixed(t.fps, 0)), Stat("Steps/s", fixed(t.stepsPerSecond, 0))))
+    }
+    Button("Copy report", screen.actions::copyReport, Modifier.fillMaxWidth())
 }
+
+/** The three numbers a run is about, in Moon masses and in percent of everything. */
+internal fun results(t: Telemetry) = listOf(
+    Stat("Moon seed", formatMass(t.moonSeedMassLunar), Ink.cyan),
+    Stat("Disk, in Moons", formatMass(t.diskMassLunar)),
+    Stat("Escaping", formatPercent(t.escapingPct), Ink.blue),
+)
+
+private fun rock(t: Telemetry) = listOf(
+    Stat("Hottest", "${formatCount(t.peakTempK.toLong())} K"),
+    Stat("Vapor", formatPercent(t.vaporPct)),
+    Stat("Melt", formatPercent(t.meltPct)),
+    Stat("Disk iron", formatPercent(t.diskIronPct)),
+)
 
 private fun kindColor(kind: BodyKind): Color = when (kind) {
     BodyKind.EARTH -> Ink.text
@@ -98,19 +91,32 @@ private fun kindName(kind: BodyKind): String = when (kind) {
 
 /** Every body the analysis found. Tapping one makes the camera follow it and tells more; tapping again stops. */
 @Composable
-private fun BodyList(screen: Screen, wide: Boolean) {
+private fun BodyList(screen: Screen) {
     val bodies = screen.state.bodies
     val trackedId = screen.state.trackedId
-    if (bodies.isEmpty()) return
-    Heading("Bodies, in Moons", trailing = "Tap to follow")
-    OpeningList(
-        bodies, if (wide) 2 else 1, bodies.firstOrNull { it.id == trackedId },
-        cell = { body, modifier ->
-            val tracked = body.id == trackedId
-            BodyRow(body, tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
-        },
-        more = { Readings(details(it), if (wide) 6 else 4, Modifier.padding(horizontal = 8.dp)) },
-    )
+    Column {
+        Heading("Bodies, in Moons", trailing = "Tap to follow")
+        OpeningList(
+            bodies, 1, bodies.firstOrNull { it.id == trackedId },
+            gap = 0.dp,
+            cell = { body, modifier ->
+                val tracked = body.id == trackedId
+                BodyRow(body, tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
+            },
+            more = { Box(Modifier.padding(start = 14.dp, bottom = 4.dp)) { Facts(screen, details(it)) } },
+        )
+    }
+}
+
+/** Every hit of the recording. The time line only names those it has room for. */
+@Composable
+private fun HitList(screen: Screen) {
+    Column {
+        Heading("Hits, in hours", trailing = "Tap to see one")
+        for (mark in screen.state.bookmarks) {
+            Line(mark.title, formatHours(mark.hours), opens = false) { screen.actions.scrubTo(mark.hours) }
+        }
+    }
 }
 
 @Composable
@@ -119,18 +125,16 @@ private fun BodyRow(body: Body, tracked: Boolean, modifier: Modifier, onClick: (
     val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier
-            .height(Cell)
+            .height(LineHeight)
             .clip(Corner)
-            .background(if (pressed) Ink.line else Ink.raised)
-            .border(1.dp, if (tracked) Ink.amber else Color.Transparent, Corner)
+            .background(if (pressed) Ink.raised else Color.Transparent)
             .semantics { selected = tracked }
-            .press(interaction, onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .press(interaction, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Canvas(Modifier.size(8.dp)) { drawCircle(kindColor(body.kind)) }
-        Txt(body.name, Modifier.weight(1f).padding(horizontal = 6.dp), size = 12.sp, weight = FontWeight.Medium, maxLines = 1)
-        Txt(formatMass(body.massLunar), size = 13.sp, maxLines = 1)
+        Txt(body.name, Modifier.weight(1f).padding(horizontal = 6.dp), color = if (tracked) Ink.amber else Ink.text, maxLines = 1, shadow = true)
+        Txt(formatMass(body.massLunar), size = 13.sp, color = if (tracked) Ink.amber else Ink.text, weight = FontWeight.Medium, maxLines = 1, shadow = true)
     }
 }
 

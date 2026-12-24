@@ -200,6 +200,14 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (engine != 0L) NativeEngine.setSurface(engine, surface, width, height, pxPerDp)
     }
 
+    /** The size of a dp has changed. A surface of another size, if there is one, follows in [attach]. */
+    internal fun rescale(pxPerDp: Float) {
+        val now = window ?: return
+        if (now.pxPerDp == pxPerDp) return
+        window = Window(now.surface, now.width, now.height, pxPerDp)
+        if (engine != 0L) NativeEngine.setPxPerDp(engine, pxPerDp)
+    }
+
     internal fun detach(surface: Surface) {
         if (window?.surface != surface) return  // another one has already taken over
         window = null
@@ -918,6 +926,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private fun pushCovered() = covered.run {
         NativeEngine.setInsets(
             engine, left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(), cornerRight.toFloat(), cornerBottom.toFloat(),
+            namesLeft.toFloat(), namesBottom.toFloat(),
         )
     }
 

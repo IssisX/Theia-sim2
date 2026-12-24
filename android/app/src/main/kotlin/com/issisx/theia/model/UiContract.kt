@@ -100,7 +100,10 @@ interface SimActions {
     fun setCovered(area: Covered)
 }
 
-/** Pixels of the picture under panels: along each edge, and how far the one in the top left corner reaches. */
+/**
+ * Pixels of the picture under panels: along each edge, how far the one in the top left corner reaches, and where the names
+ * in the top right corner begin and end.
+ */
 data class Covered(
     val left: Int = 0,
     val top: Int = 0,
@@ -108,6 +111,8 @@ data class Covered(
     val bottom: Int = 0,
     val cornerRight: Int = 0,
     val cornerBottom: Int = 0,
+    val namesLeft: Int = 0,
+    val namesBottom: Int = 0,
 )
 
 /** How the window is laid out. */

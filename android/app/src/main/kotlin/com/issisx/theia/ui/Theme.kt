@@ -25,10 +25,14 @@ internal object Ink {
     val line = Color(0xFF1F282F)
     /** Control outlines, brighter than hairlines so a button reads as one. */
     val edge = Color(0xFF33414B)
+    /** Behind the one choice that is in force, in a row of choices. */
+    val picked = Color(0xFF465966)
     val text = Color(0xFFEAF0F3)
     val soft = Color(0xFFA3B3BD)
     val faint = Color(0xFF6E7F89)
+    /** Solid for the one thing to press next, a line or a tick for what is set. */
     val amber = Color(0xFFF4B63F)
+    val amberPressed = Color(0xFFD99F2C)
     val cyan = Color(0xFF67D6F5)
     val blue = Color(0xFF6FA6FF)
     val red = Color(0xFFF2694B)
@@ -49,6 +53,7 @@ internal fun Txt(
     align: TextAlign = TextAlign.Start,
     /** For text straight on the picture. */
     shadow: Boolean = false,
+    line: TextUnit = TextUnit.Unspecified,
 ) {
     val fonts = LocalFonts.current
     val styled = remember(text, mono, fonts, size) {
@@ -64,6 +69,7 @@ internal fun Txt(
         style = TextStyle(
             color = color,
             fontSize = size,
+            lineHeight = line,
             fontWeight = weight,
             fontFamily = if (mono) fonts.mono else fonts.sans,
             textAlign = align,

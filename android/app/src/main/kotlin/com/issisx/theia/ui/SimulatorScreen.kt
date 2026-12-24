@@ -45,8 +45,8 @@ import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 data class TheiaFonts(val sans: FontFamily, val mono: FontFamily)
 
@@ -72,32 +72,38 @@ fun SimulatorScreen(
     viewport: @Composable (Modifier, onTap: () -> Unit) -> Unit,
 ) {
     val memory = rememberSaveable(saver = UiMemory.Saver) { UiMemory() }
-    val flat = posture !is Posture.Tabletop
     val aiming = state.aiming && state.telemetry.mode == RunMode.STAGED
-    back(memory.comparing || memory.lab || aiming || flat && (memory.stripHidden || memory.panel != Panel.NONE)) {
+    back(memory.comparing || memory.lab || aiming || memory.hidden || memory.page != Page.HOME) {
         when {
             memory.comparing -> memory.comparing = false
             memory.lab -> memory.lab = false
-            flat && memory.stripHidden -> memory.stripHidden = false
-            flat && memory.panel != Panel.NONE -> memory.panel = Panel.NONE
+            memory.hidden -> memory.hidden = false
+            memory.page != Page.HOME -> memory.open(Page.HOME)
             else -> actions.setAiming(false)
         }
     }
     SimulatorContent(state, actions, posture, fonts, safeArea, playhead, legend, memory, viewport)
 }
 
-internal enum class Tab(val title: String) { SETUP("Setup"), LOOK("Look"), DATA("Data"), RUNS("Runs") }
+/** What the controls show: the crash itself, or one of three pages about it in the same place. */
+internal enum class Page(val title: String) { HOME("Crash"), LOOK("Look"), DATA("Data"), RUNS("Runs") }
 
-/** What is open above the strip; one thing at a time. */
-internal enum class Panel { NONE, MENU, PACE, PARTICLES }
+/** The lines that open to show their control or more, one at a time. */
+internal enum class Item { PRESETS, MASS, CORE, EARTH_SPIN, THEIA_SPIN, COOLING, SEED, PARTICLES, PACE, SETUP }
 
 /** What the interface remembers on its own, kept across folding and unfolding. */
 internal class UiMemory {
-    var tab by mutableStateOf(Tab.SETUP)
-    val scrolls = List(Tab.values().size) { ScrollState(0) }
-    var panel by mutableStateOf(Panel.NONE)
+    var page by mutableStateOf(Page.HOME)
+    val scrolls = List(Page.values().size) { ScrollState(0) }
+    var item by mutableStateOf<Item?>(null)
     /** Nothing but the picture. */
-    var stripHidden by mutableStateOf(false)
+    var hidden by mutableStateOf(false)
+    /** Only the clock and the button to pause: a run plays and nobody has touched the controls for a while. */
+    var folded by mutableStateOf(false)
+    /** Counts touches on the controls, which keep them unfolded. */
+    var touches by mutableIntStateOf(0)
+    /** A finger is on them. */
+    var held by mutableStateOf(false)
     var replaySpeed by mutableFloatStateOf(1f)
     var replayDirection by mutableIntStateOf(1)
     /** The saved run whose details and buttons are open. */
@@ -112,19 +118,39 @@ internal class UiMemory {
     var pendingDelete by mutableStateOf<Long?>(null)
     var deleted by mutableStateOf(setOf<Long>())
 
-    fun toggle(which: Panel) {
-        panel = if (panel == which) Panel.NONE else which
+    /** Opens a page, or goes back to the crash if it is open already. */
+    fun open(which: Page) {
+        page = if (page == which) Page.HOME else which
+        hidden = false
     }
 
-    /** A tap on the picture closes what is open, then hides the strip, then brings it back. */
-    fun tapPicture(tabletop: Boolean) {
-        if (panel != Panel.NONE && !tabletop) panel = Panel.NONE else stripHidden = !stripHidden
+    /** A tap on the picture brings the controls back, or takes them away. */
+    fun tapPicture() {
+        if (folded) unfold() else hidden = !hidden
     }
 
-    fun openSetup() {
+    fun unfold() {
+        folded = false
+        touches++
+    }
+
+    fun toggle(which: Item) {
+        item = if (item == which) null else which
+    }
+
+    private var wasStaged: Boolean? = null
+
+    /** A run has other lines than a crash before its start. One left open there would keep the controls from folding. */
+    fun follow(staged: Boolean) {
+        if (wasStaged == !staged) item = null
+        wasStaged = staged
+    }
+
+    fun openHome() {
         lab = false
-        tab = Tab.SETUP
-        panel = Panel.MENU
+        comparing = false
+        item = null
+        page = Page.HOME
     }
 
     fun pick(id: Long) {
@@ -148,15 +174,15 @@ internal class UiMemory {
         val Saver: Saver<UiMemory, Any> = listSaver<UiMemory, Any>(
             save = {
                 listOf(
-                    it.tab.ordinal, it.panel.ordinal, it.stripHidden, it.replaySpeed,
+                    it.page.ordinal, it.item?.ordinal ?: -1, it.hidden, it.replaySpeed,
                     it.replayDirection, it.picked.toLongArray(), it.comparing, it.lab,
                 )
             },
             restore = { v ->
                 UiMemory().apply {
-                    tab = Tab.values()[v[0] as Int]
-                    panel = Panel.values()[v[1] as Int]
-                    stripHidden = v[2] as Boolean
+                    page = Page.values()[v[0] as Int]
+                    item = Item.values().getOrNull(v[1] as Int)
+                    hidden = v[2] as Boolean
                     replaySpeed = v[3] as Float
                     replayDirection = v[4] as Int
                     picked = (v[5] as LongArray).toList()
@@ -203,17 +229,20 @@ internal fun SimulatorContent(
             memory.deleted = memory.deleted.filter { id -> state.experiments.any { it.id == id } }.toSet()
         }
 
+        val staged = state.telemetry.mode == RunMode.STAGED
+        LaunchedEffect(memory, staged) { memory.follow(staged) }
+
         Box(Modifier.fillMaxSize().background(Ink.black)) {
             val fatal = state.fatalError
             if (fatal != null) {
                 FatalMessage(fatal, actions, upper.padding(safeArea))
             } else {
                 // One call site in every posture, so folding does not recreate the 3D surface.
-                viewport(upper) { memory.tapPicture(tabletop != null) }
-                val screen = Screen(state, actions, safeArea, playhead, legend, memory, tabletop != null)
+                viewport(upper) { memory.tapPicture() }
+                val screen = Screen(state, actions, safeArea, playhead, legend, memory, low = posture !is Posture.Unfolded)
                 when (posture) {
-                    is Posture.Cover -> PictureLayout(screen, narrow = true)
-                    is Posture.Unfolded -> PictureLayout(screen, narrow = false)
+                    is Posture.Cover -> CoverLayout(screen)
+                    is Posture.Unfolded -> OpenLayout(screen)
                     is Posture.Tabletop -> TabletopLayout(screen, posture)
                 }
                 if (memory.lab) LabScreen(screen, upper.blockTouches(), tabletop != null)
@@ -236,8 +265,8 @@ internal class Screen(
     val playhead: () -> Float,
     val legend: (ViewMode) -> List<LegendBand>,
     val memory: UiMemory,
-    /** Half folded on a table. */
-    val tabletop: Boolean,
+    /** The controls lie below the picture, wide and low. Otherwise they stand beside it, narrow and high. */
+    val low: Boolean,
 )
 
 /** Tells the renderer how much of the picture is covered, when that changes. */

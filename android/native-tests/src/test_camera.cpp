@@ -92,6 +92,40 @@ TEST("camera/labels stay out from under the panels") {
     }
 }
 
+// The cover screen: names of the pages in the top right corner, over the scene.
+TEST("camera/name tags stay off the names of the pages") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    ScenarioBuilder builder;
+    Scene scene = sceneFromStaging(builder.stage(ImpactParams{}));
+    const Vec3f earth = scene.earth().pos;
+    constexpr float kLeft = 794, kBottom = 480;
+    auto lettersOnThem = [&](bool known) {
+        std::array<uint8_t, 64> memory{};
+        int count = 0;
+        for (int step = 0; step < 360; ++step) {
+            const float a = float(step) * float(kPi) / 180.0f;
+            scene.bodies[1].radius = 0.3f;
+            scene.bodies[1].pos = earth + Vec3f{2.4f * std::cos(a), 2.4f * std::sin(a), 0};
+            Camera camera = cameraFor({968, 2376, 0, 0, 0, 1350, 520, 190}, 4.0);
+            if (known) camera.setNames(kLeft, kBottom);
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), camera.matrices(), 2.6f);
+            ScenePaint paint{scene};
+            paint.overlays = OVERLAY_LABELS;
+            paint.labelMemory = &memory;
+            paintScene(d, paint);
+            for (uint32_t i = 0; i < d.glyphCount(); ++i)
+                count += glyphs[i].rect.x + glyphs[i].rect.z > kLeft && glyphs[i].rect.y < kBottom;
+        }
+        return count;
+    };
+    const int before = lettersOnThem(false), after = lettersOnThem(true);
+    std::printf("    %d letters on them, %d when the engine knows where they are\n", before, after);
+    CHECK(before > 20);  // or the test shows nothing; how many there are depends on the processor's rounding
+    CHECK_NEAR(after, 0, 0);
+}
+
 TEST("camera/name tags do not cover the planets") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
     std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);

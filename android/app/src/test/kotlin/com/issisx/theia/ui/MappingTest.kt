@@ -114,19 +114,48 @@ class MappingTest {
     }
 
     @Test
-    fun aTapOnThePictureClosesThenHidesThenShows() {
+    fun aTapOnThePictureHidesAndShowsTheControls() {
         val memory = UiMemory()
-        memory.toggle(Panel.MENU)
-        memory.tapPicture(tabletop = false)
-        assertEquals(Panel.NONE to false, memory.panel to memory.stripHidden)
-        memory.tapPicture(tabletop = false)
-        assertTrue(memory.stripHidden)
-        memory.tapPicture(tabletop = false)
-        assertFalse(memory.stripHidden)
-        // Half folded the controls lie below the hinge and nothing covers the picture but its key.
-        memory.toggle(Panel.MENU)
-        memory.tapPicture(tabletop = true)
-        assertEquals(Panel.MENU to true, memory.panel to memory.stripHidden)
+        memory.open(Page.LOOK)
+        memory.tapPicture()
+        assertTrue(memory.hidden)
+        memory.tapPicture()
+        assertFalse(memory.hidden)
+        assertEquals("the page is still there", Page.LOOK, memory.page)
+    }
+
+    @Test
+    fun aTapUnfoldsTheControlsBeforeItHidesThem() {
+        val memory = UiMemory()
+        memory.folded = true
+        memory.tapPicture()
+        assertEquals(false to false, memory.folded to memory.hidden)
+        memory.tapPicture()
+        assertTrue(memory.hidden)
+    }
+
+    @Test
+    fun aStartClosesTheOpenLine() {
+        val memory = UiMemory()
+        memory.item = Item.MASS
+        memory.follow(staged = true)
+        assertEquals("kept when the window is made anew", Item.MASS, memory.item)
+        memory.follow(staged = false)
+        assertEquals(null, memory.item)
+        memory.toggle(Item.PARTICLES)
+        memory.follow(staged = false)
+        assertEquals(Item.PARTICLES, memory.item)
+    }
+
+    @Test
+    fun aPageOpensAndClosesWithTheSameButton() {
+        val memory = UiMemory()
+        memory.open(Page.DATA)
+        assertEquals(Page.DATA, memory.page)
+        memory.open(Page.RUNS)
+        assertEquals(Page.RUNS, memory.page)
+        memory.open(Page.RUNS)
+        assertEquals(Page.HOME, memory.page)
     }
 
     @Test

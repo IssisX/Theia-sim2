@@ -53,7 +53,10 @@ struct Box { float x0, y0, x1, y1; };
 // Text laid out around what is already there, in the part of the picture no panel covers.
 class Tags {
 public:
-    explicit Tags(DrawList& d) : d_(d), taken_{{0, 0, d.camera().cornerX, d.camera().cornerY}} {}
+    explicit Tags(DrawList& d) : d_(d), taken_{{0, 0, d.camera().cornerX, d.camera().cornerY}} {
+        const CameraMatrices& c = d.camera();
+        if (c.namesY > 0) take({c.namesX, 0, c.width, c.namesY});
+    }
 
     // Whether a point is in that part, or at most `margin` pixels outside it.
     bool sees(float x, float y, float marginX, float marginY) const {
