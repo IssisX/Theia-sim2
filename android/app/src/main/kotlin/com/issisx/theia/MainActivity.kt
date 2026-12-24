@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // The notification says it too, but not to those who do not allow any.
-        if (!asking && model.goesOn()) Toast.makeText(this, "Still simulating. Swipe the app away to end it.", Toast.LENGTH_LONG).show()
+        if (!asking && model.willGoOn) Toast.makeText(this, "Still simulating. Swipe the app away to end it.", Toast.LENGTH_LONG).show()
     }
 
     /** Not in onStop: that can come ten seconds after the app has gone, and a service may only start in the first five. */

@@ -238,6 +238,10 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     /** Something else comes in front of the app. False when nothing goes on that Android would have to know of. */
     internal fun leave(): Boolean {
+        if (interrupted) {
+            lookedAt = ui.value.telemetry.hours
+            goOn()
+        }
         if (!goesOn()) {
             keep()
             return saves.value > 0
@@ -252,7 +256,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (!awayNow.value) return
         awayNow.value = false
         if (engine != 0L) NativeEngine.command(engine, Command.BACKGROUND.ordinal, 0.0)
+        lookedAt?.let(::scrubTo)
+        lookedAt = null
     }
+
+    /** The moment of a replay, in hours, that was on screen when the app was left and that is to be there again. */
+    private var lookedAt: Double? = null
+
+    /** Whether a run goes on when the app is left. A replay only stops it as long as one looks at that. */
+    internal val willGoOn: Boolean get() = interrupted || goesOn()
 
     /**
      * Keeps an eye on a run that goes on out of sight, with heat protection as on screen, and [report]s it every
@@ -387,6 +399,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     /** What is on screen is not a saved run, or more than what was saved. */
     private fun moveOn() {
         moves++
+        interrupted = false
         ui.update { it.copy(currentExperimentId = null) }
         dropKept()
     }
@@ -413,25 +426,45 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     /** Pauses without being felt, for the button in the notification. */
     internal fun stop(andKeep: Boolean = awayNow.value) {
         expect(false)
+        interrupted = false
         send(Command.PAUSE)
         if (andKeep) keep()
     }
 
-    override fun resume() = tap {
+    override fun resume() = tap { goOn() }
+
+    private fun goOn() {
         moveOn()
         expect(true)
         send(Command.RESUME)
     }
+
     override fun reset() = tap {
         moveOn()
         expect(false)
         send(Command.RESET)
     }
 
-    override fun scrubTo(hours: Double) = send(Command.SCRUB, hours)
-    override fun replay(speed: Float) = tap { send(Command.REPLAY, speed.toDouble()) }
+    override fun scrubTo(hours: Double) {
+        lookBack()
+        send(Command.SCRUB, hours)
+    }
+    override fun replay(speed: Float) = tap {
+        lookBack()
+        send(Command.REPLAY, speed.toDouble())
+    }
     override fun stopReplay() = tap { send(Command.STOP_REPLAY) }
-    override fun goLive() = tap { send(Command.GO_LIVE) }
+
+    override fun goLive() = tap { if (interrupted) goOn() else send(Command.GO_LIVE) }
+
+    private fun lookBack() {
+        if (!interrupted && goesOn()) interrupted = true
+        expect(false)
+    }
+
+    /** The replay on screen has stopped a run that nobody has paused. It goes on once nobody looks back any more. */
+    private var interrupted = false
+
     override fun branchHere() = tap {
         moveOn()
         expect(true)
@@ -502,6 +535,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     override fun saveExperiment(name: String) = tap {
+        interrupted = false  // who saves out of a replay is done with the run
         filing(Filing.Saving(0f)) { engine ->
             val saved = moves
             val draft = io { runs.draft() }

@@ -62,6 +62,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   app's cache, at most 4 GB and a quarter of the free storage, so 24 simulated hours of 250,000 particles fit with a
   frame every 2.7 minutes. It ends with the app, but not without a copy, see "Nothing to lose". With little free
   storage it uses 384 MB of memory instead. "Branch from here" loads a frame back into the solver and drops the later ones.
+  A replay stops the run only as long as you look at it: "Live" lets it go on, and so does leaving the app, unless you
+  had paused it before.
 - **Saved runs:** Save keeps the whole recording and all that the solver needs in one file per run, in the app's own
   storage. Load opens that file in place, so it takes no time to copy: the run is back as it was left, paused, ready to
   replay, branch or go on. A file takes at most half of the free storage; if that is not enough it keeps fewer frames,
@@ -119,6 +121,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Same run with and without a window, leaving twice, through the impact | all 27 recorded frames identical, 0 validation errors |
 | Background run: heat, Stop, pause at the set hour | as described above |
 | Android 16 emulator: app left for the home screen, screen off, window closed by Android, Stop in the notification | the run goes on in each case, its picture is back on return, Stop pauses it |
+| Android 16 emulator: app closed from the home screen, taken out of the recent apps, ended by Android out of sight, crashed while a run stood paused | the run stops at once and the process ends; at the next start the run that was never saved is there again, paused |
 | Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 

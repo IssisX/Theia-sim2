@@ -514,7 +514,7 @@ if wants restart; then
     moves_on "" > /dev/null
     adb logcat -d > "$out/logcat-before-restart.txt"
     booted() { [ "$(timeout 10 adb shell getprop sys.boot_completed 2> /dev/null || true)" = 1 ]; }
-    adb shell svc power reboot
+    adb shell svc power reboot || true  # it takes the connection along
     for _ in $(seq 60); do booted || break; sleep 2; done
     for _ in $(seq 100); do ! booted || break; sleep 3; done
     booted || { echo "::warning title=Emulator::the phone does not come up again"; exit 0; }
