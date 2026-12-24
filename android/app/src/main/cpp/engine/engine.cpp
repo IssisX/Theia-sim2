@@ -1,5 +1,6 @@
 #include "engine/engine.h"
 
+#include <cstdio>
 #include <cstring>
 
 #include "core/log.h"
@@ -1335,8 +1336,34 @@ void Engine::feel(double strength) {
     clockNow_.pulseStrength = std::clamp(strength, 0.05, 1.0);
 }
 
+// What this device really does during a run, for measuring with "adb logcat -s theia".
+void Engine::logPace() {
+    constexpr double kEvery = 10.0;  // seconds
+    if (mode_ != RunMode::Running) logAt_ = -1;
+    if (mode_ != RunMode::Running || (logAt_ >= 0 && now_ - logAt_ < kEvery)) return;
+    if (logAt_ >= 0) {
+        const double span = now_ - logAt_, n = double(sim_->particles());
+        THEIA_LOGI("%.0f particles at %.2f h: %.3f h/s, %.0f steps/s, %.0f %s/s, GPU %.1f ms, %.1f of them drawing at %.2f, heat %d",
+                   n, units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, double(totalSteps_ - logSteps_) / span,
+                   double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures", hidden() ? hiddenMs_ : gpuMs_,
+                   hidden() ? 0.0 : drawMs_, scale_, thermalStatus_);
+        std::string passes;
+        for (int p = 0; p < GpuSim::kPassCount; ++p) {
+            char one[32];
+            std::snprintf(one, sizeof one, " %s %.2f", GpuSim::passName(GpuSim::Pass(p)), passNs_[size_t(p)] * n * 1e-6);
+            passes += one;
+        }
+        THEIA_LOGI("Its passes, ms each:%s", passes.c_str());
+    }
+    logAt_ = now_;
+    logTime_ = liveTime_;
+    logSteps_ = totalSteps_;
+    logFrame_ = frame_;
+}
+
 void Engine::publish() {
     lastPublish_ = now_;
+    logPace();
     Published p;
     const Staging& s = builder_.staging();
     p.params = params_;

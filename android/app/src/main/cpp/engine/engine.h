@@ -209,6 +209,7 @@ private:
     void prepareTargets();
     void feel(double strength);
     void publish();
+    void logPace();
     bool animating() const;
 
     double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
@@ -325,6 +326,8 @@ private:
     double drawMs_ = 0, gpuMs_ = 0;
     double windowStart_ = -1, windowTime_ = 0, rate_ = 0, stepRate_ = 0, fps_ = 0;
     uint64_t windowSteps_ = 0, windowFrames_ = 0, totalSteps_ = 0;
+    double logAt_ = -1, logTime_ = 0;        // the last entry of logPace()
+    uint64_t logSteps_ = 0, logFrame_ = 0;
     FrameClock clockNow_;                    // hours and shock level are refreshed every frame
     bool pulseArmed_ = true;
 
