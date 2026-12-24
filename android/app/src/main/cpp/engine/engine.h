@@ -125,8 +125,9 @@ public:
     void stopReplay();
     void goLive();
     void branchHere();
-    // The whole run as it is now, for any thread to write to storage. Without moments when there is none.
-    SavedRun capture();
+    // The whole run, for any thread to write to storage. Without moments when there is none. It ends where the run
+    // stands now, which takes the GPU a moment, or else with what is recorded and costs nothing.
+    SavedRun capture(bool present = true);
     // Puts a saved run in place of the present one, paused where it was left. From there it goes on like any other.
     void open(SavedRun run);
     void setSpeed(float speed);  // 1 = normal; anything above what the GPU can do = as fast as it goes

@@ -28,8 +28,8 @@ struct SavedRun {
 enum class RunFile : uint8_t { Ok, NoRoom, Unreadable, Failed };
 
 // Returns when everything is safely on storage. The file takes at most half of what is free there, and never
-// more than `most` bytes: a longer recording keeps fewer moments, evenly spread. Leaves no file behind when it
-// fails. `progress` goes from 0 to 1.
+// more than `most` bytes: a longer recording keeps fewer moments, evenly spread, and the marked ones as long as
+// they fit. Leaves no file behind when it fails. `progress` goes from 0 to 1.
 RunFile writeRun(const std::string& path, SavedRun run, std::atomic<float>& progress, uint64_t most = UINT64_MAX);
 // The file may be deleted while the run is in use.
 RunFile readRun(const std::string& path, SavedRun& run);

@@ -353,6 +353,8 @@ TEST("engine/saving does not change the run, and there is nothing to save before
         CHECK(b.runTo(at));
         b.frames(2);
         const size_t before = b.engine.recorder().size();
+        run = b.engine.capture(false);  // only what is recorded: the GPU has nothing to do with it
+        CHECK(run.moments.size() == before && b.engine.recorder().size() == before);
         b.engine.post([&](Engine& e) { run = e.capture(); });
         b.step();
         CHECK(b.engine.mode() == RunMode::Running);

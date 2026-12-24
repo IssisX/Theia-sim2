@@ -76,9 +76,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   stops the run and closes the app.** At every full 24 simulated hours the run pauses by itself. Heat protection stays
   on. The run also survives Android closing the app's window.
 - **Nothing to lose:** a run that was never saved is there again at the next start, paused. It is written to a file when
-  the app is closed, when you leave it paused, when the phone restarts and when the GPU driver stops responding. Only a
-  run that is still going when the app crashes or the battery runs out is lost. Whatever would cost an unsaved run asks
-  for a second tap: "New setup", "Branch", another particle count and opening another run.
+  the app is closed, when you leave it paused, when the phone restarts and when the GPU driver stops responding. While a
+  run goes on, the app also makes a smaller copy, 256 MB at most: every minute at first, every ten minutes in the end.
+  So a crash or a dead battery costs a tenth of the time the run has been going, and frames to look back on. Whatever
+  would cost an unsaved run asks for a second tap: "New setup", "Branch", another particle count and opening another run.
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.
@@ -107,7 +108,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | A stand-in GPU driver that refuses one of the app's shaders, or crashes on it | the app goes around it by asking in two other ways, with the shader as it was before optimization and without the driver's own optimizer: at once, or after a crash from the next start on; if all fail, the screen names the shader |
 | Solver, engine and camera tests with every shader in that second form | all pass |
 | A run of 250,000 particles saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
-| The app's own logic for saving, loading, deleting, leaving and closing, and its background service, with stand-ins for Android | every step as described above, also with a damaged file, a full phone, a GPU driver that gives up, the app ended by Android or by a restart of the phone, and the app left, stopped, swiped away or opened again while a run is still being written |
+| The app's own logic for saving, loading, deleting, leaving and closing, and its background service, with stand-ins for Android | every step as described above, also with a damaged file, a full phone, a GPU driver that gives up, the app ended by Android or by a restart of the phone or gone without a word in the middle of a run, and the app left, stopped, swiped away or opened again while a run is still being written |
 | A stand-in GPU that gives up at eight different moments of a run | the run is kept to its last recorded moment each time; before, the app crashed each time |
 | The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
@@ -121,7 +122,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Same run with and without a window, leaving twice, through the impact | all 27 recorded frames identical, 0 validation errors |
 | Background run: heat, Stop, pause at the set hour | as described above |
 | Android 16 emulator: app left for the home screen, screen off, window closed by Android, Stop in the notification | the run goes on in each case, its picture is back on return, Stop pauses it |
-| Android 16 emulator: app closed from the home screen, taken out of the recent apps, ended by Android out of sight, crashed while a run stood paused | the run stops at once and the process ends; at the next start the run that was never saved is there again, paused |
+| Android 16 emulator: app closed from the home screen or taken out of the recent apps in the middle of a run | the run stops at once and the process ends |
+| Android 16 emulator: after that, after Android ended the app out of sight, after a crash while the run stood paused, and after a restart of the phone in the middle of a run | at the next start the run that was never saved is there again, paused where it was |
 | Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 

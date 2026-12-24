@@ -194,15 +194,15 @@ NATIVE(void, command)(JNIEnv*, jobject, jlong handle, jint code, jdouble value) 
 
 // These three take their time, so they are not for the main thread, and only one of them runs at a time.
 // The run belongs to the caller until writeRun().
-NATIVE(jlong, captureRun)(JNIEnv*, jobject, jlong handle) {
+NATIVE(jlong, captureRun)(JNIEnv*, jobject, jlong handle, jboolean present) {
     const auto run = std::make_shared<SavedRun>();
-    if (!onRenderThread(host(handle), [run](Engine& e) { *run = e.capture(); }) || run->moments.empty()) return 0;
+    if (!onRenderThread(host(handle), [=](Engine& e) { *run = e.capture(present); }) || run->moments.empty()) return 0;
     return reinterpret_cast<jlong>(new SavedRun(std::move(*run)));
 }
 
-NATIVE(jint, writeRun)(JNIEnv* env, jobject, jlong captured, jstring path) {
+NATIVE(jint, writeRun)(JNIEnv* env, jobject, jlong captured, jstring path, jlong mostBytes) {
     const std::unique_ptr<SavedRun> run(reinterpret_cast<SavedRun*>(captured));
-    return jint(writeRun(text(env, path), std::move(*run), written));
+    return jint(writeRun(text(env, path), std::move(*run), written, uint64_t(mostBytes)));
 }
 
 NATIVE(jint, openRun)(JNIEnv* env, jobject, jlong handle, jstring path) {

@@ -335,7 +335,7 @@ if wants closing; then
     press Pause
     since=$(now)
     go_home
-    logged "Kept for the next start: OK" 60 "$since" > /dev/null
+    logged "Kept for the next start, ALL: OK" 60 "$since" > /dev/null
     for _ in $(seq 10); do
         adb shell am kill "$app"
         sleep 3

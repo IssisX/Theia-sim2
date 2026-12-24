@@ -65,6 +65,12 @@ private val quietly = CoroutineExceptionHandler { _, failure -> NativeEngine.not
 /** Stands for the run that [ExperimentRepository.keep] has put aside; saved runs have ids from 1 on. */
 private const val KEPT = 0L
 
+/** What is put aside of the unsaved run on screen: all of it, or what it was at an earlier moment. */
+private enum class Copy { NONE, EARLIER, ALL }
+
+/** How large the copy of a run that goes on may become: with 250,000 particles about 40 moments, evenly spread. */
+private const val EARLIER_BYTES = 256L shl 20
+
 /**
  * Owns the native engine. Lives as long as the app's process and not only as long as its window, so that a run
  * outlives folding, rotation and trips to other apps, even when Android takes the window apart meanwhile.
@@ -158,13 +164,13 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.command(closing, Command.PAUSE.ordinal, 0.0)
         // Swiped away, the app may still have its window for a while.
         if (window != null) NativeEngine.setSurface(closing, null, 0, 0, 1f)
-        val copies = if (unsaved && !kept) 1 else 0
+        val copies = if (unsaved && copy != Copy.ALL) 1 else 0
         savesNow.update { it + copies }
         // Waits for the GPU and for a run that is just being written, which must not hold up the screen. In line for
         // the files from now on, so that a simulator that is opened next finds them as they will stay.
         MainScope().launch(start = CoroutineStart.UNDISPATCHED) {
             files.withLock {
-                if (unsaved && !kept) putAside(closing)
+                if (unsaved && copy != Copy.ALL) putAside(closing)
                 io {
                     if (unsaved) runs.putKeptBack() else runs.dropKept()
                     NativeEngine.destroy(closing)
@@ -333,7 +339,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             )
         }
         if (s.telemetry.mode == RunMode.RUNNING || s.telemetry.playing) moving.value = true
-        noteHeat(s.telemetry.mode == RunMode.RUNNING)
+        nowAndThen(s.telemetry.mode == RunMode.RUNNING)
         if (s.autoParticles > 0 && s.autoParticles != measured) {
             measured = s.autoParticles
             save { it.copy(autoParticles = s.autoParticles) }
@@ -348,23 +354,28 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         keep()
         viewModelScope.launch {
             saves.first { it == 0 }
-            if (kept) ui.update { it.copy(fatalError = "$why Your run is kept: it is there again when you open the app the next time.") }
+            if (copy != Copy.NONE) {
+                ui.update { it.copy(fatalError = "$why Your run is kept: it is there again when you open the app the next time.") }
+            }
         }
     }
 
-    /** Once a minute while a run goes on, and every ten minutes in the end. */
-    private fun noteHeat(running: Boolean) {
+    /**
+     * Once a minute while a run goes on, and every ten minutes in the end: notes how the phone feels, and copies the
+     * run, so that a crash or an empty battery costs minutes of it and not hours.
+     */
+    private fun nowAndThen(running: Boolean) {
         val now = SystemClock.uptimeMillis()
         if (!running) runSince = 0
-        else if (runSince == 0L || now - heatAt > ((now - runSince) / 10).coerceIn(60_000, 600_000)) {
-            if (runSince == 0L) runSince = now
-            heatAt = now
+        else if (runSince == 0L || now - thenAt > ((now - runSince) / 10).coerceIn(60_000, 600_000)) {
+            if (runSince == 0L) runSince = now else copyRun()
+            thenAt = now
             NativeEngine.note(getApplication<Application>().heat())
         }
     }
 
     private var runSince = 0L
-    private var heatAt = 0L
+    private var thenAt = 0L
 
     /** Reads every frame for a moment, so that the effect of an action shows at once. */
     private fun watch() {
@@ -397,11 +408,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     // --- Actions --------------------------------------------------------------------------------
 
     /** What is on screen is not a saved run, or more than what was saved. */
-    private fun moveOn() {
+    private fun moveOn(sameRun: Boolean = false) {
         moves++
         interrupted = false
         ui.update { it.copy(currentExperimentId = null) }
-        dropKept()
+        if (!sameRun) dropCopy()
+        else if (copy == Copy.ALL) {
+            copy = Copy.EARLIER  // better than nothing until there is a newer one
+            putBack()
+        }
     }
 
     private var moves = 0
@@ -434,7 +449,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun resume() = tap { goOn() }
 
     private fun goOn() {
-        moveOn()
+        moveOn(sameRun = true)
         expect(true)
         send(Command.RESUME)
     }
@@ -466,7 +481,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private var interrupted = false
 
     override fun branchHere() = tap {
-        moveOn()
+        moveOn(sameRun = true)
         expect(true)
         send(Command.BRANCH)
     }
@@ -539,7 +554,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         filing(Filing.Saving(0f)) { engine ->
             val saved = moves
             val draft = io { runs.draft() }
-            val captured = io { NativeEngine.captureRun(engine) }
+            val captured = io { NativeEngine.captureRun(engine, present = true) }
             if (captured == 0L) return@filing RunFile.FAILED
             read()  // now, because the run may go on while it is being written
             val run = latest?.let { s ->
@@ -560,13 +575,13 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     delay(100)
                 }
             }
-            val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path) }]
+            val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path, Long.MAX_VALUE) }]
             progress.cancel()
             if (result == RunFile.OK && run != null) {
                 val id = io { runs.add(run, draft) }
                 if (moves == saved) {
                     ui.update { it.copy(currentExperimentId = id) }
-                    dropKept()
+                    dropCopy()
                 }
             }
             result
@@ -592,10 +607,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             unconfirmed = null  // the settings are those of the opened run now
             read()
             moveOn()
-            kept = id == KEPT
-            if (kept) viewModelScope.launch {
-                delay(10_000)  // by then it has not crashed the app
-                files.withLock { if (kept) io { runs.putKeptBack() } }
+            if (id == KEPT) {
+                copy = Copy.ALL
+                viewModelScope.launch {
+                    delay(10_000)  // by then it has not crashed the app
+                    putBack()
+                }
             }
             ui.update { it.copy(currentExperimentId = id.takeIf { it != KEPT }, aiming = false) }
             watch()
@@ -618,28 +635,40 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         }
     }
 
-    /** Writes the run of engine [e] to a file of its own, where [begin] finds it. Only for holders of [files]. */
-    private suspend fun putAside(e: Long) {
-        val now = moves
-        val draft = io { runs.draft() }
-        val captured = io { NativeEngine.captureRun(e) }
-        if (captured == 0L) return
-        val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path) }]
-        kept = result == RunFile.OK && now == moves && io { runs.keep(draft) }
-        if (!kept) io { draft.delete() }
-        NativeEngine.note("Kept for the next start: $result")
+    /** Copies a run that goes on, without holding it up. */
+    private fun copyRun() {
+        viewModelScope.launch {
+            withContext(NonCancellable) { files.withLock { if (keepable) putAside(engine, Copy.EARLIER) } }
+        }
     }
 
-    /** The copy is of no use any more: the run has gone on or is saved. It can take gigabytes. */
-    private fun dropKept() {
-        if (!kept) return
-        kept = false
+    /** Writes the run of engine [e] to a file of its own, where [begin] finds it. Only for holders of [files]. */
+    private suspend fun putAside(e: Long, what: Copy = Copy.ALL) {
+        val now = moves
+        val draft = io { runs.draft() }
+        val captured = io { NativeEngine.captureRun(e, present = what == Copy.ALL) }
+        if (captured == 0L) return
+        val most = if (what == Copy.ALL) Long.MAX_VALUE else EARLIER_BYTES
+        val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path, most) }]
+        if (result == RunFile.OK && now == moves && io { runs.keep(draft) }) copy = what else io { draft.delete() }
+        NativeEngine.note("Kept for the next start, $what: $result")
+    }
+
+    /** The copy is of no use any more: another run is on screen, or this one is saved. It can take gigabytes. */
+    private fun dropCopy() {
+        if (copy == Copy.NONE) return
+        copy = Copy.NONE
         viewModelScope.launch { files.withLock { io { runs.dropKept() } } }
     }
 
-    private var kept = false
+    /** Opening the copy has not crashed the app, so the next start may do it again. */
+    private fun putBack() {
+        viewModelScope.launch { files.withLock { if (copy != Copy.NONE) io { runs.putKeptBack() } } }
+    }
+
+    private var copy = Copy.NONE
     private val unsaved: Boolean get() = ui.value.run { currentExperimentId == null && telemetry.mode != RunMode.STAGED }
-    private val keepable: Boolean get() = engine != 0L && !kept && unsaved
+    private val keepable: Boolean get() = engine != 0L && copy != Copy.ALL && unsaved
 
     /** Does [work] on the file of a run unless one is being worked on already, and shows for a while why it failed. */
     private fun filing(what: Filing, work: suspend (engine: Long) -> RunFile) {

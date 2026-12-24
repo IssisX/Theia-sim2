@@ -54,11 +54,17 @@ internal object NativeEngine {
 
     external fun command(engine: Long, code: Int, value: Double)
 
-    /** The whole run up to its present moment, for exactly one [writeRun]; 0 when there is none to be had. */
-    external fun captureRun(engine: Long): Long
+    /**
+     * The whole run for exactly one [writeRun]; 0 when there is none to be had. It ends with the [present] moment, for
+     * which the picture stops briefly, or else with the last recorded one.
+     */
+    external fun captureRun(engine: Long, present: Boolean): Long
 
-    /** Writes a captured run to [path] and lets go of it. Returns the ordinal of a [RunFile]. */
-    external fun writeRun(run: Long, path: String): Int
+    /**
+     * Writes a captured run to [path] and lets go of it. If that takes more than [mostBytes], it leaves out moments
+     * evenly. Returns the ordinal of a [RunFile].
+     */
+    external fun writeRun(run: Long, path: String, mostBytes: Long): Int
 
     /** How much of that is done, 0..1. */
     external fun writeProgress(): Float

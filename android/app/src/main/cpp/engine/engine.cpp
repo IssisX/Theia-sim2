@@ -954,11 +954,13 @@ void Engine::recordPresent() {
     liveTime_ = clockOf(live_) - live_.lastCycle;  // the finished cycle still waits for its hand-over
 }
 
-SavedRun Engine::capture() {
+SavedRun Engine::capture(bool present) {
     SavedRun run;
     if (mode_ == RunMode::Staged) return run;
-    recordPresent();
-    waitForAnalysis();
+    if (present) {
+        recordPresent();
+        waitForAnalysis();
+    }
     run.params = params_;
     run.params.particleCount = sim_->particles();
     run.baseEnergy = baseEnergy_;

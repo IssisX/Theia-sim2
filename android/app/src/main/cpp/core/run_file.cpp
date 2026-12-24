@@ -101,19 +101,20 @@ void describe(Values& v, SavedRun& r) {
     }
 }
 
-// At most `most` moments, evenly spread. The first, the last and the marked ones stay in any case.
+// At most `most` moments, evenly spread. The first and the last stay in any case, the marked ones if there is room.
 bool thin(std::vector<Snapshot>& moments, size_t most) {
-    for (size_t stride = 1; stride <= moments.size(); ++stride) {
-        auto stays = [&](size_t i) { return i % stride == 0 || moments[i].pinned || i + 1 == moments.size(); };
-        size_t count = 0;
-        for (size_t i = 0; i < moments.size(); ++i) count += stays(i);
-        if (count > most) continue;
-        std::vector<Snapshot> kept;
-        for (size_t i = 0; i < moments.size(); ++i)
-            if (stays(i)) kept.push_back(std::move(moments[i]));
-        moments = std::move(kept);
-        return true;
-    }
+    for (const bool marked : {true, false})
+        for (size_t stride = 1; stride <= moments.size(); ++stride) {
+            auto stays = [&](size_t i) { return i % stride == 0 || (marked && moments[i].pinned) || i + 1 == moments.size(); };
+            size_t count = 0;
+            for (size_t i = 0; i < moments.size(); ++i) count += stays(i);
+            if (count > most) continue;
+            std::vector<Snapshot> kept;
+            for (size_t i = 0; i < moments.size(); ++i)
+                if (stays(i)) kept.push_back(std::move(moments[i]));
+            moments = std::move(kept);
+            return true;
+        }
     return false;
 }
 

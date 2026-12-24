@@ -159,7 +159,17 @@ TEST("runs/with little room a long recording keeps moments from all of it") {
         if (i) CHECK(r.moments[i].time > r.moments[i - 1].time && r.moments[i].time < r.moments[i - 1].time + 0.8);
     }
     CHECK(pinned == 1);
-    CHECK(writeRun(folder.file("2.run"), example(100), progress, 2 * block) == RunFile::NoRoom);
+    // More marked moments than room: evenly spread ones are worth more, and a run without marks more than none.
+    SavedRun marked = example(100);
+    for (size_t i = 1; i < 30; ++i) marked.moments[i].pinned = true;
+    CHECK(writeRun(folder.file(), marked, progress, 21 * block + 5) == RunFile::Ok);
+    CHECK(readRun(folder.file(), r) == RunFile::Ok);
+    CHECK(r.moments.size() > 14 && r.moments.size() <= 21);
+    for (size_t i = 1; i < r.moments.size(); ++i) CHECK(r.moments[i].time < r.moments[i - 1].time + 0.8);
+    CHECK(writeRun(folder.file(), example(100), progress, 2 * block) == RunFile::Ok);
+    CHECK(readRun(folder.file(), r) == RunFile::Ok && r.moments.size() == 2);
+    CHECK_NEAR(r.moments.back().time, 9.9, 1e-8);
+    CHECK(writeRun(folder.file("2.run"), example(100), progress, block) == RunFile::NoRoom);
     CHECK(!fs::exists(folder.file("2.run")));
 }
 
