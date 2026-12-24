@@ -37,7 +37,7 @@ void main() {
     }
     float r = sqrt(r2max) * 1.00001 + 1e-6;
     float open = r * cfg.invTheta;
-    nodeA(k) = vec4(com, open * open);
+    node[2u * k] = floatBitsToUint(vec4(com, open * open));
     nodeB(k) = packMoments(m, open * open, vec3(qxx, qxy, qxz), vec3(qyy, qyz, qzz));
     boxMin(k) = vec4(lo, 0.0);
     boxMax(k) = vec4(hi, 0.0);

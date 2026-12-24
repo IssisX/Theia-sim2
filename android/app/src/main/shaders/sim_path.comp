@@ -19,5 +19,5 @@ void main() {
     path[o + 4u] = p;
     path[o + 5u] = v;
     path[o + 6u] = vec4(thermo[i].x, aux[i].y, aux[i].w, pred[i].w);
-    path[o + 7u] = vec4(surf[i].xyz, uintBitsToFloat(meta[i].y));
+    path[o + 7u] = vec4(surf[i].xyz, float(meta[i].y));  // as a number: as bits it would be one that GPUs round to 0
 }

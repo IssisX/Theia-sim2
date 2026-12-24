@@ -44,7 +44,7 @@ layout(std430, set = 0, binding = 8) restrict buffer GravBlock { vec4 grav[]; };
 layout(std430, set = 0, binding = 9) restrict buffer SurfBlock { vec4 surf[]; };      // outward normal * surface weight, exposure
 layout(std430, set = 0, binding = 10) restrict buffer MetaBlock { uvec2 meta[]; };    // particle id, material | phase << 8
 layout(std430, set = 0, binding = 11) restrict buffer LedgerBlock { float ledger[]; };  // energy radiated in this cycle
-layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { vec4 node[]; };  // see nodeA, nodeB
+layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { uvec4 node[]; };  // see nodeA, nodeB
 layout(std430, set = 0, binding = 13) restrict TREE_ACCESS buffer BoxBlock { vec4 box[]; };    // see boxMin, boxMax
 layout(std430, set = 0, binding = 14) restrict readonly buffer ColdBlock { float cold[]; };
 #ifdef SCRATCH_BITS
@@ -59,8 +59,9 @@ layout(std430, set = 0, binding = 19) restrict MATE_ACCESS buffer MateBlock { uv
 layout(std430, set = 0, binding = 20) restrict GROUP_ACCESS buffer GroupBlock { uvec4 group[]; };  // see GROUP_ROWS
 layout(std430, set = 0, binding = 21) restrict LEAF_ACCESS buffer LeafBlock { uvec4 leaves[]; };  // see LEAF_ROWS
 
-#define nodeA(k) node[2u * (k)]        // center of mass, squared opening radius
-#define nodeB(k) node[2u * (k) + 1u]   // mass, quadrupole moments: see packMoments
+// Bits that are no float must not travel as one: a GPU may drop or replace those that spell no ordinary number.
+#define nodeA(k) uintBitsToFloat(node[2u * (k)])  // center of mass, squared opening radius
+#define nodeB(k) node[2u * (k) + 1u]              // mass (a float), quadrupole moments: see packMoments
 #define boxMin(k) box[2u * (k)]        // xyz, largest smoothing length
 #define boxMax(k) box[2u * (k) + 1u]
 
@@ -81,10 +82,10 @@ float nodeRadius(float open2) { return sqrt(open2) / cfg.invTheta; }
 // Quadrupole moments stay below twice mass times radius squared. As shares of that, 16 bits each hold them.
 float momentScale(float m, float open2) { return 2.0 * m * open2 / (cfg.invTheta * cfg.invTheta); }
 
-vec4 packMoments(float m, float open2, vec3 xx_xy_xz, vec3 yy_yz_zz) {
+uvec4 packMoments(float m, float open2, vec3 xx_xy_xz, vec3 yy_yz_zz) {
     float share = 1.0 / momentScale(m, open2);
     vec3 a = xx_xy_xz * share, b = yy_yz_zz * share;
-    return vec4(m, uintBitsToFloat(uvec3(packSnorm2x16(a.xy), packSnorm2x16(vec2(a.z, b.x)), packSnorm2x16(b.yz))));
+    return uvec4(floatBitsToUint(m), packSnorm2x16(a.xy), packSnorm2x16(vec2(a.z, b.x)), packSnorm2x16(b.yz));
 }
 
 const float PI = 3.14159265358979;

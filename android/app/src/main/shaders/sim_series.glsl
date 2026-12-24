@@ -25,22 +25,22 @@ struct Cells { vec4 x, y, z, open2, m, xx, xy, xz, yy, yz, zz; };
 
 Cells loadCells(uvec4 k) {
     vec4 a0 = nodeA(k.x), a1 = nodeA(k.y), a2 = nodeA(k.z), a3 = nodeA(k.w);
-    vec4 b0 = nodeB(k.x), b1 = nodeB(k.y), b2 = nodeB(k.z), b3 = nodeB(k.w);
+    uvec4 b0 = nodeB(k.x), b1 = nodeB(k.y), b2 = nodeB(k.z), b3 = nodeB(k.w);
     Cells c;
     c.x = vec4(a0.x, a1.x, a2.x, a3.x);
     c.y = vec4(a0.y, a1.y, a2.y, a3.y);
     c.z = vec4(a0.z, a1.z, a2.z, a3.z);
     c.open2 = vec4(a0.w, a1.w, a2.w, a3.w);
-    c.m = vec4(b0.x, b1.x, b2.x, b3.x);
+    c.m = uintBitsToFloat(uvec4(b0.x, b1.x, b2.x, b3.x));
     vec4 scale = c.m * c.open2 * (2.0 / (cfg.invTheta * cfg.invTheta));  // see packMoments
-    ivec4 q = floatBitsToInt(vec4(b0.y, b1.y, b2.y, b3.y));
+    ivec4 q = ivec4(b0.y, b1.y, b2.y, b3.y);
     scale /= 32767.0;
     c.xx = scale * vec4((q << 16) >> 16);
     c.xy = scale * vec4(q >> 16);
-    q = floatBitsToInt(vec4(b0.z, b1.z, b2.z, b3.z));
+    q = ivec4(b0.z, b1.z, b2.z, b3.z);
     c.xz = scale * vec4((q << 16) >> 16);
     c.yy = scale * vec4(q >> 16);
-    q = floatBitsToInt(vec4(b0.w, b1.w, b2.w, b3.w));
+    q = ivec4(b0.w, b1.w, b2.w, b3.w);
     c.yz = scale * vec4((q << 16) >> 16);
     c.zz = scale * vec4(q >> 16);
     return c;

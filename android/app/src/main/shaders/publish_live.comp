@@ -23,7 +23,7 @@ void main() {
     uint o = PATH_VEC4S * i;
     vec3 v, p = fr.range.w < 1.0 ? between(o, fr.range.w, v) : between(o + 2u, fr.range.w - 1.0, v);
     vec4 now = path[o + 6u], surface = path[o + 7u];
-    uint flags = floatBitsToUint(surface.w);
+    uint flags = uint(surface.w);
     uint clump = (clumpOf[i >> 2] >> ((i & 3u) * 8u)) & 0x1Fu;
     publish(i, p, now.w, v, now.x, now.y, now.z, flags & 3u, (flags >> 8) & 7u, clump, surface.xyz, length(surface.xyz),
             fr.replay.x);
