@@ -42,7 +42,7 @@ private:
     void retarget();
     void letGo(std::unique_lock<std::mutex>& lock);
     void schedule();
-    void onVsync(int64_t frameTimeNs);
+    void onVsync(const AChoreographerFrameCallbackData* data);
 
     Engine engine_;
     mutable std::mutex mutex_;

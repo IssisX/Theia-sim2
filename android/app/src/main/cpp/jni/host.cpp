@@ -13,6 +13,21 @@ namespace theia {
 
 using Clock = std::chrono::steady_clock;  // the same clock Choreographer counts by
 
+namespace {
+// When a picture begun now is meant to appear: at the first refresh of the display that Android still takes it for when
+// it is ready a whole picture's time later. 0 when Android names none.
+int64_t momentFor(const AChoreographerFrameCallbackData* data, int64_t period) {
+    const int64_t ready = AChoreographerFrameCallbackData_getFrameTimeNanos(data) + period * 9 / 10;
+    int64_t moment = 0;
+    for (size_t i = 0, n = AChoreographerFrameCallbackData_getFrameTimelinesLength(data); i < n; ++i) {
+        // Half a refresh of the fastest panel earlier is still after the refresh before.
+        moment = AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(data, i) - 4'000'000;
+        if (AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(data, i) >= ready) break;
+    }
+    return moment;
+}
+}  // namespace
+
 Host::Host(const Engine::Options& options) : engine_(options) {
     std::promise<void> started;
     std::future<void> ready = started.get_future();
@@ -136,13 +151,15 @@ void Host::run(std::promise<void> started) {
 void Host::schedule() {
     if (scheduled_ || !usable_ || !window_) return;
     scheduled_ = true;
-    AChoreographer_postFrameCallback64(
-        choreographer_, [](int64_t t, void* self) { static_cast<Host*>(self)->onVsync(t); }, this);
+    AChoreographer_postVsyncCallback(
+        choreographer_,
+        [](const AChoreographerFrameCallbackData* data, void* self) { static_cast<Host*>(self)->onVsync(data); }, this);
 }
 
-void Host::onVsync(int64_t t) {
+void Host::onVsync(const AChoreographerFrameCallbackData* data) {
     scheduled_ = false;
     if (!window_) return;
+    const int64_t t = AChoreographerFrameCallbackData_getFrameTimeNanos(data);
     // On a panel that refreshes faster than we draw, wait for the refresh the next frame is due at.
     const int64_t period = int64_t(1.0e9 / engine_.targetFps());
     if (t < nextDue_ - 2'000'000) {
@@ -150,7 +167,7 @@ void Host::onVsync(int64_t t) {
         return;
     }
     nextDue_ = t - nextDue_ > period ? t + period : nextDue_ + period;
-    const bool more = engine_.frame(double(t) * 1.0e-9);
+    const bool more = engine_.frame(double(t) * 1.0e-9, momentFor(data, period));
     if (const float fps = engine_.targetFps(); fps != frameRate_) {
         frameRate_ = fps;  // lets the panel slow down with us
         ANativeWindow_setFrameRateWithChangeStrategy(window_, fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT,

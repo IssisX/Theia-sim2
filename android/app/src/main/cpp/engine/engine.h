@@ -109,8 +109,9 @@ public:
     std::vector<uint8_t> readPixels();  // RGBA of the last offscreen frame
 
     // Advances by one display frame. False when nothing moves: sleep until the wake callback.
-    // Without an output it only does physics, and only in the background.
-    bool frame(double now);
+    // Without an output it only does physics, and only in the background. `showAt`: when the picture is meant to appear
+    // if physics runs, in nanoseconds of the monotonic clock; 0 = as soon as it can.
+    bool frame(double now, int64_t showAt = 0);
     double rest() const { return rest_; }  // seconds to leave the GPU alone before the next frame() in the background
     float targetFps() const { return governor_.plan().targetFps; }
 
@@ -167,16 +168,17 @@ public:
 
 private:
     static constexpr uint32_t kMaxMarks = 128;
-    static constexpr uint32_t kStamps = kMaxMarks + 4;  // around every piece of physics, and around the picture
+    static constexpr uint32_t kPictureStamp = kMaxMarks + 2, kStamps = kPictureStamp + 2;  // after those of the physics
     struct Slot {
         VkCommandPool pool = VK_NULL_HANDLE;
-        VkCommandBuffer solve = VK_NULL_HANDLE, draw = VK_NULL_HANDLE;
+        VkCommandBuffer draw = VK_NULL_HANDLE, solve = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         VkQueryPool queries = VK_NULL_HANDLE;
         vk::Buffer state, staging;
         std::vector<GpuSim::Slice> marks;
         bool pending = false, launched = false, running = false;
         bool drawn = false;  // also holds a picture, not only physics
+        bool drawnLast = false;  // after the physics
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
         uint64_t snapA = 0, snapB = 0, membership = 0;  // what the renderer's inputs hold
@@ -199,6 +201,7 @@ private:
     bool editing() const;
     bool hidden() const { return !swapchain_ && !offscreen_.handle; }
     bool workHidden(Slot& s, double dt);
+    bool submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapchain::Frame* output, int64_t showAt, VkFence done);
     bool submitSolver(Slot& s, double dt, VkFence done);
     bool submit(VkCommandBuffer cmd, const vk::Swapchain::Frame* output, VkFence done);
     bool giveUp();
@@ -330,7 +333,8 @@ private:
     float displayHz_ = 120;
     std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
     bool passMeasured_ = false;
-    double drawMs_ = 0, gpuMs_ = 0, waitMs_ = 0;  // waitMs_: the GPU stands still until the window has an image for it
+    double drawMs_ = 0, gpuMs_ = 0, idleMs_ = 0;  // of the GPU, per frame
+    uint64_t gpuEnd_ = 0;                         // when it was through with the frame before, by its own clock
     double windowStart_ = -1, windowTime_ = 0, rate_ = 0, stepRate_ = 0, fps_ = 0;
     uint64_t windowSteps_ = 0, windowFrames_ = 0, totalSteps_ = 0;
     double logFrom_ = 0, logAt_ = -1, logTime_ = 0;  // the first and the last entry of logPace()

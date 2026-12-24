@@ -73,6 +73,7 @@ public:
     uint32_t queueFamily() const { return family_; }
     const VkPhysicalDeviceProperties& properties() const { return props_; }
     double timestampPeriodNs() const { return props_.limits.timestampPeriod; }
+    bool canTimePictures() const { return timesPictures_; }  // whether a window takes the time a picture is meant for
     bool hasTimestamps() const { return timestampBits_ > 0; }
     uint64_t timestampMask() const { return timestampBits_ >= 64 ? ~0ull : (1ull << timestampBits_) - 1; }
     int validationErrors() const { return validationErrors_; }
@@ -136,6 +137,7 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     uint32_t family_ = 0;
     uint32_t timestampBits_ = 0;
+    bool timesPictures_ = false;
     VkPhysicalDeviceProperties props_{};
     VkPhysicalDeviceMemoryProperties memProps_{};
     VkCommandPool immediatePool_ = VK_NULL_HANDLE;

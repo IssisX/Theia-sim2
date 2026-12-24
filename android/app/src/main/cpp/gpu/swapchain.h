@@ -1,6 +1,7 @@
 // Presentation to an Android window (or any other VkSurfaceKHR).
 #pragma once
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "gpu/device.h"
@@ -32,10 +33,19 @@ public:
     };
     // Empty when the swapchain no longer matches the surface or when no image comes; configure() again then.
     std::optional<Frame> acquire(uint32_t slot);
-    bool present(const Frame& frame);
+    bool present(const Frame& frame, int64_t showAt);  // not before that time, in nanoseconds; 0 = any
+
+    // Of the pictures with a time that Android has spoken of since the last call: how many came earlier or later after
+    // that than the one before, which is what looks uneven.
+    struct Beat {
+        uint32_t pictures = 0, off = 0;
+    };
+    Beat takeBeat() { return std::exchange(beat_, {}); }
+    double refreshHz() const;  // of the display at the moment; 0 = unknown
 
 private:
     void release();
+    void countBeat();
 
     Device& device_;
     VkSurfaceKHR surface_;
@@ -46,6 +56,10 @@ private:
     std::vector<VkImageView> views_;
     std::vector<VkSemaphore> rendered_;   // one per image: the presentation engine holds it until re-acquire
     VkSemaphore acquired_[2]{};           // one per frame slot
+    PFN_vkGetPastPresentationTimingGOOGLE pastTimes_ = nullptr;
+    PFN_vkGetRefreshCycleDurationGOOGLE refreshTime_ = nullptr;
+    Beat beat_;
+    int64_t delay_ = 0;  // of the latest picture, in nanoseconds
 };
 
 }  // namespace theia::vk

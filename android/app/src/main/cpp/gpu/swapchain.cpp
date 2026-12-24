@@ -1,6 +1,8 @@
 #include "gpu/swapchain.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdlib>
 
 #include "core/log.h"
 
@@ -17,6 +19,11 @@ Swapchain::Swapchain(Device& device, VkSurfaceKHR surface) : device_(device), su
             if (f.format == wish && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) format_ = f;
     const VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (VkSemaphore& s : acquired_) vkCreateSemaphore(device.handle(), &si, nullptr, &s);
+    if (!device.canTimePictures()) return;
+    pastTimes_ = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
+        vkGetDeviceProcAddr(device.handle(), "vkGetPastPresentationTimingGOOGLE"));
+    refreshTime_ = reinterpret_cast<PFN_vkGetRefreshCycleDurationGOOGLE>(
+        vkGetDeviceProcAddr(device.handle(), "vkGetRefreshCycleDurationGOOGLE"));
 }
 
 Swapchain::~Swapchain() {
@@ -46,7 +53,9 @@ bool Swapchain::configure(uint32_t width, uint32_t height) {
     release();
     VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     ci.surface = surface_;
-    ci.minImageCount = std::max(caps.minImageCount, 3u);
+    // One on display, one waiting for its turn, one in the making, and one to spare: the GPU would stand still if the
+    // display gave an image back a little late.
+    ci.minImageCount = std::max(caps.minImageCount, 4u);
     if (caps.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, caps.maxImageCount);
     ci.imageFormat = format_.format;
     ci.imageColorSpace = format_.colorSpace;
@@ -107,8 +116,11 @@ std::optional<Swapchain::Frame> Swapchain::acquire(uint32_t slot) {
     return f;
 }
 
-bool Swapchain::present(const Frame& f) {
+bool Swapchain::present(const Frame& f, int64_t showAt) {
+    const VkPresentTimeGOOGLE time{0, uint64_t(showAt)};
+    const VkPresentTimesInfoGOOGLE times{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, nullptr, 1, &time};
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    if (showAt > 0 && device_.canTimePictures()) pi.pNext = &times;
     pi.waitSemaphoreCount = 1;
     pi.pWaitSemaphores = &f.rendered;
     pi.swapchainCount = 1;
@@ -116,7 +128,29 @@ bool Swapchain::present(const Frame& f) {
     pi.pImageIndices = &f.index;
     // SUBOPTIMAL only reports the panel rotation that the display controller is handling.
     const VkResult r = vkQueuePresentKHR(device_.queue(), &pi);
+    if (pi.pNext && pastTimes_) countBeat();
     return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
+}
+
+// Android learns when a picture was really shown a few pictures later, and remembers it for the latest ten.
+void Swapchain::countBeat() {
+    std::array<VkPastPresentationTimingGOOGLE, 16> past;
+    uint32_t n = 0;
+    if (pastTimes_(device_.handle(), swapchain_, &n, nullptr) != VK_SUCCESS || !n) return;
+    n = std::min(n, uint32_t(past.size()));
+    if (pastTimes_(device_.handle(), swapchain_, &n, past.data()) < 0) return;
+    for (uint32_t i = 0; i < n; ++i) {
+        const int64_t delay = int64_t(past[i].actualPresentTime - past[i].desiredPresentTime);
+        ++beat_.pictures;
+        beat_.off += std::abs(delay - delay_) > 4'000'000;  // half a refresh of the fastest panel
+        delay_ = delay;
+    }
+}
+
+double Swapchain::refreshHz() const {
+    VkRefreshCycleDurationGOOGLE cycle{};
+    if (!refreshTime_ || refreshTime_(device_.handle(), swapchain_, &cycle) != VK_SUCCESS || !cycle.refreshDuration) return 0;
+    return 1e9 / double(cycle.refreshDuration);
 }
 
 }  // namespace theia::vk

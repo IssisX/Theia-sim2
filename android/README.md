@@ -38,15 +38,16 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Smoothness:** the physics is cut into slices that fit between display frames and stays four steps ahead of the
   picture. The picture runs on its own clock: exactly at the chosen pace while the GPU keeps up, otherwise at the even
   pace it can manage. Between two physics results every particle follows the curve that fits its positions and
-  velocities at both ends, so slow motion has no jumps.
+  velocities at both ends, so slow motion has no jumps. Each picture goes to the GPU ahead of the physics and has its own
+  moment to appear, so the beat stays even on a display that refreshes twice for each of them.
 - **Setup:** changed planets are in the next picture at any particle count. Their density, temperature and surface follow
   from the layers they are built of, so the picture does not wait for the solver. That starts a quarter of a second
   after the last change.
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
-- **Load and heat:** physics gets all GPU time that drawing leaves, and does not wait for the screen: only the picture
-  does, which is handed to the GPU apart from it. When drawing takes too long, its resolution drops; when Android
-  reports that the phone is hot, physics slows down and the screen says so. Android's forecast of heat does not count:
+- **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
+  waits for the screen. When drawing takes too long, its resolution drops; when Android reports that the phone is hot,
+  physics slows down and the screen says so. Android's forecast of heat does not count:
   on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures the phone's GPU
   after every update and picks the most particles that play at normal pace with room to spare.
 - **Vibration** marks impacts as they happen, one buzz for each. Every page of the menu has the switch for it.
@@ -128,6 +129,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 27 recorded frames identical |
+| A stand-in for a phone's display and the way Android feeds it, 60 and 120 Hz, six settings, physics at full speed | 60 pictures per second, at most 2 % of them off the beat; before, 46 to 60 per second and 14 to 58 % off |
 | Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
 | Same run with and without a window, leaving twice, through the impact | all 27 recorded frames identical, 0 validation errors |
 | Background run: heat, Stop, pause at the set hour | as described above |
@@ -208,8 +210,9 @@ From Termux on the phone itself, over wireless debugging:
 ### How it does on the phone
 
 The app keeps notes, at most 256 KB, only on the phone: how long the GPU driver took, every run with its simulated hours,
-steps and pictures per second, the GPU time of each pass, how far energy and spin have drifted and what orbits, the
-temperature and current of the battery, how the app was left, how it ended and, after a crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
+steps and pictures per second, how many of those came off the beat, the GPU time of each pass, how far energy and spin
+have drifted and what orbits, the temperature and current of the battery, how the app was left, how it ended and, after a
+crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
 **Copy report** at the end of the menu's Data page puts the latest 40 KB of that on the clipboard.
 
 From a computer, the same lines can be read while they are written:

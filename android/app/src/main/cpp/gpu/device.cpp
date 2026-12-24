@@ -154,6 +154,8 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     last.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR;
     std::vector<const char*> wanted;
     if (presentable) wanted.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    timesPictures_ = presentable && hasExtension(physical_, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+    if (timesPictures_) wanted.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
     bool givesWay = false;
     for (const char* name : {VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME}) {
         if (givesWay || !hasExtension(physical_, name)) continue;
