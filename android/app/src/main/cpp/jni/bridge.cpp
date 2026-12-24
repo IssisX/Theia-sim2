@@ -25,7 +25,7 @@ std::string text(JNIEnv* env, jstring s) {
 
 // Has the render thread do `job` and waits for it. After false it may still do it later, so `job` must own what it uses.
 bool onRenderThread(Host& h, std::function<void(Engine&)> job) {
-    if (!h.failure().empty()) return false;
+    if (!h.answers()) return false;
     const auto done = std::make_shared<std::promise<void>>();
     h.engine().post([done, job = std::move(job)](Engine& e) {
         job(e);

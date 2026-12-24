@@ -41,7 +41,7 @@ class TheiaApp : Application(), ViewModelStoreOwner {
     }
 
     /**
-     * Ends the run and gives the memory back. That ends [RunService] too, unless a run is just being saved: without
+     * Stops the run and gives the memory back. That ends [RunService] too, as soon as the run is in its file: without
      * the service Android could end the app halfway.
      */
     fun close() {

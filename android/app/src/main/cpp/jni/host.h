@@ -22,6 +22,9 @@ public:
     Engine& engine() { return engine_; }
     // Empty while everything works.
     std::string failure() const;
+    // False when the engine never came up: then nothing that is posted to it gets done. One that has lost the GPU still
+    // hands over what it has recorded.
+    bool answers() const;
 
     // Takes over the caller's reference to `window`; null means there is nothing to draw into.
     // Waits until the render thread has let go of the previous window, because Android frees it

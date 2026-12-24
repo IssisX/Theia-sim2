@@ -376,6 +376,28 @@ TEST("engine/saving does not change the run, and there is nothing to save before
     b.done();
 }
 
+TEST("engine/a GPU that gives up ends a run, but what is recorded of it goes on elsewhere") {
+    Rig a(25.0, 0.017);
+    a.launch();
+    CHECK(a.runTo(0.3));
+    a.engine.device().done(VK_ERROR_DEVICE_LOST, "a test");
+    CHECK(!a.step() && a.engine.mode() == RunMode::Paused);
+    CHECK(!a.engine.published().failure.empty());
+    const size_t moments = a.engine.recorder().size();
+    const double end = a.engine.recorder().endTime();
+    for (int i = 0; i < 5; ++i) CHECK(!a.step());
+    const SavedRun run = throughFile(a);
+    CHECK(run.moments.size() == moments && run.moments.back().time == end);
+
+    Rig b;
+    open(b, run);
+    CHECK(b.engine.mode() == RunMode::Paused && b.engine.published().failure.empty());
+    b.engine.post([](Engine& e) { e.resume(); });
+    CHECK(b.runTo(0.6));
+    CHECK_LT(std::abs(b.telemetry().energyDriftPct), 0.1);
+    b.done();
+}
+
 TEST("engine/the slingshot aims and launches") {
     Rig r;
     Engine& e = r.engine;

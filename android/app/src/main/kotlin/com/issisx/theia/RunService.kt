@@ -28,10 +28,10 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps a run going while the app is out of sight, behind one silent notification that shows how far it is and
- * comes back when it is wiped away: nothing works on unseen. Swiping the app itself away ends the run.
+ * comes back when it is wiped away: nothing works on unseen. Swiping the app itself away stops the run.
  * When the run has ended by itself the service stays, without holding the phone awake: otherwise Android would
  * soon close the app and the result would be gone before anyone has seen it.
- * A run that is just being saved is finished in any case.
+ * A run that is just being written to its file is finished in any case, also after the app was swiped away.
  */
 class RunService : Service() {
     private val scope = MainScope()
@@ -43,6 +43,7 @@ class RunService : Service() {
         }
     }
     private var following = false
+    private var lastStart = 0
 
     override fun onBind(intent: Intent?) = null
 
@@ -58,6 +59,7 @@ class RunService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         val model = app.running  // none when the app was closed just now
         when (intent?.action) {
             STOP -> {
@@ -77,8 +79,8 @@ class RunService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         NativeEngine.note("Swiped away")
-        finish()  // first, or Android would start the service again if it ends the app while the run is being closed
         app.close()
+        finish()
     }
 
     private fun follow(model: SimViewModel) {
@@ -108,7 +110,7 @@ class RunService : Service() {
         }
     }
 
-    /** Ends the service, at once unless a run is just being saved: without it Android could end the app halfway. */
+    /** Ends the service, at once unless a run is just being written: without it Android could end the app halfway. */
     private fun finish() {
         scope.coroutineContext.cancelChildren()  // or it might still show something else
         following = false
@@ -120,7 +122,7 @@ class RunService : Service() {
             }
             NativeEngine.note("The background service ends")
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelf(lastStart)  // not when it has just been started again: Android ends an app for that
         }
     }
 

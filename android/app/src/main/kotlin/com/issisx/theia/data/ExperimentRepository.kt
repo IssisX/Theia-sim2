@@ -25,8 +25,28 @@ class ExperimentRepository(context: Context) {
     /** The file of a saved run. Ids are never used twice, so a file cannot end up with another run. */
     fun file(id: Long) = File(folder, "$id.run")
 
-    /** The run that was on screen and not saved when the app was left. */
-    val kept = File(folder, "kept.run")
+    /** The run that was on screen and not saved when the app was left or closed. */
+    private val kept = File(folder, "kept.run")
+
+    /** Its name from [takeKept] to [putKeptBack]. */
+    private val tried = File(folder, "kept.try")
+
+    fun keep(draft: File): Boolean = draft.renameTo(kept)
+
+    /**
+     * The kept run for opening it, or null when there is none. Should that ever crash the app, the next start does
+     * without: until [putKeptBack] nobody finds it again.
+     */
+    fun takeKept(): File? = tried.takeIf { kept.renameTo(it) }
+
+    fun putKeptBack() {
+        tried.renameTo(kept)
+    }
+
+    fun dropKept() {
+        kept.delete()
+        tried.delete()
+    }
 
     /** Where a run is written to until it is complete. */
     fun draft(): File {
@@ -47,15 +67,16 @@ class ExperimentRepository(context: Context) {
 
     suspend fun rename(id: Long, name: String) = dao.rename(id, name)
 
+    /** The file goes first: a full phone has no room for any change to the database before that. */
     suspend fun delete(id: Long) {
-        dao.delete(id)
         file(id).delete()
+        dao.delete(id)
     }
 
     /** Removes files that belong to no run, left behind when the app was ended in the middle of something. */
-    suspend fun tidy(butKept: Boolean) {
+    suspend fun tidy(but: File?) {
         val found = folder.listFiles().orEmpty()
         val known = dao.ids().map { file(it) }
-        for (f in found) if (f !in known && !(butKept && f == kept)) f.delete()
+        for (f in found) if (f !in known && f != but) f.delete()
     }
 }

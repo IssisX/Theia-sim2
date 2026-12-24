@@ -12,7 +12,7 @@ Swapchain::Swapchain(Device& device, VkSurfaceKHR surface) : device_(device), su
     std::vector<VkSurfaceFormatKHR> formats(n);
     vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical(), surface, &n, formats.data());
     if (n) format_ = formats[0];
-    for (VkFormat wish : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM})  // the last match wins
+    for (VkFormat wish : {VK_FORMAT_B8G8R8A8_UNORM, kWindowFormat})  // the last match wins
         for (const VkSurfaceFormatKHR& f : formats)
             if (f.format == wish && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) format_ = f;
     const VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};

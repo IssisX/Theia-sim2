@@ -30,9 +30,11 @@ import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -50,11 +52,17 @@ import kotlinx.coroutines.withContext
 /** Held by whoever works on the files of saved runs, also while a closed simulator is still writing and the next one starts. */
 private val files = Mutex()
 
-/** How many runs are just being saved, also for simulators that are closed already: each gets its file. */
+/**
+ * How many runs are just being written, saved ones and those that are only kept, also for simulators that are closed
+ * already. Android must not end the app before that is done.
+ */
 internal val saves: StateFlow<Int> get() = savesNow
 private val savesNow = MutableStateFlow(0)
 
-/** Stands for the run in [ExperimentRepository.kept]; saved runs have ids from 1 on. */
+/** Full or broken storage may cost a setting or a name, but never the run that is going on. */
+private val quietly = CoroutineExceptionHandler { _, failure -> NativeEngine.note("Storage: $failure") }
+
+/** Stands for the run that [ExperimentRepository.keep] has put aside; saved runs have ids from 1 on. */
 private const val KEPT = 0L
 
 /**
@@ -114,27 +122,28 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             window?.run { NativeEngine.setSurface(engine, surface, width, height, pxPerDp) }
             ready.complete(Unit)
         }
-        viewModelScope.launch {
+        viewModelScope.launch(quietly) {
             runs.experiments.collect { list -> ui.update { it.copy(experiments = list) } }
         }
     }
 
     /**
-     * Call once after the start: with what [left] was when Android has ended the app out of sight since then, which
-     * brings its run back, and with null when the app starts afresh.
+     * Call once after the start, with what [left] was when Android has ended the app out of sight since then, or else
+     * with null. Brings back the saved run that was on screen then, or a run that was not saved, however the app ended.
      */
     internal fun begin(left: Long?) {
-        viewModelScope.launch {
+        viewModelScope.launch(quietly) {
             ready.await()
-            if (left != null) {
-                val file = if (left == KEPT) runs.kept else runs.file(left)
-                if (io { file.exists() }) open(file, left)
-            }
-            files.withLock { io { runs.tidy(butKept = left == KEPT) } }
+            val untouched = moves
+            val run = left ?: KEPT
+            val file = files.withLock { io { if (run == KEPT) runs.takeKept() else runs.file(run).takeIf { it.exists() } } }
+                .takeIf { moves == untouched }
+            if (file != null) open(file, run)
+            files.withLock { io { runs.tidy(but = file) } }
         }
     }
 
-    /** Which run is on screen: the id of a saved one, or [KEPT] for one that is only [keep]ed. */
+    /** Which run is on screen: the id of a saved one, or [KEPT] for one that is only put aside. */
     internal val left: Long get() = ui.value.currentExperimentId ?: KEPT
 
     override fun onCleared() {
@@ -146,12 +155,19 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.command(closing, Command.PAUSE.ordinal, 0.0)
         // Swiped away, the app may still have its window for a while.
         if (window != null) NativeEngine.setSurface(closing, null, 0, 0, 1f)
-        // Waits for the GPU and for a run that is just being saved, which must not hold up the screen.
-        CoroutineScope(Dispatchers.IO).launch {
+        val copies = if (unsaved && !kept) 1 else 0
+        savesNow.update { it + copies }
+        // Waits for the GPU and for a run that is just being written, which must not hold up the screen. In line for
+        // the files from now on, so that a simulator that is opened next finds them as they will stay.
+        MainScope().launch(start = CoroutineStart.UNDISPATCHED) {
             files.withLock {
-                NativeEngine.destroy(closing)
-                runs.kept.delete()
+                if (unsaved && !kept) putAside(closing)
+                io {
+                    if (unsaved) runs.putKeptBack() else runs.dropKept()
+                    NativeEngine.destroy(closing)
+                }
             }
+            savesNow.update { it - copies }
         }
     }
 
@@ -186,6 +202,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     /** Runs while the app is on screen. The caller's context must have a frame clock. */
     internal suspend fun follow(displayHz: () -> Float) {
         ready.await()
+        onScreen.value = true
         try {
             coroutineScope {
                 launch { followHeat(displayHz) }
@@ -198,10 +215,13 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                 moving.collectLatest { on -> while (on) withFrameMillis { onFrame(SystemClock.uptimeMillis()) } }
             }
         } finally {
+            onScreen.value = false
             haptics.rest()
             save { it.copy(lastParams = ui.value.params) }
         }
     }
+
+    private val onScreen = MutableStateFlow(false)
 
     private suspend fun followHeat(displayHz: () -> Float) = watchHeat(getApplication()) { status ->
         if (engine != 0L) NativeEngine.setConditions(engine, status, displayHz())
@@ -243,14 +263,17 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         }
         heat.cancel()
         keep()
+        saves.first { it == 0 }
     }
 
     /** Whether there is a run that goes on by itself. */
     internal fun goesOn(): Boolean {
         read()
         if (engine == 0L || ui.value.fatalError != null) return false
-        if (SystemClock.uptimeMillis() < expectedBy) return expected
-        return ui.value.telemetry.run { mode == RunMode.RUNNING || launchPending }
+        val t = ui.value.telemetry
+        // Without particles the engine still waits for the GPU driver, and what the buttons asked for waits with it.
+        if (t.particles == 0 || SystemClock.uptimeMillis() < expectedBy) return expected
+        return t.mode == RunMode.RUNNING || t.launchPending
     }
 
     /** What a button has just asked for. The engine reports it a moment later, maybe after the app has been left. */
@@ -276,7 +299,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     private fun read() {
         if (engine == 0L) return
-        if (reads++ % 10 == 0) NativeEngine.failure(engine)?.let { why -> ui.update { it.copy(fatalError = why) } }
+        if (reads++ % 10 == 0 && ui.value.fatalError == null) NativeEngine.failure(engine)?.let(::giveUp)
         val s = decodeState(values, NativeEngine.read(engine, values))
         latest = s
         if (unconfirmed == s.params || SystemClock.uptimeMillis() > confirmBy) unconfirmed = null
@@ -303,6 +326,16 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     private var measured = 0
+
+    /** The GPU does no more. What is recorded of a run does not depend on it, so the next start can bring that back. */
+    private fun giveUp(why: String) {
+        ui.update { it.copy(fatalError = why) }
+        keep()
+        viewModelScope.launch {
+            saves.first { it == 0 }
+            if (kept) ui.update { it.copy(fatalError = "$why Your run is kept: it is there again when you open the app the next time.") }
+        }
+    }
 
     /** Once a minute while a run goes on, and every ten minutes in the end. */
     private fun noteHeat(running: Boolean) {
@@ -343,7 +376,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     private fun save(change: (AppSettings) -> AppSettings) {
-        viewModelScope.launch { store.update(change) }
+        viewModelScope.launch(quietly) { store.update(change) }
     }
 
     // --- Actions --------------------------------------------------------------------------------
@@ -421,7 +454,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         send(Command.SOFTNESS, softness.toDouble())
         // A drag brings many of these; only where it ends needs to be remembered.
         softnessSave?.cancel()
-        softnessSave = viewModelScope.launch {
+        softnessSave = viewModelScope.launch(quietly) {
             delay(400)
             store.update { it.copy(softness = softness) }
         }
@@ -523,47 +556,53 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             read()
             moveOn()
             kept = id == KEPT
+            if (kept) viewModelScope.launch {
+                delay(10_000)  // by then it has not crashed the app
+                files.withLock { if (kept) io { runs.putKeptBack() } }
+            }
             ui.update { it.copy(currentExperimentId = id.takeIf { it != KEPT }, aiming = false) }
             watch()
         }
         result
     }
 
-    /**
-     * Android may end an app that is out of sight and does nothing. What is on screen then and not saved goes into a
-     * file of its own, so that [begin] can bring it back.
-     */
+    /** Android may end an app that is out of sight and does nothing, so what is on screen is put aside before. */
     private fun keep() {
         val e = engine
         if (!keepable) return
+        val now = moves
+        savesNow.update { it + 1 }
         viewModelScope.launch {
             withContext(NonCancellable) {
-                files.withLock {
-                    if (!keepable) return@withLock  // saved or closed meanwhile
-                    val now = moves
-                    val draft = io { runs.draft() }
-                    val captured = io { NativeEngine.captureRun(e) }
-                    if (captured == 0L) return@withLock
-                    val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path) }]
-                    kept = result == RunFile.OK && now == moves && io { draft.renameTo(runs.kept) }
-                    if (!kept) io { draft.delete() }
-                    NativeEngine.note("Kept in case Android ends the app: $result")
-                }
+                // Unless it has gone on or was saved or the app closed while another run was still being written.
+                files.withLock { if (keepable && now == moves) putAside(e) }
+                savesNow.update { it - 1 }
             }
         }
+    }
+
+    /** Writes the run of engine [e] to a file of its own, where [begin] finds it. Only for holders of [files]. */
+    private suspend fun putAside(e: Long) {
+        val now = moves
+        val draft = io { runs.draft() }
+        val captured = io { NativeEngine.captureRun(e) }
+        if (captured == 0L) return
+        val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path) }]
+        kept = result == RunFile.OK && now == moves && io { runs.keep(draft) }
+        if (!kept) io { draft.delete() }
+        NativeEngine.note("Kept for the next start: $result")
     }
 
     /** The copy is of no use any more: the run has gone on or is saved. It can take gigabytes. */
     private fun dropKept() {
         if (!kept) return
         kept = false
-        viewModelScope.launch { files.withLock { io { runs.kept.delete() } } }
+        viewModelScope.launch { files.withLock { io { runs.dropKept() } } }
     }
 
     private var kept = false
-    private val keepable: Boolean
-        get() = engine != 0L && !kept &&
-            ui.value.run { currentExperimentId == null && telemetry.mode != RunMode.STAGED && fatalError == null }
+    private val unsaved: Boolean get() = ui.value.run { currentExperimentId == null && telemetry.mode != RunMode.STAGED }
+    private val keepable: Boolean get() = engine != 0L && !kept && unsaved
 
     /** Does [work] on the file of a run unless one is being worked on already, and shows for a while why it failed. */
     private fun filing(what: Filing, work: suspend (engine: Long) -> RunFile) {
@@ -590,6 +629,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             NativeEngine.note("$what: $result after ${(SystemClock.uptimeMillis() - began) / 1000.0} s")
             ui.update { it.copy(filing = null, fileProblem = fileProblem(what, result)) }
             problemShown = launch {
+                onScreen.first { it }  // out of sight it would pass unread
                 delay(10_000)
                 ui.update { it.copy(fileProblem = null) }
             }
@@ -601,12 +641,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private suspend fun <T> io(work: suspend () -> T): T = withContext(Dispatchers.IO) { work() }
 
     override fun renameExperiment(id: Long, name: String) {
-        viewModelScope.launch { runs.rename(id, name) }
+        viewModelScope.launch(quietly) { runs.rename(id, name) }
     }
 
     override fun deleteExperiment(id: Long) {
         if (ui.value.currentExperimentId == id) moveOn()
-        viewModelScope.launch { withContext(NonCancellable) { io { runs.delete(id) } } }
+        viewModelScope.launch(quietly) { withContext(NonCancellable) { io { runs.delete(id) } } }
     }
 
     override fun copyReport() = tap {

@@ -71,10 +71,12 @@ bool Engine::init(const std::vector<const char*>& extensions, bool presentable) 
     try {
         sortPipelines_ = std::make_unique<RadixSortPipelines>(device_);
         sim_ = std::make_unique<GpuSim>(device_, *sortPipelines_);
+        THEIA_LOGI("Shaders of the physics ready after %.2f s", secondsSince(began));
+        // Not when the window comes: it can take seconds, and whoever takes a window away waits for what is going on.
+        if (presentable) ensureRenderer(vk::kWindowFormat);
     } catch (const vk::Refused&) {
         return false;
     }
-    THEIA_LOGI("Shaders of the physics ready after %.2f s", secondsSince(began));
     for (Slot& s : slots_) {
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = device_.queueFamily();
@@ -217,14 +219,16 @@ std::vector<uint8_t> Engine::readPixels() {
     return out;
 }
 
-// Sizes everything that depends on the output or on the governor's render scale.
-void Engine::prepareTargets() {
+// Sizes everything that depends on the output or on the governor's render scale. False when the window gives nothing to
+// draw into: what is left from before has another size.
+bool Engine::prepareTargets() {
     const float scale = options_.renderScale > 0 ? options_.renderScale : governor_.plan().renderScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
-    if (!reconfigure_ && scale == scale_ && liquid == skinReady_) return;
+    if (!reconfigure_ && scale == scale_ && liquid == skinReady_) return true;
     drain();
+    if (device_.lost()) return false;
     if (reconfigure_ && swapchain_) {
-        if (!swapchain_->configure(width_, height_)) return;
+        if (!swapchain_->configure(width_, height_)) return false;
         width_ = swapchain_->width();
         height_ = swapchain_->height();
     }
@@ -233,6 +237,7 @@ void Engine::prepareTargets() {
     skinReady_ = liquid;
     renderer_->resize(width_, height_, scale, liquid);
     camera_.setViewport(float(width_), float(height_));
+    return true;
 }
 
 // --- Frame ----------------------------------------------------------------------------------------
@@ -246,8 +251,10 @@ bool Engine::frame(double now) {
     if (s.pending) collect(s);
     takeAnalysis();
     runCommands();
+    if (device_.lost()) return giveUp();
     if (!renderer_ || hidden()) {
         const bool more = renderer_ && workHidden(s, dt);
+        if (device_.lost()) return giveUp();
         asleep_ = !more;
         if (asleep_ || now - lastPublish_ >= kPublishEvery) publish();
         return more;
@@ -267,12 +274,12 @@ bool Engine::frame(double now) {
     gov.displayHz = displayHz_;
     gov.thermalStatus = thermalStatus_;
     governor_.update(gov);
-    prepareTargets();
+    const bool ready = prepareTargets();
     prepareSolver();
     advanceReplay(dt);
 
     std::optional<vk::Swapchain::Frame> output;
-    if (swapchain_ && !(output = swapchain_->acquire(index))) {
+    if (!ready || (swapchain_ && !(output = swapchain_->acquire(index)))) {
         reconfigure_ = true;
         asleep_ = false;
         return true;
@@ -313,7 +320,7 @@ bool Engine::frame(double now) {
     vkCmdWriteTimestamp2(s.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, uint32_t(s.marks.size()) + 2);
     vkEndCommandBuffer(s.cmd);
 
-    if (!submit(s, output ? &*output : nullptr)) return false;
+    if (!submit(s, output ? &*output : nullptr)) return giveUp();
     s.drawn = true;
     if (output && !swapchain_->present(*output)) reconfigure_ = true;
     ++frame_;
@@ -365,15 +372,16 @@ bool Engine::submit(Slot& s, const vk::Swapchain::Frame* output) {
         si.pWaitSemaphoreInfos = &wait;
         si.pSignalSemaphoreInfos = &signal;
     }
-    if (const VkResult r = vkQueueSubmit2(device_.queue(), 1, &si, s.fence); r != VK_SUCCESS) {
-        THEIA_LOGE("vkQueueSubmit2 failed: %d", int(r));
-        std::lock_guard lock(publishMutex_);
-        published_.failure = "The graphics driver stopped responding. Restart the app to continue.";
-        asleep_ = true;
-        return false;
-    }
-    s.pending = true;
-    return true;
+    s.pending = device_.done(vkQueueSubmit2(device_.queue(), 1, &si, s.fence), "vkQueueSubmit2");
+    return s.pending;
+}
+
+// Without the GPU there is nothing left to do but to say so. The recording is still there for capture().
+bool Engine::giveUp() {
+    pause();
+    asleep_ = true;
+    publish();
+    return false;
 }
 
 // Physics without a picture, one portion per call. False when there is nothing left to do.
@@ -444,9 +452,10 @@ void Engine::drain() {
 }
 
 void Engine::collect(Slot& s) {
-    vkWaitForFences(device_.handle(), 1, &s.fence, VK_TRUE, UINT64_MAX);
-    vkResetFences(device_.handle(), 1, &s.fence);
     s.pending = false;
+    // What a GPU leaves behind that has given up is no result.
+    if (!device_.done(vkWaitForFences(device_.handle(), 1, &s.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) return;
+    vkResetFences(device_.handle(), 1, &s.fence);
 
     std::array<uint64_t, kMaxMarks + 3> t;
     const uint32_t marks = uint32_t(s.marks.size()), stamps = marks + (s.drawn ? 3 : 2);
@@ -923,13 +932,14 @@ void Engine::continueFrom(const Snapshot& at) {
 void Engine::recordPresent() {
     drain();
     // Nothing has happened since the last recorded moment, as in a run that was only opened.
-    if (work_ != Work::None || launchNow_ || (cyclesDone_ == 0 && !recorder_.empty())) return;
+    if (device_.lost() || work_ != Work::None || launchNow_ || (cyclesDone_ == 0 && !recorder_.empty())) return;
     const vk::Buffer& state = slots_[0].state;      // free while the GPU is idle
     auto run = [&](const std::function<void(VkCommandBuffer)>& record) {
         device_.immediate([&](VkCommandBuffer cmd) {
             record(cmd);
             copyState(cmd, state);
         });
+        if (device_.lost()) return;
         device_.invalidate(state);
         live_ = *state.as<gpu::SimState>();
         takeSnapshots(live_);
@@ -1378,10 +1388,15 @@ void Engine::logPace() {
             std::snprintf(one, sizeof one, " %s %.2f", GpuSim::passName(GpuSim::Pass(p)), passNs_[size_t(p)] * n * 1e-6);
             passes += one;
         }
-        THEIA_LOGI("%.0fk at %.2f h: %.3f h/s of %.3f, %.0f steps/s, %.0f %s/s, GPU %.1f ms, %.1f drawing at %.2f, heat %d, passes%s",
-                   n / 1000, units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
+        char drawing[96] = "";
+        if (!hidden()) {
+            std::snprintf(drawing, sizeof drawing, ", %.1f drawing %ux%u at %.2f, softness %.2f%s", drawMs_, width_, height_, scale_,
+                          softness_, skinReady_ ? ", liquid skin" : "");
+        }
+        THEIA_LOGI("%.0fk at %.2f h: %.3f h/s of %.3f, %.0f steps/s, %.0f %s/s, GPU %.1f ms%s, heat %d, passes%s", n / 1000,
+                   units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
                    double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
-                   hidden() ? hiddenMs_ : gpuMs_, hidden() ? 0.0 : drawMs_, scale_, thermalStatus_, passes.c_str());
+                   hidden() ? hiddenMs_ : gpuMs_, drawing, thermalStatus_, passes.c_str());
     }
     logAt_ = now_;
     logTime_ = liveTime_;
@@ -1481,8 +1496,8 @@ void Engine::publish() {
     }
     p.shockCurve = shockCurve_;
 
+    if (device_.lost()) p.failure = "The graphics driver stopped responding.";
     std::lock_guard lock(publishMutex_);
-    p.failure = std::move(published_.failure);
     published_ = std::move(p);
 }
 

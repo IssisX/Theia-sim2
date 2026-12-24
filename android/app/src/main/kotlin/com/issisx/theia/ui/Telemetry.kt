@@ -77,7 +77,7 @@ internal fun DataPage(screen: Screen, wide: Boolean) {
         }
     }
     BodyList(screen, wide)
-    Button("Copy report", screen.actions::copyReport, kind = ButtonKind.QUIET)
+    Button("Copy report", screen.actions::copyReport)
 }
 
 private fun kindColor(kind: BodyKind): Color = when (kind) {

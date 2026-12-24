@@ -16,7 +16,7 @@ namespace {
 // threads are in it, and for a moment there can be two simulators: one that closes and one that opens.
 std::mutex compiler;
 
-// Vulkan errors past initialization (device loss, exhausted memory) are not recoverable here.
+// For what fails past initialization only when memory is exhausted, which is not recoverable here.
 void check(VkResult r, const char* what) {
     if (r == VK_SUCCESS) return;
     THEIA_LOGE("%s failed: VkResult %d", what, int(r));
@@ -580,9 +580,15 @@ void Device::endImmediate(VkCommandBuffer cmd) {
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
-    check(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), "vkQueueSubmit");
-    check(vkQueueWaitIdle(queue_), "vkQueueWaitIdle");
+    if (done(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), "vkQueueSubmit")) done(vkQueueWaitIdle(queue_), "vkQueueWaitIdle");
     vkFreeCommandBuffers(device_, immediatePool_, 1, &cmd);
+}
+
+bool Device::done(VkResult result, const char* what) {
+    if (result == VK_SUCCESS) return true;
+    if (!lost_) THEIA_LOGE("%s failed: %d. The GPU has given up", what, int(result));
+    lost_ = true;
+    return false;
 }
 
 void barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,

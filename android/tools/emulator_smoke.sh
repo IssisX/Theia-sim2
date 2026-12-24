@@ -256,7 +256,7 @@ press "Save run" Saved
 seen+=("saving")
 press "Close menu"
 
-# --- Closing the app ends the run, and the saved one is there afterward ---
+# --- Closing the app ends the run, and it is there afterward, as is the saved one ---
 cover() { adb shell wm size 484x1188; adb shell wm density 210; sleep 10; }
 cover
 press Resume
@@ -265,8 +265,13 @@ moves_on "" > /dev/null
 adb shell am stack remove "$(task)"
 ended "when the app is closed from the home screen"
 
+adb shell am start -W -n "$activity" > /dev/null
+if opened=$(logged "Opened a run" 60); then echo "::notice title=Run from before::${opened##*: }"; else exit 1; fi
+locate Resume > /dev/null
+sleep 5
+shot 2-there-again
+seen+=("a run that was never saved is there again at the next start")
 load
-if opened=$(logged "Opened a run" 60); then echo "::notice title=Saved run::${opened##*: }"; else exit 1; fi
 sleep 5
 shot 2-loaded
 alive "after loading"
@@ -304,7 +309,7 @@ press Resume
 sleep 5
 press Pause
 go_home
-logged "Kept in case" 60
+logged "Kept for the next start" 60
 adb shell am kill "$app"
 sleep 3
 if [ -n "$(adb shell pidof "$app" || true)" ]; then

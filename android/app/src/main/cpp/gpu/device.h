@@ -108,7 +108,13 @@ public:
         record(cmd);
         endImmediate(cmd);
     }
-    void waitIdle() const { vkDeviceWaitIdle(device_); }
+    void waitIdle() { done(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle"); }
+    // For the result of everything that gives the GPU work or waits for it. False when the GPU has given up, as after a
+    // crash of its own.
+    bool done(VkResult result, const char* what);
+    // The GPU has given up. What it was working on is lost and nothing gets done from here on, but nothing hangs either,
+    // and what the app itself holds is as good as before.
+    bool lost() const { return lost_; }
 
 private:
     std::string driverVersion() const;
@@ -139,6 +145,7 @@ private:
     bool hadPipelines_ = false;
     std::map<std::string, int> crashes_;  // of the driver, by the program it was translating
     std::string error_;
+    bool lost_ = false;
     int validationErrors_ = 0;
 };
 

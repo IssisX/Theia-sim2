@@ -35,6 +35,11 @@ std::string Host::failure() const {
     return engine_.published().failure;
 }
 
+bool Host::answers() const {
+    std::lock_guard lock(mutex_);
+    return initError_.empty();
+}
+
 void Host::setWindow(ANativeWindow* window, uint32_t width, uint32_t height, float pxPerDp) {
     std::unique_lock lock(mutex_);
     if (retarget_ && wanted_.window) ANativeWindow_release(wanted_.window);  // was never picked up

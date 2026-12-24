@@ -71,11 +71,12 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   app's own controls, which Android draws, need not wait until a portion of physics is through.
 - **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
   drawing. A silent notification shows how far it is and has a Stop button. **Swiping the app away from the recent apps
-  ends the run.** At every full 24 simulated hours the run pauses by itself. Heat protection stays on. The run also
-  survives Android closing the app's window.
-- **Paused and left:** Android may end an app that is out of sight and does nothing. A paused run is therefore written
-  to a file when you leave, and is back as you left it when Android had to do that. A run that is still going when that
-  happens is lost. Swiping the app away drops whatever is not saved.
+  stops the run and closes the app.** At every full 24 simulated hours the run pauses by itself. Heat protection stays
+  on. The run also survives Android closing the app's window.
+- **Nothing to lose:** the run on screen is there again at the next start, paused, also when it was never saved. It is
+  written to a file when the app is closed, when you leave it paused, and when the GPU driver stops responding, so it
+  also outlives a restart of the phone and an update. Only a run that is still going when the app crashes or the phone
+  shuts down is lost. "New setup" in the menu clears it.
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.
@@ -84,11 +85,11 @@ The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Fo
 
 Every push runs the solver tests, the Kotlin tests, lint, the APK build and an APK check on GitHub. The solver
 and the renderer run there and on the development machine on Mesa's CPU Vulkan driver, not on a phone GPU.
-With `[emulator]` in its message, a commit also starts the app in an emulator there, which takes a quarter of an hour.
+With `[emulator]` in its message, a commit also starts the app in an emulator there, which takes about 13 minutes.
 
 | Checked | Result |
 | --- | --- |
-| 70 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
+| 71 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
 | 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -103,7 +104,8 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | A stand-in GPU driver that refuses one of the app's shaders, or crashes on it | the app goes around it by asking in two other ways, with the shader as it was before optimization and without the driver's own optimizer: at once, or after a crash from the next start on; if all fail, the screen names the shader |
 | Solver, engine and camera tests with every shader in that second form | all pass |
 | A run of 250,000 particles saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
-| The app's own logic for saving, loading, deleting, leaving and closing, and its background service, with stand-ins for Android | every step as described above, also with a damaged file, a full database, the app ended by Android while a run was paused, and the app left, stopped, swiped away or opened again in the middle of a save |
+| The app's own logic for saving, loading, deleting, leaving and closing, and its background service, with stand-ins for Android | every step as described above, also with a damaged file, a full phone, a GPU driver that gives up, the app ended by Android or by a restart of the phone, and the app left, stopped, swiped away or opened again while a run is still being written |
+| A stand-in GPU that gives up at eight different moments of a run | the run is kept to its last recorded moment each time; before, the app crashed each time |
 | The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |

@@ -197,6 +197,7 @@ private:
     bool hidden() const { return !swapchain_ && !offscreen_.handle; }
     bool workHidden(Slot& s, double dt);
     bool submit(Slot& s, const vk::Swapchain::Frame* output);
+    bool giveUp();
     void recordSolver(VkCommandBuffer cmd, Slot& s, double dt);
     void copyState(VkCommandBuffer cmd, const vk::Buffer& to);
     void advanceReplay(double dt);
@@ -206,7 +207,7 @@ private:
     void fillUniforms(uint32_t index, const CameraMatrices& m);
     Renderer::Counts paintOverlays(uint32_t index, const CameraMatrices& m);
     void ensureRenderer(VkFormat format);
-    void prepareTargets();
+    bool prepareTargets();
     void feel(double strength);
     void publish();
     void logPace();

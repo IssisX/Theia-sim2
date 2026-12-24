@@ -7,6 +7,8 @@
 
 namespace theia::vk {
 
+constexpr VkFormat kWindowFormat = VK_FORMAT_R8G8B8A8_UNORM;  // preferred, and on offer for every Android window
+
 class Swapchain {
 public:
     // Takes ownership of the surface.
