@@ -281,7 +281,7 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.drawMs = drawMs_;
     gov.drawShare = 0.85;
     gov.hardBalls = softness_ < 0.05f;
-    gov.simulating = mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0);
+    gov.simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
     gov.displayHz = displayHz_;
     gov.thermalStatus = thermalStatus_;
     gov.share = share_;
@@ -421,7 +421,7 @@ bool Engine::workHidden(Slot& s, double dt) {
         THEIA_LOGI("Background run paused at %.2f h", units::hours(liveTime_));
         mode_ = RunMode::Paused;
     }
-    if (!background_ || (mode_ != RunMode::Running && !launchPending_)) {
+    if (!background_ || held() || (mode_ != RunMode::Running && !launchPending_)) {
         drain();
         takeAnalysis();
         return false;
@@ -463,8 +463,9 @@ void Engine::setBackground(bool on) {
 }
 
 bool Engine::animating() const {
-    return mode_ == RunMode::Running || playing_ || stageDirty_ || drifted_ || work_ != Work::None || launchPending_ ||
-           (mode_ == RunMode::Staged && settleLeft_ > 0) || grabbing_ || reconfigure_ || !camera_.settled() ||
+    const bool working = mode_ == RunMode::Running || stageDirty_ || drifted_ || work_ != Work::None || launchPending_ ||
+                         (mode_ == RunMode::Staged && settleLeft_ > 0);
+    return (working && !held()) || playing_ || grabbing_ || reconfigure_ || !camera_.settled() ||
            !analyzer_.idle() || gridFade_ != float((overlays_ & OVERLAY_GRID) != 0) ||
            rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0) ||
            newsFade_ < 1;
@@ -660,7 +661,7 @@ void Engine::start() {
 }
 
 void Engine::prepareSolver() {
-    if (mode_ != RunMode::Staged) return;
+    if (mode_ != RunMode::Staged || held()) return;
     if (stageDirty_) applyStaging();
     // Moved bodies start over from their pristine arrangement, so equal parameters give equal runs.
     if (drifted_ && !grabbing_ && work_ == Work::None && !editing()) work_ = Work::Upload;
@@ -732,6 +733,19 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     auto stamp = [&] { vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, query++); };
     s.marks.clear();
     s.launched = false;
+    auto finish = [&] {
+        stamp();
+        copyState(cmd, s.state);
+        s.runId = runId_;
+        s.cyclesDone = cyclesDone_;
+        s.ready = sim_->cycleReady();
+        s.running = mode_ != RunMode::Staged;
+    };
+    if (held()) {  // what is due stays due
+        stamp();
+        finish();
+        return;
+    }
 
     if (ackPending_) sim_->recordSnapshotAck(cmd, snapshotsTaken_);
     if (intervalPending_) sim_->recordSnapshotInterval(cmd, recorder_.interval());
@@ -833,12 +847,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         liveShown_ = std::max(liveShown_, next + (exact - next) * ease(kClockNews, dt));
     }
 
-    stamp();
-    copyState(cmd, s.state);
-    s.runId = runId_;
-    s.cyclesDone = cyclesDone_;
-    s.ready = sim_->cycleReady();
-    s.running = mode_ != RunMode::Staged;
+    finish();
 }
 
 void Engine::pause() {
@@ -857,7 +866,7 @@ void Engine::resume() {
 
 void Engine::setSpeed(float speed) { speed_ = std::clamp(speed, 0.02f, 1000.0f); }
 
-void Engine::setShare(float share) { share_ = std::clamp(share, 0.1f, 1.0f); }
+void Engine::setShare(float share) { share_ = share > 0 ? std::clamp(share, 0.1f, 1.0f) : 0.0f; }
 
 void Engine::reset() {
     mode_ = RunMode::Staged;

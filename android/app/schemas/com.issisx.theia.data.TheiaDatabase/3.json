@@ -1,0 +1,334 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 3,
+    "identityHash": "54edb5e13563a12711ba7f8f09926a09",
+    "entities": [
+      {
+        "tableName": "experiments",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `savedAtMillis` INTEGER NOT NULL, `particles` INTEGER NOT NULL, `hours` REAL NOT NULL, `branchedAtHours` REAL, `param_angleDeg` REAL NOT NULL, `param_velocity` REAL NOT NULL, `param_massRatio` REAL NOT NULL, `param_coreFraction` REAL NOT NULL, `param_coolingBoost` REAL NOT NULL, `param_seed` INTEGER NOT NULL, `param_particles` INTEGER NOT NULL, `param_earthSpin` REAL NOT NULL DEFAULT 0, `param_theiaSpin` REAL NOT NULL DEFAULT 0, `custom_x` REAL, `custom_y` REAL, `custom_z` REAL, `custom_vx` REAL, `custom_vy` REAL, `custom_vz` REAL, `out_diskMassLunar` REAL NOT NULL, `out_diskIronPct` REAL NOT NULL, `out_escapingPct` REAL NOT NULL, `out_peakTempK` REAL NOT NULL, `out_moonSeedMassLunar` REAL NOT NULL, `out_planetMass` REAL NOT NULL, `out_energyDriftPct` REAL NOT NULL, `out_angularMomentumDriftPct` REAL NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "savedAtMillis",
+            "columnName": "savedAtMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "particles",
+            "columnName": "particles",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hours",
+            "columnName": "hours",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "branchedAtHours",
+            "columnName": "branchedAtHours",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "params.angleDeg",
+            "columnName": "param_angleDeg",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.velocity",
+            "columnName": "param_velocity",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.massRatio",
+            "columnName": "param_massRatio",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.coreFraction",
+            "columnName": "param_coreFraction",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.coolingBoost",
+            "columnName": "param_coolingBoost",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.seed",
+            "columnName": "param_seed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.particles",
+            "columnName": "param_particles",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.earthSpin",
+            "columnName": "param_earthSpin",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "params.theiaSpin",
+            "columnName": "param_theiaSpin",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "custom.x",
+            "columnName": "custom_x",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "custom.y",
+            "columnName": "custom_y",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "custom.z",
+            "columnName": "custom_z",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "custom.vx",
+            "columnName": "custom_vx",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "custom.vy",
+            "columnName": "custom_vy",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "custom.vz",
+            "columnName": "custom_vz",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "outcome.diskMassLunar",
+            "columnName": "out_diskMassLunar",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.diskIronPct",
+            "columnName": "out_diskIronPct",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.escapingPct",
+            "columnName": "out_escapingPct",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.peakTempK",
+            "columnName": "out_peakTempK",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.moonSeedMassLunar",
+            "columnName": "out_moonSeedMassLunar",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.planetMass",
+            "columnName": "out_planetMass",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.energyDriftPct",
+            "columnName": "out_energyDriftPct",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.angularMomentumDriftPct",
+            "columnName": "out_angularMomentumDriftPct",
+            "affinity": "REAL",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "lab_crashes",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `hours` REAL NOT NULL, `seconds` REAL NOT NULL, `fate` INTEGER NOT NULL, `param_angleDeg` REAL NOT NULL, `param_velocity` REAL NOT NULL, `param_massRatio` REAL NOT NULL, `param_coreFraction` REAL NOT NULL, `param_coolingBoost` REAL NOT NULL, `param_seed` INTEGER NOT NULL, `param_particles` INTEGER NOT NULL, `param_earthSpin` REAL NOT NULL DEFAULT 0, `param_theiaSpin` REAL NOT NULL DEFAULT 0, `out_diskMassLunar` REAL NOT NULL, `out_diskIronPct` REAL NOT NULL, `out_escapingPct` REAL NOT NULL, `out_peakTempK` REAL NOT NULL, `out_moonSeedMassLunar` REAL NOT NULL, `out_planetMass` REAL NOT NULL, `out_energyDriftPct` REAL NOT NULL, `out_angularMomentumDriftPct` REAL NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hours",
+            "columnName": "hours",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seconds",
+            "columnName": "seconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fate",
+            "columnName": "fate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.angleDeg",
+            "columnName": "param_angleDeg",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.velocity",
+            "columnName": "param_velocity",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.massRatio",
+            "columnName": "param_massRatio",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.coreFraction",
+            "columnName": "param_coreFraction",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.coolingBoost",
+            "columnName": "param_coolingBoost",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.seed",
+            "columnName": "param_seed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.particles",
+            "columnName": "param_particles",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "params.earthSpin",
+            "columnName": "param_earthSpin",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "params.theiaSpin",
+            "columnName": "param_theiaSpin",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "outcome.diskMassLunar",
+            "columnName": "out_diskMassLunar",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.diskIronPct",
+            "columnName": "out_diskIronPct",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.escapingPct",
+            "columnName": "out_escapingPct",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.peakTempK",
+            "columnName": "out_peakTempK",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.moonSeedMassLunar",
+            "columnName": "out_moonSeedMassLunar",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.planetMass",
+            "columnName": "out_planetMass",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.energyDriftPct",
+            "columnName": "out_energyDriftPct",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome.angularMomentumDriftPct",
+            "columnName": "out_angularMomentumDriftPct",
+            "affinity": "REAL",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '54edb5e13563a12711ba7f8f09926a09')"
+    ]
+  }
+}

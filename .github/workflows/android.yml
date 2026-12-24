@@ -79,7 +79,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           if [ -n "$(git status --porcelain app/schemas)" ]; then
-            for f in app/schemas/*/*.json; do echo "::error title=Commit the exported schema $f::$(jq -c . "$f" | sed 's/%/%25/g')"; done
+            echo "::error::Commit the exported schemas, printed in pieces below"  # GitHub cuts lines after 4096 characters
+            for f in app/schemas/*/*.json; do echo "$f"; jq -c . "$f" | fold -w 3000; done
             exit 1
           fi
       - name: Check the APK

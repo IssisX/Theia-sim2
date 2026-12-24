@@ -108,7 +108,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 83 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
+| 84 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
 | 71 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -149,7 +149,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Android 16 emulator: app closed from the home screen or taken out of the recent apps in the middle of a run | the run stops at once and the process ends |
 | Android 16 emulator: after that, after Android ended the app out of sight, after a crash while the run stood paused, and after a restart of the phone in the middle of a run | at the next start the run that was never saved is there again, paused where it was |
 | Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
-| Night lab in the app's own logic with the real engine: next crash with the screen off, charger pulled and back, box ticked, battery low, Stop, taking a crash over, 30 fixed steps and three robots | all as described above |
+| Night lab in the app's own logic with the real engine: next crash with the screen off, charger pulled in the middle of a crash and while its planets settle, and back, box ticked, battery low, Stop, taking a crash over, 33 fixed steps and four robots | all as described above |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 
 **How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the

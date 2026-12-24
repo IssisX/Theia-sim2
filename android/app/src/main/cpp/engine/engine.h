@@ -134,7 +134,9 @@ public:
     void setSpeed(float speed);  // 1 = normal; anything above what the GPU can do = as fast as it goes
     // On: a run goes on at full speed while there is nothing to draw into, and pauses at the next full day.
     void setBackground(bool on);
-    void setShare(float share);  // of the GPU time that drawing and physics may take: 1 = all of it
+    // Of the GPU time that drawing and physics may take: 1 = all of it. 0 holds the physics where it is, settling planets
+    // and a pending start included, and later goes on from there.
+    void setShare(float share);
 
     void setViewMode(uint32_t mode);
     void setOverlays(uint32_t mask);
@@ -220,6 +222,7 @@ private:
     void publish();
     void logPace();
     bool animating() const;
+    bool held() const { return share_ <= 0; }
 
     double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
     double shownTime() const;

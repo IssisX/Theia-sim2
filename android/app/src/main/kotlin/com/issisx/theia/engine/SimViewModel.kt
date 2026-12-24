@@ -768,7 +768,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     // --- Night lab ------------------------------------------------------------------------------
 
     /** The lab at work, and what it has to put back when it ends. */
-    private class Lab(val own: ImpactParams, val ownPace: Float, val withoutCharger: Boolean, var work: Job? = null)
+    private class Lab(val own: ImpactParams, val ownPace: Float, val withoutCharger: Boolean) {
+        var work: Job? = null
+    }
 
     private var lab: Lab? = null
 
@@ -783,11 +785,11 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         moveOn()
         if (now.aiming) setAiming(false)
         expect(false)
-        send(Command.SHARE, NightLab.GPU_SHARE)
         send(Command.SPEED, FULL_SPEED)
         NativeEngine.note("Night lab begins, ${power.percent} %, ${if (power.plugged) "charger" else "no charger"}")
         val begun = Lab(now.params, now.telemetry.speed, withoutCharger)
         lab = begun
+        supply()
         begun.work = viewModelScope.launch {
             try {
                 coroutineScope {
@@ -838,6 +840,17 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     private suspend fun followPower() = watchPower(getApplication()) { power ->
         ui.update { it.copy(lab = it.lab.copy(power = power)) }
+        supply()
+    }
+
+    /**
+     * Gives the lab the phone's power or takes it away, in whatever it is doing: the engine holds planets that settle and
+     * a run on its way just the same, and goes on from there.
+     */
+    private fun supply() {
+        val why = ui.value.lab.power?.holdsBack((lab ?: return).withoutCharger)
+        send(Command.SHARE, if (why == null) NightLab.GPU_SHARE else 0.0)
+        ui.update { it.copy(lab = it.lab.copy(waiting = why)) }
     }
 
     /** One crash of the lab, from the planets to its result in the database. */
@@ -846,7 +859,6 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         val cell = NightLab.next(done)
         val params = NightLab.params(lab.own, cell, round = done[cell]?.crashes ?: 0)
         ui.update { it.copy(lab = it.lab.copy(running = cell)) }
-        waitForPower(lab)
         send(Command.RESET)
         engineIs { it.mode == RunMode.STAGED && !it.launchPending }
         set(params)
@@ -855,10 +867,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         var then = SystemClock.elapsedRealtime()
         engineIs { it.mode == RunMode.RUNNING }
         while (true) {
-            if (waitForPower(lab) { send(Command.PAUSE) }) {
+            if (ui.value.lab.waiting != null) {
+                ui.first { it.lab.waiting == null }
                 then = SystemClock.elapsedRealtime()
-                send(Command.RESUME)
-                engineIs { it.mode == RunMode.RUNNING }
             }
             val now = SystemClock.elapsedRealtime()
             seconds += (now - then) / 1000.0
@@ -878,20 +889,6 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                 return
             }
             delay(1000)
-        }
-    }
-
-    /** Returns once the lab may use the phone. True when it had to wait, before which it calls [onWait]. */
-    private suspend fun waitForPower(lab: Lab, onWait: () -> Unit = {}): Boolean {
-        fun reason(state: SimUiState) = state.lab.power?.holdsBack(lab.withoutCharger)
-        var waited = false
-        while (true) {
-            val why = reason(ui.value)
-            ui.update { it.copy(lab = it.lab.copy(waiting = why)) }
-            if (why == null) return waited
-            if (!waited) onWait()
-            waited = true
-            ui.first { reason(it) != why }
         }
     }
 

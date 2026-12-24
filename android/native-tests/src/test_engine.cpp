@@ -781,6 +781,48 @@ TEST("engine/one run after another out of sight, with part of the GPU") {
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("engine/without power everything stays where it is, on screen and out of sight, and goes on once from there") {
+    WindowRig r(Rig::options(1e-3));
+    if (!r.ok) return;
+    Engine& e = r.engine;
+    auto stays = [&] {
+        for (int i = 0; i < 40 && r.step(); ++i) {}  // the last picture
+        const Telemetry was = e.published().telemetry;
+        CHECK(!r.step() && !r.step());
+        const Telemetry is = e.published().telemetry;
+        CHECK(is.settling == was.settling && is.hours == was.hours && is.mode == was.mode);
+        return was;
+    };
+    for (bool seen : {true, false}) {
+        e.post([](Engine& g) { g.setShare(0.7f); g.reset(); });
+        r.step();
+        ImpactParams p = e.published().params;
+        p.angleDeg = seen ? 20.0f : 50.0f;
+        e.post([p](Engine& g) { g.setParams(p); g.start(); });
+        if (!seen) r.leave();
+        CHECK(r.until([&] { const Telemetry t = e.published().telemetry; return t.launchPending && t.settling > 0.1 && t.settling < 0.8; }));  // the planets are settling
+        e.post([](Engine& g) { g.setShare(0); });
+        const Telemetry was = stays();
+        CHECK(was.launchPending && was.mode == RunMode::Staged && was.settling > 0 && was.settling < 1);
+        r.leave();  // the same when the app is left or comes back meanwhile
+        stays();
+        r.come();
+        CHECK(stays().settling == was.settling);
+        if (!seen) r.leave();
+
+        e.post([](Engine& g) { g.setShare(0.7f); });
+        CHECK(r.until([&] { return r.hours() > 0.03; }));
+        CHECK(e.mode() == RunMode::Running && e.published().params.angleDeg == p.angleDeg);
+        e.post([](Engine& g) { g.setShare(0); });
+        CHECK(stays().mode == RunMode::Running);
+        const double held = r.hours();
+        e.post([](Engine& g) { g.setShare(1); });
+        CHECK(r.until([&] { return r.hours() > held + 0.02; }));
+        if (!seen) r.come();
+    }
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("engine/liquid skin and cut open change the picture, in every view and softness, and nothing stays behind") {
     Rig r;
     Engine& e = r.engine;
