@@ -5,7 +5,7 @@ import kotlin.math.abs
 /** Enum order is part of the native contract: ordinals cross JNI. */
 enum class RunMode { STAGED, RUNNING, PAUSED, REPLAY }
 enum class ViewMode { THERMAL, VELOCITY, MATERIAL, PHASE }
-enum class CameraSnap { AUTO, TOP, EDGE, TILT, IMPACT, DISK, TRACK }
+enum class CameraSnap { AUTO, TOP, EDGE, TILT, IMPACT, DISK, TRACK, GROUND }
 enum class BodyKind { EARTH, IMPACTOR, CLUMP, MOON_SEED, ESCAPING }
 enum class EventKind { PEAK_IMPACT, RECOLLISION }
 

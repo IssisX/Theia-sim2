@@ -234,3 +234,80 @@ TEST("camera/a trail follows the curve a body flew") {
         CHECK_NEAR(lines[n - 1].b.y, now.y, 0.01);
     }
 }
+
+namespace {
+
+Camera onGround(const Vec3d& place, const Vec3d& ahead) {
+    Camera c = cameraFor(kLayouts[0], 3.0);
+    c.setPlanet({0.4, -0.2, 0});
+    c.land(place, ahead);
+    c.ground().setGround(1.0, {});
+    return c;
+}
+
+}  // namespace
+
+TEST("camera/the way to the ground and back leads around Earth, and nothing tilts there") {
+    const Vec3d center{0.4, -0.2, 0};
+    for (const Vec3d& place : {Vec3d{1, 0, 0}, Vec3d{-1, 0.2, 0.1}, Vec3d{0, 0, -1}, Vec3d{0.3, -0.8, 0.5}, Vec3d{0, 1, 0}}) {
+        Camera c = onGround(place, {0, 0, 1});
+        for (int leg = 0; leg < 2; ++leg) {
+            Vec3f last = c.matrices().forward;
+            for (int i = 0; i < 400; ++i) {
+                c.update(1.0 / 120);
+                const CameraMatrices m = c.matrices();
+                CHECK(length(toDouble(m.eye) - center) > 1.03);
+                CHECK_NEAR(length(m.forward), 1.0, 1e-4);
+                CHECK_NEAR(length(m.up), 1.0, 1e-4);
+                CHECK_NEAR(dot(m.up, m.forward), 0.0, 1e-4);
+                CHECK(dot(last, m.forward) > 0.98);  // no jump
+                last = m.forward;
+            }
+            CHECK(c.settled());
+            CHECK_NEAR(c.flight(), leg == 0 ? 1.0 : 0.0, 1e-9);
+            if (leg == 0) {
+                CHECK_NEAR(length(toDouble(c.matrices().eye) - center), 1.05, 1e-3);
+                CHECK_NEAR(dot(toDouble(c.matrices().right), normalize(place)), 0.0, 1e-5);  // the horizon is level
+            }
+            c.leaveGround();
+        }
+    }
+}
+
+TEST("camera/on the ground the picture sticks to the finger, two fingers walk, and the rock carries the eye") {
+    Camera c = onGround({0, 0, 1}, {1, 0, 0});
+    auto rest = [&] { for (int i = 0; i < 300; ++i) c.update(0.02); };
+    rest();
+    const CameraMatrices before = c.matrices();
+    const Vec3f seen = before.eye + before.rayThrough(900, 1000) * 5.0f;
+    c.orbit(60, 25);
+    rest();
+    float x, y, depth;
+    CHECK(c.matrices().project(seen, x, y, depth));
+    CHECK_NEAR(x, 960, 6);
+    CHECK_NEAR(y, 1025, 6);
+
+    c.orbit(0, 5000);  // never over the head
+    rest();
+    CHECK(dot(c.matrices().up, Vec3f{0, 0, 1}) > 0);
+    c.orbit(0, -5000);
+    rest();
+    CHECK(dot(c.matrices().up, Vec3f{0, 0, 1}) > 0);
+
+    c = onGround({0, 0, 1}, {1, 0, 0});
+    rest();
+    c.pan(0, 185);  // a tenth of the screen's width, pulled closer
+    CHECK_NEAR(c.ground().place().x, 0.1, 0.01);
+    CHECK_NEAR(c.ground().place().y, 0.0, 1e-9);
+
+    // A quarter turn with the ground and back again.
+    c = onGround({1, 0, 0}, {0, 1, 0});
+    for (int way = 1; way >= -1; way -= 2)
+        for (int i = 0; i < 2000; ++i) {
+            const Vec3d p = c.ground().place();
+            c.ground().setGround(1.0, Vec3d{-p.y, p.x, 0} * 0.5);
+            c.ground().ride(way * kPi / 2000);
+            if (way > 0 && i == 1999) CHECK_NEAR(p.y, 1.0, 0.01);
+        }
+    CHECK_NEAR(c.ground().place().x, 1.0, 0.01);
+}

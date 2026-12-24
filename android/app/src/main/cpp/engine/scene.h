@@ -53,6 +53,7 @@ struct ScenePaint {
     const Recorder* history = nullptr;
     uint32_t trackId = 0;
     float escapeRadius = 0;
+    bool grounded = false;             // the eye stands on Earth, which hides half of the sky
     std::array<uint8_t, 64>* labelMemory = nullptr;  // where each tag sat in the previous frame
 };
 void paintScene(DrawList& d, const ScenePaint& p);

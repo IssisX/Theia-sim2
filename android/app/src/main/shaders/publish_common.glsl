@@ -1,12 +1,17 @@
 // Writes renderer particles and their depth keys from either source.
 #include "particle.glsl"
+layout(std430, set = 0, binding = 8) readonly buffer RampBlock { vec4 ramp[]; };
+#include "look.glsl"
 layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer KeyBlock { uint depthKey[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer IndexBlock { uint depthIndex[]; };
 
-// Draw lists of the hard balls: [0, n) rock, [n, 2n) iron when the core is a layer of its own.
+// Draw lists of the hard balls: [0, n) rock, [n, 2n) iron when the core is a layer of its own, [2n, 3n) what may throw
+// a shadow.
 layout(std430, set = 0, binding = 4) writeonly buffer VisibleBlock { uint visible[]; };
-layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // two indexed indirect commands
+layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // three indexed indirect commands
+layout(std430, set = 0, binding = 6) buffer GroundBlock { int groundBin[]; };
+layout(std430, set = 0, binding = 7) buffer LampBlock { int lamp[]; };
 
 // Neighboring ids sit side by side in a planet, so they need a well-mixed hash.
 uint hashId(uint x) {
@@ -32,6 +37,54 @@ void listBall(uint i, vec3 rel, float z, float rho, float surface, vec3 normal, 
     }
     uint layer = iron && fr.quality.w > 0.0 ? 1u : 0u;
     visible[layer * fr.mode.z + atomicAdd(drawArgs[layer * 5u], 6u) / 6u] = i;
+}
+
+// On the ground, see render_types.h. `d`, `dv`: position and velocity against Earth's.
+void probeGround(vec3 d, vec3 dv, float rho) {
+    float r = length(d);
+    if (r > 1.5 * fr.planet.w && r < 12.0) {
+        ivec3 way = ivec3(d * (SKY_WAY / r));
+        atomicAdd(groundBin[SKY_OFFSET], 1);
+        for (uint k = 0u; k < 3u; ++k) atomicAdd(groundBin[SKY_OFFSET + 1u + k], way[k]);
+    }
+    float height = dot(d, fr.ground.xyz);
+    vec3 side = d - height * fr.ground.xyz;
+    if (height <= 0.0 || dot(side, side) > fr.ground.w * fr.ground.w || condensedShare(rho) < 0.5) return;
+    uint o = min(uint(height / fr.groundLook.x), GROUND_BINS - 1u) * GROUND_WORDS;
+    atomicAdd(groundBin[o], 1);
+    atomicMax(groundBin[o + 1u], int(height * GROUND_HEIGHT));
+    ivec3 v = ivec3(clamp(dv, -8.0, 8.0) * GROUND_SPEED);
+    atomicAdd(groundBin[o + 2u], v.x);
+    atomicAdd(groundBin[o + 3u], v.y);
+    atomicAdd(groundBin[o + 4u], v.z);
+}
+
+// Adds what a particle gives off to the cell it is in, unless it is covered by others.
+void shine(vec3 d, Look l, float shown) {
+    vec3 at = d / LAMP_CELL + 0.5 * float(LAMP_CELLS);
+    if (any(lessThan(at, vec3(0.0))) || any(greaterThanEqual(at, vec3(float(LAMP_CELLS))))) return;
+    float r = ballRadius(l.rho, l.iron);
+    vec3 c = thermalGlow(l).rgb * shockGain(l);
+    c /= 1.0 + 0.25 * max(c.r, max(c.g, c.b));  // as the balls are drawn
+    c *= shown * r * r;
+    float w = (c.r + c.g + c.b) * LAMP_UNIT;
+    if (w < 1.0) return;
+    ivec3 cell = ivec3(at);
+    uint o = LAMP_HEAD + MAX_LAMPS * LAMP_WORDS + uint(cell.x + LAMP_CELLS * (cell.y + LAMP_CELLS * cell.z)) * LAMP_CELL_WORDS;
+    ivec3 light = ivec3(c * LAMP_UNIT), lean = ivec3((at - vec3(cell) - 0.5) * w);
+    for (uint k = 0u; k < 3u; ++k) {
+        atomicAdd(lamp[o + k], light[k]);
+        atomicAdd(lamp[o + 3u + k], lean[k]);
+    }
+    atomicAdd(lamp[o + 6u], int(w));
+}
+
+// Queues a particle for the sun's view unless others hide it there.
+void listShadow(uint i, vec3 d, float rho, float surface, vec3 normal, bool iron) {
+    if (abs(dot(d, fr.sunRight.xyz)) > SHADOW_HALF || abs(dot(d, fr.sunUp.xyz)) > SHADOW_HALF) return;
+    if ((iron ? rho > 0.345 : condensedShare(rho) > 0.5) &&
+        (surface < 0.05 || (surface > 0.15 && dot(normal, fr.sun.xyz) < -0.2 * length(normal)))) return;
+    visible[2u * fr.mode.z + atomicAdd(drawArgs[10], 6u) / 6u] = i;
 }
 
 // `fresh`: share of the new values to show, the rest stays what the previous frame showed.
@@ -65,5 +118,13 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, float heat
         float k = clamp(log(max(z, fr.range.x) / fr.range.x) * fr.range.z, 0.0, 1.0);
         depthKey[i] = uint((1.0 - k) * 262143.0);  // ascending sort = back to front
         depthIndex[i] = i;
+    }
+    if (fr.ground.w > 0.0) probeGround(d, dv, b.x);
+    if (grounded() && fr.quality.y < 1.0) {
+        Look l = unpackLook(outp[i]);
+        // In a body only the skin shines outward. A single drop shows its whole face.
+        float shown = mix(1.0, fr.groundLook.w * smoothstep(0.12, 0.32, l.surface), condensedShare(l.rho));
+        if (shown > 0.0) shine(d, l, shown);
+        listShadow(i, d, b.x, l.surface, normal, l.iron);
     }
 }

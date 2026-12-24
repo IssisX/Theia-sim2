@@ -44,6 +44,7 @@ public:
         gpu::Glyph* glyphs;
         uint8_t* clumpOf;       // clump slot per particle id
         uint32_t *snapA, *snapB;
+        const vk::Buffer* ground;  // see render_types.h, filled by the GPU while the eye stands on Earth
     };
     static constexpr uint32_t kMaxLines = 12288, kMaxGlyphs = 2048;
     SlotInputs inputs(uint32_t slot);
@@ -65,6 +66,7 @@ private:
     void releaseParticles();
     void beginPass(VkCommandBuffer cmd, std::span<const VkImageView> colors, uint32_t w, uint32_t h, bool clear,
                    VkImageView depth = VK_NULL_HANDLE);
+    void drawShadows(VkCommandBuffer cmd, const Slot& s);
     void drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool particles);
     void drawSkin(VkCommandBuffer cmd, const Slot& s, int layer);
 
@@ -74,18 +76,18 @@ private:
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_;
     VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_;
-    VkPipeline publishLive_, publishReplay_, ball_, ballGlowing_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
+    VkPipeline publishLive_, publishReplay_, lamps_, shadow_, ball_, ballGlowing_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
     VkSampler sampler_, nearest_;
     VkFormat ballFormat_;
-    vk::Image atlas_;
+    vk::Image atlas_, shadowMap_;
 
     struct Slot {
-        vk::Buffer uniforms, lines, glyphs, clumps, snapA, snapB;
+        vk::Buffer uniforms, lines, glyphs, ground, clumps, snapA, snapB;
         VkDescriptorSet publish = VK_NULL_HANDLE, live = VK_NULL_HANDLE, replay = VK_NULL_HANDLE,
                         frame = VK_NULL_HANDLE, lineSet = VK_NULL_HANDLE, glyphSet = VK_NULL_HANDLE;
     } slots_[kFrameSlots];
     VkDescriptorPool particlePool_ = VK_NULL_HANDLE, targetPool_ = VK_NULL_HANDLE;
-    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_;
+    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_;
     std::unique_ptr<RadixSort> depthSort_;
 
     uint32_t width_ = 0, height_ = 0;  // of the ball layers

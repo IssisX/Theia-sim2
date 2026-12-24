@@ -22,6 +22,10 @@ float condensedShare(float rho) { return smoothstep(0.03, 0.11, rho); }
 bool cutOpen() { return (fr.mode.y & LOOK_CUT) != 0u; }
 float aboveCut(vec3 p) { return p.z - fr.planet.z; }
 
+bool grounded() { return fr.groundLook.y > 0.0; }
+// On the ground the balls of a body lie flat in its surface, `flat_` times thinner than wide, and a little wider.
+float plateSize(float r, float flat_) { return r * mix(1.0, 1.2, min(flat_ - 1.0, 1.0)); }
+
 // Radius of the ball a particle condenses to. The factor closes the gaps between packed neighbors.
 float ballRadius(float rho, bool iron) {
     return 1.4 * pow(fr.replay.z / (4.189 * max(rho, iron ? 0.338 : 0.152)), 1.0 / 3.0);

@@ -33,6 +33,29 @@ namespace theia::gpu {
 
 #define MAX_SHELLS 5
 
+// Standing on Earth: matter in a narrow column under the eye is counted by height, for the CPU to find the ground.
+#define GROUND_BINS 128u
+#define GROUND_WORDS 5u         // particles, the highest one's height, sum of their velocities
+#define GROUND_HEIGHT 65536.0f  // units per Earth radius
+#define GROUND_SPEED 4096.0f    // units per code speed
+#define SKY_OFFSET (GROUND_BINS * GROUND_WORDS)  // then the matter in the sky: particles, sum of the ways to them
+#define SKY_WORDS 4u
+#define SKY_WAY 1024.0f         // units per 1
+
+// Hot matter that lights up what is near: summed in a coarse grid around Earth, then listed.
+#define LAMP_CELLS 12
+#define LAMP_CELL 0.5f          // Earth radii
+#define LAMP_CELL_WORDS 7u      // light in three colors, position weighted with it, weight
+#define MAX_LAMPS 192u
+#define LAMP_HEAD 4u            // words before the list; the first is how many there are
+#define LAMP_WORDS 8u           // position, -, color, -
+#define LAMP_UNIT 1.0e6f        // units per light of one Earth radius squared
+#define LAMP_WEIGHT 1024.0f
+
+#define SHADOW_SIZE 1024
+#define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
+#define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
+
 struct FrameUniforms {
     MAT4 viewProj;
     MAT4 view;
@@ -54,6 +77,11 @@ struct FrameUniforms {
     VEC4 quality;       // x: fraction of buried splats drawn (each then carries 1/x of the opacity)
                         // y: share of the soft glow in the picture, the rest is hard balls
                         // z: share of the bloom, w: how much of the iron core shines through rock
+    VEC4 ground;        // up from Earth's center to the eye, radius of the column looked at (0 = not on the ground)
+    VEC4 groundLook;    // x: height of one bin, y: 1 = sun and hot matter light the scene as they would, not evenly
+                        // z: what is left of the even light then, w: share of a particle's face in the light it gives off
+    VEC4 sunRight;      // the plane that the sun shines at
+    VEC4 sunUp;
     VEC4 shell[MAX_SHELLS];       // center, radius
     VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused)
     VEC4 materialColor[4];
