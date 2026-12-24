@@ -17,6 +17,12 @@
 
 namespace theia {
 
+// How a body turns about an axis along z, in radians per code time.
+struct BodySpin {
+    Vec3f center{};
+    float rate = 0;
+};
+
 struct SimSettings {
     uint32_t particles = 32768;
     double totalMass = 1.02;
@@ -24,11 +30,12 @@ struct SimSettings {
     double snapshotInterval = 0.1;  // code time
     float theta = 0.55f;
     float cfl = 0.5f;
+    BodySpin target, impactor;  // from launch on. Settling gives the bodies the shape for it
 };
 
 struct SimPush {
     uint32_t first = 0, count = 0, a = 0, b = 0;
-    Vec4f v0{}, v1{};
+    Vec4f v0{}, v1{}, v2{}, v3{};
 };
 
 // Full particle state in particle-id order, used for restore and branch.

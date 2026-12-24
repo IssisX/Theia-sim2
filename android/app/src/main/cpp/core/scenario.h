@@ -13,6 +13,8 @@ struct ImpactParams {
     float massRatio = 0.13f;      // impactor mass / total mass
     float coreFraction = 0.30f;   // iron mass fraction of both bodies
     float totalMass = 1.02f;      // M_earth
+    // Turns in 24 hours before they meet, about the axis of the approach: above 0 with the orbit, below against it.
+    float targetSpin = 0.0f, impactorSpin = 0.0f;
     float coolingBoost = 500.0f; // multiplier on physical radiative cooling
     uint64_t seed = 4527;
     uint32_t particleCount = 32768;
@@ -25,6 +27,7 @@ constexpr float kMinAngle = 0.0f, kMaxAngle = 85.0f;
 constexpr float kMinVelocity = 0.8f, kMaxVelocity = 3.0f;
 constexpr float kMinMassRatio = 0.02f, kMaxMassRatio = 0.5f;
 constexpr float kMinCoreFraction = 0.05f, kMaxCoreFraction = 0.7f;
+constexpr float kMostSpin = 9.0f;  // a day of 2.7 hours: much faster, and a planet no longer holds together
 constexpr uint32_t kMinParticles = 2048, kMaxParticles = 262144;
 
 ImpactParams sanitized(ImpactParams p);
@@ -33,12 +36,16 @@ struct BodyState {
     double mass = 0, radius = 0, coreRadius = 0;
     Vec3d pos, vel;
     uint32_t particles = 0;
+    double spin = 0;      // radians per code time about the z axis, against the orbit below 0
+    double flatness = 0;  // how much shorter the axis of the turning body is than its equator, 0 = round
+    double equator() const;
+    double angularMomentum = 0;  // of the turning alone, along z
 };
 
 struct Staging {
     ImpactParams params;
     BodyState target, impactor;
-    double contactDistance = 0;
+    double contactDistance = 0;    // between the centers when the equators touch
     double escapeSpeed = 0;        // mutual, at contact
     TrajectoryPrediction approach; // impactor relative to target
     double impactParameter = 0;    // sin(angle)

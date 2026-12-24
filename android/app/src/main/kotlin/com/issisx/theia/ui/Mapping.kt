@@ -50,6 +50,7 @@ internal val ANGLE_SCALE = Scale(ImpactParams.ANGLE) { 1f }
 internal val VELOCITY_SCALE = Scale(ImpactParams.VELOCITY) { 0.01f }
 internal val MASS_SCALE = Scale(ImpactParams.MASS_RATIO) { 0.01f }
 internal val CORE_SCALE = Scale(ImpactParams.CORE_FRACTION) { 0.01f }
+internal val SPIN_SCALE = Scale(ImpactParams.SPIN) { 0.5f }
 
 /** Cubed, so the default of 500 sits near the middle of 0..5000. */
 internal val COOLING_SCALE = Scale(ImpactParams.COOLING, curve = 3f) { v ->

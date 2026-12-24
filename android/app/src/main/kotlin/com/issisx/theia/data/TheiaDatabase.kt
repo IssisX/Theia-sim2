@@ -1,6 +1,7 @@
 package com.issisx.theia.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Insert
@@ -32,7 +33,7 @@ interface ExperimentDao {
     suspend fun delete(id: Long)
 }
 
-@Database(entities = [ExperimentEntity::class], version = 1)
+@Database(entities = [ExperimentEntity::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
 abstract class TheiaDatabase : RoomDatabase() {
     abstract fun experiments(): ExperimentDao
 

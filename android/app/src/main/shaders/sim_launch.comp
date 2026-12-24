@@ -1,16 +1,20 @@
 #version 460
-// Replaces settling velocities with each body's bulk velocity, or (pc.a = 1) moves the bodies.
+// Replaces settling velocities with each body's own and its turning about its center (pc.v2, pc.v3: center, rate about
+// z), or (pc.a = 1) moves the bodies.
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= cfg.n) return;
-    vec3 v = (meta[i].y & 2u) != 0u ? pc.v1.xyz : pc.v0.xyz;
+    bool impactor = (meta[i].y & 2u) != 0u;
+    vec3 v = impactor ? pc.v1.xyz : pc.v0.xyz;
     if (pc.a == 1u) {
         pos[i].xyz += v;
         return;
     }
+    vec4 spin = impactor ? pc.v3 : pc.v2;
+    v.xy += spin.w * vec2(spin.y - pos[i].y, pos[i].x - spin.x);
     vel[i].xyz = v;
     pred[i].xyz = v;
 }

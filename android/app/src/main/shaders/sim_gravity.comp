@@ -123,6 +123,11 @@ void main() {
     float m = pos[i].w;  // all particles weigh the same
     total += m * particles;
     total.w += m * inversesqrt(cfg.eps2);  // remove the softened self-interaction
+    if (st.velocityKeep < 1.0) {
+        // A body that is going to turn settles as if it did, seen by someone who turns with it: pushed off the axis.
+        vec4 spin = (meta[i].y & 2u) != 0u ? pc.v3 : pc.v2;
+        total.xy += spin.w * spin.w * (xi.xy - spin.xy);
+    }
     grav[i] = total;
     pred[i].xyz += (st.cycleTime + st.dt - st.openKick) * total.xyz;
 }

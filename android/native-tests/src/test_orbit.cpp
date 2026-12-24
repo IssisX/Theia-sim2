@@ -3,6 +3,7 @@
 
 #include "check.h"
 #include "core/scenario.h"
+#include "core/units.h"
 
 using namespace theia;
 
@@ -69,6 +70,47 @@ TEST("orbit/staged approach reaches the requested angle and speed") {
     CHECK_LT(worstSpeed, 2e-3);
     CHECK_LT(worstAngle, 2e-3);
     CHECK_LT(worstMomentum, 1e-9);
+}
+
+TEST("orbit/turning planets are flattened, still meet as asked, and bring their spin along") {
+    ScenarioBuilder builder;
+    ImpactParams p;
+    p.particleCount = 4096;
+    const Staging still = builder.stage(p);
+    std::vector<ParticleInit> round, flat;
+    builder.particles(round);
+    p.targetSpin = 9.0f;
+    p.impactorSpin = -6.0f;
+    const Staging s = builder.stage(p);
+    builder.particles(flat);
+    CHECK_NEAR(units::hours(2.0 * kPi / s.target.spin), 24.0 / 9.0, 1e-6);
+    CHECK(s.impactor.spin < 0 && s.target.flatness > 0.2 && s.target.flatness < 0.45 && s.impactor.flatness > 0.1);
+    CHECK_NEAR(s.approach.impactSpeed / (double(p.velocity) * s.escapeSpeed), 1.0, 2e-3);
+    CHECK_NEAR(s.approach.impactAngleDeg, p.angleDeg, 0.1);
+    CHECK(s.contactDistance > still.contactDistance);
+
+    // The particles turning about their body's center have the spin that the preview adds to that of the orbit.
+    double spin[2] = {}, equator[2] = {}, pole[2] = {};
+    CHECK(round.size() == flat.size());
+    for (const ParticleInit& q : flat) {
+        const bool theia = q.material & 2u;
+        const BodyState& b = theia ? s.impactor : s.target;
+        const Vec3d r = toDouble(q.pos) - b.pos;
+        spin[theia] += p.totalMass / float(p.particleCount) * (r.x * r.x + r.y * r.y) * b.spin;
+        equator[theia] = std::max(equator[theia], std::hypot(r.x, r.y));
+        pole[theia] = std::max(pole[theia], std::abs(r.z));
+        CHECK(std::isfinite(length(q.surface)));
+    }
+    std::printf("    spin of the particles %.4f and %.4f, of the preview %.4f and %.4f\n", spin[0], spin[1],
+                s.target.angularMomentum, s.impactor.angularMomentum);
+    CHECK_NEAR(spin[0] / s.target.angularMomentum, 1.0, 0.03);
+    CHECK_NEAR(spin[1] / s.impactor.angularMomentum, 1.0, 0.08);
+    CHECK_NEAR(1.0 - pole[0] / equator[0], s.target.flatness, 0.03);
+    CHECK_NEAR(1.0 - pole[1] / equator[1], s.impactor.flatness, 0.06);
+    const Vec3d orbit = cross(s.impactor.pos - s.target.pos, s.impactor.vel - s.target.vel) *
+                        (s.target.mass * s.impactor.mass / (s.target.mass + s.impactor.mass));
+    CHECK(orbit.z > 0);
+    CHECK_NEAR(s.angularMomentum, orbit.z + s.target.angularMomentum + s.impactor.angularMomentum, 1e-9);
 }
 
 TEST("orbit/custom launch that misses reports the closest approach") {

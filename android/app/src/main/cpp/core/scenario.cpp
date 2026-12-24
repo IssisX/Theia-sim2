@@ -1,5 +1,7 @@
 #include "core/scenario.h"
 
+#include "core/units.h"
+
 namespace theia {
 namespace {
 
@@ -39,7 +41,32 @@ void approachFromContact(double angle, double speed, double mu, double rc, doubl
     vel = Vec3d{v.x * c - v.y * s, v.x * s + v.y * c, 0} * -1.0;
 }
 
+// Half axes of a body squeezed along z without a change of volume, for a radius of 1.
+double wide(double flatness) { return std::pow(1.0 - flatness, -1.0 / 3.0); }
+double high(double flatness) { return std::pow(1.0 - flatness, 2.0 / 3.0); }
+
+// The iron core sits deeper in the planet's pull and stays rounder than the surface.
+constexpr double kCoreFlatness = 0.75;
+double flatnessAt(double surface, double share) { return surface * (kCoreFlatness + (1.0 - kCoreFlatness) * std::min(share, 1.0)); }
+
+BodyState bodyOf(const PlanetProfile& p, float turns, uint32_t particles) {
+    BodyState b{p.mass, p.radius, p.coreRadius, {}, {}, particles};
+    b.spin = 2.0 * kPi * turns / units::fromHours(24.0);
+    // The pull outward at the equator as a share of gravity. Settled planets come out this flat, up to 0.4 of it.
+    b.flatness = b.spin * b.spin * p.radius * p.radius * p.radius / p.mass;
+    double inertia = 0;
+    for (size_t i = 1; i < p.samples.size(); ++i) {
+        const ProfileSample &a = p.samples[i - 1], &z = p.samples[i];
+        const double r = 0.5 * (a.r + z.r), out = r * wide(flatnessAt(b.flatness, r / p.radius));
+        inertia += 2.0 / 3.0 * out * out * (z.m - a.m);
+    }
+    b.angularMomentum = inertia * b.spin;
+    return b;
+}
+
 }  // namespace
+
+double BodyState::equator() const { return radius * wide(flatness); }
 
 ImpactParams sanitized(ImpactParams p) {
     auto fix = [](float v, float lo, float hi, float def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
@@ -48,6 +75,8 @@ ImpactParams sanitized(ImpactParams p) {
     p.massRatio = fix(p.massRatio, kMinMassRatio, kMaxMassRatio, 0.13f);
     p.coreFraction = fix(p.coreFraction, kMinCoreFraction, kMaxCoreFraction, 0.30f);
     p.totalMass = fix(p.totalMass, 0.1f, 2.0f, 1.02f);
+    p.targetSpin = fix(p.targetSpin, -kMostSpin, kMostSpin, 0.0f);
+    p.impactorSpin = fix(p.impactorSpin, -kMostSpin, kMostSpin, 0.0f);
     p.coolingBoost = fix(p.coolingBoost, 0.0f, 1.0e5f, 500.0f);
     p.particleCount = std::clamp(p.particleCount, kMinParticles, kMaxParticles);
     return p;
@@ -74,10 +103,10 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
 
     Staging& s = staging_;
     s.params = p;
-    s.target = {target_.mass, target_.radius, target_.coreRadius, {}, {}, uint32_t(targetParticles_.size())};
-    s.impactor = {impactor_.mass, impactor_.radius, impactor_.coreRadius, {}, {}, uint32_t(impactorParticles_.size())};
+    s.target = bodyOf(target_, p.targetSpin, uint32_t(targetParticles_.size()));
+    s.impactor = bodyOf(impactor_, p.impactorSpin, uint32_t(impactorParticles_.size()));
     const double mu = s.target.mass + s.impactor.mass;
-    s.contactDistance = s.target.radius + s.impactor.radius;
+    s.contactDistance = s.target.equator() + s.impactor.equator();
     s.escapeSpeed = std::sqrt(2.0 * mu / s.contactDistance);
 
     Vec3d rel, vel;
@@ -105,7 +134,8 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
     s.approach = predictTrajectory(rel, vel, mu, s.contactDistance, p.custom ? 40.0 : 12.0, 192);
     s.impactParameter = s.approach.hits ? std::sin(s.approach.impactAngleDeg * kPi / 180.0)
                                         : s.approach.closestApproach / s.contactDistance;
-    s.angularMomentum = length(cross(rel, vel)) * s.target.mass * s.impactor.mass / mu;
+    s.angularMomentum = length(cross(rel, vel) * (s.target.mass * s.impactor.mass / mu) +
+                               Vec3d{0, 0, s.target.angularMomentum + s.impactor.angularMomentum});
     const double e = s.approach.elements.energy;
     s.velocityAtInfinity = e > 0 ? std::sqrt(2.0 * e) : 0.0;
     return s;
@@ -114,15 +144,22 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
 void ScenarioBuilder::particles(std::vector<ParticleInit>& out) {
     out.clear();
     out.reserve(targetParticles_.size() + impactorParticles_.size());
-    auto append = [&out](const std::vector<ParticleInit>& src, const Vec3d& offset) {
-        const Vec3f o = toFloat(offset);
+    auto append = [&out](const std::vector<ParticleInit>& src, const BodyState& b) {
+        const Vec3f o = toFloat(b.pos);
         for (ParticleInit q : src) {
+            if (b.flatness > 0) {
+                const double f = flatnessAt(b.flatness, length(q.pos) / b.radius);
+                const float x = float(wide(f)), z = float(high(f)), slope = length(q.surface);
+                q.pos = {q.pos.x * x, q.pos.y * x, q.pos.z * z};
+                const Vec3f normal{q.surface.x / x, q.surface.y / x, q.surface.z / z};
+                if (slope > 0) q.surface = normal * (slope / length(normal));
+            }
             q.pos += o;
             out.push_back(q);
         }
     };
-    append(targetParticles_, staging_.target.pos);
-    append(impactorParticles_, staging_.impactor.pos);
+    append(targetParticles_, staging_.target);
+    append(impactorParticles_, staging_.impactor);
 }
 
 }  // namespace theia

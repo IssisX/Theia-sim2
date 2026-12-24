@@ -89,6 +89,7 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
                 if (memory.panel == Panel.PARTICLES) ParticleControl(screen)
                 Timeline(screen)
                 PaceControl(screen)
+                if (staged) Starts(screen)
                 if (staged && state.aiming) AimBar(screen)
                 if (t.mode == RunMode.RUNNING || t.mode == RunMode.PAUSED) Conservation(t)
             }

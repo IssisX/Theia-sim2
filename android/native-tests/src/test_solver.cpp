@@ -246,6 +246,73 @@ TEST("solver/new planets come with what the solver is going to find") {
     CHECK_VALIDATION();
 }
 
+// At START a planet must already have the shape its spin gives it, or it would swing and shed matter before the impact.
+TEST("solver/a planet at the highest spin keeps its shape, spin and energy") {
+    ImpactParams p = test::Sim::defaults(8192);
+    p.targetSpin = kMostSpin;
+    p.impactorSpin = -kMostSpin;
+    p.coolingBoost = 0;
+    p.custom = true;  // so far apart that each is alone
+    p.customPos = {60, 0, 0};
+    test::Sim s(p);
+    struct Shape {
+        double equator = 0, pole = 0, spin = 0, far = 0;
+    };
+    auto shapes = [&] {
+        const test::Particles q = s.particles();
+        std::array<Shape, 2> out;
+        for (uint32_t body : {0u, 1u}) {
+            Vec3d at{}, vel{};
+            double mass = 0;
+            for (int round = 0; round < 2; ++round)
+                for (size_t i = 0; i < q.pos.size(); ++i) {
+                    if ((q.meta[i].bits >> 1 & 1u) != body) continue;
+                    const double m = q.pos[i].w;
+                    const Vec3d x{q.pos[i].x, q.pos[i].y, q.pos[i].z}, v{q.vel[i].x, q.vel[i].y, q.vel[i].z};
+                    if (round == 0) {
+                        mass += m;
+                        at += x * m;
+                        vel += v * m;
+                        continue;
+                    }
+                    const Vec3d r = x - at / mass, u = v - vel / mass;
+                    out[body].equator += m * (r.x * r.x + r.y * r.y) / 2;
+                    out[body].pole += m * r.z * r.z;
+                    out[body].spin += m * (r.x * u.y - r.y * u.x);
+                    out[body].far = std::max(out[body].far, length(r));
+                }
+        }
+        return out;
+    };
+    s.start(15);
+    s.cycles(1);
+    const auto before = shapes();
+    const gpu::SimState first = s.state();
+    CHECK_NEAR(before[0].spin / s.staging.target.angularMomentum, 1.0, 0.07);
+    CHECK_NEAR(before[1].spin / s.staging.impactor.angularMomentum, 1.0, 0.12);
+    double swing[2] = {}, farthest[2] = {}, lost[2] = {};
+    while (test::simTime(s.state()) < units::fromHours(3.0)) {
+        s.cycles(12);
+        const auto now = shapes();
+        for (int b : {0, 1}) {
+            swing[b] = std::max(swing[b], std::abs(std::sqrt(now[b].equator / before[b].equator) - 1));
+            farthest[b] = std::max(farthest[b], now[b].far / before[b].far);
+            lost[b] = std::max(lost[b], std::abs(now[b].spin / before[b].spin - 1));
+        }
+    }
+    const double energy = std::abs(test::totalEnergy(s.state()) / test::totalEnergy(first) - 1);
+    std::printf("    in 3 h, Earth and Theia: equator changes by %.1f and %.1f %%, farthest particle by %.2f and %.2f, "
+                "spin by %.2f and %.2f %%; energy by %.3f %%\n",
+                100 * swing[0], 100 * swing[1], farthest[0], farthest[1], 100 * lost[0], 100 * lost[1], 100 * energy);
+    for (int b : {0, 1}) {
+        CHECK_LT(swing[b], 0.08);
+        CHECK_LT(farthest[b], 1.15);
+        CHECK_LT(lost[b], 0.01);
+    }
+    CHECK_LT(energy, 0.003);
+    CHECK_VALIDATION();
+}
+
 TEST("solver/translate and settle mode move nothing but what they say") {
     test::Sim s(test::Sim::defaults(2048));
     s.start(1);

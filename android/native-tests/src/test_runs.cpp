@@ -6,6 +6,7 @@
 #include <fstream>
 
 #include "check.h"
+#include "core/checksum.h"
 #include "core/run_file.h"
 
 using namespace theia;
@@ -32,7 +33,7 @@ SavedRun example(size_t moments) {
     float next = 0.123f;
     auto v = [&] { return next += 1.0f; };
     SavedRun r;
-    r.params = {v(), v(), v(), v(), v(), v(), 0xFEDCBA9876543210u, kParticles, true, {v(), v(), v()}, {v(), v(), v()}};
+    r.params = {v(), v(), v(), v(), v(), v(), v(), v(), 0xFEDCBA9876543210u, kParticles, true, {v(), v(), v()}, {v(), v(), v()}};
     r.baseEnergy = -1.0 / 3;
     r.energyScale = v();
     r.angularScale = v();
@@ -103,6 +104,7 @@ TEST("runs/a file gives back every value and every particle, even after it was d
     const ImpactParams &p = a.params, &q = b.params;
     CHECK(p.angleDeg == q.angleDeg && p.velocity == q.velocity && p.massRatio == q.massRatio && p.coreFraction == q.coreFraction);
     CHECK(p.totalMass == q.totalMass && p.coolingBoost == q.coolingBoost && p.seed == q.seed && p.particleCount == q.particleCount);
+    CHECK(p.targetSpin == q.targetSpin && p.impactorSpin == q.impactorSpin);
     CHECK(p.custom == q.custom && same(p.customPos, q.customPos) && same(p.customVel, q.customVel));
     CHECK(a.baseEnergy == b.baseEnergy && a.energyScale == b.energyScale && a.angularScale == b.angularScale);
     CHECK(a.shockScale == b.shockScale && same(a.baseAngular, b.baseAngular) && a.branchedAtHours == b.branchedAtHours);
@@ -191,6 +193,41 @@ TEST("runs/a full phone is told apart from a broken one, and nothing is left beh
     CHECK(writeRun(folder.file("no/such/folder"), example(2), progress) == RunFile::Failed);
     CHECK(writeRun(folder.file(), SavedRun{}, progress) == RunFile::Failed);
     CHECK(fs::is_empty(folder.path));
+}
+
+TEST("runs/a file from before planets could turn still opens") {
+    const Folder folder;
+    std::atomic<float> progress;
+    const SavedRun a = example(3);
+    CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
+    std::ifstream in(folder.file(), std::ios::binary);
+    std::string file((std::istreambuf_iterator<char>(in)), {});
+    // Version 1 is the same without the two rates, which come after the 16 other values of the setup.
+    constexpr size_t kHeader = 56, kRates = kHeader + 16 * sizeof(double), kGone = 2 * sizeof(double);
+    auto at = [&](size_t offset, auto& v, bool put) {
+        if (put) std::memcpy(file.data() + offset, &v, sizeof v);
+        else std::memcpy(&v, file.data() + offset, sizeof v);
+    };
+    uint32_t version = 1;
+    uint64_t values, firstBlock;
+    at(24, values, false);
+    at(32, firstBlock, false);
+    const size_t end = kHeader + values * sizeof(double) + kParticles;
+    CHECK(end < firstBlock);
+    file.insert(end, kGone, '\0');
+    file.erase(kRates, kGone);
+    values -= 2;
+    uint64_t sum = checksum(file.data() + kHeader, end - kGone - kHeader);
+    at(8, version, true);
+    at(24, values, true);
+    at(48, sum, true);
+    std::ofstream(folder.file("old"), std::ios::binary) << file;
+
+    SavedRun b;
+    CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
+    CHECK(b.params.targetSpin == 0 && b.params.impactorSpin == 0);
+    CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
+    CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
 }
 
 TEST("runs/damaged and foreign files are refused") {

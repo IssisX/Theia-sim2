@@ -59,7 +59,7 @@ internal fun PictureLayout(screen: Screen, narrow: Boolean) {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val above = maxHeight - top - bottom - StripHeight - Edge
-        val menuHeight = if (narrow) min(maxHeight * 0.45f - StripHeight, above) else min(WideMenuHeight, above)
+        val menuHeight = if (narrow) min(maxHeight * 0.47f - StripHeight, above) else min(WideMenuHeight, above)
         // The narrow strip carries its timeline on top; panels take its place.
         val line = narrow && state.telemetry.run { mode != RunMode.STAGED && endHours > 0 } && memory.panel == Panel.NONE
 

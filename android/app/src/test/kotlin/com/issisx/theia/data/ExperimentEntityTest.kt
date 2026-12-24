@@ -17,6 +17,7 @@ class ExperimentEntityTest {
         params = ImpactParams(
             angleDeg = 41f, velocity = 1.2f, massRatio = 0.14f, coreFraction = 0.31f, coolingBoost = 450f,
             seed = 1L shl 40, particles = 16_384, custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f),
+            earthSpin = 7.5f, theiaSpin = -3f,
         ),
         particles = 32_768,
         hours = 21.5,
@@ -38,7 +39,7 @@ class ExperimentEntityTest {
         assertEquals(7L, row.id)
         assertEquals("Grazing", row.name)
         assertEquals(1_800_000_000_123, row.savedAtMillis)
-        assertEquals(ParamColumns(41f, 1.2f, 0.14f, 0.31f, 450f, 1L shl 40, 16_384), row.params)
+        assertEquals(ParamColumns(41f, 1.2f, 0.14f, 0.31f, 450f, 1L shl 40, 16_384, 7.5f, -3f), row.params)
         assertEquals(LaunchColumns(1f, 2f, 3f, 4f, 5f, 6f), row.custom)
         assertEquals(32_768, row.particles)
         assertEquals(21.5, row.hours, 0.0)

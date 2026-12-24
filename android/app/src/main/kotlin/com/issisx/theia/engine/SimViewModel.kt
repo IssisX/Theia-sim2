@@ -393,6 +393,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.setParams(
             engine, p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.coolingBoost, p.seed, p.particles,
             c != null, c?.x ?: 0f, c?.y ?: 0f, c?.z ?: 0f, c?.vx ?: 0f, c?.vy ?: 0f, c?.vz ?: 0f,
+            p.earthSpin, p.theiaSpin,
         )
         watch()
     }

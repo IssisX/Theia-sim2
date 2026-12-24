@@ -50,6 +50,7 @@ internal object NativeEngine {
         angle: Float, velocity: Float, massRatio: Float, coreFraction: Float, cooling: Float,
         seed: Long, particles: Int,
         custom: Boolean, x: Float, y: Float, z: Float, vx: Float, vy: Float, vz: Float,
+        earthSpin: Float, theiaSpin: Float,
     )
 
     external fun command(engine: Long, code: Int, value: Double)

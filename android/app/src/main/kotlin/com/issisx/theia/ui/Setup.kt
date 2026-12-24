@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.AimPlane
 import com.issisx.theia.model.AimTool
+import com.issisx.theia.model.ApproachPreview
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.Preset
@@ -44,7 +45,7 @@ import kotlin.random.Random
 @Composable
 internal fun SetupPage(screen: Screen, wide: Boolean) {
     if (screen.state.telemetry.mode == RunMode.STAGED) {
-        StagedSetup(screen)
+        StagedSetup(screen, wide)
     } else {
         ReplaceButton("New setup", screen, screen.actions::reset, Modifier.fillMaxWidth())
         LockedParams(screen.state, if (wide) 5 else 3)
@@ -52,7 +53,7 @@ internal fun SetupPage(screen: Screen, wide: Boolean) {
 }
 
 @Composable
-private fun StagedSetup(screen: Screen) {
+private fun StagedSetup(screen: Screen, wide: Boolean) {
     val state = screen.state
     val params = state.params
     val preview = state.preview
@@ -62,8 +63,9 @@ private fun StagedSetup(screen: Screen) {
     val angle = if (custom) preview.impactAngleDeg else params.angleDeg
     val speed = if (custom) preview.impactSpeedRatio else params.velocity
 
-    Starts(screen)
-    FitGrid(2, Modifier.fillMaxWidth()) {
+    // Half folded, they stand next to the menu.
+    if (!screen.tabletop) Starts(screen)
+    FitGrid(if (wide) 3 else 2, Modifier.fillMaxWidth()) {
         Parameter("Angle", angleText(angle), "Impact angle", ANGLE_SCALE, angle, custom) {
             actions.setParams(params.copy(angleDeg = it, velocity = VELOCITY_SCALE.snap(speed), custom = null))
         }
@@ -76,27 +78,39 @@ private fun StagedSetup(screen: Screen) {
         Parameter("Iron core", shareText(params.coreFraction), "Iron core share", CORE_SCALE, params.coreFraction) {
             actions.setParams(params.copy(coreFraction = it))
         }
+        Parameter("Earth's day", dayText(params.earthSpin), "Earth's spin before the impact", SPIN_SCALE, params.earthSpin) {
+            actions.setParams(params.copy(earthSpin = it))
+        }
+        Parameter("Theia's day", dayText(params.theiaSpin), "Theia's spin before the impact", SPIN_SCALE, params.theiaSpin) {
+            actions.setParams(params.copy(theiaSpin = it))
+        }
         Parameter("Cooling", coolingValue(params.coolingBoost), "Cooling, times the real rate", COOLING_SCALE, params.coolingBoost) {
             actions.setParams(params.copy(coolingBoost = it))
         }
         Seed(params, actions)
+        if (wide) Box(Modifier.height(Cell), contentAlignment = Alignment.CenterStart) { Meeting(preview, "\n") }
     }
-    Txt(
-        if (preview.hits) "Off center ${fixed(preview.impactParameter, 2)}, spin ${fixed(preview.angularMomentum, 2)}× today's"
-        else "Misses by ${fixed(preview.missDistance, 1)} R⊕",
-        Modifier.padding(horizontal = 4.dp), size = 11.sp, color = if (preview.hits) Ink.soft else Ink.red, maxLines = 1,
-    )
+    if (!wide) Meeting(preview, ", ")
 }
+
+/** What the course and all spins add up to. */
+@Composable
+private fun Meeting(preview: ApproachPreview, between: String) = Txt(
+    if (preview.hits) "Off center ${fixed(preview.impactParameter, 2)}${between}spin ${fixed(preview.angularMomentum, 2)}× today's"
+    else "Misses by ${fixed(preview.missDistance, 1)} R⊕",
+    Modifier.padding(horizontal = 4.dp), size = 11.sp, color = if (preview.hits) Ink.soft else Ink.red, maxLines = 2,
+)
 
 private fun matches(preset: Preset, p: ImpactParams): Boolean {
     val q = preset.params
     return p.custom == null && p.angleDeg == q.angleDeg && p.velocity == q.velocity &&
-        p.massRatio == q.massRatio && p.coreFraction == q.coreFraction && p.coolingBoost == q.coolingBoost
+        p.massRatio == q.massRatio && p.coreFraction == q.coreFraction && p.coolingBoost == q.coolingBoost &&
+        p.earthSpin == q.earthSpin && p.theiaSpin == q.theiaSpin
 }
 
 /** Ready-made courses, and the slingshot for one's own. */
 @Composable
-private fun Starts(screen: Screen) {
+internal fun Starts(screen: Screen) {
     val state = screen.state
     val params = state.params
     FitGrid(6, Modifier.fillMaxWidth()) {
@@ -210,6 +224,10 @@ private fun LockedParams(state: SimUiState, columns: Int) {
         if (custom) add("Aimed with" to "slingshot")
         add("Theia's mass" to shareText(params.massRatio))
         add("Iron core" to shareText(params.coreFraction))
+        if (params.earthSpin != 0f || params.theiaSpin != 0f) {
+            add("Earth's day" to dayText(params.earthSpin))
+            add("Theia's day" to dayText(params.theiaSpin))
+        }
         add("Cooling" to coolingValue(params.coolingBoost))
         add("Seed" to params.seed.toString())
         if (branchedAtHours >= 0) add("Branched at" to formatHours(branchedAtHours))

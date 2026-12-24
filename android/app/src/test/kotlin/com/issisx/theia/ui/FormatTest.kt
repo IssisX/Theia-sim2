@@ -19,6 +19,16 @@ class FormatTest {
     }
 
     @Test
+    fun aDayIsShortWhenThePlanetTurnsFast() {
+        assertEquals("none", dayText(0f))
+        assertEquals("48 h", dayText(0.5f))
+        assertEquals("24 h", dayText(1f))
+        assertEquals("9.6 h", dayText(2.5f))
+        assertEquals("2.7 h", dayText(9f))
+        assertEquals("−2.7 h", dayText(-9f))
+    }
+
+    @Test
     fun progressOutOfSightHasOneDecimal() {
         assertEquals("0.0 h simulated", awayText(0.0))
         assertEquals("3.2 h simulated", awayText(3.21))
