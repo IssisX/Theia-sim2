@@ -572,7 +572,7 @@ if wants restart; then
         echo "::warning title=Emulator::the run is not back after a restart of the phone"
     fi
     shot 13-restarted
-    adb root > /dev/null
+    adb root > /dev/null || true  # only for the notes, and a phone that has just come up may refuse
     sleep 5
     adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -40 | section "The app's own notes after the restart" || true
 fi
