@@ -82,7 +82,7 @@ internal fun Big(
     }
 }
 
-/** A small value in a line of its own. With [onClick] it opens, which the arrow says. */
+/** A small value in a line of its own. With [onClick] it opens, which the arrow says, or just does something if not [opens]. */
 @Composable
 internal fun Line(
     label: String,
@@ -90,6 +90,7 @@ internal fun Line(
     modifier: Modifier = Modifier,
     color: Color = Ink.text,
     open: Boolean = false,
+    opens: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -104,8 +105,8 @@ internal fun Line(
                 if (onClick == null) Modifier
                 else Modifier.semantics(mergeDescendants = true) {
                     selected = open
-                    contentDescription = label
-                    stateDescription = value + if (open) ", open" else ", closed"
+                    contentDescription = if (opens) label else "$label $value"
+                    if (opens) stateDescription = value + if (open) ", open" else ", closed"
                 }.press(interaction, onClick = onClick),
             ),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -113,7 +114,7 @@ internal fun Line(
     ) {
         Txt(label, Modifier.weight(1f), size = 13.sp, color = if (open) Ink.text else Ink.soft, maxLines = 1, shadow = true)
         Txt(value, size = 13.sp, color = if (open) Ink.amber else color, weight = FontWeight.Medium, maxLines = 1, shadow = true)
-        if (onClick != null) Icon(if (open) Glyph.UP else Glyph.DOWN, if (open) Ink.amber else Ink.faint, 8.dp)
+        if (onClick != null && opens) Icon(if (open) Glyph.UP else Glyph.DOWN, if (open) Ink.amber else Ink.faint, 8.dp)
     }
 }
 

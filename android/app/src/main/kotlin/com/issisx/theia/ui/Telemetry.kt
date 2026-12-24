@@ -47,6 +47,7 @@ internal fun DataPage(screen: Screen) {
         for (stat in listOf(disk, escaping)) Big(screen, stat.label, stat.value, Third, stat.color)
     }
     if (screen.state.bodies.isNotEmpty()) BodyList(screen)
+    if (screen.state.bookmarks.isNotEmpty()) HitList(screen)
     Column {
         Heading("Rock")
         Facts(screen, rock(t))
@@ -104,6 +105,17 @@ private fun BodyList(screen: Screen) {
             },
             more = { Box(Modifier.padding(start = 14.dp, bottom = 4.dp)) { Facts(screen, details(it)) } },
         )
+    }
+}
+
+/** Every hit of the recording. The time line only names those it has room for. */
+@Composable
+private fun HitList(screen: Screen) {
+    Column {
+        Heading("Hits, in hours", trailing = "Tap to see one")
+        for (mark in screen.state.bookmarks) {
+            Line(mark.title, formatHours(mark.hours), opens = false) { screen.actions.scrubTo(mark.hours) }
+        }
     }
 }
 
