@@ -23,11 +23,13 @@
         android:resizeableActivity="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Theia">
-        <!-- Folding, rotating and resizing must never restart a running simulation. -->
+        <!-- Folding, rotating and resizing must never restart a running simulation. The layout makes room for the
+             keyboard itself: without adjustResize, Android pushes the whole window up on top of that. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode|fontScale|colorMode"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
