@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "core/log.h"
 #include "core/palette.h"
@@ -100,7 +101,7 @@ bool Engine::init(const std::vector<const char*>& extensions, bool presentable) 
         autoMeasured_ = true;
     }
     if (!device_.hasTimestamps()) {  // nanoseconds per particle on a mid-range mobile GPU
-        passNs_ = {60, 3, 10, 40, 60, 3, 10, 30, 40, 70, 3, 1, 4};
+        passNs_ = {60, 3, 10, 300, 40, 60, 3, 10, 30, 40, 70, 3, 1, 4};
         passMeasured_ = true;
     }
     return true;
@@ -657,6 +658,8 @@ void Engine::beginRun() {
     ++runId_;
     cyclesDone_ = 0;
     live_ = {};
+    baseEnergy_ = 0;  // both are measured with the first results. Until then nothing has drifted
+    baseAngular_ = {};
     liveTime_ = liveShown_ = 0;
     pacer_.reset();
     branchedAt_ = -1;
@@ -1064,6 +1067,7 @@ void Engine::updateScene(double dt) {
 
 void Engine::updateCamera(double dt) {
     if (scene_.hasEarth()) {
+        snap(std::exchange(firstSnap_, CameraSnap::Free));
         const SceneBody& earth = scene_.earth();
         if (autoFrame_ && !grabbing_) {
             // A sphere around Earth and Theia while they are apart, later around the debris that matters.
@@ -1215,6 +1219,10 @@ void Engine::follow(uint32_t id) {
 
 void Engine::snap(CameraSnap s) {
     if (s == CameraSnap::Free) return;
+    if (!scene_.hasEarth()) {
+        firstSnap_ = s;
+        return;
+    }
     if (s == CameraSnap::Track) {
         uint32_t id = trackId_;
         if (!scene_.find(id) || id <= 1) {
@@ -1279,7 +1287,7 @@ void Engine::track(uint32_t id) {
 }
 
 void Engine::pinch(float scale, float dx, float dy) {
-    if (grabbing_) return;
+    if (grabbing_ || !cameraReady_) return;
     if (autoFrame_) {
         autoFrame_ = false;
         follow(1);
@@ -1311,7 +1319,7 @@ void Engine::touchDown(float x, float y) {
     touchY_ = y;
     camera_.stop();
     grabbing_ = dragged_ = false;
-    if (!aiming_ || mode_ != RunMode::Staged || launchPending_) return;
+    if (!cameraReady_ || !aiming_ || mode_ != RunMode::Staged || launchPending_) return;
     const Vec3f impactor = toFloat(builder_.staging().impactor.pos);
     const CameraMatrices m = camera_.matrices();
     float px, py, depth;
@@ -1325,7 +1333,7 @@ void Engine::touchDown(float x, float y) {
 
 void Engine::touchMove(float x, float y) {
     if (!grabbing_) {
-        camera_.orbit(x - touchX_, y - touchY_);
+        if (cameraReady_) camera_.orbit(x - touchX_, y - touchY_);
         touchX_ = x;
         touchY_ = y;
         if (snap_ == CameraSnap::Top || snap_ == CameraSnap::Edge || snap_ == CameraSnap::Tilt) snap_ = CameraSnap::Auto;
@@ -1353,7 +1361,7 @@ void Engine::touchMove(float x, float y) {
 }
 
 void Engine::touchUp(float vx, float vy) {
-    if (!grabbing_) camera_.fling(vx, vy);
+    if (!grabbing_ && cameraReady_) camera_.fling(vx, vy);
     grabbing_ = dragged_ = false;
 }
 

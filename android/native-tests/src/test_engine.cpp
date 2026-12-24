@@ -486,6 +486,62 @@ TEST("engine/changed planets are in the next picture, and the solver waits until
     r.done();
 }
 
+TEST("engine/the first picture stands still, with the panels where they are") {
+    Rig r;
+    r.engine.post([](Engine& e) { e.setInsets(60, 0, 0, 80); });
+    r.step();
+    const CameraMatrices first = r.engine.camera().matrices();
+    r.frames(20);
+    const CameraMatrices later = r.engine.camera().matrices();
+    std::printf("    zoom %.3f, then %.3f; middle at %.3f %.3f, then %.3f %.3f\n", first.projScale, later.projScale, first.offsetX, first.offsetY,
+                later.offsetX, later.offsetY);
+    CHECK(first.projScale == later.projScale && first.offsetX == later.offsetX && first.offsetY == later.offsetY);
+    r.done();
+}
+
+TEST("engine/fingers on the screen before there is a picture change nothing") {
+    Rig a, b;
+    b.engine.post([](Engine& e) {
+        e.touchDown(20, 20);
+        e.touchMove(300, 200);
+        e.touchUp(4000, -3000);
+        e.pinch(0.3f, 120, -80);
+        e.touchDown(20, 20);
+        e.touchMove(200, 100);
+    });
+    a.frames(20);
+    b.frames(20);
+    const CameraPose p = a.engine.camera().pose(), q = b.engine.camera().pose();
+    std::printf("    camera %.3f R away, %.3f R beside where it belongs, turned by %.3f\n", q.distance, length(q.target - p.target), q.yaw - p.yaw);
+    CHECK(q.distance == p.distance && length(q.target - p.target) == 0 && q.yaw == p.yaw && q.pitch == p.pitch);
+    // The finger that is still down takes the camera along from where it is by then.
+    b.engine.post([](Engine& e) { e.touchMove(210, 100); });
+    b.frames(40);
+    CHECK_NEAR(b.engine.camera().pose().yaw - p.yaw, -10 * 3.6 / 240, 1e-3);
+    a.done();
+    b.done();
+}
+
+TEST("engine/a camera button pressed before there is a picture counts as soon as there is one") {
+    for (const CameraSnap s : {CameraSnap::Impact, CameraSnap::Disk, CameraSnap::Edge}) {
+        Rig early, late;
+        early.engine.post([=](Engine& e) { e.snap(s); });
+        early.frames(8);
+        late.frames(8);
+        late.engine.post([=](Engine& e) { e.snap(s); });
+        late.frames(60);
+        const CameraPose p = early.engine.camera().pose(), q = late.engine.camera().pose();
+        std::printf("    button %d: %.3f R away and %.3f, %.4f R apart\n", int(s), p.distance, q.distance, length(p.target - q.target));
+        CHECK_NEAR(p.distance, q.distance, 0.01);
+        CHECK(length(p.target - q.target) < 0.01);
+        CHECK_NEAR(p.yaw, q.yaw, 0.01);
+        CHECK_NEAR(p.pitch, q.pitch, 0.01);
+        CHECK(early.engine.published().camera == s);
+        early.done();
+        late.done();
+    }
+}
+
 TEST("engine/a window can come, change size and go") {
     Engine e(Rig::options(1e6));
     const bool ok = e.init({VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME}, true);

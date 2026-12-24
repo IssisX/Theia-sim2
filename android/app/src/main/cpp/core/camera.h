@@ -43,7 +43,7 @@ public:
     void fling(float vx, float vy);           // pixels per second
     void stop() { flingYaw_ = flingPitch_ = 0; }
 
-    void jumpTo(const CameraPose& p) { goal_ = pose_ = p; stop(); }
+    void jumpTo(const CameraPose& p) { goal_ = pose_ = p; shown_ = frame_; stop(); }
     void moveTo(const CameraPose& p);
     void setGoalTarget(const Vec3d& t) { goal_.target = t; }
     void setGoalDistance(double d) { goal_.distance = std::clamp(d, kMinDistance, kMaxDistance); }

@@ -302,7 +302,9 @@ private:
     Scene scene_;
     Camera camera_;
     CameraSnap snap_ = CameraSnap::Auto;
-    bool autoFrame_ = true, cameraReady_ = false;
+    CameraSnap firstSnap_ = CameraSnap::Free;  // asked for before there was anything to look at
+    bool autoFrame_ = true;
+    bool cameraReady_ = false;               // before, nobody can see what a finger would move, nor does the camera know
     double autoRadius_ = 0;
     Vec3d autoCenter_{};
     Vec3f followPos_{};
