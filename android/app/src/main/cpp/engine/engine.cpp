@@ -1361,6 +1361,8 @@ void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }
+void Engine::setNames(float left, float bottom) { camera_.setNames(left, bottom); }
+void Engine::setPxPerDp(float pxPerDp) { pxPerDp_ = pxPerDp; }
 
 // --- Camera and touch -----------------------------------------------------------------------------
 

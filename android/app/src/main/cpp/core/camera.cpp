@@ -212,6 +212,8 @@ CameraMatrices Camera::matrices() const {
     m.freeB = height_ - insetB_;
     m.cornerX = cornerX_;
     m.cornerY = cornerY_;
+    m.namesX = namesX_;
+    m.namesY = namesY_;
     m.aspect = width_ / height_;
     m.projScale = float(shown_.size / std::tan(eye.halfFov));
     m.offsetX = shown_.x;

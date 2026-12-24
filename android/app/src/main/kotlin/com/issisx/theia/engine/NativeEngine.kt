@@ -77,7 +77,11 @@ internal object NativeEngine {
     external fun openRun(engine: Long, path: String): Int
     external fun setInsets(
         engine: Long, left: Float, top: Float, right: Float, bottom: Float, cornerRight: Float, cornerBottom: Float,
+        namesLeft: Float, namesBottom: Float,
     )
+
+    /** Android can change the size of a dp and leave the surface as it is. */
+    external fun setPxPerDp(engine: Long, pxPerDp: Float)
     external fun touchDown(engine: Long, x: Float, y: Float)
     external fun touchMove(engine: Long, x: Float, y: Float)
 

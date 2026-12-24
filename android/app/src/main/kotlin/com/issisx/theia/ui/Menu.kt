@@ -17,13 +17,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 /** The open page, largest things first. What does not fit is the least important and scrolls. */
 @Composable
@@ -57,11 +61,22 @@ private fun PageTitle(screen: Screen) {
     }
 }
 
-/** The other pages, quiet at the edge of the picture. A tap opens one, a tap on the open one goes back. */
+/**
+ * The other pages, quiet at the edge of the picture. A tap opens one, a tap on the open one goes back. [onCorner] gets
+ * the lower left corner of the names, in pixels of the picture.
+ */
 @Composable
-internal fun Nav(screen: Screen, modifier: Modifier = Modifier) {
+internal fun Nav(screen: Screen, modifier: Modifier = Modifier, onCorner: (IntOffset) -> Unit = {}) {
     Column(modifier, horizontalAlignment = Alignment.End) {
-        for (page in listOf(Page.LOOK, Page.DATA, Page.RUNS)) NavItem(screen, page)
+        for (page in listOf(Page.LOOK, Page.DATA, Page.RUNS)) {
+            NavItem(
+                screen, page,
+                Modifier.onGloballyPositioned {
+                    val bounds = it.boundsInRoot()
+                    if (page == Page.RUNS) onCorner(IntOffset(bounds.left.roundToInt(), bounds.bottom.roundToInt()))
+                },
+            )
+        }
     }
 }
 
@@ -76,13 +91,13 @@ private val Page.icon: Glyph
 internal val NavWidth = 56.dp
 
 @Composable
-private fun NavItem(screen: Screen, page: Page) {
+private fun NavItem(screen: Screen, page: Page, modifier: Modifier) {
     val open = screen.memory.page == page
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val color = if (open) Ink.amber else Ink.soft
     Column(
-        Modifier
+        modifier
             .width(NavWidth.forWords)
             .height(48.dp)
             .clip(Corner)

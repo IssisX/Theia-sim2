@@ -248,8 +248,15 @@ NATIVE(jint, openRun)(JNIEnv* env, jobject, jlong handle, jstring path) {
 NATIVE(jfloat, writeProgress)(JNIEnv*, jobject) { return written; }
 
 NATIVE(void, setInsets)(JNIEnv*, jobject, jlong handle, jfloat left, jfloat top, jfloat right, jfloat bottom,
-                        jfloat cornerRight, jfloat cornerBottom) {
-    host(handle).engine().post([=](Engine& e) { e.setInsets(left, top, right, bottom, cornerRight, cornerBottom); });
+                        jfloat cornerRight, jfloat cornerBottom, jfloat namesLeft, jfloat namesBottom) {
+    host(handle).engine().post([=](Engine& e) {
+        e.setInsets(left, top, right, bottom, cornerRight, cornerBottom);
+        e.setNames(namesLeft, namesBottom);
+    });
+}
+
+NATIVE(void, setPxPerDp)(JNIEnv*, jobject, jlong handle, jfloat pxPerDp) {
+    host(handle).engine().post([=](Engine& e) { e.setPxPerDp(pxPerDp); });
 }
 
 NATIVE(void, touchDown)(JNIEnv*, jobject, jlong handle, jfloat x, jfloat y) {

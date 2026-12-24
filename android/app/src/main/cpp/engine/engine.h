@@ -144,6 +144,9 @@ public:
     void setLiquidSkin(bool on);       // the balls close into one liquid surface
     void setCutOpen(bool on);          // the half above the plane of the orbits is left out
     void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
+    void setNames(float left, float bottom);
+    // Android can change the size of a dp and leave the surface as it is.
+    void setPxPerDp(float pxPerDp);
     void snap(CameraSnap s);
     void track(uint32_t id);  // 0 stops following
     void setAiming(bool on);

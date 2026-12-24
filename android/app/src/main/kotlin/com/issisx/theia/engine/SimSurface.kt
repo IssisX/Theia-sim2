@@ -2,6 +2,7 @@ package com.issisx.theia.engine
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -25,6 +26,11 @@ internal class SimSurface(context: Context, private val model: SimViewModel) : S
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         model.attach(holder.surface, width, height, resources.displayMetrics.density)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        model.rescale(resources.displayMetrics.density)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) = model.detach(holder.surface)

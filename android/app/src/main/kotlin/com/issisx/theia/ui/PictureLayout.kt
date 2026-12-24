@@ -102,6 +102,7 @@ internal fun OpenLayout(screen: Screen) {
     val width = ColumnWidth.forWords
     val side = start + width + Edge
     var corner by remember { mutableStateOf(IntOffset.Zero) }
+    var names by remember { mutableStateOf(IntOffset.Zero) }
     val seen = fold(screen)
 
     if (memory.folded && !memory.hidden) {
@@ -127,14 +128,17 @@ internal fun OpenLayout(screen: Screen) {
             PageColumn(screen, Modifier.weight(1f))
             PlayRow(screen)
         }
-        Nav(screen, Modifier.alpha(seen).fillMaxWidth().padding(top = top, end = end + 4.dp))
+        Nav(screen, Modifier.alpha(seen).fillMaxWidth().padding(top = top, end = end + 4.dp)) { names = it }
     }
     Notes(screen, seen, Modifier.padding(start = if (memory.hidden) start else side, top = top)) { corner = it }
     val away = memory.hidden || memory.folded
     // The same for every page, so that the scene only moves when the column goes or comes.
     val left = with(LocalDensity.current) { side.roundToPx() }
-    ReportCovered(screen.actions, Covered(left = if (away) 0 else left, cornerRight = corner.x, cornerBottom = corner.y))
+    ReportCovered(screen.actions, covered(Covered(left = if (away) 0 else left), corner, if (away) IntOffset.Zero else names))
 }
+
+private fun covered(sides: Covered, corner: IntOffset, names: IntOffset) =
+    sides.copy(cornerRight = corner.x, cornerBottom = corner.y, namesLeft = names.x, namesBottom = names.y)
 
 /** The cover screen: the scene above, the same page wide and low under it. */
 @Composable
@@ -146,6 +150,7 @@ internal fun CoverLayout(screen: Screen) {
     val top = screen.safeArea.calculateTopPadding() + 4.dp
     val bottom = max(screen.safeArea.calculateBottomPadding(), Edge)
     var corner by remember { mutableStateOf(IntOffset.Zero) }
+    var names by remember { mutableStateOf(IntOffset.Zero) }
     var high by remember { mutableIntStateOf(0) }
     val seen = fold(screen)
 
@@ -177,11 +182,12 @@ internal fun CoverLayout(screen: Screen) {
                 PageColumn(screen, Modifier.heightIn(max = most))
                 PlayRow(screen)
             }
-            Nav(screen, Modifier.alpha(seen).fillMaxWidth().padding(top = top, end = 4.dp))
+            Nav(screen, Modifier.alpha(seen).fillMaxWidth().padding(top = top, end = 4.dp)) { names = it }
         }
     }
     Notes(screen, seen, Modifier.padding(start = start, top = top)) { corner = it }
-    ReportCovered(screen.actions, Covered(bottom = if (memory.hidden || memory.folded) 0 else high, cornerRight = corner.x, cornerBottom = corner.y))
+    val away = memory.hidden || memory.folded
+    ReportCovered(screen.actions, covered(Covered(bottom = if (away) 0 else high), corner, if (away) IntOffset.Zero else names))
 }
 
 /** On the picture: what its colors mean, unless everything is hidden, and what must be known at any time. */
