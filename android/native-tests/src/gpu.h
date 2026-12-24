@@ -63,7 +63,7 @@ struct Meta {
 };
 
 struct Particles {
-    std::vector<theia::Vec4f> pos, vel, pred, thermo, aux, grav, acc;
+    std::vector<theia::Vec4f> pos, vel, pred, thermo, aux, grav, acc, surf;
     std::vector<Meta> meta;
 };
 
@@ -96,12 +96,16 @@ public:
     }
     ~Sim() { gpu().device.destroy(upload); }
 
-    void start(int settleCycles) {
+    void place() {
         theia::ScenarioBuilder builder;
         staging = builder.stage(params);
         std::vector<theia::ParticleInit> init;
         builder.particles(init);
         gpu().device.immediate([&](VkCommandBuffer cmd) { sim.recordUpload(cmd, upload, init); });
+    }
+
+    void start(int settleCycles) {
+        place();
         cycles(settleCycles);
         gpu().device.immediate([&](VkCommandBuffer cmd) {
             sim.recordLaunch(cmd, theia::toFloat(staging.target.vel), theia::toFloat(staging.impactor.vel),
@@ -127,7 +131,8 @@ public:
         return {download<theia::Vec4f>(*v.pos, n),    download<theia::Vec4f>(*v.vel, n),
                 download<theia::Vec4f>(*v.pred, n),   download<theia::Vec4f>(*v.thermo, n),
                 download<theia::Vec4f>(*v.aux, n),    download<theia::Vec4f>(*v.grav, n),
-                download<theia::Vec4f>(*v.acc, n),    download<Meta>(*v.meta, n)};
+                download<theia::Vec4f>(*v.acc, n),    download<theia::Vec4f>(*v.surf, n),
+                download<Meta>(*v.meta, n)};
     }
 };
 

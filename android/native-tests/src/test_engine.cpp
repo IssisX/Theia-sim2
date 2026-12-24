@@ -450,6 +450,42 @@ TEST("engine/the slingshot aims and launches") {
     r.done();
 }
 
+// A cycle of physics at 250,000 particles takes a phone several pictures, and whoever moves a slider looks at it meanwhile.
+TEST("engine/changed planets are in the next picture, and the solver waits until nobody changes them") {
+    Rig r;
+    Engine& e = r.engine;
+    auto rested = [&] {
+        for (int i = 0; i < 2000 && r.step(); ++i) {}
+        return e.readPixels();
+    };
+    rested();
+    e.post([](Engine& g) {
+        g.setOverlays(0);
+        g.pinch(1, 0, 0);  // a camera held by hand stays at Earth and does not look for a better place
+    });
+    auto apart = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        double sum = 0;
+        for (size_t i = 0; i < a.size(); ++i) sum += std::abs(int(a[i]) - int(b[i]));
+        return sum;
+    };
+    const auto before = rested();
+    CHECK(e.published().telemetry.settling == 1.0);
+    ImpactParams p = angled(45);
+    for (int i = 1; i <= 12; ++i) {
+        p.massRatio = 0.13f + 0.02f * float(i);
+        p.coreFraction = 0.30f + 0.02f * float(i);
+        e.post([p](Engine& g) { g.setParams(p); });
+        r.step();
+    }
+    const auto next = e.readPixels();
+    CHECK(e.published().telemetry.settling == 0.0);
+    const auto after = rested();
+    CHECK(e.published().telemetry.settling == 1.0);
+    std::printf("    the next picture is %.1f %% of the way there\n", 100 * (1 - apart(next, after) / apart(before, after)));
+    CHECK_LT(apart(next, after), 0.15 * apart(before, after));
+    r.done();
+}
+
 TEST("engine/a window can come, change size and go") {
     Engine e(Rig::options(1e6));
     const bool ok = e.init({VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME}, true);

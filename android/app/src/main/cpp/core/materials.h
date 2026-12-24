@@ -14,6 +14,7 @@ enum MaterialId : uint32_t {
 };
 constexpr int kSilicate = 0;
 constexpr int kIron = 1;
+constexpr float kColdestK = 150.0f;  // the solver keeps all matter above that
 
 struct MaterialSet {
     std::array<Material, 2> mat;                        // indexed by kSilicate / kIron

@@ -39,6 +39,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   picture. The picture runs on its own clock: exactly at the chosen pace while the GPU keeps up, otherwise at the even
   pace it can manage. Between two physics results every particle follows the curve that fits its positions and
   velocities at both ends, so slow motion has no jumps.
+- **Setup:** changed planets are in the next picture at any particle count. Their density, temperature and surface follow
+  from the layers they are built of, so the picture does not wait for the solver. That starts a quarter of a second
+  after the last change.
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves. When drawing takes too long, its resolution drops;

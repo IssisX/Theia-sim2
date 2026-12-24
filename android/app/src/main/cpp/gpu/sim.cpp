@@ -16,7 +16,6 @@ constexpr uint32_t kGatherArrays = 6;
 constexpr uint32_t kSharedBuffers = 21, kOwnBuffers = 2;  // that all passes see, and that a single pass may add
 static_assert(kSharedBuffers + kOwnBuffers <= vk::kStageBuffers);
 static_assert(kMaxParticles <= 1u << 18);  // a group's walk remembers four levels of open nodes, see sim_groups.comp
-constexpr float kEta = 1.25f;              // ~65 neighbors
 constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code units
 constexpr double kContactStep = 0.15;     // kernel supports two bodies may close in per step before they touch
 constexpr float kListReach = 1.10f;        // room for what moves within a cycle
@@ -25,12 +24,12 @@ constexpr float kSettleKeep = 0.90f;
 }  // namespace
 
 const char* GpuSim::passName(Pass p) {
-    static constexpr std::array names{"sort", "drift", "tree", "density", "hydro", "reach", "groups", "leaves", "lists", "gravity", "kick", "clock", "finish"};
+    static constexpr std::array names{"sort", "drift", "tree", "search", "density", "hydro", "reach", "groups", "leaves", "lists", "gravity", "kick", "clock", "finish"};
     return names[size_t(p)];
 }
 
 bool GpuSim::divisible(Pass p) {
-    return p == Pass::Density || p == Pass::Hydro || p == Pass::Lists || p == Pass::Gravity || p == Pass::Groups || p == Pass::Leaves;
+    return p == Pass::Search || p == Pass::Density || p == Pass::Hydro || p == Pass::Lists || p == Pass::Gravity || p == Pass::Groups || p == Pass::Leaves;
 }
 
 double GpuSim::stepCost(const std::array<double, kPassCount>& pass) {
@@ -113,7 +112,7 @@ void GpuSim::configure(const SimSettings& s) {
     c.particleMass = float(m);
     c.eps2 = float(std::pow(0.6 * spacing, 2));
     c.invTheta = 1.0f / s.theta;
-    c.eta = kEta;
+    c.eta = float(kSmoothing);
     c.hMax = 1.2f;
     c.hFloor = float(0.15 * spacing);
     c.listReach = kListReach;
@@ -130,7 +129,7 @@ void GpuSim::configure(const SimSettings& s) {
                             (units::kEarthRadiusM * units::kEarthRadiusM * units::kTimeS);
     c.coolingK = float(4.0 * kPi * units::kStefanBoltzmann / fluxUnit * s.coolingBoost);
     c.spaceK = 250.0f;
-    c.minK = 150.0f;
+    c.minK = kColdestK;
     c.mat[kSilicate] = materials().mat[kSilicate];
     c.mat[kIron] = materials().mat[kIron];
 
@@ -211,12 +210,13 @@ GpuSim::View GpuSim::view() const {
     return {&config_, &paths_, &cold_};
 }
 
-// Staging layout per particle: pos+mass (16), vel+u (16), pred v+h (16), aux (16), meta (8).
-void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging) {
+// Staging layout per particle: pos+mass (16), vel+u (16), pred v+h (16), aux (16), meta (8), and if seen: thermo (16), surf (16).
+void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen) {
     const VkDeviceSize n = cfg_.n;
-    const struct { const vk::Buffer* dst; VkDeviceSize offset, size; } copies[] = {
-        {&pos_, 0, 16 * n}, {&vel_, 16 * n, 16 * n},
-        {&pred_, 32 * n, 16 * n}, {&aux_, 48 * n, 16 * n}, {&meta_, 64 * n, 8 * n}};
+    struct Copy { const vk::Buffer* dst; VkDeviceSize offset, size; };
+    std::vector<Copy> copies = {{&pos_, 0, 16 * n}, {&vel_, 16 * n, 16 * n}, {&pred_, 32 * n, 16 * n},
+                                {&aux_, 48 * n, 16 * n}, {&meta_, 64 * n, 8 * n}};
+    if (seen) copies.insert(copies.end(), {{&thermo_, 72 * n, 16 * n}, {&surf_, 88 * n, 16 * n}});
     vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     for (const auto& c : copies) {
@@ -225,8 +225,7 @@ void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging) {
     }
     vkCmdUpdateBuffer(cmd, config_.handle, 0, sizeof cfg_, &cfg_);
     vkCmdFillBuffer(cmd, acc_.handle, 0, VK_WHOLE_SIZE, 0);
-    vkCmdFillBuffer(cmd, thermo_.handle, 0, VK_WHOLE_SIZE, 0);
-    vkCmdFillBuffer(cmd, surf_.handle, 0, VK_WHOLE_SIZE, 0);
+    for (const vk::Buffer* b : {&thermo_, &surf_}) vkCmdFillBuffer(cmd, b->handle, seen ? 16 * n : 0, VK_WHOLE_SIZE, 0);
     vkCmdFillBuffer(cmd, grav_.handle, 0, VK_WHOLE_SIZE, 0);
     vkCmdFillBuffer(cmd, listHead_.handle, 0, VK_WHOLE_SIZE, 0);
     vkCmdFillBuffer(cmd, mates_.handle, 0, VK_WHOLE_SIZE, 0);
@@ -277,19 +276,23 @@ void GpuSim::recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const 
     auto* pred = reinterpret_cast<Vec4f*>(base + 32 * n);
     auto* aux = reinterpret_cast<Vec4f*>(base + 48 * n);
     auto* meta = reinterpret_cast<uint32_t*>(base + 64 * n);
+    auto* thermo = reinterpret_cast<Vec4f*>(base + 72 * n);
+    auto* surf = reinterpret_cast<Vec4f*>(base + 88 * n);
     for (size_t i = 0; i < n; ++i) {
         const ParticleInit& q = p[i];
         const float h = cfg_.eta * std::cbrt(cfg_.particleMass / q.rho);
-        const float tempK = (q.u - materials().coldEnergy(int(q.material & 1u), q.rho)) / cfg_.mat[q.material & 1u].cv;
         pos[i] = {q.pos.x, q.pos.y, q.pos.z, cfg_.particleMass};
         vel[i] = {0, 0, 0, q.u};
         pred[i] = {0, 0, 0, h};
-        aux[i] = {q.u, tempK, 0, 0};
+        aux[i] = {q.u, q.tempK, 0, 0};
         meta[2 * i] = uint32_t(i);
-        meta[2 * i + 1] = q.material | (PHASE_MELT << 8);
+        meta[2 * i + 1] = q.material | (q.phase << 8);
+        thermo[i] = {q.foundRho, 0, 0, 0};
+        surf[i] = {q.surface.x, q.surface.y, q.surface.z, length(q.surface)};
     }
-    copyParticles(cmd, staging);
+    copyParticles(cmd, staging, true);
     resetState(cmd, {}, 0.0, kSettleKeep);
+    recordPath(cmd, true);
 }
 
 void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& s,
@@ -308,7 +311,7 @@ void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const
         meta[2 * i] = uint32_t(i);
         meta[2 * i + 1] = s.material[i];
     }
-    copyParticles(cmd, staging);
+    copyParticles(cmd, staging, false);
     resetState(cmd, at, nextSnapshot, 1.0f);
 }
 
@@ -329,7 +332,7 @@ void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f&
     vk::computeBarrier(cmd);
     gpu::SimState start{};
     if (contactSpeed > 0) {
-        const double support = 2.0 * kEta * std::cbrt(cfg_.particleMass / kSurfaceDensity);
+        const double support = 2.0 * kSmoothing * std::cbrt(cfg_.particleMass / kSurfaceDensity);
         start.approachEnd = float(contactTime + 2.0 * support / contactSpeed);
         start.approachStep = float(kContactStep * support / contactSpeed);
     }
@@ -348,6 +351,7 @@ void GpuSim::recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec
     dispatch(cmd, launch_, cfg_.n, push);
     vk::computeBarrier(cmd);
     recordPath(cmd, true);
+    planCycle();
 }
 
 void GpuSim::recordPath(VkCommandBuffer cmd, bool still) {
@@ -413,7 +417,7 @@ void GpuSim::planCycle() {
         if (closes) {
             if (sorts) add(Pass::Sort);
             add(Pass::Tree);
-            if (first) add(Pass::Density, true);
+            if (first) add(Pass::Search);
             add(Pass::Reach);
             add(Pass::Groups, sorts);
             add(Pass::Leaves, sorts);
@@ -498,8 +502,10 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
                 vk::computeBarrier(cmd);
             }
             break;
+        case Pass::Search:
         case Pass::Density:
-            dispatch(cmd, density_, last && !s.flag ? withWalkers(s.count) : s.count, push);
+            push.a = s.pass == Pass::Search;
+            dispatch(cmd, density_, last && s.pass == Pass::Density ? withWalkers(s.count) : s.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Reach:

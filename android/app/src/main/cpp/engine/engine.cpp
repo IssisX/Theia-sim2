@@ -606,6 +606,9 @@ double Engine::staminaPace(double particles) const {
     return kPhysicsShare / step * stepSize_ * kImpactStep * std::cbrt(here / particles) / kPace;
 }
 
+// The solver waits for the last change, so that a slider moves planets and not physics.
+bool Engine::editing() const { return !launchPending_ && now_ - lastEdit_ <= kEditPause; }
+
 // Picks the particle count this GPU can move at a good pace, from the cost of the settling steps.
 void Engine::measureParticleCount() {
     if (autoMeasured_ || params_.particleCount || !passMeasured_ || work_ != Work::None || drifted_) return;
@@ -628,8 +631,7 @@ void Engine::prepareSolver() {
     if (mode_ != RunMode::Staged) return;
     if (stageDirty_) applyStaging();
     // Moved bodies start over from their pristine arrangement, so equal parameters give equal runs.
-    if (drifted_ && !grabbing_ && work_ == Work::None && (launchPending_ || now_ - lastEdit_ > kEditPause))
-        work_ = Work::Upload;
+    if (drifted_ && !grabbing_ && work_ == Work::None && !editing()) work_ = Work::Upload;
     measureParticleCount();
     if (stageDirty_) applyStaging();
     if (work_ == Work::Upload) {
@@ -697,23 +699,23 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     if (intervalPending_) sim_->recordSnapshotInterval(cmd, recorder_.interval());
     ackPending_ = intervalPending_ = false;
 
-    bool full = true;  // a new arrangement needs one complete cycle before it can be shown
+    bool full = false;  // one complete cycle, however long it takes
     switch (work_) {
         case Work::Upload:
             sim_->recordUpload(cmd, s.staging, particles_);
             settleLeft_ = options_.settleCycles;
             settleBegan_ = now_;
             drifted_ = false;
+            full = !passMeasured_;  // nobody knows yet how much fits into a frame
             break;
         case Work::Translate:
-            if (sim_->cycleInProgress()) sim_->recordFullCycle(cmd);  // its passes must agree on the positions
             sim_->recordTranslate(cmd, toFloat(builder_.staging().target.pos - placedTarget_),
                                   toFloat(builder_.staging().impactor.pos - placedImpactor_));
             drifted_ = true;
-            full = false;
             break;
         case Work::Restore:
             sim_->recordRestore(cmd, s.staging, restoreState_, restoreAt_, clockOf(restoreAt_) + recorder_.interval());
+            full = true;  // the picture waits for it
             break;
         case Work::None:
             full = launchNow_;
@@ -755,7 +757,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     }
     if (mode_ == RunMode::Staged) {
         pacer_.reset();
-        while (settleLeft_ > 0 && !drifted_ && room() && sim_->recordCycle(cmd, admit, mark)) {
+        while (settleLeft_ > 0 && !drifted_ && !editing() && room() && sim_->recordCycle(cmd, admit, mark)) {
             sim_->recordHandover(cmd);
             --settleLeft_;
         }

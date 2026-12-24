@@ -195,6 +195,7 @@ private:
     void continueFrom(const Snapshot& at);
     void recordPresent();
     void prepareSolver();
+    bool editing() const;
     bool hidden() const { return !swapchain_ && !offscreen_.handle; }
     bool workHidden(Slot& s, double dt);
     bool submit(Slot& s, const vk::Swapchain::Frame* output);

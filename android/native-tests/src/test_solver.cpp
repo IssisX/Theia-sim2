@@ -202,6 +202,50 @@ TEST("solver/sliced cycles give the same bits as full cycles") {
     CHECK_VALIDATION();
 }
 
+// The picture shows new planets before the solver has looked at them.
+TEST("solver/new planets come with what the solver is going to find") {
+    test::Sim s(test::Sim::defaults(50000));
+    s.place();
+    const test::Particles told = s.particles();
+    s.cycles(1);  // of length zero: it only looks
+    const test::Particles found = s.particles();
+    const size_t n = told.meta.size();
+    std::vector<size_t> at(n);
+    for (size_t i = 0; i < n; ++i) at[found.meta[i].id] = i;
+    struct Off {
+        std::vector<double> density, heat, surface;
+        double phases = 0;
+    } off[2];
+    size_t moved = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const size_t k = at[told.meta[i].id];
+        const Vec4f a = told.surf[i], b = found.surf[k];
+        Off& o = off[told.meta[i].bits & 1u];
+        o.density.push_back(std::abs(told.thermo[i].x / found.thermo[k].x - 1));
+        o.heat.push_back(std::abs(told.aux[i].y / found.aux[k].y - 1));
+        o.surface.push_back(length(Vec3f{a.x - b.x, a.y - b.y, a.z - b.z}));
+        o.phases += told.meta[i].bits != found.meta[k].bits;
+        moved += std::memcmp(&told.pos[i], &found.pos[k], sizeof(Vec4f)) != 0;
+    }
+    CHECK(moved == 0);
+    for (Off& o : off) {
+        auto most = [](std::vector<double>& v) {
+            std::sort(v.begin(), v.end());
+            return v[v.size() * 99 / 100];
+        };
+        const double density = most(o.density), heat = most(o.heat), surface = most(o.surface);
+        o.phases /= double(o.density.size());
+        std::printf("    %s: 99 of 100 are off by less than %.1f %% in density, %.1f %% in temperature and %.3f in surface; "
+                    "%.2f %% have another phase\n",
+                    &o == off ? "rock" : "iron", 100 * density, 100 * heat, surface, 100 * o.phases);
+        CHECK_LT(density, 0.03);
+        CHECK_LT(heat, 0.15);
+        CHECK_LT(surface, 0.06);
+        CHECK_LT(o.phases, 0.015);
+    }
+    CHECK_VALIDATION();
+}
+
 TEST("solver/translate and settle mode move nothing but what they say") {
     test::Sim s(test::Sim::defaults(2048));
     s.start(1);

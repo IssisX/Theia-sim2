@@ -41,7 +41,8 @@ struct ParticleState {
 
 class GpuSim {
 public:
-    enum class Pass : uint8_t { Sort, Drift, Tree, Density, Hydro, Reach, Groups, Leaves, Lists, Gravity, Kick, Clock, Finish, Count };
+    // Search is the density of particles that have no lists yet, which costs many times as much.
+    enum class Pass : uint8_t { Sort, Drift, Tree, Search, Density, Hydro, Reach, Groups, Leaves, Lists, Gravity, Kick, Clock, Finish, Count };
     static constexpr int kPassCount = int(Pass::Count);
     static constexpr uint32_t kCycle = 4;  // steps per gravity evaluation
     static const char* passName(Pass p);
@@ -58,8 +59,9 @@ public:
     uint32_t particles() const { return cfg_.n; }
     const gpu::SimConfig& config() const { return cfg_; }
 
-    // Fills a caller-owned upload buffer of stagingBytes() and records the copy to the GPU.
-    VkDeviceSize stagingBytes() const { return VkDeviceSize(cfg_.n) * 72; }
+    // Fills a caller-owned upload buffer of stagingBytes() and records the copy to the GPU. The picture has the
+    // particles at once, before the solver's first cycle.
+    VkDeviceSize stagingBytes() const { return VkDeviceSize(cfg_.n) * 104; }
     void recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const std::vector<ParticleInit>& particles);
     // Resumes from a recorded moment; `at` supplies the clock and the energy ledger.
     void recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& state,
@@ -71,7 +73,8 @@ public:
     // that they do not sink into each other before the first forces between them act.
     void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0,
                       double contactSpeed = 0);
-    // Shifts the bodies without touching their internal state, for dragging before launch.
+    // Shifts the bodies without touching their internal state, for dragging before launch. Drops what is left of a cycle,
+    // whose passes would not agree on the positions: then an upload has to follow before the solver goes on.
     void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
     // Snapshots come by themselves, one per interval. This one holds the end of a finished cycle whether it is
     // due or not; all `taken` before it must have been consumed.
@@ -87,7 +90,7 @@ public:
     struct Slice {
         Pass pass;
         uint32_t first, count;
-        bool flag;  // drift: opens a cycle, density: searches the tree, kick: closes a cycle
+        bool flag;  // drift: opens a cycle, hydro and kick: close one, groups and leaves: follow a sort
     };
     static constexpr uint32_t kGrain = 4096;
     static bool divisible(Pass p);
@@ -114,10 +117,10 @@ public:
     View view() const;
     // Solver state in its own order, for tests.
     struct Arrays {
-        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *meta, *listHead, *group, *leafLists;
+        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *surf, *meta, *listHead, *group, *leafLists;
     };
     Arrays arrays() const {
-        return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &meta_, &listHead_, &group_, &leafLists_};
+        return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &surf_, &meta_, &listHead_, &group_, &leafLists_};
     }
 
 private:
@@ -129,7 +132,7 @@ private:
     uint32_t withWalkers(uint32_t count) const;
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
     void resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float velocityKeep);
-    void copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging);
+    void copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen);  // seen: density and surface are known
 
     vk::Device& device_;
     const RadixSortPipelines& sortPipelines_;

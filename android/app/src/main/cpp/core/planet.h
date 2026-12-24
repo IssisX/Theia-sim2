@@ -17,11 +17,17 @@ struct PlanetProfile {
     double mass = 0, radius = 0, coreRadius = 0, coreMass = 0, centralPressure = 0;
 };
 
+constexpr double kSmoothing = 1.25;  // smoothing length in particle spacings: ~65 neighbors
+
 struct ParticleInit {
     Vec3f pos;
     float u;
     uint32_t material;  // MaterialId
-    float rho;
+    float rho;          // of the profile
+    // What the solver will find there once it has looked at all neighbors. The picture need not wait for that.
+    float foundRho, tempK;
+    uint32_t phase;
+    Vec3f surface;  // see `surf` in sim_common.glsl
 };
 
 // Solves dP/dr = -rho G m / r^2 for an iron core of mass fraction `coreFraction` under a silicate mantle.
