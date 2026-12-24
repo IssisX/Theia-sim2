@@ -106,5 +106,7 @@ void main() {
 
     float dtCfl = cfg.cfl * 2.0 * hi / paceMax;
     float dtAcc = 0.3 * sqrt(hi / max(length(a * m + grav[i].xyz), 1e-12));
-    atomicMin(st.dtCandidate, floatBitsToUint(clamp(min(dtCfl, dtAcc), 1e-7, 1.0)));
+    // All particles share this one number. Most see that it is lower already and need not queue up for it.
+    uint limit = floatBitsToUint(clamp(min(dtCfl, dtAcc), 1e-7, 1.0));
+    if (limit < st.dtCandidate) atomicMin(st.dtCandidate, limit);
 }

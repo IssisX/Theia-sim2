@@ -240,8 +240,11 @@ sleep 10
 adb shell input keyevent KEYCODE_APP_SWITCH
 sleep 8
 shot 2-recent-apps
-adb shell input swipe 242 640 242 60 150
-sleep 3
+for _ in 1 2 3; do  # the first touch may only close a tip that Android shows there
+    adb shell input swipe 242 640 242 60 150
+    sleep 3
+    adb shell am stack list | grep -q ": $app/" || break
+done
 ended "when the app is swiped away"
 shot 2-swiped-away
 

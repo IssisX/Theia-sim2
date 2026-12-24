@@ -65,6 +65,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   storage. Load opens that file in place, so it takes no time to copy: the run is back as it was left, paused, ready to
   replay, branch or go on. A file takes at most half of the free storage; if that is not enough it keeps fewer frames,
   evenly spread. Runs saved by the first versions of the app hold only settings and results.
+- **Last in line:** the app asks the GPU driver to put it behind everything else that draws. Other apps, and the
+  app's own controls, which Android draws, need not wait until a portion of physics is through.
 - **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
   drawing. A silent notification shows how far it is and has a Stop button. **Swiping the app away from the recent apps
   ends the run.** At every full 24 simulated hours the run pauses by itself. Heat protection stays on. The run also
@@ -86,11 +88,11 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | --- | --- |
 | 67 native tests: EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing and name tags, engine | pass |
 | 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
-| Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.01 / 0.02 / 0.05 / 0.06 %, angular momentum drift 0.12 / 0.15 / 0.18 / 0.14 %, escaping 0.23 / 0.21 / 0.24 / 0.21 % |
-| Same runs, what orbits at the end | disk 1.45 / 1.68 / 1.69 / 1.72 lunar masses |
+| Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
+| Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 3.2 simulated hours | energy drift 0.01 %, angular momentum drift 0.09 %, 0 validation errors |
-| The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.05 %, angular momentum drift at most 0.24 %; in "Hit and run" Theia survives and escapes |
-| Impacts at the ends of the sliders, 4 simulated hours | energy drift at most 0.22 %, angular momentum drift at most 0.55 % |
+| The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.13 %, angular momentum drift at most 0.35 %; in "Hit and run" Theia survives and escapes |
+| Impacts at the ends of the sliders, 10,000 particles, 4 simulated hours | energy drift at most 0.07 %, during the hardest impacts up to 0.4 %; angular momentum drift at most 0.54 % |
 | Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |
 | Work of such a round for groups of 128 particles in step, counted from the real list lengths and Mesa's open compiler for the Adreno 750 | 2.8 times less than before the search was made for lockstep after an impact, 1.9 times less before it; time not measured on a phone GPU |
 | Solver before and after that rework, six random arrangements of 16,384 particles, 6 simulated hours | disk 1.65 and 1.66 lunar masses, largest moon seed 1.01 and 1.08, energy drift at most 0.09 and 0.02 % |

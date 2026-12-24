@@ -26,6 +26,14 @@ bool hasLayer(const char* name) {
     return std::any_of(layers.begin(), layers.end(), [&](const auto& l) { return !std::strcmp(l.layerName, name); });
 }
 
+bool hasExtension(VkPhysicalDevice gpu, const char* name) {
+    uint32_t n = 0;
+    vkEnumerateDeviceExtensionProperties(gpu, nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> all(n);
+    vkEnumerateDeviceExtensionProperties(gpu, nullptr, &n, all.data());
+    return std::any_of(all.begin(), all.end(), [&](const auto& e) { return !std::strcmp(e.extensionName, name); });
+}
+
 // The file with translated pipelines: this, then the driver's data.
 struct PipelineFile {
     char magic[8];
@@ -135,12 +143,31 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     dci.pNext = &f13;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
-    const char* swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-    if (presentable) {
-        dci.enabledExtensionCount = 1;
-        dci.ppEnabledExtensionNames = &swapchain;
+    // Whatever else draws goes first: another app while a run goes on behind it, and this app's own controls, which
+    // Android draws apart from this device. Without it they wait until the physics on the GPU is through.
+    VkDeviceQueueGlobalPriorityCreateInfoKHR last{VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR};
+    last.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR;
+    std::vector<const char*> wanted;
+    if (presentable) wanted.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    bool givesWay = false;
+    for (const char* name : {VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME}) {
+        if (givesWay || !hasExtension(physical_, name)) continue;
+        wanted.push_back(name);
+        givesWay = true;
     }
-    if (vkCreateDevice(physical_, &dci, nullptr, &device_) != VK_SUCCESS) {
+    auto open = [&] {
+        qci.pNext = givesWay ? &last : nullptr;
+        dci.enabledExtensionCount = uint32_t(wanted.size());
+        dci.ppEnabledExtensionNames = wanted.data();
+        return vkCreateDevice(physical_, &dci, nullptr, &device_) == VK_SUCCESS;
+    };
+    bool opened = open();
+    if (!opened && givesWay) {
+        givesWay = false;
+        wanted.pop_back();
+        opened = open();
+    }
+    if (!opened) {
         error_ = "Could not create the Vulkan device.";
         return false;
     }
@@ -157,9 +184,10 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     cache.initialDataSize = stored.size();
     cache.pInitialData = stored.data();
     vkCreatePipelineCache(device_, &cache, nullptr, &pipelineCache_);
-    THEIA_LOGI("GPU: %s, Vulkan %u.%u.%u, %zu bytes of pipelines from an earlier start", props_.deviceName,
+    THEIA_LOGI("GPU: %s, Vulkan %u.%u.%u, %s, %zu bytes of pipelines from an earlier start", props_.deviceName,
                VK_API_VERSION_MAJOR(props_.apiVersion), VK_API_VERSION_MINOR(props_.apiVersion),
-               VK_API_VERSION_PATCH(props_.apiVersion), stored.size());
+               VK_API_VERSION_PATCH(props_.apiVersion), givesWay ? "gives way to others" : "same rank as others",
+               stored.size());
     return true;
 }
 
