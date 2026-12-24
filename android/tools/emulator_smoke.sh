@@ -154,7 +154,7 @@ moves_on() {
     return 1
 }
 
-# Waits until nothing of a closed app works any more: no thread of the engine, no notification, no service at work.
+# Waits until nothing of a closed app is left: no process, no notification, no service at work.
 ended() {
     for _ in $(seq 12); do
         pid=$(adb shell pidof "$app" || true)
@@ -163,7 +163,7 @@ ended() {
         # service that is neither started nor in a process.
         adb shell dumpsys activity services "$app" | sed '/Last ANR service:/,/^$/d' > "$out/services.txt" || true
         service=$(grep -cE "app=ProcessRecord|started=true|startRequested=true|Restarting service|Pending service" "$out/services.txt" || true)
-        [ "$engine" = 0 ] && [ "$service" = 0 ] && [ -z "$(progress)" ] && seen+=("run ends $1") && return
+        [ -z "$pid" ] && [ "$service" = 0 ] && [ -z "$(progress)" ] && seen+=("run ends $1") && return
         sleep 5
     done
     echo "::error title=Emulator::the run does not end $1 (process \"$pid\", engine $engine, service $service, notification \"$(progress)\")"

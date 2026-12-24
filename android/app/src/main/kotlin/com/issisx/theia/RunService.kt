@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.PowerManager
+import android.os.Process
 import android.util.Log
 import com.issisx.theia.engine.NativeEngine
 import com.issisx.theia.engine.SimViewModel
@@ -135,6 +136,11 @@ class RunService : Service() {
         super.onDestroy()
         scope.cancel()
         if (awake.isHeld) awake.release()
+        // Android ends the process of an app that is swiped away, but not of one that has a service in front.
+        if (app.running == null && saves.value == 0) {
+            NativeEngine.note("The app ends")
+            Process.killProcess(Process.myPid())
+        }
     }
 
     private fun notice(state: SimUiState, going: Boolean) = notice(
