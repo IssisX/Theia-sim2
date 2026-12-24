@@ -21,7 +21,7 @@ void main() {
     v.w += added;
 
     // Graybody cooling through the exposed fraction of the particle's surface. dT/dt = -k T^4
-    // has the closed form below, so any boost factor stays stable.
+    // has the closed form T / y with y^3 = 1 + 3 k dt T^3, so any boost factor stays stable.
     float radiated = 0.0;
     float h = pred[i].w;
     float exposed = smoothstep(0.12, 0.45, surf[i].w);
@@ -29,10 +29,11 @@ void main() {
     float tempK = temperatureK(m, rho, v.w - uCold);
     if (st.velocityKeep == 1.0 && cfg.coolingK > 0.0 && exposed > 0.0 && tempK > cfg.spaceK) {
         float k = cfg.coolingK * exposed * h * h / pos[i].w / m.cv;
-        float cooled = tempK * pow(1.0 + 3.0 * k * dt * tempK * tempK * tempK, -1.0 / 3.0);
-        float du = min((v.w - uCold) * (1.0 - max(cooled, cfg.spaceK) / tempK), v.w - floorU);
-        v.w -= max(du, 0.0);
-        radiated = max(du, 0.0);
+        float x = 3.0 * k * dt * tempK * tempK * tempK, y = pow(1.0 + x, 1.0 / 3.0);
+        // 1 - 1 / y, but not as the difference of two nearly equal numbers: slow cooling would drown in their rounding.
+        float share = min(x / (y * (y * y + y + 1.0)), 1.0 - cfg.spaceK / tempK);
+        radiated = max(min((v.w - uCold) * share, v.w - floorU), 0.0);
+        v.w -= radiated;
     }
     vel[i] = v;
     ledger[i] += radiated - added;

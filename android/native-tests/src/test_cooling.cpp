@@ -43,6 +43,17 @@ TEST("cooling/internal energy lost equals radiated") {
     CHECK_NEAR(double(off.st.internal) - on.st.internal, lost, 1e-7);
 }
 
+TEST("cooling/at the real rate it does not drown in rounding") {
+    // One step takes a ten-millionth of the heat then, which is what a float can just tell apart.
+    const auto radiated = [](float boost) {
+        const Run on = run(boost, 2), off = run(0.0f, 2);
+        return (double(on.st.radiated) + on.st.radiatedLo - off.st.radiated - off.st.radiatedLo) / boost;
+    };
+    const double real = radiated(1.0f), fast = radiated(500.0f);
+    std::printf("    radiated at the real rate, against 500 times faster: %.4f\n", real / fast);
+    CHECK_NEAR(real / fast, 1.0, 0.02);
+}
+
 TEST("cooling/ledger over many steps") {
     const Run off = run(0.0f, 15), on = run(500.0f, 15);
     CHECK(off.st.radiated <= 0.0f);
