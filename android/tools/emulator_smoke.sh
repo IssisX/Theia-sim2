@@ -206,11 +206,22 @@ ended() {
     exit 1
 }
 
+# Opens the line of the seed. Up to build 84, which an update may start from, the settings were behind a menu.
+show_seed() {
+    look || true
+    if [ -n "$(center Menu)" ]; then press Menu; elif [ -z "$(center "Random seed")" ]; then press Seed "Random seed"; fi
+}
+
+# Leaves the page of the saved runs.
+leave_runs() {
+    look || true
+    if [ -n "$(center "Close menu")" ]; then press "Close menu"; else press "Close Runs"; fi
+}
+
 # Starts the app and opens the saved run in place of the one that was left.
 load() {
     adb shell am start -W -n "$activity" > /dev/null
     sleep 15
-    press Menu
     press Runs Load
     twice Load 'Loading\(id=[1-9].*: OK'
     locate Resume > /dev/null
@@ -260,8 +271,8 @@ alive "15 s after opening"
 seen+=("opened")
 rested
 
-# The seed is the one thing in the menu that is typed. What comes before the keyboard is up gets lost.
-press Menu
+# The seed is the one setting that is typed. What comes before the keyboard is up gets lost.
+show_seed
 for _ in 1 2 3; do
     tap "Random seed"
     sleep 4
@@ -280,19 +291,21 @@ if wants update && { [ -z "$typed" ] || [ "$typed" = 4527 ]; }; then
     echo "::error title=Emulator::no other seed could be typed, so the update would prove nothing about settings"
     exit 1
 fi
-shot 1-menu
-press "Close menu"
+shot 1-settings
+look || true
+[ -z "$(center "Close menu")" ] || press "Close menu"
 
 press START
 # The first run asks once whether the app may show how far it is while out of sight.
 if press Allow; then seen+=("asked for notifications"); fi
 sleep 20
 press Pause
-press Menu
+look || true
+[ -z "$(center Menu)" ] || press Menu
 press Runs "Save run"
 press "Save run" Saved
 seen+=("saving")
-press "Close menu"
+leave_runs
 
 cover() { adb shell wm size 484x1188; adb shell wm density 210; sleep 10; }
 
@@ -307,7 +320,7 @@ if wants update; then
     adb shell am start -W -n "$activity" > /dev/null
     sleep 15
     alive "after the update"
-    press Menu
+    show_seed
     locate "Random seed" > /dev/null
     shot 1-updated
     [ "$(seed)" = "$typed" ] || { echo "::error title=Emulator::the seed was $typed, and after the update it is $(seed)"; exit 1; }
@@ -418,7 +431,6 @@ if wants impact; then
     alive "while hot"
     press Pause
 
-    press Menu
     press Look Velocity
     tap Velocity
     tap Top
@@ -426,7 +438,7 @@ if wants impact; then
     shot 4-velocity-top
     tap Thermal
     tap Auto
-    press "Close menu"
+    press "Close Look"
     tap Timeline
     sleep 6
     shot 5-replay
@@ -536,8 +548,11 @@ if wants crash; then
     sleep 10
     adb shell am start -W -n "$activity" > /dev/null
     if logged "SIGSEGV .* in " 30; then seen+=("a crash is noted"); else echo "::warning title=Emulator::the crash is not in the notes"; fi
-    press Menu
-    press Data "Copy report"
+    press Data "Disk, in Moons"
+    # It is at the very end of the page.
+    adb shell input swipe 120 700 120 200 300
+    sleep 2
+    adb shell input swipe 120 700 120 200 300
     tap "Copy report"
     logged "Report copied" 30
     seen+=("report copied")
@@ -546,7 +561,7 @@ if wants crash; then
     adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -200 | section "The app's own notes" || true
     look || true
     if [ -n "$(center Resume)" ]; then seen+=("the paused run is there again after the crash"); else echo "::warning title=Emulator::the run is gone after the crash"; fi
-    press "Close menu"
+    press "Close Data"
 fi
 
 # --- The phone restarts in the middle of a run ---

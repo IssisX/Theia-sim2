@@ -1,69 +1,101 @@
 package com.issisx.theia.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-private val Pad = 6.dp
-
-/** Five rows of controls: what the tabs with the vibration button take, and every setting of a page. */
-internal val WideMenuHeight = Cell * 5 + Gap * 4 + Pad * 2
-
-/**
- * Everything that is not in the strip, on four pages. The tabs stay put by the thumb as pages change:
- * in a column over the menu button in the [wide] layout, else in a row at the bottom. A [tall] menu takes
- * all the height it is offered, however little a page holds.
- */
+/** The open page, largest things first. What does not fit is the least important and scrolls. */
 @Composable
-internal fun Menu(screen: Screen, wide: Boolean, modifier: Modifier = Modifier, tall: Boolean = false) {
-    if (wide) {
-        Row(modifier.panel().blockTouches().padding(Pad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Page(screen, wide = true, Modifier.weight(1f).fillMaxHeight())
-            Column(Modifier.width(64.dp.forWords), verticalArrangement = Arrangement.spacedBy(Gap)) {
-                Tabs(screen, Modifier.fillMaxWidth())
-            }
-        }
-    } else {
-        Column(modifier.panel().blockTouches().padding(Pad), verticalArrangement = Arrangement.spacedBy(Pad)) {
-            Page(screen, wide = false, Modifier.weight(1f, fill = tall))
-            Hairline()
-            Row(horizontalArrangement = Arrangement.spacedBy(Gap)) { Tabs(screen, Modifier.weight(1f)) }
-        }
-    }
-}
-
-@Composable
-private fun Page(screen: Screen, wide: Boolean, modifier: Modifier) {
-    val tab = screen.memory.tab
+internal fun PageColumn(screen: Screen, modifier: Modifier = Modifier) {
+    val page = screen.memory.page
     Column(
-        modifier.verticalScroll(screen.memory.scrolls[tab.ordinal]),
-        verticalArrangement = Arrangement.spacedBy(Gap),
+        modifier.fillMaxWidth().verticalScroll(screen.memory.scrolls[page.ordinal]),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        when (tab) {
-            Tab.SETUP -> SetupPage(screen, wide)
-            Tab.LOOK -> LookPage(screen)
-            Tab.DATA -> DataPage(screen, wide)
-            Tab.RUNS -> RunsPage(screen, wide)
-        }
+        if (page == Page.HOME) HomePage(screen) else PageBody(screen)
     }
 }
 
-/** The pages, and vibration, so that whoever wants the phone to stop shaking finds it on each of them. */
+/** One of the pages about the crash, under its name. */
 @Composable
-private fun Tabs(screen: Screen, each: Modifier) {
-    val memory = screen.memory
-    for (tab in Tab.values()) Chip(tab.title, tab == memory.tab, { memory.tab = tab }, each)
-    val on = screen.state.haptics
-    IconButton(
-        if (on) Glyph.VIBRATION else Glyph.STILL, if (on) "Turn vibration off" else "Turn vibration on",
-        { screen.actions.setHaptics(!on) }, each, outlined = false, height = Cell, tint = if (on) null else Ink.soft, fill = true,
-    )
+internal fun PageBody(screen: Screen) {
+    PageTitle(screen)
+    when (screen.memory.page) {
+        Page.HOME -> {}
+        Page.LOOK -> LookPage(screen)
+        Page.DATA -> DataPage(screen)
+        Page.RUNS -> RunsPage(screen)
+    }
+}
+
+@Composable
+private fun PageTitle(screen: Screen) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Txt(screen.memory.page.title, Modifier.weight(1f), size = 18.sp, weight = FontWeight.SemiBold, shadow = true)
+        IconButton(Glyph.CLOSE, "Close page", { screen.memory.open(Page.HOME) }, outlined = false, height = Cell, tint = Ink.soft)
+    }
+}
+
+/** The other pages, quiet at the edge of the picture. A tap opens one, a tap on the open one goes back. */
+@Composable
+internal fun Nav(screen: Screen, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.End) {
+        for (page in listOf(Page.LOOK, Page.DATA, Page.RUNS)) NavItem(screen, page)
+    }
+}
+
+private val Page.icon: Glyph
+    get() = when (this) {
+        Page.HOME -> Glyph.SETUP
+        Page.LOOK -> Glyph.LOOK
+        Page.DATA -> Glyph.DATA
+        Page.RUNS -> Glyph.RUNS
+    }
+
+internal val NavWidth = 56.dp
+
+@Composable
+private fun NavItem(screen: Screen, page: Page) {
+    val open = screen.memory.page == page
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val color = if (open) Ink.amber else Ink.soft
+    Column(
+        Modifier
+            .width(NavWidth.forWords)
+            .height(48.dp)
+            .clip(Corner)
+            .background(if (pressed) Ink.raised else Color.Transparent)
+            .semantics(mergeDescendants = true) {
+                selected = open
+                if (open) contentDescription = "Close ${page.title}"
+            }
+            .press(interaction, role = Role.Tab) { screen.memory.open(page) },
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(page.icon, color, 17.dp)
+        Txt(page.title, size = 12.sp, color = color, weight = if (open) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, shadow = true)
+    }
 }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -172,7 +171,7 @@ private fun CellDetails(cell: LabCell, result: LabResult?, screen: Screen) {
             "Open in Setup", screen,
             {
                 screen.actions.openLabCell(cell)
-                screen.memory.openSetup()
+                screen.memory.openHome()
             },
             Modifier.width(112.dp.forWords),
         )
@@ -211,9 +210,7 @@ private fun Control(lab: LabState, screen: Screen) {
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(22.dp).border(1.dp, if (agreed) Ink.amber else Ink.soft, Corner), contentAlignment = Alignment.Center) {
-                if (agreed) Spacer(Modifier.size(12.dp).background(Ink.amber))
-            }
+            TickBox(agreed, 22.dp)
             Txt(
                 "No charger connected. I know that running on battery will probably drain my phone overnight. " +
                     "The lab only stops at ${NightLab.RESERVE} %.",

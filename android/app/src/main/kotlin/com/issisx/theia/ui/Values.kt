@@ -1,0 +1,153 @@
+package com.issisx.theia.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// Every page is ranked the same way: one value far larger than the rest, a few of medium size, and lines for all else.
+
+/** Size of the one value a page is about, of the next ones, and of those after them. */
+internal val First = 58.dp
+internal val Second = 32.dp
+internal val Third = 24.dp
+
+/** Text this large has to fit its place rather than grow with Android's text size. */
+private val Dp.asText: TextUnit
+    @Composable get() = with(LocalDensity.current) { toSp() }
+
+/** A value set large, with what it is over it, more about it beside it, and its control under it. */
+@Composable
+internal fun Big(
+    screen: Screen,
+    label: String,
+    value: String,
+    size: Dp,
+    color: Color = Ink.text,
+    note: String? = null,
+    noteColor: Color = Ink.soft,
+    control: (@Composable (Modifier) -> Unit)? = null,
+) {
+    // Where height is short, the control goes beside the value, and the largest value gives way a little.
+    val shown = if (screen.low && size > Second) size * 0.8f else size
+    val text: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier) {
+            Txt(label, size = 12.sp, color = Ink.soft, weight = FontWeight.Medium, maxLines = 1, shadow = true)
+            Txt(
+                value, size = shown.asText, color = color, weight = FontWeight.SemiBold, maxLines = 1, shadow = true,
+                line = (shown * 1.1f).asText,
+            )
+            if (note != null) Txt(note, size = 12.sp, color = noteColor, maxLines = 1, shadow = true)
+        }
+    }
+    when {
+        control == null -> text(Modifier.fillMaxWidth())
+        screen.low -> Row(verticalAlignment = Alignment.CenterVertically) {
+            text(Modifier.width(116.dp.forWords))
+            control(Modifier.weight(1f))
+        }
+        else -> Column {
+            text(Modifier.fillMaxWidth())
+            control(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** A small value in a line of its own. With [onClick] it opens, which the arrow says. */
+@Composable
+internal fun Line(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    color: Color = Ink.text,
+    open: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(LineHeight)
+            .clip(Corner)
+            .background(if (pressed) Ink.raised else Color.Transparent)
+            .then(
+                if (onClick == null) Modifier
+                else Modifier.semantics(mergeDescendants = true) {
+                    selected = open
+                    contentDescription = label
+                    stateDescription = value + if (open) ", open" else ", closed"
+                }.press(interaction, onClick = onClick),
+            ),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Txt(label, Modifier.weight(1f), size = 13.sp, color = if (open) Ink.text else Ink.soft, maxLines = 1, shadow = true)
+        Txt(value, size = 13.sp, color = if (open) Ink.amber else color, weight = FontWeight.Medium, maxLines = 1, shadow = true)
+        if (onClick != null) Icon(if (open) Glyph.UP else Glyph.DOWN, if (open) Ink.amber else Ink.faint, 8.dp)
+    }
+}
+
+internal val LineHeight = 30.dp
+
+/** A [Line] of the crash that opens [more] right below it. */
+internal class Opening(val item: Item, val label: String, val value: String, val more: @Composable () -> Unit)
+
+/** Lines in one column, or in two where there is more width than height. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun Lines(screen: Screen, lines: List<Opening>) {
+    val memory = screen.memory
+    ItemGrid(
+        lines, if (screen.low) columnsForWords(2) else 1, lines.firstOrNull { it.item == memory.item },
+        cell = { line, modifier -> Line(line.label, line.value, modifier, open = memory.item == line.item) { memory.toggle(line.item) } },
+        more = { line ->
+            // What opens at the lower end would be out of sight.
+            val sight = remember { BringIntoViewRequester() }
+            LaunchedEffect(line.item) {
+                // It has no place before the first layout.
+                withFrameNanos {}
+                sight.bringIntoView()
+            }
+            Box(Modifier.padding(bottom = 6.dp).bringIntoViewRequester(sight)) { line.more() }
+        },
+    )
+}
+
+/** Values that are only there to be read, laid out like [Lines]. */
+@Composable
+internal fun Facts(screen: Screen, stats: List<Stat>) =
+    ItemGrid<Stat>(stats, if (screen.low) columnsForWords(2) else 1, null, { stat, modifier -> Line(stat.label, stat.value, modifier, stat.color) }, {})
+
+@Composable
+private fun <T> ItemGrid(items: List<T>, columns: Int, open: T?, cell: @Composable (T, Modifier) -> Unit, more: @Composable (T) -> Unit) =
+    OpeningList(items, columns, open, gap = if (columns > 1) 20.dp else 0.dp, cell = cell, more = more)

@@ -2,8 +2,8 @@ package com.issisx.theia.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,9 +25,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.AimPlane
@@ -36,72 +38,114 @@ import com.issisx.theia.model.ApproachPreview
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.Preset
-import com.issisx.theia.model.RunMode
-import com.issisx.theia.model.SimActions
-import com.issisx.theia.model.SimUiState
 import kotlin.random.Random
 
-/** The course and the planets: editable before launch, read-only once a run exists. */
-@Composable
-internal fun SetupPage(screen: Screen, wide: Boolean) {
-    if (screen.state.telemetry.mode == RunMode.STAGED) {
-        StagedSetup(screen, wide)
-    } else {
-        ReplaceButton("New setup", screen, screen.actions::reset, Modifier.fillMaxWidth())
-        LockedParams(screen.state, if (wide) 5 else 3)
-    }
-}
+/** A number of the start: a slider, and one exact step per tap on either half of it. */
+internal class Setting(
+    /** The line it stands in, if it is not one of the two large ones. */
+    val item: Item?,
+    val label: String,
+    val text: String,
+    /** Its full name, for screen readers. */
+    val name: String,
+    val scale: Scale,
+    val value: Float,
+    val muted: Boolean = false,
+    val set: (Float) -> Unit,
+)
 
-@Composable
-private fun StagedSetup(screen: Screen, wide: Boolean) {
-    val state = screen.state
-    val params = state.params
-    val preview = state.preview
-    val actions = screen.actions
+internal fun settings(screen: Screen): List<Setting> {
+    val params = screen.state.params
+    val preview = screen.state.preview
+    val set = screen.actions::setParams
     val custom = params.custom != null
     // The slingshot overrides both; moving either slider takes over from it.
     val angle = if (custom) preview.impactAngleDeg else params.angleDeg
     val speed = if (custom) preview.impactSpeedRatio else params.velocity
-
-    // Half folded, they stand next to the menu.
-    if (!screen.tabletop) Starts(screen)
-    FitGrid(if (wide) 3 else 2, Modifier.fillMaxWidth()) {
-        Parameter("Angle", angleText(angle), "Impact angle", ANGLE_SCALE, angle, custom) {
-            actions.setParams(params.copy(angleDeg = it, velocity = VELOCITY_SCALE.snap(speed), custom = null))
-        }
-        Parameter("Speed", "${fixed(speed, 2)}×", "Impact speed over escape speed", VELOCITY_SCALE, speed, custom) {
-            actions.setParams(params.copy(velocity = it, angleDeg = ANGLE_SCALE.snap(angle), custom = null))
-        }
-        Parameter("Theia's mass", shareText(params.massRatio), "Theia's share of the mass", MASS_SCALE, params.massRatio) {
-            actions.setParams(params.copy(massRatio = it))
-        }
-        Parameter("Iron core", shareText(params.coreFraction), "Iron core share", CORE_SCALE, params.coreFraction) {
-            actions.setParams(params.copy(coreFraction = it))
-        }
-        Parameter("Earth's day", dayText(params.earthSpin), "Earth's spin before the impact", SPIN_SCALE, params.earthSpin) {
-            actions.setParams(params.copy(earthSpin = it))
-        }
-        Parameter("Theia's day", dayText(params.theiaSpin), "Theia's spin before the impact", SPIN_SCALE, params.theiaSpin) {
-            actions.setParams(params.copy(theiaSpin = it))
-        }
-        Parameter("Cooling", coolingValue(params.coolingBoost), "Cooling, times the real rate", COOLING_SCALE, params.coolingBoost) {
-            actions.setParams(params.copy(coolingBoost = it))
-        }
-        Seed(params, actions)
-        if (wide) Box(Modifier.height(Cell), contentAlignment = Alignment.CenterStart) { Meeting(preview, "\n") }
-    }
-    if (!wide) Meeting(preview, ", ")
+    return listOf(
+        Setting(null, "Angle", angleText(angle), "Impact angle", ANGLE_SCALE, angle, custom) {
+            set(params.copy(angleDeg = it, velocity = VELOCITY_SCALE.snap(speed), custom = null))
+        },
+        Setting(null, "Speed", "${fixed(speed, 2)}×", "Impact speed over escape speed", VELOCITY_SCALE, speed, custom) {
+            set(params.copy(velocity = it, angleDeg = ANGLE_SCALE.snap(angle), custom = null))
+        },
+        Setting(Item.MASS, "Theia's mass", shareText(params.massRatio), "Theia's share of the mass", MASS_SCALE, params.massRatio) {
+            set(params.copy(massRatio = it))
+        },
+        Setting(Item.CORE, "Iron core", shareText(params.coreFraction), "Iron core share", CORE_SCALE, params.coreFraction) {
+            set(params.copy(coreFraction = it))
+        },
+        Setting(Item.EARTH_SPIN, "Earth's day", dayText(params.earthSpin), "Earth's spin before the impact", SPIN_SCALE, params.earthSpin) {
+            set(params.copy(earthSpin = it))
+        },
+        Setting(Item.THEIA_SPIN, "Theia's day", dayText(params.theiaSpin), "Theia's spin before the impact", SPIN_SCALE, params.theiaSpin) {
+            set(params.copy(theiaSpin = it))
+        },
+        Setting(Item.COOLING, "Cooling", coolingValue(params.coolingBoost), "Cooling, times the real rate", COOLING_SCALE, params.coolingBoost) {
+            set(params.copy(coolingBoost = it))
+        },
+    )
 }
 
-/** What the course and all spins add up to. */
+/** How Theia hits: the one thing the start is about. */
 @Composable
-private fun Meeting(preview: ApproachPreview, between: String) = Txt(
-    if (preview.hits) "Off center ${fixed(preview.impactParameter, 2)}${between}spin ${fixed(preview.angularMomentum, 2)}× today's"
-    else "Misses by ${fixed(preview.missDistance, 1)} R⊕",
-    Modifier.padding(horizontal = 4.dp), size = 11.sp, color = if (preview.hits) Ink.soft else Ink.red, maxLines = 2,
-)
+internal fun Hit(screen: Screen) {
+    val params = screen.state.params
+    val p = screen.state.preview
+    val (angle, speed) = settings(screen)
+    Column {
+        val preset = PRESETS.firstOrNull { matches(it, params) }?.name
+        Line("Start from", preset ?: if (params.custom != null) "Aimed by hand" else "My own", open = screen.memory.item == Item.PRESETS) {
+            screen.memory.toggle(Item.PRESETS)
+        }
+        if (screen.memory.item == Item.PRESETS) Starts(screen, if (screen.low) 3 else 1)
+    }
+    Big(
+        screen, "Angle", if (p.hits) angle.text else "Misses",
+        // The word is longer than any angle.
+        size = if (p.hits) First else if (screen.low) Third else 46.dp,
+        color = if (p.hits) Ink.amber else Ink.red,
+        note = if (p.hits) null else "by ${fixed(p.missDistance, 1)} R⊕",
+    ) { Parameter(angle, it, bare = true, height = 38.dp, knob = 9.dp) }
+    val hitting = p.hits && p.impactSpeedKms != 0f  // at first the planets are not there yet
+    Big(screen, "Speed", speed.text, Second, note = if (hitting) "hits at ${fixed(p.impactSpeedKms, 1)} km/s" else "of escape speed") {
+        Parameter(speed, it, bare = true, height = 34.dp, knob = 7.dp)
+    }
+    if (hitting) Txt(meetingText(p), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+}
 
-private fun matches(preset: Preset, p: ImpactParams): Boolean {
+/** Everything else about the start, a line each. */
+@Composable
+internal fun setupLines(screen: Screen): List<Opening> =
+    settings(screen).drop(2).map { Opening(it.item!!, it.label, it.text) { Parameter(it, Modifier.fillMaxWidth(), bare = true) } } +
+        Opening(Item.SEED, "Seed", screen.state.params.seed.toString()) { Seed(screen, Modifier.fillMaxWidth()) }
+
+/** How a run that exists has begun: to be read, not to be changed. */
+@Composable
+internal fun RunSetup(screen: Screen) {
+    val state = screen.state
+    val params = state.params
+    val branchedAt = state.telemetry.branchedAtHours
+    Facts(
+        screen,
+        buildList {
+            for (s in settings(screen)) if (s.scale !== SPIN_SCALE || s.value != 0f) add(Stat(s.label, s.text))
+            if (state.preview.hits) add(Stat("Hits at", "${fixed(state.preview.impactSpeedKms, 1)} km/s"))
+            add(Stat("Seed", params.seed.toString()))
+            if (branchedAt >= 0) add(Stat("Branched at", formatHours(branchedAt)))
+            if (params.custom != null) add(Stat("Aimed", "by hand"))
+        },
+    )
+}
+
+/** The start of the run on screen in a few signs. */
+internal fun crashText(screen: Screen): String = settings(screen).let { "${it[0].text} at ${it[1].text}" }
+
+/** What the course and all spins add up to. */
+internal fun meetingText(preview: ApproachPreview) =
+    "Off center ${fixed(preview.impactParameter, 2)}, spin ${fixed(preview.angularMomentum, 2)}× today's"
+
+internal fun matches(preset: Preset, p: ImpactParams): Boolean {
     val q = preset.params
     return p.custom == null && p.angleDeg == q.angleDeg && p.velocity == q.velocity &&
         p.massRatio == q.massRatio && p.coreFraction == q.coreFraction && p.coolingBoost == q.coolingBoost &&
@@ -110,47 +154,41 @@ private fun matches(preset: Preset, p: ImpactParams): Boolean {
 
 /** Ready-made courses, and the slingshot for one's own. */
 @Composable
-internal fun Starts(screen: Screen) {
+internal fun Starts(screen: Screen, columns: Int, modifier: Modifier = Modifier) {
     val state = screen.state
     val params = state.params
-    FitGrid(6, Modifier.fillMaxWidth()) {
+    Segments(columns, modifier.fillMaxWidth()) {
         for (preset in PRESETS) {
-            Chip(
+            Segment(
                 preset.name, matches(preset, params),
                 // The seed and particle count are the user's own, not part of a scenario.
                 { screen.actions.setParams(preset.params.copy(seed = params.seed, particles = params.particles)) },
                 role = Role.Button,
             )
         }
-        Chip("Slingshot", state.aiming || params.custom != null, {
+        Segment("Aim by hand", state.aiming || params.custom != null, {
             screen.actions.setAiming(!state.aiming)
-            // The picture has to be in reach to aim on it.
-            if (!state.aiming) screen.memory.panel = Panel.NONE
+            screen.memory.item = null
         }, role = Role.Button)
     }
 }
 
-/** A slider that a tap on either half moves by one exact step. */
 @Composable
-private fun Parameter(
-    label: String,
-    text: String,
-    name: String,
-    scale: Scale,
-    value: Float,
-    muted: Boolean = false,
-    onChange: (Float) -> Unit,
-) {
+internal fun Parameter(setting: Setting, modifier: Modifier = Modifier, bare: Boolean = false, height: Dp = Cell, knob: Dp = 5.dp) = setting.run {
     ValueBar(
         label, text, name, scale.fraction(value),
         onChange = {
             val next = scale.value(it)
             // A slider set by the slingshot is taken over by any touch.
-            if (next != value || muted) onChange(next)
+            if (next != value || muted) set(next)
         },
+        modifier = modifier,
         muted = muted,
+        height = height,
+        bare = bare,
+        knob = knob,
         canStep = { scale.canStep(value, it) },
-        onStep = { onChange(scale.step(value, it)) },
+        onStep = { set(scale.step(value, it)) },
     )
 }
 
@@ -159,23 +197,32 @@ internal fun aimInstruction(tool: AimTool): String = when (tool) {
     AimTool.MOVE -> "Drag Theia to a new place."
 }
 
+/** While Theia is aimed by hand: what to do on the picture, how, and the way out. */
 @Composable
-internal fun AimChoices(tool: AimTool, plane: AimPlane, actions: SimActions) {
-    FitGrid(4, Modifier.fillMaxWidth()) {
-        Chip("Pull", tool == AimTool.PULL, { actions.setAimTool(AimTool.PULL) }, role = Role.RadioButton)
-        Chip("Move", tool == AimTool.MOVE, { actions.setAimTool(AimTool.MOVE) }, role = Role.RadioButton)
-        Chip("Orbit plane", plane == AimPlane.ORBITAL, { actions.setAimPlane(AimPlane.ORBITAL) }, role = Role.RadioButton)
-        Chip("Screen plane", plane == AimPlane.SCREEN, { actions.setAimPlane(AimPlane.SCREEN) }, role = Role.RadioButton)
+internal fun AimPage(screen: Screen) {
+    val (tool, plane) = screen.state.run { aimTool to aimPlane }
+    val actions = screen.actions
+    Txt(aimInstruction(tool), size = 16.sp, weight = FontWeight.SemiBold, shadow = true)
+    Segments(2, Modifier.fillMaxWidth()) {
+        Segment("Pull", tool == AimTool.PULL, { actions.setAimTool(AimTool.PULL) })
+        Segment("Move", tool == AimTool.MOVE, { actions.setAimTool(AimTool.MOVE) })
     }
+    Segments(2, Modifier.fillMaxWidth()) {
+        Segment("Orbit plane", plane == AimPlane.ORBITAL, { actions.setAimPlane(AimPlane.ORBITAL) })
+        Segment("Screen plane", plane == AimPlane.SCREEN, { actions.setAimPlane(AimPlane.SCREEN) })
+    }
+    Button("Done", { actions.setAiming(false) }, Modifier.fillMaxWidth(), height = Touch, size = 15.sp)
 }
 
 @Composable
-private fun Seed(params: ImpactParams, actions: SimActions) {
+internal fun Seed(screen: Screen, modifier: Modifier = Modifier) {
+    val params = screen.state.params
+    val actions = screen.actions
     val focus = LocalFocusManager.current
     // While being typed the field may be empty or partial; otherwise it shows the real seed.
     var draft by remember { mutableStateOf<String?>(null) }
     Row(
-        Modifier.height(Cell).background(Ink.black, Corner).border(1.dp, Ink.edge, Corner),
+        modifier.height(Cell).background(Ink.black, Corner).border(1.dp, Ink.edge, Corner),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicTextField(
@@ -208,29 +255,4 @@ private fun Seed(params: ImpactParams, actions: SimActions) {
             actions.setParams(params.copy(seed = Random.nextLong(1000, 10_000)))
         }, outlined = false, width = Cell, height = Cell)
     }
-}
-
-/** The parameters of a run that exists: shown, not editable. */
-@Composable
-private fun LockedParams(state: SimUiState, columns: Int) {
-    val params = state.params
-    val preview = state.preview
-    val branchedAtHours = state.telemetry.branchedAtHours
-    val custom = params.custom != null
-    val rows = buildList {
-        add("Angle" to angleText(if (custom) preview.impactAngleDeg else params.angleDeg))
-        add("Speed" to "${fixed(if (custom) preview.impactSpeedRatio else params.velocity, 2)}×")
-        if (preview.hits) add("Hits at" to "${fixed(preview.impactSpeedKms, 1)} km/s")
-        if (custom) add("Aimed with" to "slingshot")
-        add("Theia's mass" to shareText(params.massRatio))
-        add("Iron core" to shareText(params.coreFraction))
-        if (params.earthSpin != 0f || params.theiaSpin != 0f) {
-            add("Earth's day" to dayText(params.earthSpin))
-            add("Theia's day" to dayText(params.theiaSpin))
-        }
-        add("Cooling" to coolingValue(params.coolingBoost))
-        add("Seed" to params.seed.toString())
-        if (branchedAtHours >= 0) add("Branched at" to formatHours(branchedAtHours))
-    }
-    ChoiceGrid(rows, columnsForWords(columns)) { (label, value), cell -> Reading(label, value, cell) }
 }

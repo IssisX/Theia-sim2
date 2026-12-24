@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,44 +21,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Covered
 import com.issisx.theia.model.Posture
-import com.issisx.theia.model.RunMode
 
-/** Half folded on a table: the picture stands above the hinge, every control lies below it. */
+/** Half folded on a table: the picture stands above the hinge. Below it, what matters most is on the left, the rest beside it. */
 @Composable
 internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
-    val state = screen.state
-    val t = state.telemetry
-    val memory = screen.memory
-    val staged = t.mode == RunMode.STAGED
     val direction = LocalLayoutDirection.current
-    val start = screen.safeArea.calculateStartPadding(direction) + 8.dp
-    val end = screen.safeArea.calculateEndPadding(direction) + 8.dp
+    val start = screen.safeArea.calculateStartPadding(direction) + 14.dp
+    val end = screen.safeArea.calculateEndPadding(direction) + 4.dp
     var corner by remember { mutableStateOf(IntOffset.Zero) }
+    // Nothing is in the way here.
+    LaunchedEffect(Unit) { screen.memory.unfold() }
 
     Box(Modifier.fillMaxSize()) {
-        if (memory.stripHidden) {
-            LaunchedEffect(Unit) { corner = IntOffset.Zero }
-        } else {
-            Column(
-                Modifier.padding(start = start, top = screen.safeArea.calculateTopPadding() + 4.dp).onCorner { corner = it },
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Legend(screen.legend(state.viewMode))
-                WarmLine(t.duty)
-                FileLine(state)
-            }
-        }
-
+        Notes(screen, 1f, Modifier.padding(start = start, top = screen.safeArea.calculateTopPadding() + 4.dp)) { corner = it }
         Row(
             Modifier
                 .offset { IntOffset(0, posture.hingeBottom) }
@@ -67,33 +48,23 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
                 .fillMaxHeightBelow(posture.hingeBottom)
                 .background(Ink.black)
                 .blockTouches()
-                .padding(start = start, end = end, top = 6.dp, bottom = screen.safeArea.calculateBottomPadding() + 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(start = start, end = end, top = 8.dp, bottom = screen.safeArea.calculateBottomPadding() + 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) { HomeTop(screen) }
+                PlayRow(screen)
+            }
             Column(
-                Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                Modifier.weight(1.1f).fillMaxHeight().verticalScroll(screen.memory.scrolls[screen.memory.page.ordinal]),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    Modifier.fillMaxWidth().height(StripHeight).panel().padding(horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PlayButton(screen, 96.dp)
-                    if (staged) Approach(screen, short = false, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-                    val reached = if (t.mode == RunMode.RUNNING) reachedPace(t.rate, t.speed) else null
-                    if (reached != null) Txt(reachedText(reached), size = 14.sp, color = reachedColor(t.speed), weight = FontWeight.Medium)
-                    if (t.mode == RunMode.REPLAY) ReplayExits(screen)
-                    CountButton(screen) { memory.toggle(Panel.PARTICLES) }
-                }
-                if (memory.panel == Panel.PARTICLES) ParticleControl(screen)
-                Timeline(screen)
-                PaceControl(screen)
-                if (staged) Starts(screen)
-                if (staged && state.aiming) AimBar(screen)
-                if (t.mode == RunMode.RUNNING || t.mode == RunMode.PAUSED) Conservation(t)
+                if (screen.memory.page == Page.HOME) HomeLines(screen) else PageBody(screen)
             }
-            Menu(screen, wide = false, Modifier.weight(1f).fillMaxHeight(), tall = true)
+            Nav(screen)
         }
     }
     ReportCovered(screen.actions, Covered(cornerRight = corner.x, cornerBottom = corner.y))

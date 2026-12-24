@@ -2,14 +2,12 @@ package com.issisx.theia.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -44,52 +42,55 @@ internal val Overlay.title: String
 internal val CameraSnap.title: String
     get() = name.lowercase().replaceFirstChar { it.uppercase() }
 
-/** Everything about the picture, on one page without scrolling. */
+/** Everything about the picture: from where, in which colors, and how it is drawn. */
 @Composable
 internal fun LookPage(screen: Screen) {
     val state = screen.state
-    val actions = screen.actions
-    Row(horizontalArrangement = Arrangement.spacedBy(Gap)) {
-        Fuzziness(state.softness, actions::setSoftness, Modifier.weight(1f))
-        Chip("Liquid skin", state.liquidSkin, { actions.setLiquidSkin(!state.liquidSkin) }, Modifier.width(72.dp.forWords), role = Role.Checkbox)
-        Chip("Cut open", state.cutOpen, { actions.setCutOpen(!state.cutOpen) }, Modifier.width(66.dp.forWords), role = Role.Checkbox)
-    }
-    Choices("Color") {
-        for (mode in ViewMode.values()) Chip(mode.title, mode == state.viewMode, { actions.setViewMode(mode) })
-    }
-    Choices("Show") {
-        for (overlay in Overlay.values()) {
-            val on = overlay in state.overlays
-            Chip(overlay.title, on, { actions.setOverlay(overlay, !on) }, role = Role.Checkbox)
-        }
-    }
-    Choices("Camera") {
-        for (snap in CameraSnap.values()) {
-            Chip(snap.title, snap == state.camera, { actions.snapCamera(snap) }, role = Role.Button, inner = 2.dp)
-        }
+    Big(screen, "Camera", state.camera?.title ?: "By hand", Second, Ink.amber) { Cameras(screen, if (screen.low) 4 else 2, it) }
+    Big(screen, "Color", state.viewMode.title, Third) { Colors(screen, it) }
+    Fuzziness(screen)
+    Extras(screen)
+}
+
+@Composable
+private fun Cameras(screen: Screen, columns: Int, modifier: Modifier) = Segments(columns, modifier.padding(top = 4.dp)) {
+    for (snap in CameraSnap.values()) {
+        Segment(snap.title, snap == screen.state.camera, { screen.actions.snapCamera(snap) }, role = Role.Button)
     }
 }
 
-/** Choices with their name in front, in as few rows as hold them. */
 @Composable
-private fun Choices(name: String, content: @Composable () -> Unit) {
-    Row {
-        Box(Modifier.width(44.dp.forWords).height(Cell), contentAlignment = Alignment.CenterStart) {
-            Txt(name, size = 11.sp, color = Ink.soft, maxLines = 1)
-        }
-        FitGrid(8, Modifier.weight(1f), content = content)
+private fun Colors(screen: Screen, modifier: Modifier) = Segments(2, modifier.padding(top = 4.dp)) {
+    for (mode in ViewMode.values()) Segment(mode.title, mode == screen.state.viewMode, { screen.actions.setViewMode(mode) })
+}
+
+/** What is on or off by itself: how particles are drawn, what is drawn besides them, and whether impacts can be felt. */
+@Composable
+private fun Extras(screen: Screen) = FitGrid(if (screen.low) 3 else 2, Modifier.fillMaxWidth(), gap = 0.dp) {
+    val state = screen.state
+    Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
+    Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })
+    for (overlay in Overlay.values()) {
+        val on = overlay in state.overlays
+        Tick(overlay.title, on, { screen.actions.setOverlay(overlay, !on) })
     }
+    Tick("Vibration", state.haptics, { screen.actions.setHaptics(!state.haptics) })
+}
+
+internal fun softnessText(softness: Float) = when (val percent = (softness * 100).roundToInt()) {
+    0 -> "Hard balls"
+    100 -> "Soft glow"
+    else -> "$percent %"
 }
 
 /** How the particles are drawn, from solid balls to a glowing fluid. Follows the finger. */
 @Composable
-private fun Fuzziness(softness: Float, onChange: (Float) -> Unit, modifier: Modifier) {
-    val value = when (val percent = (softness * 100).roundToInt()) {
-        0 -> "Hard balls"
-        100 -> "Soft glow"
-        else -> "$percent %"
+private fun Fuzziness(screen: Screen) {
+    val softness = screen.state.softness
+    Column {
+        Line("Fuzziness", softnessText(softness))
+        ValueBar("Fuzziness", softnessText(softness), "Fuzziness", softness, screen.actions::setSoftness, Modifier.fillMaxWidth(), height = 26.dp, bare = true)
     }
-    ValueBar("Fuzziness", value, "Fuzziness", softness, onChange, modifier)
 }
 
 /** What the colors of the current view mean, in slim lines straight on the picture. */
@@ -109,7 +110,7 @@ internal fun Legend(bands: List<LegendBand>, modifier: Modifier = Modifier) {
                     // "Rock temperature" is "Rock" here: the unit says the rest.
                     if (bands.size > 1) Txt(band.title.substringBefore(' '), Modifier.widthIn(min = 26.dp), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
                     Txt(band.labels.first(), size = 11.sp, maxLines = 1, shadow = true)
-                    Canvas(Modifier.size(72.dp, 4.dp)) {
+                    Canvas(Modifier.weight(1f, fill = false).size(72.dp, 4.dp)) {
                         if (band.colors.size > 1) drawRect(Brush.horizontalGradient(band.colors))
                         else band.colors.firstOrNull()?.let { drawRect(it) }
                     }

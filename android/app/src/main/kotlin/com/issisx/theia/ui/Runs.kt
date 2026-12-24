@@ -33,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +40,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Experiment
@@ -50,25 +51,26 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private fun savedAt(millis: Long): String = SimpleDateFormat("d MMM, HH:mm", Locale.US).format(Date(millis))
+private fun savedAt(millis: Long): String = SimpleDateFormat("d MMM HH:mm", Locale.US).format(Date(millis))
 
-/** Save this run; and the saved ones, a line each. A tap on one opens its details and the rest of its buttons. */
+/** Saving the run on screen, the runs saved before, and the lab that makes them by the dozen. */
 @Composable
-internal fun RunsPage(screen: Screen, wide: Boolean) {
-    val experiments = screen.state.experiments
+internal fun RunsPage(screen: Screen) {
+    if (screen.state.telemetry.mode != RunMode.STAGED) SaveButton(screen, Modifier.fillMaxWidth())
+    RunList(screen)
+    Button("Night lab", { screen.memory.lab = true }, Modifier.fillMaxWidth(), icon = Glyph.MOON)
+}
+
+private fun shownRuns(screen: Screen) =
+    screen.state.experiments.filter { it.id !in screen.memory.deleted && it.id != screen.memory.pendingDelete }
+
+/** The saved runs, a line each. A tap on one opens its details and the rest of its buttons. */
+@Composable
+private fun RunList(screen: Screen) {
     val memory = screen.memory
-    val shown = experiments.filter { it.id !in memory.deleted && it.id != memory.pendingDelete }
+    val shown = shownRuns(screen)
     val picked = memory.picked.filter { id -> shown.any { it.id == id } }
-    val saves = screen.state.telemetry.mode != RunMode.STAGED
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gap), verticalAlignment = Alignment.CenterVertically) {
-        if (saves) SaveButton(screen, Modifier.weight(1f))
-        when (picked.size) {
-            1 -> Txt("Pick one more to compare", Modifier.weight(1f).padding(horizontal = 4.dp), size = 11.sp, color = Ink.soft)
-            2 -> Button("Compare the two", { memory.comparing = true }, Modifier.weight(1f), ButtonKind.PRIMARY)
-        }
-        if (picked.isEmpty()) Button("Night lab", { memory.lab = true }, Modifier.weight(1f))
-    }
-    val pending = experiments.firstOrNull { it.id == memory.pendingDelete }
+    val pending = screen.state.experiments.firstOrNull { it.id == memory.pendingDelete }
     if (pending != null) {
         Row(
             Modifier.fillMaxWidth().background(Ink.raised, Corner).padding(start = 8.dp),
@@ -78,16 +80,18 @@ internal fun RunsPage(screen: Screen, wide: Boolean) {
             Button("Undo", { memory.pendingDelete = null }, Modifier.width(LoadWidth.forWords))
         }
     }
-    if (shown.isEmpty()) Txt("No saved runs yet.", Modifier.padding(4.dp), size = 12.sp, color = Ink.soft)
+    if (picked.size == 2) Button("Compare the two", { memory.comparing = true }, Modifier.fillMaxWidth(), ButtonKind.PRIMARY)
+    else if (shown.isEmpty()) Txt("No saved runs yet.", Modifier.padding(4.dp), size = 12.sp, color = Ink.soft)
+    else Heading("Saved runs", trailing = if (picked.size == 1) "Pick one more to compare" else "Tap one for more")
     val runs = shown.sortedByDescending { it.savedAtMillis }
     OpeningList(
-        runs, if (wide) 2 else 1, runs.firstOrNull { it.id == memory.openRun },
+        runs, 1, runs.firstOrNull { it.id == memory.openRun },
         cell = { run, modifier -> key(run.id) { RunRow(run, run.id in picked, screen, modifier) } },
-        more = { run -> key(run.id) { RunDetails(run, run.id in picked, screen, wide) } },
+        more = { run -> key(run.id) { RunDetails(run, run.id in picked, screen) } },
     )
 }
 
-private val LoadWidth = 78.dp
+private val LoadWidth = 64.dp
 
 /** Whether there is a run on screen that would be lost to another one. */
 internal fun unsaved(screen: Screen) = screen.state.run { telemetry.mode != RunMode.STAGED && currentExperimentId == null }
@@ -96,7 +100,8 @@ internal fun unsaved(screen: Screen) = screen.state.run { telemetry.mode != RunM
 @Composable
 internal fun ReplaceButton(
     label: String, screen: Screen, onReplace: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.NORMAL,
-) = if (unsaved(screen)) ConfirmButton(label, onReplace, modifier, kind) else Button(label, onReplace, modifier, kind)
+    height: Dp = Cell, size: TextUnit = 12.sp,
+) = if (unsaved(screen)) ConfirmButton(label, onReplace, modifier, kind, height, size) else Button(label, onReplace, modifier, kind, height = height, size = size)
 
 /** Saves the whole run so far. A running one is paused first, so that what is saved is what is on screen. */
 @Composable
@@ -112,7 +117,8 @@ private fun SaveButton(screen: Screen, modifier: Modifier) {
             else -> "Save run"
         },
         { screen.actions.saveExperiment(defaultRunName(state.params, state.experiments.map { it.name })) },
-        modifier, enabled = filing == null && unsaved(screen),
+        modifier, if (filing == null && unsaved(screen)) ButtonKind.PRIMARY else ButtonKind.NORMAL,
+        enabled = filing == null && unsaved(screen), height = Touch, size = 16.sp,
     )
 }
 
@@ -122,11 +128,10 @@ private fun LoadButton(label: String, run: Experiment, screen: Screen, modifier:
     val open = run.id == screen.state.currentExperimentId
     val load = {
         screen.actions.loadExperiment(run.id)
-        screen.memory.comparing = false
-        screen.memory.panel = Panel.NONE
+        screen.memory.openHome()
     }
     when {
-        open -> Button("Open now", {}, modifier, enabled = false)
+        open -> Button("Open", {}, modifier, enabled = false)
         screen.state.filing != null -> Button(label, {}, modifier, enabled = false)
         else -> ReplaceButton(label, screen, load, modifier)
     }
@@ -142,32 +147,30 @@ private fun RunRow(run: Experiment, picked: Boolean, screen: Screen, modifier: M
         modifier
             .height(RunHeight)
             .clip(Corner)
-            .background(if (pressed) Ink.line else Ink.raised)
-            .border(1.dp, if (picked) Ink.amber else Color.Transparent, Corner)
+            .background(if (pressed) Ink.raised else Color.Transparent)
             .semantics {
                 selected = picked
                 stateDescription = if (open) "Open" else "Closed"
             }
-            .press(interaction) { memory.openRun = if (open) null else run.id }
-            .padding(start = 8.dp, end = (RunHeight - Cell) / 2),
+            .press(interaction) { memory.openRun = if (open) null else run.id },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (open) Glyph.UP else Glyph.DOWN, Ink.soft, 9.dp)
         Column(Modifier.weight(1f)) {
-            Txt(run.name, size = 12.sp, weight = FontWeight.Medium, maxLines = 1)
-            Txt("${sizeText(run)} · ${savedAt(run.savedAtMillis)}", size = 10.sp, color = Ink.soft, maxLines = 1)
+            Txt(run.name, size = 14.sp, color = if (picked) Ink.amber else Ink.text, weight = FontWeight.SemiBold, maxLines = 1, shadow = true)
+            Txt("${savedAt(run.savedAtMillis)}, ${sizeText(run)}", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
         }
-        LoadButton(if (run.fileBytes > 0) "Load" else "Load setup", run, screen, Modifier.width(LoadWidth.forWords))
+        // The line under the name says what there is to load.
+        LoadButton("Load", run, screen, Modifier.width(LoadWidth.forWords))
     }
 }
 
 private val RunHeight = 42.dp
 
-private fun sizeText(run: Experiment) = if (run.fileBytes > 0) formatBytes(run.fileBytes) else "Setup only"
+private fun sizeText(run: Experiment) = if (run.fileBytes > 0) formatBytes(run.fileBytes) else "setup only"
 
 @Composable
-private fun RunDetails(run: Experiment, picked: Boolean, screen: Screen, wide: Boolean) {
+private fun RunDetails(run: Experiment, picked: Boolean, screen: Screen) {
     val actions = screen.actions
     val memory = screen.memory
     var draft by remember { mutableStateOf<String?>(null) }
@@ -200,33 +203,17 @@ private fun RunDetails(run: Experiment, picked: Boolean, screen: Screen, wide: B
         }
         return
     }
-    val facts: @Composable (Modifier) -> Unit = {
-        Column(it) {
-            Txt("${paramsSummary(run.params)}, ${particleLabel(run.particles)} particles", size = 11.sp, color = Ink.soft)
-            Txt(
-                "Disk ${formatMass(run.outcome.diskMassLunar)} Moons, escaping ${formatPercent(run.outcome.escapingPct)}, " +
-                    "after ${formatHours(run.hours)}",
-                size = 11.sp,
-            )
-        }
-    }
-    val buttons: @Composable (Modifier) -> Unit = {
-        Chip("Compare", picked, { memory.pick(run.id) }, it, role = Role.Checkbox)
-        Chip("Rename", false, { draft = run.name }, it, role = Role.Button)
-        Chip("Delete", false, { memory.delete(run.id, actions) }, it, role = Role.Button)
-    }
-    if (wide) {
-        Row(
-            Modifier.padding(start = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(Gap), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            facts(Modifier.weight(1f))
-            buttons(Modifier.width(60.dp.forWords))
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
-            facts(Modifier.padding(horizontal = 8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(Gap)) { buttons(Modifier.weight(1f)) }
+    Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
+        Txt("${paramsSummary(run.params)}, ${particleLabel(run.particles)} particles", size = 11.sp, color = Ink.soft)
+        Txt(
+            "Disk ${formatMass(run.outcome.diskMassLunar)} Moons, escaping ${formatPercent(run.outcome.escapingPct)}, " +
+                "after ${formatHours(run.hours)}",
+            size = 11.sp,
+        )
+        FitGrid(3, Modifier.fillMaxWidth()) {
+            Tick("Compare", picked, { memory.pick(run.id) }, Modifier.padding(vertical = 2.dp))
+            Button("Rename", { draft = run.name })
+            Button("Delete", { memory.delete(run.id, actions) })
         }
     }
 }

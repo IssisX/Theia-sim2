@@ -34,9 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,7 +54,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -110,7 +111,7 @@ internal fun Button(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val fill = when (kind) {
-        ButtonKind.PRIMARY -> if (pressed) Color(0xFFD99F2C) else Ink.amber
+        ButtonKind.PRIMARY -> if (pressed) Ink.amberPressed else Ink.amber
         ButtonKind.QUIET -> if (pressed) Ink.raised else Color.Transparent
         else -> if (pressed) Ink.raised else Ink.panel
     }
@@ -161,7 +162,10 @@ internal fun rememberArmed(): MutableState<Boolean> {
 
 /** A button that only acts on a second press. */
 @Composable
-internal fun ConfirmButton(label: String, onConfirm: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.NORMAL) {
+internal fun ConfirmButton(
+    label: String, onConfirm: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.NORMAL,
+    height: Dp = Cell, size: TextUnit = 12.sp,
+) {
     var armed by rememberArmed()
     Button(
         if (armed) "Tap again" else label,
@@ -171,6 +175,7 @@ internal fun ConfirmButton(label: String, onConfirm: () -> Unit, modifier: Modif
         },
         modifier,
         kind = if (armed) ButtonKind.DANGER else kind,
+        height = height, size = size,
     )
 }
 
@@ -187,6 +192,8 @@ internal fun IconButton(
     width: Dp = Touch,
     height: Dp = Touch,
     tint: Color? = null,
+    /** On solid amber, for the one thing to press next. */
+    primary: Boolean = false,
     /** Take the width offered instead of [width], which stays the least. */
     fill: Boolean = false,
 ) {
@@ -194,6 +201,7 @@ internal fun IconButton(
     val pressed by interaction.collectIsPressedAsState()
     val color = when {
         !enabled -> Ink.edge
+        primary -> Ink.black
         selected -> Ink.amber
         else -> tint ?: Ink.text
     }
@@ -201,7 +209,7 @@ internal fun IconButton(
         modifier
             .then(if (fill) Modifier.widthIn(min = width).height(height) else Modifier.size(width, height))
             .clip(Corner)
-            .background(if (pressed) Ink.raised else Color.Transparent, Corner)
+            .background(if (primary) (if (pressed) Ink.amberPressed else Ink.amber) else if (pressed) Ink.raised else Color.Transparent, Corner)
             .border(1.dp, if (selected) Ink.amber else if (outlined) Ink.edge else Color.Transparent, Corner)
             .semantics {
                 contentDescription = description
@@ -214,45 +222,69 @@ internal fun IconButton(
     }
 }
 
-/**
- * One choice in a row of choices. The selected one has an amber outline and amber text,
- * so it is told apart by more than color.
- */
+/** Choices of which one is in force: plain words, of which the present one stands out in white on a field. */
 @Composable
-internal fun Chip(
+internal fun Segments(columns: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    FitGrid(columns, modifier, gap = 2.dp, content = content)
+
+/** One choice in [Segments]. */
+@Composable
+internal fun Segment(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     mono: Boolean = false,
-    size: TextUnit = 12.sp,
-    height: Dp = Cell,
-    role: Role = Role.Tab,
-    inner: Dp = 3.dp,
+    role: Role = Role.RadioButton,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier
-            .height(height)
+            .height(30.dp)
             .clip(Corner)
-            .background(if (pressed) Ink.line else Ink.raised, Corner)
-            .border(1.dp, if (selected) Ink.amber else Color.Transparent, Corner)
+            .background(if (selected) Ink.picked else if (pressed) Ink.line else Color.Transparent)
             .semantics { this.selected = selected }
             .press(interaction, role = role, onClick = onClick)
-            .padding(horizontal = inner),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
         Txt(
-            label,
-            size = size,
-            color = if (selected) Ink.amber else Ink.soft,
+            label, size = 13.sp, mono = mono, maxLines = 1, shadow = true,
+            color = if (selected) Ink.text else Ink.soft,
             weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            mono = mono,
-            maxLines = 1,
-            align = TextAlign.Center,
         )
     }
+}
+
+/** Something that is on or off by itself: a box to tick and what it stands for. */
+@Composable
+internal fun Tick(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier
+            .height(30.dp)
+            .clip(Corner)
+            .background(if (pressed) Ink.raised else Color.Transparent)
+            .semantics { selected = on }
+            .press(interaction, role = Role.Checkbox, onClick = onClick)
+            .padding(end = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TickBox(on, 15.dp)
+        Txt(label, size = 12.sp, shadow = true, color = if (on) Ink.text else Ink.soft, weight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+internal fun TickBox(on: Boolean, size: Dp) {
+    val shape = RoundedCornerShape(4.dp)
+    Box(
+        Modifier.size(size).background(if (on) Ink.amber else Color.Transparent, shape).border(1.5.dp, if (on) Ink.amber else Ink.faint, shape),
+        contentAlignment = Alignment.Center,
+    ) { if (on) Icon(Glyph.CHECK, Ink.black, size * 0.7f) }
 }
 
 /**
@@ -320,9 +352,9 @@ internal fun <T> ChoiceGrid(
 }
 
 /**
- * A slider in one flat cell: name and value on top of the track. Sideways drags set it, vertical ones are
+ * A slider: name and value on top of the track, and no box, which is what buttons have. Sideways drags set it, vertical ones are
  * left to the scrolling panel around it. A tap sets it too, or, with [onStep], moves it one step: down on
- * the left half, up on the right half.
+ * the left half, up on the right half. A [bare] one is only the track, for where the value stands large above it.
  */
 @Composable
 internal fun ValueBar(
@@ -337,17 +369,18 @@ internal fun ValueBar(
     /** Marks this many evenly spaced choices. */
     stops: Int = 0,
     height: Dp = Cell,
+    bare: Boolean = false,
+    knob: Dp = 5.dp,
     canStep: (Int) -> Boolean = { true },
     onStep: ((Int) -> Unit)? = null,
 ) {
     val change by rememberUpdatedState(onChange)
     val release by rememberUpdatedState(onRelease)
-    val inset = 10.dp
+    val inset = if (bare && onStep != null) 26.dp else 10.dp
     Box(
         modifier
             .height(height)
             .clip(Corner)
-            .background(Ink.raised, Corner)
             .semantics {
                 contentDescription = description
                 stateDescription = value
@@ -393,15 +426,15 @@ internal fun ValueBar(
                             .background(if (pressed) Ink.line else Color.Transparent)
                             .semantics { contentDescription = (if (step < 0) "Lower " else "Raise ") + description }
                             .press(interaction, enabled) { onStep(step) }
-                            .padding(start = 7.dp, end = 7.dp, bottom = 8.dp),
+                            .padding(start = 4.dp, end = 4.dp, bottom = if (bare) 0.dp else 8.dp),
                         contentAlignment = if (step < 0) Alignment.CenterStart else Alignment.CenterEnd,
                     ) {
-                        Icon(if (step < 0) Glyph.MINUS else Glyph.PLUS, if (enabled) Ink.soft else Ink.edge, 9.dp)
+                        Icon(if (step < 0) Glyph.MINUS else Glyph.PLUS, if (enabled) Ink.soft else Ink.edge, if (bare) 11.dp else 9.dp)
                     }
                 }
             }
         }
-        Row(
+        if (!bare) Row(
             Modifier.fillMaxWidth().padding(horizontal = if (onStep != null) 21.dp else 10.dp).padding(top = (height - 30.dp) / 2),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -411,9 +444,9 @@ internal fun ValueBar(
         }
         Canvas(Modifier.matchParentSize()) {
             val pad = inset.toPx()
-            val y = size.height - 8.dp.toPx()
+            val y = if (bare) size.height / 2 else size.height - 8.dp.toPx()
             val x = pad + (size.width - 2 * pad) * fraction.coerceIn(0f, 1f)
-            val thick = 2.dp.toPx()
+            val thick = knob.toPx() * 0.4f
             val color = if (muted) Ink.soft else Ink.amber
             drawLine(Ink.edge, Offset(pad, y), Offset(size.width - pad, y), thick, StrokeCap.Round)
             drawLine(color, Offset(pad, y), Offset(x, y), thick, StrokeCap.Round)
@@ -421,7 +454,7 @@ internal fun ValueBar(
                 val at = pad + (size.width - 2 * pad) * i / (stops - 1)
                 drawCircle(if (at <= x) color else Ink.edge, 2.5.dp.toPx(), Offset(at, y))
             }
-            drawCircle(color, 5.dp.toPx(), Offset(x, y))
+            drawCircle(color, knob.toPx(), Offset(x, y))
         }
     }
 }
@@ -432,12 +465,13 @@ internal fun <T> OpeningList(
     items: List<T>,
     columns: Int,
     open: T?,
+    gap: Dp = Gap,
     cell: @Composable (T, Modifier) -> Unit,
     more: @Composable (T) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (gap == Gap) Gap else 0.dp)) {
         for (row in items.chunked(columns)) {
-            ChoiceGrid(row, columns, cell = cell)
+            ChoiceGrid(row, columns, gap = gap, cell = cell)
             if (open != null && open in row) more(open)
         }
     }
@@ -447,7 +481,7 @@ internal fun <T> OpeningList(
 @Composable
 internal fun Heading(text: String, modifier: Modifier = Modifier, trailing: String? = null) {
     Row(modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt(text, size = 11.sp, color = Ink.soft, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Txt(text, size = 12.sp, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         if (trailing != null) Txt(trailing, size = 11.sp, color = Ink.soft, maxLines = 1)
     }
 }
@@ -460,7 +494,7 @@ internal fun Hairline(modifier: Modifier = Modifier) {
 // Symbols, drawn so they do not depend on what the fonts contain.
 
 internal enum class Glyph {
-    PLAY, PAUSE, BACKWARD, MINUS, PLUS, DICE, CLOSE, MENU, VIBRATION, STILL, DOWN, UP,
+    PLAY, PAUSE, BACKWARD, MINUS, PLUS, DICE, CLOSE, DOWN, UP, CHECK, MOON, SETUP, LOOK, DATA, RUNS,
 }
 
 @Composable
@@ -512,17 +546,37 @@ private fun DrawScope.draw(glyph: Glyph, color: Color) {
             line(0.1f, 0.7f, 0.5f, 0.3f)
             line(0.5f, 0.3f, 0.9f, 0.7f)
         }
-        Glyph.MENU -> for (y in listOf(0.18f, 0.5f, 0.82f)) line(0.06f, y, 0.94f, y)
-        Glyph.VIBRATION, Glyph.STILL -> {
-            drawRoundRect(color, Offset(0.31f * w, 0.06f * h), Size(0.38f * w, 0.88f * h), CornerRadius(w * 0.1f), style = Stroke(t))
-            if (glyph == Glyph.STILL) {
-                line(0.04f, 0.96f, 0.96f, 0.04f)
-            } else {
-                for ((x, reach) in listOf(0.1f to 0.22f, -0.08f to 0.1f)) {
-                    line(x, 0.5f - reach, x, 0.5f + reach)
-                    line(1 - x, 0.5f - reach, 1 - x, 0.5f + reach)
-                }
+        Glyph.CHECK -> {
+            line(0.1f, 0.55f, 0.4f, 0.82f)
+            line(0.4f, 0.82f, 0.9f, 0.2f)
+        }
+        Glyph.MOON -> {
+            val disk = Path().apply { addOval(Rect(0.06f * w, 0.06f * h, 0.94f * w, 0.94f * h)) }
+            val bite = Path().apply { addOval(Rect(0.38f * w, -0.06f * h, 1.18f * w, 0.74f * h)) }
+            drawPath(Path.combine(PathOperation.Difference, disk, bite), color)
+        }
+        // Three sliders, an eye, a chart, a stack of cards.
+        Glyph.SETUP -> for ((y, x) in listOf(0.18f to 0.68f, 0.5f to 0.3f, 0.82f to 0.6f)) {
+            line(0.06f, y, 0.94f, y)
+            drawCircle(color, w * 0.14f, Offset(x * w, y * h))
+        }
+        Glyph.LOOK -> {
+            val lids = Path().apply {
+                moveTo(0.03f * w, 0.5f * h)
+                cubicTo(0.34f * w, 0.11f * h, 0.66f * w, 0.11f * h, 0.97f * w, 0.5f * h)
+                cubicTo(0.66f * w, 0.89f * h, 0.34f * w, 0.89f * h, 0.03f * w, 0.5f * h)
+                close()
             }
+            drawPath(lids, color, style = Stroke(t))
+            drawCircle(color, w * 0.16f, center)
+        }
+        Glyph.DATA -> for ((x, top) in listOf(0.18f to 0.55f, 0.5f to 0.1f, 0.82f to 0.35f)) {
+            drawLine(color, Offset(x * w, top * h), Offset(x * w, 0.92f * h), w * 0.2f)
+        }
+        Glyph.RUNS -> {
+            drawRoundRect(color, Offset(0.06f * w, 0.4f * h), Size(0.88f * w, 0.54f * h), CornerRadius(w * 0.1f), style = Stroke(t))
+            line(0.16f, 0.22f, 0.84f, 0.22f)
+            line(0.28f, 0.05f, 0.72f, 0.05f)
         }
     }
 }
