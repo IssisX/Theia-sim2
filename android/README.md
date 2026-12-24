@@ -96,7 +96,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 71 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
+| 72 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
 | 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -116,6 +116,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | The app's real buttons, sliders and pages pressed at random on top of the real logic, files and solver, folding, leaving and coming back in between: 6,900 steps | no crash, no hang, no invalid number, no button without effect |
 | A stand-in for Android that keeps every image of the window while the app is left | the app lets go after a second at most and the run goes on; before, it hung for good |
 | All native tests on an ARM processor, the kind in the phone, with every push | all pass, a run repeats bit for bit |
+| What the CPU driver of all these tests hides and a phone may not: operations whose result Vulkan leaves open, missing waits between GPU jobs, GPU memory that starts out full of garbage; native tests and 16,000 random taps | the three mistakes this showed are fixed, nothing else found |
+| Solver tests with division, roots, exp, log and pow as inexact as Vulkan allows, at random and always to one side | all pass; energy drift through an impact 0.035 instead of 0.029 % |
 | A stand-in GPU that gives up at eight different moments of a run | the run is kept to its last recorded moment each time; before, the app crashed each time |
 | The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
