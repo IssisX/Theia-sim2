@@ -30,7 +30,7 @@ public:
         VkImageView view = VK_NULL_HANDLE;
         VkSemaphore acquired = VK_NULL_HANDLE, rendered = VK_NULL_HANDLE;
     };
-    // Empty when the swapchain no longer matches the surface; configure() again then.
+    // Empty when the swapchain no longer matches the surface or when no image comes; configure() again then.
     std::optional<Frame> acquire(uint32_t slot);
     bool present(const Frame& frame);
 

@@ -96,7 +96,10 @@ std::optional<Swapchain::Frame> Swapchain::acquire(uint32_t slot) {
     if (!swapchain_) return std::nullopt;
     Frame f;
     f.acquired = acquired_[slot];
-    const VkResult r = vkAcquireNextImageKHR(device_.handle(), swapchain_, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &f.index);
+    // Not for ever: should Android hold on to all images of a window that is out of sight, the app's main thread would
+    // hang as well, because it waits for this one when the window goes.
+    const uint64_t longest = 1'000'000'000;  // ns
+    const VkResult r = vkAcquireNextImageKHR(device_.handle(), swapchain_, longest, f.acquired, VK_NULL_HANDLE, &f.index);
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return std::nullopt;
     f.image = images_[f.index];
     f.view = views_[f.index];
