@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the finished APK: manifest, native libraries, 16 KB page alignment and signature.
+"""Checks the finished APK: manifest, version, native libraries, 16 KB page alignment, and that it is unsigned.
 
 Usage: check_apk.py APK [ABI,ABI]   (needs the Android SDK in ANDROID_HOME)
 """
@@ -40,6 +40,8 @@ def check(apk, abis):
     run = lambda *cmd: subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
     badging = run(newest_tool("aapt2"), "dump", "badging", apk).stdout
     expect("package: name='com.issisx.theiaimpact3d'" in badging, "application id")
+    number = os.environ.get("GITHUB_RUN_NUMBER", "1")
+    expect(f"versionCode='{number}'" in badging, f"version {number}, more than any build before")
     expect("dkVersion:'33'" in badging, "minimum Android 13 (API 33)")
     expect("targetSdkVersion:'36'" in badging, "targets API 36")
     expect("launchable-activity: name='com.issisx.theia.MainActivity'" in badging, "launcher entry")
@@ -60,11 +62,11 @@ def check(apk, abis):
     aligned = run(newest_tool("zipalign"), "-c", "-P", "16", "4", apk)
     expect(aligned.returncode == 0, "16 KB zip alignment")
     signed = run(newest_tool("apksigner"), "verify", "--verbose", apk)
-    expect(signed.returncode == 0, "signed")
+    expect(signed.returncode != 0, "unsigned: only tools/sign_apk.py makes it installable")
 
 
 check(sys.argv[1], set((sys.argv[2:] or ["arm64-v8a"])[0].split(",")))
 if problems:
     print(f"::error title=APK check::{'; '.join(problems)}")
     sys.exit(1)
-print("::notice title=APK check::manifest, ABIs, 16 KB alignment and signature are right")
+print("::notice title=APK check::manifest, version, ABIs and 16 KB alignment are right")

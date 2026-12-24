@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, starts a run and saves it. Then come
+#   update      starts with the APK "before.apk" next to the new one, installs the new one over it, and looks for the
+#               settings and the saved run. Not among the parts that run without being asked for
 #   closing     closes the app in every way and looks what is there afterward
 #   impact      waits for a real impact, heats the phone, replays and branches
 #   postures    half folded and cover layout
@@ -242,7 +244,7 @@ adb shell wm size 928x1080
 adb shell wm density 210
 adb shell settings put system accelerometer_rotation 0
 
-adb install -r "$apk"
+if wants update; then adb install "$(dirname "$apk")/before.apk"; else adb install "$apk"; fi
 adb logcat -c
 adb shell am start -W -n "$activity" | tee "$out/start.txt"
 sleep 15
@@ -280,6 +282,35 @@ seen+=("saving")
 press "Close menu"
 
 cover() { adb shell wm size 484x1188; adb shell wm density 210; sleep 10; }
+
+# --- The new build goes over the one before: settings, list and recording must still be there ---
+if wants update; then
+    version() { adb shell dumpsys package "$app" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1; }
+    before=$(version)
+    go_home
+    adb install -r "$apk"
+    after=$(version)
+    [ "$after" -gt "$before" ] || { echo "::error title=Emulator::version $after is not above $before"; exit 1; }
+    adb shell am start -W -n "$activity" > /dev/null
+    sleep 15
+    alive "after the update"
+    press Menu
+    look || true
+    shot 1-updated
+    [ -n "$(center 45277)" ] || { echo "::error title=Emulator::the settings are gone after the update"; exit 1; }
+    press Runs Load
+    twice Load 'Loading\(id=[1-9].*: OK'
+    locate Resume > /dev/null
+    sleep 5
+    shot 1-updated-run
+    since=$(now)
+    press Resume
+    # It must go on, not only be shown.
+    logged " at [0-9.]+ h: " 90 "$since" > /dev/null || { echo "::error title=Emulator::the saved run does not go on after the update"; exit 1; }
+    press Pause
+    alive "with a run saved before the update"
+    seen+=("update from version $before to $after keeps the settings and the saved run, which goes on")
+fi
 
 # --- Closing the app ends the run, and it is there afterward, as is the saved one ---
 if wants closing; then

@@ -83,20 +83,19 @@ jobs:
             exit 1
           fi
       - name: Check the APK
-        if: ${{ !cancelled() }}
-        run: python3 tools/check_apk.py app/build/outputs/apk/release/app-release.apk "$ABIS"
+        run: python3 tools/check_apk.py app/build/outputs/apk/release/app-release-unsigned.apk "$ABIS"
       # For passing the APK on from places that reach GitHub's logs but not its artifact storage.
       - name: APK in the log
         if: contains(github.event.head_commit.message, '[apk in log]')
         working-directory: android/app/build/outputs/apk/release
         run: |
-          sha256sum app-release.apk
-          echo "BEGIN app-release.apk"; base64 -w 4000 app-release.apk; echo "END app-release.apk"
+          sha256sum app-release-unsigned.apk
+          echo "BEGIN app-release.apk"; base64 -w 4000 app-release-unsigned.apk; echo "END app-release.apk"
+      # Only when everything above went well. It cannot be installed as it is: tools/sign_apk.py makes the update.
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
         with:
-          name: theia-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: theia-apk-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -116,13 +115,36 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     continue-on-error: true
+    permissions:
+      contents: read
+      actions: read  # for the build of an earlier run
     env:
       IMAGE: system-images;android-36;google_apis;x86_64
+      # A build that was handed out, made with an [emulator] commit. The part "update" installs the new one over it.
+      HANDED_OUT_RUN: 51632950991
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: theia-apk
+          name: theia-apk-unsigned
+          path: new
+      - uses: actions/download-artifact@v8
+        if: contains(github.event.head_commit.message, '[emulator') && contains(github.event.head_commit.message, 'update')
+        with:
+          pattern: theia-apk*
+          path: before
+          merge-multiple: true
+          run-id: ${{ env.HANDED_OUT_RUN }}
+          github-token: ${{ github.token }}
+      - name: Sign both with a key made for this job
+        run: |
+          keytool -genkeypair -keystore job.keystore -storepass emulator -alias job -keyalg RSA -keysize 2048 -validity 2 -dname CN=emulator
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          for apk in new/*.apk before/*.apk; do
+            [ -f "$apk" ] || continue
+            "$tools/apksigner" sign --ks job.keystore --ks-pass pass:emulator --out "$(dirname "$apk").apk" "$apk"
+            "$tools/aapt2" dump badging "$(dirname "$apk").apk" | sed -n "s/^package: /$(dirname "$apk"): /p"
+          done
       - name: Allow hardware virtualization
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -146,7 +168,7 @@ jobs:
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           parts=$(sed -n 's/.*\[emulator\([a-z ]*\)\].*/\1/p' <<< "$MESSAGE" | head -1)
-          bash android/tools/emulator_smoke.sh app-release.apk smoke $parts
+          bash android/tools/emulator_smoke.sh new.apk smoke $parts
       - uses: actions/upload-artifact@v7
         if: always()
         with:
