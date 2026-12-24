@@ -57,7 +57,7 @@ public:
     // Fills error() and returns false when the device cannot run the app. With a file, the pipelines that the
     // driver has translated for this GPU stay there, and the next start does not wait for them again. While the driver
     // is at work, the name of the program is in FILE.at. A crash ends the app, so it is up to the next start to add
-    // that name to FILE.crashed: then this one is translated without the driver's optimizer, or after two not at all.
+    // that name to FILE.crashed: the engine then asks for it in another way.
     bool init(const std::vector<const char*>& instanceExtensions, bool presentable, bool validation,
               const std::string& pipelineFile = {});
     // Call when all pipelines exist. Until then there is no file: should a driver ever fail on what it wrote
@@ -112,13 +112,13 @@ public:
 
 private:
     std::string driverVersion() const;
-    VkPipeline translated(std::string_view shader, VkPipelineCreateFlags& flags,
-                          const std::function<VkResult(VkPipeline*)>& create);
+    using Translate = std::function<VkResult(bool literal, VkPipelineCreateFlags flags, VkPipeline* out)>;
+    VkPipeline translated(std::string_view shader, const Translate& translate);
     std::vector<char> takePipelines() const;
     VkCommandBuffer beginImmediate();
     void endImmediate(VkCommandBuffer cmd);
     int findMemory(uint32_t bits, VkMemoryPropertyFlags flags) const;
-    VkShaderModule createModule(std::string_view name);
+    VkShaderModule createModule(std::string_view name, bool literal);
     static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                                     VkDebugUtilsMessageTypeFlagsEXT types,
                                                     const VkDebugUtilsMessengerCallbackDataEXT* data, void* user);
@@ -151,7 +151,7 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
                 VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
                 VkAccessFlags2 dstAccess, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
 
-// SPIR-V compiled at build time and linked into the library.
-std::span<const uint32_t> embeddedShader(std::string_view name);
+// SPIR-V compiled at build time and linked into the library: optimized, or word for word as in the source.
+std::span<const uint32_t> embeddedShader(std::string_view name, bool literal);
 
 }  // namespace theia::vk

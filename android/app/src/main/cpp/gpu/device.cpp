@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <mutex>
 
 #include "core/checksum.h"
@@ -184,8 +183,10 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     pool.queueFamilyIndex = family_;
     check(vkCreateCommandPool(device_, &pool, nullptr, &immediatePool_), "vkCreateCommandPool");
     pipelineFile_ = pipelineFile;
-    std::string shader;
-    for (std::ifstream crashed(pipelineFile + ".crashed"); crashed >> shader;) ++crashes_[shader];
+    if (std::FILE* crashed = std::fopen((pipelineFile + ".crashed").c_str(), "r")) {
+        for (char shader[64]; std::fscanf(crashed, "%63s", shader) == 1;) ++crashes_[shader];
+        std::fclose(crashed);
+    }
     const std::vector<char> stored = takePipelines();
     hadPipelines_ = !stored.empty();
     VkPipelineCacheCreateInfo cache{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
@@ -428,8 +429,8 @@ VkPipelineLayout Device::createPipelineLayout(std::span<const VkDescriptorSetLay
     return l;
 }
 
-VkShaderModule Device::createModule(std::string_view name) {
-    const std::span<const uint32_t> code = embeddedShader(name);
+VkShaderModule Device::createModule(std::string_view name, bool literal) {
+    const std::span<const uint32_t> code = embeddedShader(name, literal);
     if (code.empty()) {
         THEIA_LOGE("missing shader %.*s", int(name.size()), name.data());
         std::abort();
@@ -448,57 +449,55 @@ std::string Device::driverVersion() const {
     return std::to_string(v >> 22) + "." + std::to_string(v >> 12 & 0x3FF) + "." + std::to_string(v & 0xFFF);
 }
 
-// A driver may refuse a program that is in order, or crash on it. Often its optimizer is what fails, so there is a
-// second try without: at once, or after a crash at the next start.
-VkPipeline Device::translated(std::string_view shader, VkPipelineCreateFlags& flags,
-                              const std::function<VkResult(VkPipeline*)>& create) {
-    const std::string name(shader), at = pipelineFile_.empty() ? std::string{} : pipelineFile_ + ".at";
+// A driver may refuse a program that is in order, or crash on it. Then the next way of asking is tried, after a crash at
+// the next start: the program before optimization, and without the driver's own optimizer.
+VkPipeline Device::translated(std::string_view shader, const Translate& translate) {
+    constexpr int kWays = 3;
+    const std::string name(shader), at = pipelineFile_ + ".at";
     const int crashes = crashes_[name];
-    if (!at.empty()) std::ofstream(at) << name;
+    std::FILE* note = pipelineFile_.empty() ? nullptr : std::fopen(at.c_str(), "w");
+    if (note) {
+        std::fputs(name.c_str(), note);
+        std::fclose(note);
+    }
     VkPipeline p = VK_NULL_HANDLE;
     VkResult r = VK_ERROR_UNKNOWN;
-    for (const bool plain : {false, true}) {
-        if (p || crashes > int(plain)) continue;
-        if (plain) {
-            THEIA_LOGE("The driver %s %s. Trying without its optimizer.", crashes ? "crashed on" : "refuses", name.c_str());
-            flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
-        }
-        r = create(&p);
+    for (int way = crashes; way < kWays && !p; ++way) {
+        if (way) THEIA_LOGE("The driver %s %s. Way %d of %d.", way == crashes ? "crashed on" : "refuses", name.c_str(), way + 1, kWays);
+        r = translate(way > 0, way == kWays - 1 ? VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT : 0, &p);
         if (r != VK_SUCCESS) p = VK_NULL_HANDLE;
     }
-    if (!at.empty()) std::remove(at.c_str());
+    if (note) std::remove(at.c_str());
     if (p) return p;
-    error_ = std::string("The graphics driver ") + (crashes > 1 ? "crashes on" : "refuses") + " a part of the app: " + name +
-             (crashes > 1 ? std::string{} : ", error " + std::to_string(int(r))) + ", " + props_.deviceName + ", driver " +
+    error_ = std::string("The graphics driver ") + (crashes < kWays ? "refuses" : "crashes on") + " a part of the app: " + name +
+             (crashes < kWays ? ", error " + std::to_string(int(r)) : std::string{}) + ", " + props_.deviceName + ", driver " +
              driverVersion() + ".";
     throw Refused{};
 }
 
 VkPipeline Device::createCompute(std::string_view shader, VkPipelineLayout layout) {
     std::lock_guard one(compiler);
-    const VkShaderModule module = createModule(shader);
-    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    ci.stage.module = module;
-    ci.stage.pName = "main";
-    ci.layout = layout;
-    const VkPipeline p = translated(shader, ci.flags, [&](VkPipeline* out) {
-        return vkCreateComputePipelines(device_, pipelineCache_, 1, &ci, nullptr, out);
+    return translated(shader, [&](bool literal, VkPipelineCreateFlags flags, VkPipeline* out) {
+        const VkShaderModule module = createModule(shader, literal);
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.flags = flags;
+        ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        ci.stage.module = module;
+        ci.stage.pName = "main";
+        ci.layout = layout;
+        const VkResult r = vkCreateComputePipelines(device_, pipelineCache_, 1, &ci, nullptr, out);
+        vkDestroyShaderModule(device_, module, nullptr);
+        return r;
     });
-    vkDestroyShaderModule(device_, module, nullptr);
-    return p;
 }
 
 VkPipeline Device::createGraphics(const GraphicsDesc& d) {
     std::lock_guard one(compiler);
-    const VkShaderModule vs = createModule(d.vertex), fs = createModule(d.fragment);
     VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                  {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = vs;
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = fs;
     stages[0].pName = stages[1].pName = "main";
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -551,12 +550,14 @@ VkPipeline Device::createGraphics(const GraphicsDesc& d) {
     ci.pColorBlendState = &cb;
     ci.pDynamicState = &ds2;
     ci.layout = d.layout;
-    const VkPipeline p = translated(d.fragment, ci.flags, [&](VkPipeline* out) {
-        return vkCreateGraphicsPipelines(device_, pipelineCache_, 1, &ci, nullptr, out);
+    return translated(d.fragment, [&](bool literal, VkPipelineCreateFlags flags, VkPipeline* out) {
+        ci.flags = flags;
+        stages[0].module = createModule(d.vertex, literal);
+        stages[1].module = createModule(d.fragment, literal);
+        const VkResult r = vkCreateGraphicsPipelines(device_, pipelineCache_, 1, &ci, nullptr, out);
+        for (const VkPipelineShaderStageCreateInfo& s : stages) vkDestroyShaderModule(device_, s.module, nullptr);
+        return r;
     });
-    vkDestroyShaderModule(device_, vs, nullptr);
-    vkDestroyShaderModule(device_, fs, nullptr);
-    return p;
 }
 
 VkCommandBuffer Device::beginImmediate() {

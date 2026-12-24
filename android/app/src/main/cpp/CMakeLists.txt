@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # --- Shaders: GLSL -> SPIR-V -> C arrays linked into the library -------------------------------
+# Each in two forms: optimized, and word for word for a driver that cannot take the first (see Device::translated).
 if(ANDROID)
     file(GLOB THEIA_GLSLC_DIRS "${ANDROID_NDK}/shader-tools/*")
     find_program(GLSLC glslc PATHS ${THEIA_GLSLC_DIRS} NO_CMAKE_FIND_ROOT_PATH REQUIRED)
@@ -23,18 +24,20 @@ set(SPIRV)
 foreach(src ${SHADERS})
     get_filename_component(name ${src} NAME)
     string(MAKE_C_IDENTIFIER ${name} id)
-    add_custom_command(
-        OUTPUT "${SHADER_OUT}/${name}.inc"
-        COMMAND ${GLSLC} --target-env=vulkan1.3 -O -Werror -mfmt=num -I${SHADER_DIR} -I${CMAKE_CURRENT_SOURCE_DIR}/shared
-                -o "${SHADER_OUT}/${name}.inc" "${src}"
-        DEPENDS "${src}" ${SHADER_INCLUDES}
-        COMMENT "glslc ${name}"
-        VERBATIM)
-    list(APPEND SPIRV "${SHADER_OUT}/${name}.inc")
-    string(APPEND TABLE "constexpr uint32_t k_${id}[] = {\n#include \"${SHADER_OUT}/${name}.inc\"\n};\n")
-    string(APPEND LOOKUP "    if (name == \"${name}\") return k_${id};\n")
+    foreach(form O O0)
+        add_custom_command(
+            OUTPUT "${SHADER_OUT}/${name}.${form}.inc"
+            COMMAND ${GLSLC} --target-env=vulkan1.3 -${form} -Werror -mfmt=num -I${SHADER_DIR}
+                    -I${CMAKE_CURRENT_SOURCE_DIR}/shared -o "${SHADER_OUT}/${name}.${form}.inc" "${src}"
+            DEPENDS "${src}" ${SHADER_INCLUDES}
+            COMMENT "glslc -${form} ${name}"
+            VERBATIM)
+        list(APPEND SPIRV "${SHADER_OUT}/${name}.${form}.inc")
+        string(APPEND TABLE "constexpr uint32_t k_${id}_${form}[] = {\n#include \"${SHADER_OUT}/${name}.${form}.inc\"\n};\n")
+    endforeach()
+    string(APPEND LOOKUP "    if (name == \"${name}\") return literal ? std::span<const uint32_t>(k_${id}_O0) : k_${id}_O;\n")
 endforeach()
-string(APPEND TABLE "}  // namespace\nstd::span<const uint32_t> theia::vk::embeddedShader(std::string_view name) {\n${LOOKUP}    return {};\n}\n")
+string(APPEND TABLE "}  // namespace\nstd::span<const uint32_t> theia::vk::embeddedShader(std::string_view name, bool literal) {\n${LOOKUP}    return {};\n}\n")
 file(GENERATE OUTPUT "${SHADER_OUT}/shader_table.cpp" CONTENT "${TABLE}")
 set_source_files_properties("${SHADER_OUT}/shader_table.cpp" PROPERTIES GENERATED TRUE OBJECT_DEPENDS "${SPIRV}")
 
