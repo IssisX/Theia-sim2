@@ -11,13 +11,18 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.PowerManager
 import android.util.Log
+import com.issisx.theia.engine.NativeEngine
 import com.issisx.theia.engine.SimViewModel
+import com.issisx.theia.engine.saves
 import com.issisx.theia.model.Filing
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.ui.awayText
 import com.issisx.theia.ui.savingText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -26,6 +31,7 @@ import kotlinx.coroutines.launch
  * comes back when it is wiped away: nothing works on unseen. Swiping the app itself away ends the run.
  * When the run has ended by itself the service stays, without holding the phone awake: otherwise Android would
  * soon close the app and the result would be gone before anyone has seen it.
+ * A run that is just being saved is finished in any case.
  */
 class RunService : Service() {
     private val scope = MainScope()
@@ -60,9 +66,10 @@ class RunService : Service() {
             }
             WIPED -> if (!following) finish()
             else -> {
+                val away = model?.takeIf { it.away.value }
                 // Android insists on this for every start, also when there is nothing left to do.
-                startForeground(NOTICE, notice(model?.state?.value ?: SimUiState(), going = true))
-                if (model == null) finish() else if (!following) follow(model)
+                startForeground(NOTICE, if (away == null) savingNotice() else notice(away.state.value, going = true))
+                if (away == null) finish() else if (!following) follow(away)
             }
         }
         return START_NOT_STICKY
@@ -75,6 +82,7 @@ class RunService : Service() {
     }
 
     private fun follow(model: SimViewModel) {
+        scope.coroutineContext.cancelChildren()  // finish() may still have waited
         following = true
         scope.launch {
             // Back on screen or closed, the app needs no service, whatever the run is doing.
@@ -83,7 +91,7 @@ class RunService : Service() {
                 finish()
             }
             var shown = ""
-            val ran = model.followAway { state ->
+            model.followAway { state ->
                 awake.acquire(60_000)  // renewed every second, so a mishap cannot keep the phone awake
                 val news = "${titleOf(state, going = true)}, ${awayText(state.telemetry.hours)}"
                 if (news != shown) {
@@ -95,14 +103,23 @@ class RunService : Service() {
             following = false
             awake.release()
             val state = model.state.value
-            if (ran && state.fatalError == null) notices.notify(NOTICE, notice(state, going = false)) else finish()
+            if (state.fatalError == null) notices.notify(NOTICE, notice(state, going = false)) else finish()
         }
     }
 
+    /** Ends the service, at once unless a run is just being saved: without it Android could end the app halfway. */
     private fun finish() {
-        scope.cancel()  // or it might still show something
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        scope.coroutineContext.cancelChildren()  // or it might still show something else
+        following = false
+        scope.launch(Dispatchers.Main.immediate) {
+            while (saves.value > 0) {
+                awake.acquire(60_000)
+                notices.notify(NOTICE, savingNotice())
+                delay(250)
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     private fun titleOf(state: SimUiState, going: Boolean): String {
@@ -116,20 +133,31 @@ class RunService : Service() {
         if (awake.isHeld) awake.release()
     }
 
-    private fun notice(state: SimUiState, going: Boolean): Notification {
+    private fun notice(state: SimUiState, going: Boolean) = notice(
+        titleOf(state, going),
+        awayText(state.telemetry.hours) + if (going) ". Swipe the app away to end it." else ". Tap to watch.",
+        going, stoppable = going,
+    )
+
+    private fun savingNotice() = notice(
+        savingText(NativeEngine.writeProgress()), if (app.running == null) "Then the app is closed." else null,
+        going = true, stoppable = false,
+    )
+
+    private fun notice(title: String, text: String?, going: Boolean, stoppable: Boolean): Notification {
         val open = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_run)
-            .setContentTitle(titleOf(state, going))
-            .setContentText(awayText(state.telemetry.hours) + if (going) ". Swipe the app away to end it." else ". Tap to watch.")
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setDeleteIntent(toSelf(WIPED))
             .setOnlyAlertOnce(true)
             .setOngoing(going)
             .setShowWhen(false)
             .setCategory(if (going) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
-        if (going) builder.addAction(Notification.Action.Builder(null as Icon?, "Stop", toSelf(STOP)).build())
+        if (stoppable) builder.addAction(Notification.Action.Builder(null as Icon?, "Stop", toSelf(STOP)).build())
         return builder.build()
     }
 
@@ -148,8 +176,8 @@ class RunService : Service() {
             try {
                 context.startForegroundService(Intent(context, RunService::class.java))
             } catch (e: ForegroundServiceStartNotAllowedException) {
-                Log.w("theia", "The run waits until the app is back", e)
-                (context.applicationContext as TheiaApp).model.comeBack()
+                Log.w("theia", "What goes on waits until the app is back", e)
+                (context.applicationContext as TheiaApp).running?.comeBack()
             }
         }
     }

@@ -49,6 +49,10 @@ import kotlinx.coroutines.withContext
 /** Held by whoever works on the files of saved runs, also while a closed simulator is still writing and the next one starts. */
 private val files = Mutex()
 
+/** How many runs are just being saved, also for simulators that are closed already: each gets its file. */
+internal val saves: StateFlow<Int> get() = savesNow
+private val savesNow = MutableStateFlow(0)
+
 /** Stands for the run in [ExperimentRepository.kept]; saved runs have ids from 1 on. */
 private const val KEPT = 0L
 
@@ -208,11 +212,11 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal val away: StateFlow<Boolean> get() = awayNow
     private val awayNow = MutableStateFlow(false)
 
-    /** Something else comes in front of the app. False when there is nothing that should go on. */
+    /** Something else comes in front of the app. False when nothing goes on that Android would have to know of. */
     internal fun leave(): Boolean {
-        if (!goesOn() && ui.value.filing !is Filing.Saving) {
+        if (!goesOn()) {
             keep()
-            return false
+            return saves.value > 0
         }
         NativeEngine.command(engine, Command.BACKGROUND.ordinal, 1.0)
         awayNow.value = true
@@ -227,22 +231,17 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     /**
-     * Keeps an eye on what goes on out of sight, with heat protection as on screen, and [report]s it every second.
-     * Returns when it is over: true when there was a run and not just one being saved.
+     * Keeps an eye on a run that goes on out of sight, with heat protection as on screen, and [report]s it every
+     * second. Returns when it has ended and nothing is being saved any more.
      */
-    internal suspend fun followAway(report: (SimUiState) -> Unit): Boolean = coroutineScope {
+    internal suspend fun followAway(report: (SimUiState) -> Unit) = coroutineScope {
         val heat = launch { followHeat { 60f } }
-        var ran = false
-        while (true) {
-            val running = goesOn()
-            if (!running && ui.value.filing !is Filing.Saving) break
-            ran = ran || running
+        while (goesOn() || saves.value > 0) {
             report(ui.value)
             delay(1000)
         }
         heat.cancel()
-        if (ran) keep()
-        ran
+        keep()
     }
 
     /** Whether there is a run that goes on by itself. */
@@ -337,9 +336,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private fun moveOn() {
         moves++
         ui.update { it.copy(currentExperimentId = null) }
-        if (!kept) return
-        kept = false
-        viewModelScope.launch { files.withLock { io { runs.kept.delete() } } }
+        dropKept()
     }
 
     private var moves = 0
@@ -481,7 +478,10 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             progress.cancel()
             if (result == RunFile.OK && run != null) {
                 val id = io { runs.add(run, draft) }
-                if (moves == saved) ui.update { it.copy(currentExperimentId = id) }
+                if (moves == saved) {
+                    ui.update { it.copy(currentExperimentId = id) }
+                    dropKept()
+                }
             }
             result
         }
@@ -519,10 +519,11 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
      */
     private fun keep() {
         val e = engine
-        if (e == 0L || kept || ui.value.run { currentExperimentId != null || telemetry.mode == RunMode.STAGED || fatalError != null }) return
+        if (!keepable) return
         viewModelScope.launch {
             withContext(NonCancellable) {
                 files.withLock {
+                    if (!keepable) return@withLock  // saved or closed meanwhile
                     val now = moves
                     val draft = io { runs.draft() }
                     val captured = io { NativeEngine.captureRun(e) }
@@ -536,7 +537,17 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         }
     }
 
+    /** The copy is of no use any more: the run has gone on or is saved. It can take gigabytes. */
+    private fun dropKept() {
+        if (!kept) return
+        kept = false
+        viewModelScope.launch { files.withLock { io { runs.kept.delete() } } }
+    }
+
     private var kept = false
+    private val keepable: Boolean
+        get() = engine != 0L && !kept &&
+            ui.value.run { currentExperimentId == null && telemetry.mode != RunMode.STAGED && fatalError == null }
 
     /** Does [work] on the file of a run unless one is being worked on already, and shows for a while why it failed. */
     private fun filing(what: Filing, work: suspend (engine: Long) -> RunFile) {
@@ -544,6 +555,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (e == 0L || ui.value.filing != null) return
         problemShown?.cancel()
         ui.update { it.copy(filing = what, fileProblem = null) }
+        val more = if (what is Filing.Saving) 1 else 0
+        savesNow.update { it + more }
         viewModelScope.launch {
             // Closing the app must not leave half a run behind.
             val result = withContext(NonCancellable) {
@@ -556,6 +569,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     }
                 }
             }
+            savesNow.update { it - more }
             Log.i("theia", "$what: $result")
             ui.update { it.copy(filing = null, fileProblem = fileProblem(what, result)) }
             problemShown = launch {

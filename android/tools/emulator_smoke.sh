@@ -106,17 +106,6 @@ press() {
     return 1
 }
 
-# Taps a text field until it takes what is typed.
-focus() {
-    for _ in $(seq 6); do
-        tap "$1" || return
-        sleep 2
-        look && grep -qE "content-desc=\"$1\"[^>]* focused=\"true\"" "$out/ui.xml" && return
-    done
-    { echo "::error title=Emulator::\"$1\" takes no input"; shot stuck; } >&2
-    return 1
-}
-
 # Waits for a line of the app's own log. Usage: logged PATTERN SECONDS
 logged() { timeout "$2" adb logcat -s theia:I -m 1 -e "$1" 2>/dev/null | grep -E "$1"; }
 
@@ -218,15 +207,20 @@ shot 1-staged
 alive "15 s after opening"
 seen+=("opened")
 
-# The seed is the one thing in the menu that is typed.
+# The seed is the one thing in the menu that is typed. What comes before the keyboard is up gets lost.
 press Menu
-focus "Random seed"
-adb shell input keyevent KEYCODE_MOVE_END
-adb shell input text 7
-sleep 2
-shot 1-typing
-adb shell input keyevent KEYCODE_ENTER
-if locate 45277 > /dev/null; then seen+=("typing a seed"); fi
+for _ in 1 2 3; do
+    tap "Random seed"
+    sleep 4
+    adb shell input keyevent KEYCODE_MOVE_END
+    adb shell input text 7
+    sleep 2
+    shot 1-typing
+    adb shell input keyevent KEYCODE_ENTER
+    sleep 3
+    look || true
+    if [ -n "$(center 45277)" ]; then seen+=("typing a seed"); break; fi
+done
 shot 1-menu
 press "Close menu"
 
