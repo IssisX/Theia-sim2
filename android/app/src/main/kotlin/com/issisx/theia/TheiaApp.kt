@@ -1,12 +1,13 @@
 package com.issisx.theia
 
-import android.app.ActivityManager
 import android.app.Application
 import android.app.ApplicationExitInfo
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import com.issisx.theia.engine.NativeEngine
 import com.issisx.theia.engine.SimViewModel
+import com.issisx.theia.engine.beginNotes
 import com.issisx.theia.engine.saves
 import java.io.File
 
@@ -30,12 +31,12 @@ class TheiaApp : Application(), ViewModelStoreOwner {
      */
     override fun onCreate() {
         super.onCreate()
+        val last = beginNotes()
         val at = File(codeCacheDir, "pipelines.at")
         if (!at.exists()) return
-        val last = getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
-        if (last?.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
-            File(codeCacheDir, "pipelines.crashed").appendText(at.readText() + "\n")
-        }
+        val crashed = last?.reason == ApplicationExitInfo.REASON_CRASH_NATIVE
+        NativeEngine.note("It ended while the GPU driver translated ${at.readText()}" + if (crashed) ", in a crash" else "")
+        if (crashed) File(codeCacheDir, "pipelines.crashed").appendText(at.readText() + "\n")
         at.delete()
     }
 
@@ -44,6 +45,7 @@ class TheiaApp : Application(), ViewModelStoreOwner {
      * the service Android could end the app halfway.
      */
     fun close() {
+        NativeEngine.note("Closed")
         running = null
         viewModelStore.clear()
         if (saves.value > 0) RunService.start(this)

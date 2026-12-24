@@ -78,6 +78,9 @@ interface SimActions {
 
     fun setHaptics(on: Boolean)
 
+    /** Puts what the app has noted about itself on the clipboard: speed, heat, how it was left and why it ended. */
+    fun copyReport()
+
     /** Keeps the whole run up to its present moment. */
     fun saveExperiment(name: String)
     /** Brings a saved run back as it was left, paused; one without a file only sets up its start. */

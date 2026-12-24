@@ -21,6 +21,12 @@ internal object NativeEngine {
         System.loadLibrary("theia")
     }
 
+    /** From now on every line of the log also goes into [file], which never grows large. */
+    external fun keepNotes(file: String)
+
+    /** Adds a line to the log. */
+    external fun note(line: String)
+
     /**
      * [autoParticles] is the count measured for this device earlier, 0 to measure it. Recordings that are too large
      * for memory go into [cacheFolder], and [codeFolder] keeps what the GPU driver has translated, so that only the

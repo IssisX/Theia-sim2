@@ -1,8 +1,9 @@
 package com.issisx.theia.engine
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.SystemClock
-import android.util.Log
 import android.view.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -294,6 +295,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             )
         }
         if (s.telemetry.mode == RunMode.RUNNING || s.telemetry.playing) moving.value = true
+        noteHeat(s.telemetry.mode == RunMode.RUNNING)
         if (s.autoParticles > 0 && s.autoParticles != measured) {
             measured = s.autoParticles
             save { it.copy(autoParticles = s.autoParticles) }
@@ -301,6 +303,20 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     private var measured = 0
+
+    /** Once a minute while a run goes on, and every ten minutes in the end. */
+    private fun noteHeat(running: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        if (!running) runSince = 0
+        else if (runSince == 0L || now - heatAt > ((now - runSince) / 10).coerceIn(60_000, 600_000)) {
+            if (runSince == 0L) runSince = now
+            heatAt = now
+            NativeEngine.note(getApplication<Application>().heat())
+        }
+    }
+
+    private var runSince = 0L
+    private var heatAt = 0L
 
     /** Reads every frame for a moment, so that the effect of an action shows at once. */
     private fun watch() {
@@ -531,7 +547,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path) }]
                     kept = result == RunFile.OK && now == moves && io { draft.renameTo(runs.kept) }
                     if (!kept) io { draft.delete() }
-                    Log.i("theia", "Kept in case Android ends the app: $result")
+                    NativeEngine.note("Kept in case Android ends the app: $result")
                 }
             }
         }
@@ -555,6 +571,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (e == 0L || ui.value.filing != null) return
         problemShown?.cancel()
         ui.update { it.copy(filing = what, fileProblem = null) }
+        val began = SystemClock.uptimeMillis()
         val more = if (what is Filing.Saving) 1 else 0
         savesNow.update { it + more }
         viewModelScope.launch {
@@ -564,13 +581,13 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     try {
                         work(e)
                     } catch (failure: Exception) {
-                        Log.e("theia", "Saved runs", failure)
+                        NativeEngine.note("Saved runs: $failure")
                         RunFile.FAILED
                     }
                 }
             }
             savesNow.update { it - more }
-            Log.i("theia", "$what: $result")
+            NativeEngine.note("$what: $result after ${(SystemClock.uptimeMillis() - began) / 1000.0} s")
             ui.update { it.copy(filing = null, fileProblem = fileProblem(what, result)) }
             problemShown = launch {
                 delay(10_000)
@@ -590,6 +607,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun deleteExperiment(id: Long) {
         if (ui.value.currentExperimentId == id) moveOn()
         viewModelScope.launch { withContext(NonCancellable) { io { runs.delete(id) } } }
+    }
+
+    override fun copyReport() = tap {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val text = io { app.report() }
+            app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Theia Impact 3D", text))
+            NativeEngine.note("Report copied, ${text.length} characters")
+        }
     }
 
     override fun setCovered(area: Covered) {

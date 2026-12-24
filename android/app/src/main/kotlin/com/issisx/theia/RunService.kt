@@ -76,7 +76,7 @@ class RunService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.i("theia", "Swiped away")
+        NativeEngine.note("Swiped away")
         finish()  // first, or Android would start the service again if it ends the app while the run is being closed
         app.close()
     }
@@ -84,6 +84,7 @@ class RunService : Service() {
     private fun follow(model: SimViewModel) {
         scope.coroutineContext.cancelChildren()  // finish() may still have waited
         following = true
+        NativeEngine.note("The background service begins")
         scope.launch {
             // Back on screen or closed, the app needs no service, whatever the run is doing.
             launch {
@@ -117,6 +118,7 @@ class RunService : Service() {
                 notices.notify(NOTICE, savingNotice())
                 delay(250)
             }
+            NativeEngine.note("The background service ends")
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -176,7 +178,7 @@ class RunService : Service() {
             try {
                 context.startForegroundService(Intent(context, RunService::class.java))
             } catch (e: ForegroundServiceStartNotAllowedException) {
-                Log.w("theia", "What goes on waits until the app is back", e)
+                NativeEngine.note("What goes on waits until the app is back: $e")
                 (context.applicationContext as TheiaApp).running?.comeBack()
             }
         }

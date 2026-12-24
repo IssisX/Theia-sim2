@@ -17,7 +17,8 @@ android {
         minSdk = 33
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0"
+        // With the commit, so that a report says which build it comes from.
+        versionName = "1.0 " + providers.environmentVariable("GITHUB_SHA").getOrElse("local").take(7)
         // Phones need only arm64-v8a. For an emulator on a PC, build with -Pabis=x86_64.
         ndk { abiFilters += providers.gradleProperty("abis").getOrElse("arm64-v8a").split(",") }
         externalNativeBuild {

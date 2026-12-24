@@ -5,6 +5,7 @@
 #include <chrono>
 #include <future>
 
+#include "core/log.h"
 #include "core/palette.h"
 #include "core/run_file.h"
 #include "core/units.h"
@@ -138,6 +139,10 @@ NATIVE(jlong, create)(JNIEnv* env, jobject, jint autoParticles, jstring cacheFol
 }
 
 NATIVE(void, destroy)(JNIEnv*, jobject, jlong handle) { delete &host(handle); }
+
+NATIVE(void, keepNotes)(JNIEnv* env, jobject, jstring file) { keepLog(text(env, file)); }
+
+NATIVE(void, note)(JNIEnv* env, jobject, jstring line) { THEIA_LOGI("%s", text(env, line).c_str()); }
 
 NATIVE(void, setSurface)(JNIEnv* env, jobject, jlong handle, jobject surface, jint width, jint height, jfloat pxPerDp) {
     ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;

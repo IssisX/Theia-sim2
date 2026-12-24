@@ -194,7 +194,7 @@ internal fun SimulatorContent(
         Box(Modifier.fillMaxSize().background(Ink.black)) {
             val fatal = state.fatalError
             if (fatal != null) {
-                FatalMessage(fatal, upper.padding(safeArea))
+                FatalMessage(fatal, actions, upper.padding(safeArea))
             } else {
                 // One call site in every posture, so folding does not recreate the 3D surface.
                 viewport(upper) { memory.tapPicture(tabletop != null) }
@@ -238,7 +238,7 @@ internal fun Modifier.onCorner(report: (IntOffset) -> Unit): Modifier = onGlobal
 }
 
 @Composable
-private fun FatalMessage(error: String, modifier: Modifier) {
+private fun FatalMessage(error: String, actions: SimActions, modifier: Modifier) {
     Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
         Column(
             Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()),
@@ -258,6 +258,7 @@ private fun FatalMessage(error: String, modifier: Modifier) {
                     "this device's graphics driver cannot run the physics.",
                 size = 14.sp, color = Ink.soft, align = TextAlign.Center,
             )
+            Button("Copy report", actions::copyReport)
         }
     }
 }

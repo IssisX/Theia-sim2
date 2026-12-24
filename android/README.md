@@ -88,7 +88,7 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 
 | Checked | Result |
 | --- | --- |
-| 69 native tests: EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
+| 70 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
 | 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -104,6 +104,7 @@ With `[emulator]` in its message, a commit also starts the app in an emulator th
 | Solver, engine and camera tests with every shader in that second form | all pass |
 | A run of 250,000 particles saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
 | The app's own logic for saving, loading, deleting, leaving and closing, and its background service, with stand-ins for Android | every step as described above, also with a damaged file, a full database, the app ended by Android while a run was paused, and the app left, stopped, swiped away or opened again in the middle of a save |
+| The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
@@ -177,13 +178,6 @@ From a computer, with USB debugging on:
 adb install -r app-release.apk
 ```
 
-How fast a run really goes is in the app's log, every ten seconds: simulated hours and steps per second, pictures, and
-the GPU time of each pass.
-
-```sh
-adb logcat -s theia
-```
-
 From Termux on the phone itself, over wireless debugging:
 
 1. `pkg install android-tools`
@@ -192,6 +186,19 @@ From Termux on the phone itself, over wireless debugging:
 4. `adb pair localhost:PAIRING_PORT`, then type the code. The port is the one in the dialog.
 5. `adb connect localhost:PORT`. This port is the one on the main Wireless debugging page, not the pairing port.
 6. `adb install -r ~/storage/downloads/theia/app-release.apk`
+
+### How it does on the phone
+
+The app keeps notes, at most 256 KB, only on the phone: how long the GPU driver took, every run with its simulated hours,
+steps and pictures per second and the GPU time of each pass, the temperature and current of the battery, how the app was
+left, how it ended and, after a crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
+**Copy report** at the end of the menu's Data page puts the latest 40 KB of that on the clipboard.
+
+From a computer, the same lines can be read while they are written:
+
+```sh
+adb logcat -s theia
+```
 
 ### "App not installed" or `INSTALL_FAILED_UPDATE_INCOMPATIBLE`
 

@@ -1,5 +1,6 @@
 #include "engine/engine.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -56,6 +57,9 @@ Vec3f limited(const Vec3f& v, float most) {
     return l > most ? v * (most / l) : v;
 }
 double ease(double rate, double dt) { return 1.0 - std::exp(-rate * dt); }
+double secondsSince(std::chrono::steady_clock::time_point then) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - then).count();
+}
 
 }  // namespace
 
@@ -63,12 +67,14 @@ Engine::Engine(const Options& options) : options_(options) { params_.particleCou
 
 bool Engine::init(const std::vector<const char*>& extensions, bool presentable) {
     if (!device_.init(extensions, presentable, options_.validation, options_.pipelineFile)) return false;
+    const auto began = std::chrono::steady_clock::now();
     try {
         sortPipelines_ = std::make_unique<RadixSortPipelines>(device_);
         sim_ = std::make_unique<GpuSim>(device_, *sortPipelines_);
     } catch (const vk::Refused&) {
         return false;
     }
+    THEIA_LOGI("Shaders of the physics ready after %.2f s", secondsSince(began));
     for (Slot& s : slots_) {
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = device_.queueFamily();
@@ -148,7 +154,9 @@ void Engine::ensureRenderer(VkFormat format) {
     drain();
     format_ = format;
     renderer_.reset();
+    const auto began = std::chrono::steady_clock::now();
     renderer_ = std::make_unique<Renderer>(device_, *sortPipelines_, format, labelFont());
+    THEIA_LOGI("Shaders of the picture ready after %.2f s", secondsSince(began));
     device_.keepPipelines();
     if (sim_->particles()) {
         renderer_->bindSim(*sim_);
@@ -650,6 +658,10 @@ void Engine::beginRun() {
     launchPending_ = false;
     launchNow_ = true;
     mode_ = RunMode::Running;
+    const ImpactParams& p = s.params;
+    THEIA_LOGI("Start with %u particles: %.0f degrees, speed %.2f, Theia %.2f, iron %.2f, cooling %.0f, seed %llu%s", p.particleCount,
+               p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.coolingBoost, static_cast<unsigned long long>(p.seed),
+               p.custom ? ", aimed by hand" : "");
 }
 
 // --- Solver ---------------------------------------------------------------------------------------
@@ -782,12 +794,16 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
 
 void Engine::pause() {
     launchPending_ = false;  // a run that waits for its planets to settle does not begin
-    if (mode_ == RunMode::Running) mode_ = RunMode::Paused;
+    if (mode_ != RunMode::Running) return;
+    mode_ = RunMode::Paused;
+    THEIA_LOGI("Paused at %.2f h", units::hours(liveTime_));
 }
 
 void Engine::resume() {
-    if (mode_ == RunMode::Paused || mode_ == RunMode::Replay) mode_ = RunMode::Running;
     playing_ = false;
+    if (mode_ != RunMode::Paused && mode_ != RunMode::Replay) return;
+    mode_ = RunMode::Running;
+    THEIA_LOGI("Goes on at %.2f h", units::hours(liveTime_));
 }
 
 void Engine::setSpeed(float speed) { speed_ = std::clamp(speed, 0.02f, 1000.0f); }
@@ -1346,24 +1362,26 @@ void Engine::feel(double strength) {
     clockNow_.pulseStrength = std::clamp(strength, 0.05, 1.0);
 }
 
-// What this device really does during a run, for measuring with "adb logcat -s theia".
+// What this device really does during a run: every ten seconds at first, every ten minutes in the end.
 void Engine::logPace() {
-    constexpr double kEvery = 10.0;  // seconds
-    if (mode_ != RunMode::Running) logAt_ = -1;
-    if (mode_ != RunMode::Running || (logAt_ >= 0 && now_ - logAt_ < kEvery)) return;
+    if (mode_ != RunMode::Running) {
+        logAt_ = -1;
+        return;
+    }
+    if (logAt_ < 0) logFrom_ = now_;
+    else if (now_ - logAt_ < std::clamp(0.1 * (now_ - logFrom_), 10.0, 600.0)) return;
     if (logAt_ >= 0) {
         const double span = now_ - logAt_, n = double(sim_->particles());
-        THEIA_LOGI("%.0f particles at %.2f h: %.3f h/s, %.0f steps/s, %.0f %s/s, GPU %.1f ms, %.1f of them drawing at %.2f, heat %d",
-                   n, units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, double(totalSteps_ - logSteps_) / span,
-                   double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures", hidden() ? hiddenMs_ : gpuMs_,
-                   hidden() ? 0.0 : drawMs_, scale_, thermalStatus_);
         std::string passes;
         for (int p = 0; p < GpuSim::kPassCount; ++p) {
             char one[32];
             std::snprintf(one, sizeof one, " %s %.2f", GpuSim::passName(GpuSim::Pass(p)), passNs_[size_t(p)] * n * 1e-6);
             passes += one;
         }
-        THEIA_LOGI("Its passes, ms each:%s", passes.c_str());
+        THEIA_LOGI("%.0fk at %.2f h: %.3f h/s of %.3f, %.0f steps/s, %.0f %s/s, GPU %.1f ms, %.1f drawing at %.2f, heat %d, passes%s",
+                   n / 1000, units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
+                   double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
+                   hidden() ? hiddenMs_ : gpuMs_, hidden() ? 0.0 : drawMs_, scale_, thermalStatus_, passes.c_str());
     }
     logAt_ = now_;
     logTime_ = liveTime_;

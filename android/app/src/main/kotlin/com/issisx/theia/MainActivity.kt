@@ -5,7 +5,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
-import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -35,6 +34,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.issisx.theia.engine.Legends
+import com.issisx.theia.engine.NativeEngine
 import com.issisx.theia.engine.SimSurface
 import com.issisx.theia.engine.fastestHz
 import com.issisx.theia.model.Posture
@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
             val posture = posture()
             val underWay = state.telemetry.launchPending || state.telemetry.mode == RunMode.RUNNING
             LaunchedEffect(underWay) { if (underWay) askForNotifications() }
-            LaunchedEffect(posture) { Log.i("theia", "layout: $posture") }
+            LaunchedEffect(posture) { NativeEngine.note("layout: $posture") }
             val view = LocalView.current
             SideEffect {
                 view.keepScreenOn = state.telemetry.mode == RunMode.RUNNING || state.telemetry.playing
@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        NativeEngine.note("On the screen")
         model.comeBack()
     }
 
@@ -113,6 +114,7 @@ class MainActivity : ComponentActivity() {
     /** Not in onStop: that can come ten seconds after the app has gone, and a service may only start in the first five. */
     override fun onPause() {
         super.onPause()
+        NativeEngine.note(if (isFinishing) "The window is closed" else "Left")
         if (isFinishing) closeIfLast() else if (!isChangingConfigurations && model.leave()) RunService.start(this)
     }
 

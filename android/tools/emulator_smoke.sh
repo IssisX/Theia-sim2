@@ -159,8 +159,9 @@ ended() {
     for _ in $(seq 12); do
         pid=$(adb shell pidof "$app" || true)
         [ -n "$pid" ] && engine=$(adb shell ps -T -p "$pid" | grep -c theia-render || true) || engine=0
-        adb shell dumpsys activity services "$app" > "$out/services.txt" || true
-        # Android may keep a line about a service that is neither started nor in a process.
+        # Android puts the last service of any app that did not answer in front, and may keep a line about a
+        # service that is neither started nor in a process.
+        adb shell dumpsys activity services "$app" | sed '/Last ANR service:/,/^$/d' > "$out/services.txt" || true
         service=$(grep -cE "app=ProcessRecord|started=true|startRequested=true|Restarting service|Pending service" "$out/services.txt" || true)
         [ "$engine" = 0 ] && [ "$service" = 0 ] && [ -z "$(progress)" ] && seen+=("run ends $1") && return
         sleep 5
@@ -440,4 +441,20 @@ adb shell cmd statusbar collapse
 adb shell am start -W -n "$activity" > /dev/null
 locate Resume > /dev/null
 seen+=("Stop in the notification pauses the run")
+
+# After a crash the next start must find out where it happened, and the report must reach the clipboard.
+adb shell wm size 928x1080
+adb root > /dev/null
+sleep 5
+adb shell kill -SEGV "$(adb shell pidof "$app")"
+sleep 10
+adb shell am start -W -n "$activity" > /dev/null
+if logged "SIGSEGV .* in " 30; then seen+=("a crash is noted"); else echo "::warning title=Emulator::the crash is not in the notes"; fi
+press Menu
+press Data "Copy report"
+tap "Copy report"
+logged "Report copied" 30
+seen+=("report copied")
+shot 12-report
+adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -200 | section "The app's own notes" || true
 echo "::notice title=Emulator::seen without a crash: $(printf '%s; ' "${seen[@]}")"
