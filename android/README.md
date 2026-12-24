@@ -74,9 +74,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   stops the run and closes the app.** At every full 24 simulated hours the run pauses by itself. Heat protection stays
   on. The run also survives Android closing the app's window.
 - **Nothing to lose:** the run on screen is there again at the next start, paused, also when it was never saved. It is
-  written to a file when the app is closed, when you leave it paused, and when the GPU driver stops responding, so it
-  also outlives a restart of the phone and an update. Only a run that is still going when the app crashes or the phone
-  shuts down is lost. "New setup" in the menu clears it.
+  written to a file when the app is closed, when you leave it paused, when the phone restarts and when the GPU driver
+  stops responding. Only a run that is still going when the app crashes or the battery runs out is lost. "New setup" in
+  the menu clears it.
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.

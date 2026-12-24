@@ -408,10 +408,10 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun pause() = tap { stop() }
 
     /** Pauses without being felt, for the button in the notification. */
-    internal fun stop() {
+    internal fun stop(andKeep: Boolean = awayNow.value) {
         expect(false)
         send(Command.PAUSE)
-        if (awayNow.value) keep()
+        if (andKeep) keep()
     }
 
     override fun resume() = tap {

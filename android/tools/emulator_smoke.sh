@@ -461,5 +461,35 @@ tap "Copy report"
 logged "Report copied" 30
 seen+=("report copied")
 shot 12-report
+
 adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -200 | section "The app's own notes" || true
+look || true
+if [ -n "$(center Resume)" ]; then seen+=("the paused run is there again after the crash"); else echo "::warning title=Emulator::the run is gone after the crash"; fi
 echo "::notice title=Emulator::seen without a crash: $(printf '%s; ' "${seen[@]}")"
+
+# --- The phone restarts in the middle of a run ---
+press "Close menu"
+look || true
+if [ -n "$(center START)" ]; then press START; else press Resume; fi
+sleep 20
+go_home
+moves_on "" > /dev/null
+adb logcat -d > "$out/logcat-before-restart.txt"
+booted() { [ "$(timeout 10 adb shell getprop sys.boot_completed 2> /dev/null || true)" = 1 ]; }
+adb shell svc power reboot
+for _ in $(seq 60); do booted || break; sleep 2; done
+for _ in $(seq 100); do ! booted || break; sleep 3; done
+booted || { echo "::warning title=Emulator::the phone does not come up again"; exit 0; }
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+sleep 20
+adb shell am start -W -n "$activity" > /dev/null
+if opened=$(logged "Opened a run" 90); then
+    echo "::notice title=After a restart of the phone::the run is there again: ${opened##*: }"
+else
+    echo "::warning title=Emulator::the run is not back after a restart of the phone"
+fi
+shot 13-restarted
+adb root > /dev/null
+sleep 5
+adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -40 | section "The app's own notes after the restart" || true

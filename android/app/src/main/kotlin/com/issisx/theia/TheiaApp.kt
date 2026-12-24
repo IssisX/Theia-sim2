@@ -2,6 +2,10 @@ package com.issisx.theia
 
 import android.app.Application
 import android.app.ApplicationExitInfo
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -10,6 +14,9 @@ import com.issisx.theia.engine.SimViewModel
 import com.issisx.theia.engine.beginNotes
 import com.issisx.theia.engine.saves
 import java.io.File
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** Holds the simulator for the window and for [RunService], whichever of them exists. */
 class TheiaApp : Application(), ViewModelStoreOwner {
@@ -31,6 +38,7 @@ class TheiaApp : Application(), ViewModelStoreOwner {
      */
     override fun onCreate() {
         super.onCreate()
+        registerReceiver(goingOff, IntentFilter(Intent.ACTION_SHUTDOWN))
         val last = beginNotes()
         val at = File(codeCacheDir, "pipelines.at")
         if (!at.exists()) return
@@ -38,6 +46,19 @@ class TheiaApp : Application(), ViewModelStoreOwner {
         NativeEngine.note("It ended while the GPU driver translated ${at.readText()}" + if (crashed) ", in a crash" else "")
         if (crashed) File(codeCacheDir, "pipelines.crashed").appendText(at.readText() + "\n")
         at.delete()
+    }
+
+    /** The phone restarts, maybe at night for an update. The run goes into its file; Android waits ten seconds for that. */
+    private val goingOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val waiting = goAsync()
+            NativeEngine.note("The phone goes off")
+            running?.stop(andKeep = true)
+            MainScope().launch {
+                saves.first { it == 0 }
+                waiting.finish()
+            }
+        }
     }
 
     /**
