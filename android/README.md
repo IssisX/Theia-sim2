@@ -44,10 +44,11 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   after the last change.
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
-- **Load and heat:** physics gets all GPU time that drawing leaves. When drawing takes too long, its resolution drops;
-  when Android reports that the phone is hot, physics slows down and the screen says so. Android's forecast of heat
-  does not count: on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures
-  the phone's GPU after every update and picks the most particles that play at normal pace with room to spare.
+- **Load and heat:** physics gets all GPU time that drawing leaves, and does not wait for the screen: only the picture
+  does, which is handed to the GPU apart from it. When drawing takes too long, its resolution drops; when Android
+  reports that the phone is hot, physics slows down and the screen says so. Android's forecast of heat does not count:
+  on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures the phone's GPU
+  after every update and picks the most particles that play at normal pace with room to spare.
 - **Vibration** marks impacts as they happen, one buzz for each. Every page of the menu has the switch for it.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
@@ -96,7 +97,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 72 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
+| 77 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
 | 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -207,8 +208,8 @@ From Termux on the phone itself, over wireless debugging:
 ### How it does on the phone
 
 The app keeps notes, at most 256 KB, only on the phone: how long the GPU driver took, every run with its simulated hours,
-steps and pictures per second and the GPU time of each pass, the temperature and current of the battery, how the app was
-left, how it ended and, after a crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
+steps and pictures per second, the GPU time of each pass, how far energy and spin have drifted and what orbits, the
+temperature and current of the battery, how the app was left, how it ended and, after a crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
 **Copy report** at the end of the menu's Data page puts the latest 40 KB of that on the clipboard.
 
 From a computer, the same lines can be read while they are written:

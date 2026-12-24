@@ -167,9 +167,10 @@ public:
 
 private:
     static constexpr uint32_t kMaxMarks = 128;
+    static constexpr uint32_t kStamps = kMaxMarks + 4;  // around every piece of physics, and around the picture
     struct Slot {
         VkCommandPool pool = VK_NULL_HANDLE;
-        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkCommandBuffer solve = VK_NULL_HANDLE, draw = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         VkQueryPool queries = VK_NULL_HANDLE;
         vk::Buffer state, staging;
@@ -198,7 +199,8 @@ private:
     bool editing() const;
     bool hidden() const { return !swapchain_ && !offscreen_.handle; }
     bool workHidden(Slot& s, double dt);
-    bool submit(Slot& s, const vk::Swapchain::Frame* output);
+    bool submitSolver(Slot& s, double dt, VkFence done);
+    bool submit(VkCommandBuffer cmd, const vk::Swapchain::Frame* output, VkFence done);
     bool giveUp();
     void recordSolver(VkCommandBuffer cmd, Slot& s, double dt);
     void copyState(VkCommandBuffer cmd, const vk::Buffer& to);
@@ -328,7 +330,7 @@ private:
     float displayHz_ = 120;
     std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
     bool passMeasured_ = false;
-    double drawMs_ = 0, gpuMs_ = 0;
+    double drawMs_ = 0, gpuMs_ = 0, waitMs_ = 0;  // waitMs_: the GPU stands still until the window has an image for it
     double windowStart_ = -1, windowTime_ = 0, rate_ = 0, stepRate_ = 0, fps_ = 0;
     uint64_t windowSteps_ = 0, windowFrames_ = 0, totalSteps_ = 0;
     double logFrom_ = 0, logAt_ = -1, logTime_ = 0;  // the first and the last entry of logPace()
