@@ -144,12 +144,15 @@ now() { adb shell "date '+%m-%d %H:%M:%S.000'"; }
 # Waits for a line of the app's own log, for one from now on if $3 is given. Usage: logged PATTERN SECONDS [SINCE]
 logged() { timeout "$2" adb logcat -s theia:I -m 1 ${3:+-T "$3"} -e "$1" 2>/dev/null | grep -E "$1"; }
 
-# Taps a control twice, as those ask for that would cost the run on screen, until the app has noted $2.
+# Taps a control until the app has noted $2. Twice at a time, as those ask for that would cost the run on screen.
+# With "once" as $3 a single time, for when nothing would be lost: a second tap would land on the picture then
+# and hide the controls.
 twice() {
-    local since; since=$(now)
+    local since again; since=$(now)
+    [ "${3:-}" = once ] && again= || again="; sleep 0.5; input tap"
     for _ in $(seq 4); do
         spot=$(locate "$1") || return
-        adb shell "input tap $spot; sleep 0.5; input tap $spot"
+        adb shell "input tap $spot${again:+$again $spot}"
         # Long, because this device is slow: another pair of taps would land on what comes up in the meantime.
         logged "$2" 60 "$since" > /dev/null && return
     done
@@ -273,6 +276,10 @@ for _ in 1 2 3; do
     if [ -n "$typed" ] && [ "$typed" != 4527 ]; then seen+=("typing a seed"); break; fi
 done
 [ -n "$typed" ] || { locate "Random seed" > /dev/null; typed=$(seed); }
+if wants update && { [ -z "$typed" ] || [ "$typed" = 4527 ]; }; then
+    echo "::error title=Emulator::no other seed could be typed, so the update would prove nothing about settings"
+    exit 1
+fi
 shot 1-menu
 press "Close menu"
 
@@ -305,7 +312,7 @@ if wants update; then
     shot 1-updated
     [ "$(seed)" = "$typed" ] || { echo "::error title=Emulator::the seed was $typed, and after the update it is $(seed)"; exit 1; }
     press Runs Load
-    twice Load 'Loading\(id=[1-9].*: OK'
+    twice Load 'Loading\(id=[1-9].*: OK' once  # the app has just started, there is no run to lose
     locate Resume > /dev/null
     sleep 5
     shot 1-updated-run
