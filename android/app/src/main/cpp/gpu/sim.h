@@ -1,0 +1,160 @@
+// The GPU solver: Hilbert-sorted particles, implicit 8-ary tree, Barnes-Hut gravity and grad-h SPH
+// over neighbor lists, integrated with kick-drift-kick leapfrog and a global adaptive step.
+//
+// Steps come in cycles. Pressure acts on the scale of one particle and needs every step; gravity
+// changes slowly, so it is evaluated once per cycle and applied as kicks at the cycle's two ends
+// (r-RESPA). The tree and the neighbor lists are rebuilt at the same moment.
+#pragma once
+#include <array>
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include "core/planet.h"
+#include "gpu/device.h"
+#include "gpu/radix_sort.h"
+#include "shared/gpu_types.h"
+
+namespace theia {
+
+struct SimSettings {
+    uint32_t particles = 32768;
+    double totalMass = 1.02;
+    double coolingBoost = 500;
+    double snapshotInterval = 0.1;  // code time
+    float theta = 0.55f;
+    float cfl = 0.5f;
+};
+
+struct SimPush {
+    uint32_t first = 0, count = 0, a = 0, b = 0;
+    Vec4f v0{}, v1{};
+};
+
+// Full particle state in particle-id order, used for restore and branch.
+struct ParticleState {
+    std::vector<Vec4f> posMass;
+    std::vector<Vec4f> velU;
+    std::vector<float> rho;
+    std::vector<uint32_t> material;
+};
+
+class GpuSim {
+public:
+    // Search is the density of particles that have no lists yet, which costs many times as much.
+    enum class Pass : uint8_t { Sort, Drift, Tree, Search, Density, Hydro, Reach, Groups, Leaves, Lists, Gravity, Kick, Clock, Finish, Count };
+    static constexpr int kPassCount = int(Pass::Count);
+    static constexpr uint32_t kCycle = 4;  // steps per gravity evaluation
+    static const char* passName(Pass p);
+    // Average cost of a step per particle, given each pass's cost per particle.
+    static double stepCost(const std::array<double, kPassCount>& pass);
+
+    GpuSim(vk::Device& device, const RadixSortPipelines& sort);
+    ~GpuSim();
+
+    // Takes effect with the next upload or restore. The device must be idle when the particle
+    // count changes, because that reallocates everything.
+    void configure(const SimSettings& settings);
+    const SimSettings& settings() const { return settings_; }
+    uint32_t particles() const { return cfg_.n; }
+    const gpu::SimConfig& config() const { return cfg_; }
+
+    // Fills a caller-owned upload buffer of stagingBytes() and records the copy to the GPU. The picture has the
+    // particles at once, before the solver's first cycle.
+    VkDeviceSize stagingBytes() const { return VkDeviceSize(cfg_.n) * 104; }
+    void recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const std::vector<ParticleInit>& particles);
+    // Resumes from a recorded moment; `at` supplies the clock and the energy ledger.
+    void recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& state,
+                       const gpu::SimState& at, double nextSnapshot);
+
+    // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities.
+    void recordSettleMode(VkCommandBuffer cmd);
+    // Bodies that will meet at `contactSpeed` around `contactTime` take short enough steps until then
+    // that they do not sink into each other before the first forces between them act.
+    void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0,
+                      double contactSpeed = 0);
+    // Shifts the bodies without touching their internal state, for dragging before launch. Drops what is left of a cycle,
+    // whose passes would not agree on the positions: then an upload has to follow before the solver goes on.
+    void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
+    // Snapshots come by themselves, one per interval. This one holds the end of a finished cycle whether it is
+    // due or not; all `taken` before it must have been consumed.
+    void recordSnapshot(VkCommandBuffer cmd, uint32_t taken);
+    void recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed);
+    void recordSnapshotInterval(VkCommandBuffer cmd, double interval);
+
+    // The solver advances in cycles of kCycle steps. Positions, velocities, gravity, diagnostics and
+    // the picture belong to one moment at the end of a cycle. A cycle can span several display frames:
+    // `admit` is told what is left of a pass and answers how many particles still fit. The heavy
+    // passes are cut there, to a multiple of kGrain; the others run whole or wait. The next call
+    // resumes where this one ended.
+    struct Slice {
+        Pass pass;
+        uint32_t first, count;
+        bool flag;  // drift: opens a cycle, hydro and kick: close one, groups and leaves: follow a sort
+    };
+    static constexpr uint32_t kGrain = 4096;
+    static bool divisible(Pass p);
+    using Admit = std::function<uint32_t(const Slice&)>;
+    using Mark = std::function<void(const Slice&)>;
+    // Records up to one cycle. Returns true when it is complete and waits for the hand-over, which
+    // gives it to the picture and lets the next one begin.
+    bool recordCycle(VkCommandBuffer cmd, const Admit& admit = nullptr, const Mark& mark = nullptr);
+    void recordHandover(VkCommandBuffer cmd);
+    void recordFullCycle(VkCommandBuffer cmd);  // both
+    bool cycleInProgress() const { return cursor_ != 0 || offset_ != 0; }
+    bool cycleReady() const { return cursor_ == plan_.size(); }
+    // Fraction of the cycle in progress that is done, given each pass's cost per particle.
+    double progress(const std::array<double, kPassCount>& cost) const;
+
+    const vk::Buffer& stateBuffer() const { return state_; }
+    const vk::Buffer& snapshotData() const { return snapData_; }
+    const vk::Buffer& snapshotHeaders() const { return snapHeaders_; }
+
+    // Buffers the renderer reads.
+    struct View {
+        const vk::Buffer *config, *path, *cold;
+    };
+    View view() const;
+    // Solver state in its own order, for tests.
+    struct Arrays {
+        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *surf, *meta, *listHead, *group, *leafLists;
+    };
+    Arrays arrays() const {
+        return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &surf_, &meta_, &listHead_, &group_, &leafLists_};
+    }
+
+private:
+    void release();
+    void planCycle();
+    void recordPath(VkCommandBuffer cmd, bool still);  // where the particles are, for the picture
+    void recordSlice(VkCommandBuffer cmd, const Slice& s);
+    void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
+    uint32_t withWalkers(uint32_t count) const;
+    void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
+    void resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float velocityKeep);
+    void copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen);  // seen: density and surface are known
+
+    vk::Device& device_;
+    const RadixSortPipelines& sortPipelines_;
+    SimSettings settings_{};
+    gpu::SimConfig cfg_{};
+    std::unique_ptr<RadixSort> sort_;
+
+    VkDescriptorSetLayout setLayout_, auxLayout_;
+    VkPipelineLayout layout_;
+    VkPipeline kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, gravity_, hydro_,
+        kick_, diag_, advance_, snapshot_, launch_, path_;
+    VkDescriptorPool pool_ = VK_NULL_HANDLE;
+    VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
+                    pathSet_ = VK_NULL_HANDLE, snapSet_ = VK_NULL_HANDLE;
+
+    vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, ledger_,
+        ledgerTmp_, paths_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, snapData_, snapHeaders_;
+
+    std::vector<Slice> plan_;  // the passes of the next cycle
+    size_t cursor_ = 0;        // the pass at hand
+    uint32_t offset_ = 0;      // particles of it that are done
+    uint64_t cycles_ = 0;      // since the last upload or launch
+};
+
+}  // namespace theia

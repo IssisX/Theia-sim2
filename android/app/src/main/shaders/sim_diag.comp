@@ -1,0 +1,48 @@
+#version 460
+// Hierarchical sums (64 values per invocation and level) keep float rounding near 1e-6.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint g = gl_GlobalInvocationID.x;
+    vec4 e = vec4(0.0), l = vec4(0.0), p = vec4(0.0), s = vec4(0.0), x = vec4(0.0);
+    if (pc.first == 0u) {
+        uint begin = g * 64u;
+        if (begin >= cfg.n) return;
+        for (uint i = begin; i < min(begin + 64u, cfg.n); ++i) {
+            vec4 q = pos[i];
+            vec4 v = vel[i];
+            float m = q.w;
+            float heat = m * max(aux[i].w, 0.0);
+            e += m * vec4(0.5 * dot(v.xyz, v.xyz), v.w, 0.5 * grav[i].w, ledger[i]);
+            l += vec4(m * cross(q.xyz, v.xyz), heat);
+            p.xyz += m * v.xyz;
+            p.w = max(p.w, aux[i].y);
+            s.xyz += heat * q.xyz;
+            s.w = max(s.w, thermo[i].x);
+            uint phase = (meta[i].y >> 8) & 0xFFu;
+            x.x = max(x.x, length(v.xyz));
+            x.y += phase >= PHASE_VAPOR && thermo[i].x < cfg.mat[meta[i].y & 1u].rho0 ? m : 0.0;
+            x.z += phase == PHASE_MELT || phase == PHASE_MIXED ? m : 0.0;
+        }
+    } else {
+        uint stride = pc.a;  // partial sums available from the previous level
+        uint begin = g * 64u;
+        if (begin >= stride) return;
+        for (uint k = begin; k < min(begin + 64u, stride); ++k) {
+            uint o = pc.b + k * 5u;
+            e += scratch[o];
+            l += scratch[o + 1u];
+            vec4 pp = scratch[o + 2u], ss = scratch[o + 3u], xx = scratch[o + 4u];
+            p = vec4(p.xyz + pp.xyz, max(p.w, pp.w));
+            s = vec4(s.xyz + ss.xyz, max(s.w, ss.w));
+            x = vec4(max(x.x, xx.x), x.yz + xx.yz, 0.0);
+        }
+    }
+    uint o = pc.count + g * 5u;
+    scratch[o] = e;
+    scratch[o + 1u] = l;
+    scratch[o + 2u] = p;
+    scratch[o + 3u] = s;
+    scratch[o + 4u] = x;
+}

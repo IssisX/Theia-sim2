@@ -1,0 +1,17 @@
+#version 460
+// Permutes persistent particle state into Hilbert order (copied back by the host commands).
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint n = cfg.n;
+    if (i >= n) return;
+    uint s = order[i];
+    scratch[i] = pos[s];
+    scratch[n + i] = vel[s];
+    scratch[2u * n + i] = pred[s];
+    scratch[3u * n + i] = thermo[s];
+    scratch[4u * n + i] = aux[s];
+    scratch[5u * n + i] = surf[s];
+}

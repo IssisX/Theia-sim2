@@ -1,0 +1,296 @@
+// The GPU solver against brute force, conservation through a giant impact, and determinism.
+#include <algorithm>
+
+#include "core/materials.h"
+#include "core/units.h"
+#include "gpu.h"
+
+using namespace theia;
+
+namespace {
+
+void compareForces(const test::Sim& s, const test::Particles& p, const char* when) {
+    const size_t n = p.pos.size();
+    const double eps2 = s.sim.config().eps2;
+    double worstDensity = 0;
+    std::vector<double> gravity(n);
+    double potential = 0, directPotential = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3d xi{p.pos[i].x, p.pos[i].y, p.pos[i].z};
+        const double h = p.pred[i].w;
+        double rho = 0, phi = 0;
+        Vec3d a{};
+        for (size_t j = 0; j < n; ++j) {
+            const Vec3d d = xi - Vec3d{p.pos[j].x, p.pos[j].y, p.pos[j].z};
+            const double r2 = dot(d, d), m = p.pos[j].w;
+            if (r2 < 4 * h * h) {
+                const double q = std::sqrt(r2) / h, w = 1 - 0.5 * q;
+                rho += m * w * w * w * w * (2 * q + 1);
+            }
+            if (j != i) {
+                const double ir = 1.0 / std::sqrt(r2 + eps2);
+                phi -= m * ir;
+                a -= d * (m * ir * ir * ir);
+            }
+        }
+        rho *= 21.0 / (16.0 * kPi * h * h * h);
+        worstDensity = std::max(worstDensity, std::abs(p.thermo[i].x / rho - 1.0));
+        const Vec3d tree{p.grav[i].x, p.grav[i].y, p.grav[i].z};
+        gravity[i] = length(tree - a) / std::max(length(a), 1e-12);
+        potential += 0.5 * p.pos[i].w * p.grav[i].w;
+        directPotential += 0.5 * p.pos[i].w * phi;
+    }
+    // The pressure and viscosity forces are pairwise antisymmetric, so they sum to zero. (Tree
+    // gravity is not, which is where the little net momentum comes from.)
+    Vec3d net{};
+    double magnitude = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3d f = Vec3d{p.acc[i].x, p.acc[i].y, p.acc[i].z} * double(p.pos[i].w);
+        net += f;
+        magnitude += length(f);
+    }
+    std::printf("    %s: net hydro force %.2e of the summed magnitudes\n", when, length(net) / magnitude);
+    CHECK_LT(length(net) / magnitude, 1e-5);
+    std::sort(gravity.begin(), gravity.end());
+    const double median = gravity[n / 2], p99 = gravity[n * 99 / 100];
+    std::printf("    %s: density worst %.2e; gravity median %.3f%% p99 %.3f%%; potential error %.2e\n", when,
+                worstDensity, 100 * median, 100 * p99, std::abs(potential / directPotential - 1));
+    CHECK_LT(worstDensity, 1e-3);
+    CHECK_LT(median, 0.004);
+    CHECK_LT(p99, 0.02);
+    CHECK_LT(std::abs(potential / directPotential - 1), 2e-3);
+}
+
+bool finite(const std::vector<Vec4f>& v) {
+    return std::all_of(v.begin(), v.end(), [](const Vec4f& a) {
+        return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z) && std::isfinite(a.w);
+    });
+}
+
+template <class T> bool sameBytes(const std::vector<T>& a, const std::vector<T>& b) {
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0;
+}
+
+void checkSame(const test::Particles& a, const test::Particles& b) {
+    CHECK(sameBytes(a.pos, b.pos));
+    CHECK(sameBytes(a.vel, b.vel));
+    CHECK(sameBytes(a.pred, b.pred));
+    CHECK(sameBytes(a.thermo, b.thermo));
+    CHECK(sameBytes(a.meta, b.meta));
+}
+
+}  // namespace
+
+// One impact serves both the force comparison and the conservation budget. It takes this many particles
+// for some lists to run over once matter has spread out, which must cost time and nothing else.
+TEST("solver/conservation and brute force through a 45 degree impact") {
+    test::Sim s(test::Sim::defaults(8192));
+    s.start(6);
+    s.cycles(1);
+    const gpu::SimState first = s.state();
+    const double e0 = test::totalEnergy(first);
+    const Vec3d l0{first.angX, first.angY, first.angZ};
+    const double impactorMomentum = s.staging.impactor.mass * length(s.staging.impactor.vel);
+    compareForces(s, s.particles(), "at launch");
+
+    const double contact = s.staging.approach.contactTime;
+    const double end = contact + units::fromHours(1.5);
+    double worstE = 0, worstL = 0, worstP = 0, peakDensity = 0, minDt = 1e9;
+    int cycles = 0, pinned = 0, pinnedRun = 0, longestPinned = 0;
+    bool compared = false;
+    gpu::SimState st = first;
+    vk::Device& dev = test::gpu().device;
+    vk::Buffer readback =
+        dev.createBuffer(sizeof st, VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
+    while (test::simTime(st) < end && cycles < 1000) {
+        dev.immediate([&](VkCommandBuffer cmd) {
+            s.sim.recordFullCycle(cmd);
+            vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+            const VkBufferCopy region{0, 0, sizeof st};
+            vkCmdCopyBuffer(cmd, s.sim.stateBuffer().handle, readback.handle, 1, &region);
+        });
+        dev.invalidate(readback);
+        st = *readback.as<gpu::SimState>();
+        ++cycles;
+        minDt = std::min(minDt, double(st.dt));
+        const bool atMin = st.dt <= 1.01f * s.sim.config().dtMin;
+        pinned += atMin;
+        pinnedRun = atMin ? pinnedRun + 1 : 0;
+        longestPinned = std::max(longestPinned, pinnedRun);
+        const double e = test::totalEnergy(st);
+        worstE = std::max(worstE, std::abs(e - e0) / std::abs(e0));
+        worstL = std::max(worstL, length(Vec3d{st.angX, st.angY, st.angZ} - l0) / length(l0));
+        worstP = std::max(worstP, length(Vec3d{st.momX, st.momY, st.momZ}) / impactorMomentum);
+        peakDensity = std::max(peakDensity, double(st.peakDensity));
+        if (!std::isfinite(e) || !std::isfinite(st.dt)) break;
+        if (!compared && test::simTime(st) > contact + 0.6) {
+            compareForces(s, s.particles(), "during impact");
+            compared = true;
+        }
+    }
+    dev.destroy(readback);
+    const test::Particles p = s.particles();
+    std::printf("    %d cycles to t=%.2f (contact %.2f), min dt %.4f, at dtMin %d\n", cycles, test::simTime(st), contact,
+                minDt, pinned);
+    std::printf("    drift: energy %.4f%%, angular momentum %.4f%%, momentum %.2e of the impactor's\n", 100 * worstE,
+                100 * worstL, worstP);
+    std::printf("    E0=%.5f radiated=%.5f internal %.5f -> %.5f, peak density %.0f kg/m3\n", e0,
+                double(st.radiated), double(first.internal), double(st.internal),
+                peakDensity * units::kDensityKgM3);
+    CHECK(test::simTime(st) >= end);
+    CHECK(compared);
+    compareForces(s, p, "after impact");
+    CHECK(st.internal > first.internal);  // the impact really happened
+    CHECK_LT(worstE, 0.002);
+    CHECK_LT(worstL, 0.005);
+    CHECK_LT(worstP, 5e-3);
+    CHECK_LT(longestPinned, 5);
+    CHECK(finite(p.pos) && finite(p.vel) && finite(p.thermo));
+    int crushed = 0;
+    for (size_t i = 0; i < p.pos.size(); ++i)
+        crushed += p.thermo[i].x > 4.0f * materials().mat[p.meta[i].bits & 1u].rho0;
+    CHECK(crushed == 0);
+    CHECK_LT(peakDensity, 4.0 * materials().mat[kIron].rho0);
+    CHECK_VALIDATION();
+}
+
+TEST("solver/same seed gives the same bits") {
+    test::Particles runs[2];
+    for (test::Particles& r : runs) {
+        test::Sim s(test::Sim::defaults(4096));
+        s.start(2);
+        s.cycles(60);  // well past first contact, many re-sorts
+        CHECK(test::simTime(s.state()) > s.staging.approach.contactTime);
+        r = s.particles();
+    }
+    checkSame(runs[0], runs[1]);
+    CHECK_VALIDATION();
+}
+
+TEST("solver/sliced cycles give the same bits as full cycles") {
+    // Several slices to a pass, so a cycle can stop inside one, and an odd rest at its end.
+    constexpr int kCycles = 5;
+    constexpr uint32_t kParticles = 3 * GpuSim::kGrain + 77;
+    test::Sim whole(test::Sim::defaults(kParticles)), sliced(test::Sim::defaults(kParticles));
+    whole.start(1);
+    sliced.start(1);
+    whole.cycles(kCycles);
+    Prng rng(99);
+    int done = 0, submissions = 0, stops = 0, cuts = 0, midCycle = 0;
+    while (done < kCycles && submissions < 2000) {
+        test::gpu().device.immediate([&](VkCommandBuffer cmd) {
+            const bool complete = sliced.sim.recordCycle(
+                cmd,
+                [&](const GpuSim::Slice& s) -> uint32_t {
+                    const double luck = rng.uniform();
+                    stops += luck < 0.2;
+                    cuts += luck >= 0.2 && luck < 0.7;
+                    return luck < 0.2 ? 0 : luck < 0.7 ? uint32_t(rng.uniform() * s.count) : s.count;
+                });
+            if (complete) sliced.sim.recordHandover(cmd);
+            done += complete;
+        });
+        midCycle += sliced.sim.cycleInProgress();
+        ++submissions;
+    }
+    std::printf("    %d submissions, %d stops, %d cuts, %d left a cycle in progress\n", submissions, stops, cuts, midCycle);
+    CHECK(done == kCycles);
+    CHECK(midCycle > kCycles);
+    checkSame(whole.particles(), sliced.particles());
+    CHECK(whole.state().step == sliced.state().step);
+    CHECK_VALIDATION();
+}
+
+// The picture shows new planets before the solver has looked at them.
+TEST("solver/new planets come with what the solver is going to find") {
+    test::Sim s(test::Sim::defaults(50000));
+    s.place();
+    const test::Particles told = s.particles();
+    s.cycles(1);  // of length zero: it only looks
+    const test::Particles found = s.particles();
+    const size_t n = told.meta.size();
+    std::vector<size_t> at(n);
+    for (size_t i = 0; i < n; ++i) at[found.meta[i].id] = i;
+    struct Off {
+        std::vector<double> density, heat, surface;
+        double phases = 0;
+    } off[2];
+    size_t moved = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const size_t k = at[told.meta[i].id];
+        const Vec4f a = told.surf[i], b = found.surf[k];
+        Off& o = off[told.meta[i].bits & 1u];
+        o.density.push_back(std::abs(told.thermo[i].x / found.thermo[k].x - 1));
+        o.heat.push_back(std::abs(told.aux[i].y / found.aux[k].y - 1));
+        o.surface.push_back(length(Vec3f{a.x - b.x, a.y - b.y, a.z - b.z}));
+        o.phases += told.meta[i].bits != found.meta[k].bits;
+        moved += std::memcmp(&told.pos[i], &found.pos[k], sizeof(Vec4f)) != 0;
+    }
+    CHECK(moved == 0);
+    for (Off& o : off) {
+        auto most = [](std::vector<double>& v) {
+            std::sort(v.begin(), v.end());
+            return v[v.size() * 99 / 100];
+        };
+        const double density = most(o.density), heat = most(o.heat), surface = most(o.surface);
+        o.phases /= double(o.density.size());
+        std::printf("    %s: 99 of 100 are off by less than %.1f %% in density, %.1f %% in temperature and %.3f in surface; "
+                    "%.2f %% have another phase\n",
+                    &o == off ? "rock" : "iron", 100 * density, 100 * heat, surface, 100 * o.phases);
+        CHECK_LT(density, 0.03);
+        CHECK_LT(heat, 0.15);
+        CHECK_LT(surface, 0.06);
+        CHECK_LT(o.phases, 0.015);
+    }
+    CHECK_VALIDATION();
+}
+
+TEST("solver/translate and settle mode move nothing but what they say") {
+    test::Sim s(test::Sim::defaults(2048));
+    s.start(1);
+    const test::Particles a = s.particles();
+    test::gpu().device.immediate(
+        [&](VkCommandBuffer cmd) { s.sim.recordTranslate(cmd, {1, 2, 3}, {-1, 0, 0}); });
+    const test::Particles b = s.particles();
+    double worst = 0;
+    for (size_t i = 0; i < a.pos.size(); ++i) {
+        const bool impactor = a.meta[i].bits & 2u;
+        const Vec3f d{b.pos[i].x - a.pos[i].x, b.pos[i].y - a.pos[i].y, b.pos[i].z - a.pos[i].z};
+        worst = std::max(worst, double(length(d - (impactor ? Vec3f{-1, 0, 0} : Vec3f{1, 2, 3}))));
+    }
+    CHECK_LT(worst, 1e-5);
+    CHECK(sameBytes(a.vel, b.vel));
+    test::gpu().device.immediate([&](VkCommandBuffer cmd) { s.sim.recordSettleMode(cmd); });
+    CHECK(s.state().velocityKeep < 1.0f);
+    CHECK_VALIDATION();
+}
+
+// Whoever finds no room in a list searches the tree alone, which takes many times as long. Lists that
+// were made for fewer particles once did that to two thirds of them.
+TEST("solver/the lists have room for the largest particle count") {
+    test::Sim s(test::Sim::defaults(250000));
+    s.start(2);
+    s.cycles(1);
+    const uint32_t groups = s.sim.config().level[GROUP_LEVEL].y, leaves = s.sim.config().level[0].y;
+    const auto rows = test::download<gpu::UVec4>(*s.sim.arrays().group, size_t(groups) * GROUP_ROWS);
+    uint32_t alone = 0, noNear = 0;
+    for (uint32_t g = 0; g < groups; ++g) {
+        const gpu::UVec4& used = rows[size_t(g) * GROUP_ROWS];
+        alone += used.x == LISTS_NONE;
+        noNear += used.z == LISTS_NONE;
+    }
+    const auto leafRows = test::download<gpu::UVec4>(*s.sim.arrays().leafLists, size_t(leaves) * LEAF_ROWS);
+    uint32_t noLeafLists = 0;
+    for (uint32_t l = 0; l < leaves; ++l) noLeafLists += leafRows[size_t(l) * LEAF_ROWS].y == LISTS_NONE;
+    const auto heads = test::download<test::Meta>(*s.sim.arrays().listHead, s.sim.particles());
+    const auto crowded = std::count_if(heads.begin(), heads.end(), [](const test::Meta& h) { return h.id > 4 * LIST_ROWS; });
+    std::printf("    of %u groups %u walk alone, %u look for neighbors alone; of %u leaves %u use their group's lists; "
+                "%zu particles with crowded lists\n",
+                groups, alone, noNear, leaves, noLeafLists, size_t(crowded));
+    CHECK_LT(alone, groups / 100);
+    CHECK_LT(noNear, groups / 100);
+    CHECK_LT(noLeafLists, leaves / 100);
+    CHECK_LT(size_t(crowded), heads.size() / 100);
+    CHECK_VALIDATION();
+}

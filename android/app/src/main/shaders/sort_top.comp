@@ -1,0 +1,13 @@
+#version 460
+#include "sort_common.glsl"
+layout(local_size_x = 1) in;
+
+void main() {
+    uint groups = (RADIX_BINS * pc.blocks + 255u) / 256u;
+    uint s = 0u;
+    for (uint k = 0u; k < groups; ++k) {
+        uint c = tops[k];
+        tops[k] = s;
+        s += c;
+    }
+}

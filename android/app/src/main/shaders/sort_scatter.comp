@@ -1,0 +1,24 @@
+#version 460
+// Stable scatter. A 256-bit occupancy mask per digit gives each key its rank inside the block.
+#include "sort_common.glsl"
+layout(local_size_x = 256) in;
+shared uint mask[RADIX_BINS * 8u];
+
+void main() {
+    uint l = gl_LocalInvocationID.x;
+    mask[l] = 0u;
+    mask[l + 256u] = 0u;
+    barrier();
+    uint i = gl_GlobalInvocationID.x;
+    bool live = i < pc.n;
+    uint key = live ? keysIn[i] : 0u;
+    uint d = digitOf(key);
+    if (live) atomicOr(mask[d * 8u + (l >> 5)], 1u << (l & 31u));
+    barrier();
+    if (!live) return;
+    uint rank = bitCount(mask[d * 8u + (l >> 5)] & ((1u << (l & 31u)) - 1u));
+    for (uint w = 0u; w < (l >> 5); ++w) rank += bitCount(mask[d * 8u + w]);
+    uint dst = counts[d * pc.blocks + gl_WorkGroupID.x] + rank;
+    keysOut[dst] = key;
+    valsOut[dst] = valsIn[i];
+}

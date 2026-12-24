@@ -1,0 +1,97 @@
+package com.issisx.theia.ui
+
+import com.issisx.theia.model.CustomLaunch
+import com.issisx.theia.model.ImpactParams
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FormatTest {
+    @Test
+    fun timeIsHoursAndMinutes() {
+        assertEquals("0:00", formatHours(0.0))
+        assertEquals("1:30", formatHours(1.5))
+        assertEquals("0:59", formatHours(0.9999))
+        assertEquals("24:05", formatHours(24.0 + 5.0 / 60.0))
+        assertEquals("0:00", formatHours(-3.0))
+        assertEquals("—", formatHours(Double.NaN))
+    }
+
+    @Test
+    fun progressOutOfSightHasOneDecimal() {
+        assertEquals("0.0 h simulated", awayText(0.0))
+        assertEquals("3.2 h simulated", awayText(3.21))
+        assertEquals("24.0 h simulated", awayText(24.004))
+    }
+
+    @Test
+    fun savedRunsHaveASizeAndAProgress() {
+        assertEquals("Saving 0 %", savingText(0f))
+        assertEquals("Saving 45 %", savingText(0.449f))
+        assertEquals("1 MB", formatBytes(12_000))
+        assertEquals("842 MB", formatBytes(842_300_000))
+        assertEquals("999 MB", formatBytes(999_499_999))
+        assertEquals("1.0 GB", formatBytes(999_500_000))
+        assertEquals("3.2 GB", formatBytes(3_210_000_000))
+    }
+
+    @Test
+    fun driftKeepsItsSignAndFlagsAboveOnePercent() {
+        assertEquals("+0.34 %", formatDrift(0.34))
+        assertEquals("−0.05 %", formatDrift(-0.05))
+        assertEquals("0.00 %", formatDrift(-0.0001))
+        assertEquals("+12.3 %", formatDrift(12.34))
+        assertEquals("+150 %", formatDrift(150.2))
+        assertFalse(driftIsBad(1.0))
+        assertTrue(driftIsBad(-1.01))
+        assertTrue(driftIsBad(Double.NaN))
+    }
+
+    @Test
+    fun percentagesAndCounts() {
+        assertEquals("0 %", formatPercent(0.0))
+        assertEquals("4.2 %", formatPercent(4.21))
+        assertEquals("38 %", formatPercent(38.2))
+        assertEquals("65,536", formatCount(65_536))
+        assertEquals(listOf("Auto", "10k", "20k", "50k", "100k", "150k", "200k", "250k"), ImpactParams.PARTICLE_CHOICES.map(::particleLabel))
+    }
+
+    @Test
+    fun parametersReadAsPlainWords() {
+        assertEquals("×500", coolingValue(500f))
+        assertEquals("×5,000", coolingValue(5000f))
+        assertEquals("off", coolingValue(0f))
+        assertEquals("13 %", shareText(0.13f))
+        assertEquals("45°", angleText(45f))
+    }
+
+    @Test
+    fun paceAndPeriod() {
+        assertEquals(listOf("0.1×", "0.25×", "0.5×", "1×", "2×", "4×"), REPLAY_SPEEDS.map(::paceText))
+        assertEquals(listOf("0.07×", "0.1×", "0.3×", "2.6×"), listOf(0.07f, 0.1f, 0.34f, 2.61f).map(::reachedText))
+        assertEquals("unbound", formatPeriod(Double.POSITIVE_INFINITY))
+        assertEquals("14.2 h", formatPeriod(14.2))
+    }
+
+    @Test
+    fun savedRunsGetUniqueNames() {
+        val p = ImpactParams()
+        assertEquals("45° at 1.05×", defaultRunName(p, emptyList()))
+        assertEquals("45° at 1.05× (3)", defaultRunName(p, listOf("45° at 1.05×", "45° at 1.05× (2)")))
+        val aimed = p.copy(custom = CustomLaunch(3f, 1f, 0f, -1f, 0f, 0f))
+        assertEquals("Slingshot run", defaultRunName(aimed, emptyList()))
+    }
+
+    private fun numbers(text: String) = numberRanges(text).map { text.substring(it.first, it.last + 1) }
+
+    @Test
+    fun numbersAreFoundForTheFixedWidthFace() {
+        assertEquals(listOf("1.05", "9.6"), numbers("1.05 × escape (9.6 km/s)"))
+        assertEquals(listOf("45°", "0", "90"), numbers("Impact angle 45°, 0 is head-on and 90 is grazing"))
+        assertEquals(listOf("−0.05", "1.05×"), numbers("−0.05 % at 1.05×"))
+        assertEquals(listOf("65,536", "1:02"), numbers("65,536 particles at 1:02."))
+        assertEquals(listOf("3"), numbers("clump-3"))
+        assertEquals(emptyList<String>(), numbers("Trails"))
+    }
+}

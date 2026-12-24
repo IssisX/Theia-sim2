@@ -1,0 +1,12 @@
+#version 460
+#include "sort_common.glsl"
+layout(local_size_x = 32) in;
+
+void main() {
+    uint total = RADIX_BINS * pc.blocks;
+    uint begin = gl_GlobalInvocationID.x * 256u;
+    if (begin >= total) return;
+    uint s = 0u;
+    for (uint k = begin; k < min(begin + 256u, total); ++k) s += counts[k];
+    tops[gl_GlobalInvocationID.x] = s;
+}

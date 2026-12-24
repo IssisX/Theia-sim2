@@ -1,0 +1,46 @@
+#version 460
+// Combines up to eight children of level pc.first - 1 into level pc.first.
+#define TREE_ACCESS
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint k = gl_GlobalInvocationID.x;
+    uint l = pc.first;
+    if (k >= cfg.level[l].y) return;
+    uint childBase = cfg.level[l - 1u].x;
+    uint begin = k * TREE_ARITY;
+    uint end = min(begin + TREE_ARITY, cfg.level[l - 1u].y);
+    vec3 lo = vec3(1e30), hi = vec3(-1e30), com = vec3(0.0);
+    vec3 origin = nodeA(childBase + begin).xyz;
+    float m = 0.0;
+    for (uint c = childBase + begin; c < childBase + end; ++c) {
+        float cm = uintBitsToFloat(nodeB(c).x);
+        com += cm * (nodeA(c).xyz - origin);
+        m += cm;
+        lo = min(lo, boxMin(c).xyz);
+        hi = max(hi, boxMax(c).xyz);
+    }
+    com = origin + com / m;
+    vec3 qb = vec3(0.0), qc = vec3(0.0);  // xx xy xz, yy yz zz
+    float r = 0.0;
+    for (uint c = childBase + begin; c < childBase + end; ++c) {
+        vec4 a = nodeA(c);
+        uvec4 b = nodeB(c);
+        float cm = uintBitsToFloat(b.x), scale = momentScale(cm, a.w);
+        vec2 q0 = unpackSnorm2x16(b.y), q1 = unpackSnorm2x16(b.z), q2 = unpackSnorm2x16(b.w);
+        vec3 d = a.xyz - com;
+        float d2 = dot(d, d);
+        qb += scale * vec3(q0, q1.x) + cm * vec3(3.0 * d.x * d.x - d2, 3.0 * d.x * d.y, 3.0 * d.x * d.z);
+        qc += scale * vec3(q1.y, q2) + cm * vec3(3.0 * d.y * d.y - d2, 3.0 * d.y * d.z, 3.0 * d.z * d.z - d2);
+        r = max(r, sqrt(d2) + nodeRadius(a.w));
+    }
+    vec3 corner = max(hi - com, com - lo);
+    r = min(r, length(corner)) * 1.00001 + 1e-6;
+    float open = r * cfg.invTheta;
+    uint at = cfg.level[l].x + k;
+    node[2u * at] = floatBitsToUint(vec4(com, open * open));
+    nodeB(at) = packMoments(m, open * open, qb, qc);
+    boxMin(at) = vec4(lo, 0.0);
+    boxMax(at) = vec4(hi, 0.0);
+}

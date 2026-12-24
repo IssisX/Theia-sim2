@@ -1,0 +1,23 @@
+#version 460
+#include "sim_common.glsl"
+#include "quantize.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 0) writeonly buffer SnapBlock { uint snapData[]; };
+layout(std430, set = 1, binding = 1) writeonly buffer SnapHeaderBlock { SimState snapHeader[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i == 0u) snapHeader[st.snapSlot] = st;
+    if (i >= cfg.n) return;
+    uint o = (st.snapSlot * cfg.n + meta[i].x) * SNAPSHOT_WORDS;
+    uvec2 p = encodePosition(pos[i].xyz);
+    vec4 v = vel[i];
+    float surface = length(surf[i].xyz);
+    snapData[o] = p.x;
+    snapData[o + 1u] = p.y;
+    snapData[o + 2u] = packHalf2x16(v.xy);
+    snapData[o + 3u] = packHalf2x16(v.zw);
+    snapData[o + 4u] = packHalf2x16(vec2(thermo[i].x, aux[i].w));
+    vec2 oct = octEncode(surf[i].xyz);
+    snapData[o + 5u] = packUnorm4x8(vec4(oct * 0.5 + 0.5, clamp(surface, 0.0, 1.0), 0.0));
+}

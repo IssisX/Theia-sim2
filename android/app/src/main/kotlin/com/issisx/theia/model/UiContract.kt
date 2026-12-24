@@ -1,0 +1,113 @@
+package com.issisx.theia.model
+
+/** Everything the interface shows, except the playhead, which moves every frame. */
+data class SimUiState(
+    val telemetry: Telemetry = Telemetry(),
+    val params: ImpactParams = ImpactParams(),
+    val preview: ApproachPreview = ApproachPreview(),
+    /** Earth first, then by mass. */
+    val bodies: List<Body> = emptyList(),
+    val trackedId: Int = 0,
+    val bookmarks: List<Bookmark> = emptyList(),
+    /** Shock-heating power over the recording, evenly spaced from 0 to endHours, each 0..1. */
+    val shockCurve: List<Float> = emptyList(),
+    val viewMode: ViewMode = ViewMode.THERMAL,
+    val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
+    /** How particles are drawn: 0 = hard solid balls, 1 = a soft glowing fluid. */
+    val softness: Float = DEFAULT_SOFTNESS,
+    /** The balls close into one liquid surface. Softness fades it into the glow, so at 1 nothing is left of it. */
+    val liquidSkin: Boolean = false,
+    /** Everything above the plane of the orbits is left out, which shows the bodies from the inside. */
+    val cutOpen: Boolean = false,
+    /** Null after the camera was moved by hand. */
+    val camera: CameraSnap? = CameraSnap.AUTO,
+    val aiming: Boolean = false,
+    val aimTool: AimTool = AimTool.PULL,
+    val aimPlane: AimPlane = AimPlane.ORBITAL,
+    val haptics: Boolean = true,
+    val experiments: List<Experiment> = emptyList(),
+    /** The saved run that is on screen, until it goes on or gives way to something else. */
+    val currentExperimentId: Long? = null,
+    /** While this is set, no other run can be saved or loaded. */
+    val filing: Filing? = null,
+    /** Why the last save or load failed, for a few seconds. */
+    val fileProblem: String? = null,
+    /** Set when the GPU cannot run the simulator; the interface shows it instead of the viewport. */
+    val fatalError: String? = null,
+) {
+    companion object {
+        const val DEFAULT_SOFTNESS = 0f
+    }
+}
+
+/** Everything the interface can do. */
+interface SimActions {
+    /** Before launch: updates the staged bodies and the approach at once. */
+    fun setParams(params: ImpactParams)
+    fun start()
+    fun pause()
+    fun resume()
+    /** Back to t = 0 with the current parameters. */
+    fun reset()
+
+    /** Shows the recorded moment nearest to `hours` and parks there. */
+    fun scrubTo(hours: Double)
+    /** Replays from the shown moment. Negative speeds run backward. */
+    fun replay(speed: Float)
+    fun stopReplay()
+    /** Leaves the replay for the present moment. A run that the replay has stopped goes on. */
+    fun goLive()
+    /** Restarts live physics from the shown moment; the recording after it is discarded. */
+    fun branchHere()
+    /** Pace of live physics, 1 = normal. Anything the phone cannot reach runs as fast as it goes. */
+    fun setSpeed(speed: Float)
+
+    fun setViewMode(mode: ViewMode)
+    fun setOverlay(overlay: Overlay, on: Boolean)
+    /** 0 = hard solid balls .. 1 = soft glow; takes effect at once, in every mode. */
+    fun setSoftness(softness: Float)
+    fun setLiquidSkin(on: Boolean)
+    fun setCutOpen(on: Boolean)
+    fun snapCamera(snap: CameraSnap)
+    /** Follows one body with the camera; 0 stops following. */
+    fun track(bodyId: Int)
+
+    fun setAiming(on: Boolean)
+    fun setAimTool(tool: AimTool)
+    fun setAimPlane(plane: AimPlane)
+
+    fun setHaptics(on: Boolean)
+
+    /** Puts what the app has noted about itself on the clipboard: speed, heat, how it was left and why it ended. */
+    fun copyReport()
+
+    /** Pauses the run and keeps all of it. */
+    fun saveExperiment(name: String)
+    /** Brings a saved run back as it was left, paused; one without a file only sets up its start. */
+    fun loadExperiment(id: Long)
+    fun renameExperiment(id: Long, name: String)
+    fun deleteExperiment(id: Long)
+
+    /** What panels cover, so the scene centers in the rest and its labels stay readable. */
+    fun setCovered(area: Covered)
+}
+
+/** Pixels of the picture under panels: along each edge, and how far the one in the top left corner reaches. */
+data class Covered(
+    val left: Int = 0,
+    val top: Int = 0,
+    val right: Int = 0,
+    val bottom: Int = 0,
+    val cornerRight: Int = 0,
+    val cornerBottom: Int = 0,
+)
+
+/** How the window is laid out. */
+sealed interface Posture {
+    /** Narrow portrait: the cover screen. */
+    data object Cover : Posture
+    /** The unfolded main screen, near square. */
+    data object Unfolded : Posture
+    /** Half folded on a table; the hinge separates the picture from the controls. Values in pixels. */
+    data class Tabletop(val hingeTop: Int, val hingeBottom: Int) : Posture
+}

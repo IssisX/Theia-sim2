@@ -1,0 +1,154 @@
+name: Android
+
+# Pushes only: pull requests come from branches of this repository, so their commits are already checked.
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android.yml", ".github/annotate.py"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Includes pipefail, so a failure is not hidden by the tee after it.
+    shell: bash
+
+jobs:
+  physics:
+    name: Physics
+    runs-on: ubuntu-24.04-arm  # the phone's kind of processor
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install a software Vulkan driver, validation layers and glslc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev glslc ninja-build
+      - name: Build
+        run: |
+          (cmake -S android/native-tests -B build/native -G Ninja && cmake --build build/native) 2>&1 | tee native.log
+      - name: Test
+        run: mkdir -p build/native/results && ctest --test-dir build/native --output-on-failure --parallel 2 --output-junit results/ctest.xml
+      - name: Show failures as annotations
+        if: failure()
+        run: python3 .github/annotate.py native.log build/native/results
+
+  app:
+    name: App
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      # The phone's processor, and the emulator's when a commit asks for that.
+      ABIS: ${{ contains(github.event.head_commit.message, '[emulator') && 'arm64-v8a,x86_64' || 'arm64-v8a' }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: Install the NDK and CMake if the runner lacks them
+        run: |
+          for package in "ndk;30.0.16248370" "cmake;3.31.5"; do
+            [ -d "$ANDROID_HOME/${package/;//}" ] || { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$package" > /dev/null
+          done
+      - name: Test, lint and build
+        run: ./gradlew --continue testDebugUnitTest lintDebug assembleRelease -Pabis=$ABIS 2>&1 | tee gradle.log
+      - name: Show failures as annotations
+        if: failure()
+        run: python3 ../.github/annotate.py gradle.log app/build/test-results
+      - name: Tests that ran
+        if: ${{ !cancelled() }}
+        run: grep -oh '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*"' app/build/test-results/testDebugUnitTest/*.xml
+      - name: Lint findings
+        if: ${{ !cancelled() }}
+        run: cat app/build/reports/lint-results-debug.txt
+      - name: Database schema is committed
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -n "$(git status --porcelain app/schemas)" ]; then
+            for f in app/schemas/*/*.json; do echo "::error title=Commit the exported schema $f::$(jq -c . "$f" | sed 's/%/%25/g')"; done
+            exit 1
+          fi
+      - name: Check the APK
+        if: ${{ !cancelled() }}
+        run: python3 tools/check_apk.py app/build/outputs/apk/release/app-release.apk "$ABIS"
+      # For passing the APK on from places that reach GitHub's logs but not its artifact storage.
+      - name: APK in the log
+        if: contains(github.event.head_commit.message, '[apk in log]')
+        working-directory: android/app/build/outputs/apk/release
+        run: |
+          sha256sum app-release.apk
+          echo "BEGIN app-release.apk"; base64 -w 4000 app-release.apk; echo "END app-release.apk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: theia-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: reports
+          path: |
+            android/gradle.log
+            android/app/build/reports
+            android/app/schemas
+
+  emulator:
+    name: Emulator (may fail)
+    needs: app
+    # Takes a quarter of an hour, so it only runs when a commit asks for it: [emulator], or [emulator crash restart] for
+    # some parts of it. The script lists them.
+    if: contains(github.event.head_commit.message, '[emulator')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    continue-on-error: true
+    env:
+      IMAGE: system-images;android-36;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: theia-apk
+      - name: Allow hardware virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the emulator
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpulse0 libnss3 libxkbfile1 libxcb-cursor0 libxdamage1 libxcomposite1 libxcursor1 libxi6 libxtst6 libgl1 libasound2t64 imagemagick > /dev/null
+          # avdmanager and the emulator disagree about the default folder.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          { yes || true; } | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name theia --package "$IMAGE" --device "7.6in Foldable"
+          LD_LIBRARY_PATH="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib" \
+            ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64-headless" | grep "not found" || true
+      - name: Start the app and look at it
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          parts=$(sed -n 's/.*\[emulator\([a-z ]*\)\].*/\1/p' <<< "$MESSAGE" | head -1)
+          bash android/tools/emulator_smoke.sh app-release.apk smoke $parts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: emulator
+          path: smoke

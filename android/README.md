@@ -1,0 +1,309 @@
+# Theia for Android
+
+Native giant-impact simulator: Kotlin and Compose on top of C++20 and Vulkan 1.3.
+Needs Android 13 or newer and a GPU with Vulkan 1.3. Made for the Galaxy Z Fold 6.
+
+Steps marked **not tried** follow the tools' documentation but have not been run for this project.
+
+## How it works
+
+- **Engine:** Vulkan 1.3 directly, without a rendering library, because solver and renderer share the same GPU
+  buffers and one queue. Kotlin and Compose only draw the controls.
+- **Physics, all on the GPU:** self-gravity with an 8-way tree, smoothed-particle hydrodynamics with variable
+  smoothing length, the Tillotson equation of state for iron and silicate, artificial viscosity, shock heating and
+  radiative cooling. A leapfrog integrator picks its step from the current sound-crossing time and acceleration, so
+  steps shrink during core impacts.
+- **Nobody holds up the rest without need:** all particles share one step, so the most demanding one sets it. Two
+  things made a few of them demand too much. Viscosity now counts only as far as it acts, not where core and mantle
+  slide past each other. And rock at the point where its last liquid boils off no longer passes for something stiffer
+  than solid rock: the Tillotson formula gave such a wisp a sound speed of 100 km/s and more.
+- **Gravity in three stages:** groups of 64 neighboring particles walk the tree together and turn the pull of all that
+  is far away into one Taylor series. Each leaf of eight particles takes that series over, adds what is far from it
+  alone, and keeps a short list of the rest. A particle reads the series and adds up its leaf's list. A mass joins a
+  series only where the error stays small against the pull that acts there anyway.
+- **The search is shared too:** the same walk, once every four steps, finds the neighbors for pressure. Pressure acts
+  on every step, gravity as one push per four steps.
+- **Few memory reads,** which are probably what holds a phone GPU back: what neighbors ask about besides a position
+  is packed into one 128-bit read, and eight positions into three.
+- **Made for lockstep:** a phone GPU moves up to 128 particles in step, so one that takes a branch or runs long holds
+  up the others. The searches therefore only set bits and turn them into lists afterward. And no particle reaches
+  further than its list of 128 neighbors lasts. Without that limit a few loose ones, whose reach is wide because
+  matter around them is thin, had up to 35,000, nearly all at the rim of their reach where nothing is felt.
+- **Quick to open:** what the GPU driver makes of the app's shaders stays in the app's code cache, so only the first
+  start after an update waits for it. Damaged data, or data of another driver, is not used.
+- **Particles:** 10,000 to 250,000, all of equal mass. Position, velocity, mass, density, internal energy,
+  temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them.
+- **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
+  The setup panel can set it to the real rate or turn it off.
+- **Smoothness:** the physics is cut into slices that fit between display frames and stays four steps ahead of the
+  picture. The picture runs on its own clock: exactly at the chosen pace while the GPU keeps up, otherwise at the even
+  pace it can manage. Between two physics results every particle follows the curve that fits its positions and
+  velocities at both ends, so slow motion has no jumps. Each picture goes to the GPU ahead of the physics and has its own
+  moment to appear, so the beat stays even on a display that refreshes twice for each of them.
+- **Setup:** changed planets are in the next picture at any particle count. Their density, temperature and surface follow
+  from the layers they are built of, so the picture does not wait for the solver. That starts a quarter of a second
+  after the last change.
+- **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
+  no upper limit. Moving it always changes something.
+- **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
+  waits for the screen. When drawing takes too long, its resolution drops; when Android reports that the phone is hot,
+  physics slows down and the screen says so. Android's forecast of heat does not count:
+  on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures the phone's GPU
+  after every update and picks the most particles that play at normal pace with room to spare.
+- **Vibration** marks impacts as they happen, one buzz for each. Every page of the menu has the switch for it.
+- **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
+  rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
+  that into a glowing volume. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way
+  to draw.
+- **The menu** is one low sheet across the bottom, so the picture keeps its whole width. Dragging a slider sets it; in
+  the setup a tap on its left or right half moves it one step.
+- **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
+  the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
+- **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
+  works with balls, glow and liquid skin, live and in replay.
+- **Nothing hidden:** glow only brightens what is there. Loose debris that is too thin to act as a fluid is drawn as
+  the ball of rock or iron each particle stands for.
+- **Replay:** the GPU writes 24 bytes per particle at regular simulated times. The recording is a nameless file in the
+  app's cache, at most 4 GB and a quarter of the free storage, so 24 simulated hours of 250,000 particles fit with a
+  frame every 2.7 minutes. It ends with the app, but not without a copy, see "Nothing to lose". With little free
+  storage it uses 384 MB of memory instead. "Branch from here" loads a frame back into the solver and drops the later ones.
+  A replay stops the run only as long as you look at it: "Live" lets it go on, and so does leaving the app, unless you
+  had paused it before.
+- **Saved runs:** Save keeps the whole recording and all that the solver needs in one file per run, in the app's own
+  storage. Load opens that file in place, so it takes no time to copy: the run is back as it was left, paused, ready to
+  replay, branch or go on. A file takes at most half of the free storage; if that is not enough it keeps fewer frames,
+  evenly spread. A save is always finished, also when the app is swiped away or the run is stopped meanwhile. Runs
+  saved by the first versions of the app hold only settings and results.
+- **Last in line:** the app asks the GPU driver to put it behind everything else that draws. Other apps, and the
+  app's own controls, which Android draws, need not wait until a portion of physics is through.
+- **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
+  drawing. A silent notification shows how far it is and has a Stop button. **Swiping the app away from the recent apps
+  stops the run and closes the app.** At every full 24 simulated hours the run pauses by itself. Heat protection stays
+  on. The run also survives Android closing the app's window.
+- **Nothing to lose:** a run that was never saved is there again at the next start, paused. It is written to a file when
+  the app is closed, when you leave it paused, when the phone restarts and when the GPU driver stops responding. While a
+  run goes on, the app also makes a smaller copy, 256 MB at most: every minute at first, every ten minutes in the end.
+  So a crash or a dead battery costs a tenth of the time the run has been going, and frames to look back on. Whatever
+  would cost an unsaved run asks for a second tap: "New setup", "Branch", another particle count and opening another run.
+
+The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
+`app/src/main/assets/licenses`.
+
+## What has been checked
+
+Every push runs the solver tests, the Kotlin tests, lint, the APK build and an APK check on GitHub. The solver
+and the renderer run there and on the development machine on Mesa's CPU Vulkan driver, not on a phone GPU.
+With `[emulator]` in its message, a commit also starts the app in an emulator there, which takes about a quarter of an
+hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_smoke.sh` lists them all.
+
+| Checked | Result |
+| --- | --- |
+| 77 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, engine | pass |
+| 61 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings | pass |
+| Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
+| Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
+| Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
+| The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.13 %, angular momentum drift at most 0.35 %; in "Hit and run" Theia survives and escapes |
+| Impacts at the ends of the sliders, 10,000 particles, 4 simulated hours | energy drift at most 0.07 %, during the hardest impacts up to 0.4 %; angular momentum drift at most 0.54 % |
+| Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |
+| Work of such a round for groups of 128 particles in step, counted from the real list lengths and Mesa's open compiler for the Adreno 750 | 2.8 times less than before the search was made for lockstep after an impact, 1.9 times less before it; time not measured on a phone GPU |
+| Solver before and after that rework, six random arrangements of 16,384 particles, 6 simulated hours | disk 1.65 and 1.66 lunar masses, largest moon seed 1.01 and 1.08, energy drift at most 0.09 and 0.02 % |
+| The step length in use against a fifth of it, 8,192 particles, an hour after contact | shock heat 2 and 4 % higher in the two hardest impacts, 7 % in the usual one, 38 % in a grazing one that hardly heats; molten share at most 1.4 points apart |
+| Waiting for the GPU driver at the first start and at later ones, Mesa's open driver for the Adreno 750 on a computer | 530 ms, then 20 ms; not measured on a phone |
+| A stand-in GPU driver that refuses one of the app's shaders, or crashes on it | the app goes around it by asking in two other ways, with the shader as it was before optimization and without the driver's own optimizer: at once, or after a crash from the next start on; if all fail, the screen names the shader |
+| Solver, engine and camera tests with every shader in that second form | all pass |
+| A run of 250,000 particles saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
+| The app's own logic for saving, loading, deleting, leaving and closing, and its background service, with stand-ins for Android | every step as described above, also with a damaged file, a full phone, a GPU driver that gives up, the app ended by Android or by a restart of the phone or gone without a word in the middle of a run, and the app left, stopped, swiped away or opened again while a run is still being written |
+| Random taps on every control, faster than fingers: about 75,000 on the engine, checked for wrong memory access, undefined behavior and threads in each other's way, and long rounds on the app's own logic | no crash, no hang, no invalid number any more; the five mistakes they found are fixed |
+| The app's real buttons, sliders and pages pressed at random on top of the real logic, files and solver, folding, leaving and coming back in between: 6,900 steps | no crash, no hang, no invalid number, no button without effect |
+| A stand-in for Android that keeps every image of the window while the app is left | the app lets go after a second at most and the run goes on; before, it hung for good |
+| All native tests on an ARM processor, the kind in the phone, with every push | all pass, a run repeats bit for bit |
+| What the CPU driver of all these tests hides and a phone may not: operations whose result Vulkan leaves open, missing waits between GPU jobs, GPU memory that starts out full of garbage; native tests and 16,000 random taps | the three mistakes this showed are fixed, nothing else found |
+| Solver tests with division, roots, exp, log and pow as inexact as Vulkan allows, at random and always to one side | all pass; energy drift through an impact 0.035 instead of 0.029 % |
+| A stand-in GPU that gives up at eight different moments of a run | the run is kept to its last recorded moment each time; before, the app crashed each time |
+| The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
+| The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
+| Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
+| Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
+| Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, bit for bit |
+| Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
+| Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
+| Same seed and settings twice, through the impact | all 27 recorded frames identical |
+| A stand-in for a phone's display and the way Android feeds it, 60 and 120 Hz, six settings, physics at full speed | 60 pictures per second, at most 2 % of them off the beat; before, 46 to 60 per second and 14 to 58 % off |
+| Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
+| Same run with and without a window, leaving twice, through the impact | all 27 recorded frames identical, 0 validation errors |
+| Background run: heat, Stop, pause at the set hour | as described above |
+| Android 16 emulator: app left for the home screen, screen off, window closed by Android, Stop in the notification | the run goes on in each case, its picture is back on return, Stop pauses it |
+| Android 16 emulator: app closed from the home screen or taken out of the recent apps in the middle of a run | the run stops at once and the process ends |
+| Android 16 emulator: after that, after Android ended the app out of sight, after a crash while the run stood paused, and after a restart of the phone in the middle of a run | at the next start the run that was never saved is there again, paused where it was |
+| Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
+| Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
+
+**How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the
+largest fragment falls back, and that changes with every detail. Random arrangements of 8,192 particles, same impact,
+6 hours:
+
+| | Disk, lunar masses | Largest moon seed |
+| --- | --- | --- |
+| This solver, 20 arrangements | 1.2 to 2.1, mean 1.6 | 0.2 to 1.3, mean 0.6 |
+| The first, slower solver, 6 arrangements | 1.1 to 1.9, mean 1.5 | 0.3 to 1.3, mean 0.6 |
+
+So the faster solver shows no loss.
+
+[Published runs](https://www2.boulder.swri.edu/~robin/canup2004a.pdf) of this kind of impact with 20,000 to 120,000
+particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed survives in one piece is
+[only settled above three million particles](https://ar5iv.labs.arxiv.org/html/2210.01814), more than a phone can run.
+
+**On the real phone:** early builds ran on a Galaxy Z Fold 6 on 2026-12-23. What came back: at first far too slow and
+blurry, with controls that covered the picture; then usable, but crawling at the highest particle count and slowed
+down for heat on a cool phone; then saved runs that opened at the start, and a run that went on after the app was
+swiped away. What is described above is the answer to those reports. **It has not run on the phone yet.** Also open:
+the frame rate and particle count it settles at, how fast a run goes on with the screen off, whether other apps stay
+fluid meanwhile, heat over a long run, the feel of the haptics, folding on the real hinge, and the colors on the OLED
+panel.
+
+## Get the APK
+
+Every push that touches `android/` builds the app:
+[Android workflow runs](https://github.com/IssisX/Theia-sim2/actions/workflows/android.yml).
+
+### Phone, browser only (not tried)
+
+1. Sign in to GitHub in the browser and open the newest green run from the link above.
+2. Under **Artifacts**, tap `theia-apk`. It downloads as a zip.
+3. In **My Files**, open the zip, extract it, and tap `app-release.apk`.
+4. Allow My Files to install unknown apps when Android asks.
+
+If Samsung **Auto Blocker** stops the install, turn it off under Settings > Security and privacy,
+install, and turn it on again.
+
+### Phone, in Termux with `gh` (not tried)
+
+```sh
+pkg install gh
+termux-setup-storage
+gh auth login
+run=$(gh run list -R IssisX/Theia-sim2 -w android.yml -s success -L 1 --json databaseId -q '.[0].databaseId')
+gh run download "$run" -R IssisX/Theia-sim2 -n theia-apk -D ~/storage/downloads/theia
+termux-open ~/storage/downloads/theia/app-release.apk
+```
+
+`gh run download` does not overwrite: delete `~/storage/downloads/theia` before the next one.
+
+### Over ADB (not tried)
+
+From a computer, with USB debugging on:
+
+```sh
+adb install -r app-release.apk
+```
+
+From Termux on the phone itself, over wireless debugging:
+
+1. `pkg install android-tools`
+2. Settings > Developer options > Wireless debugging: turn it on.
+3. Tap **Pair device with pairing code** and keep that dialog visible next to Termux (split screen).
+4. `adb pair localhost:PAIRING_PORT`, then type the code. The port is the one in the dialog.
+5. `adb connect localhost:PORT`. This port is the one on the main Wireless debugging page, not the pairing port.
+6. `adb install -r ~/storage/downloads/theia/app-release.apk`
+
+### How it does on the phone
+
+The app keeps notes, at most 256 KB, only on the phone: how long the GPU driver took, every run with its simulated hours,
+steps and pictures per second, how many of those came off the beat, the GPU time of each pass, how far energy and spin
+have drifted and what orbits, the temperature and current of the battery, how the app was left, how it ended and, after a
+crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
+**Copy report** at the end of the menu's Data page puts the latest 40 KB of that on the clipboard.
+
+From a computer, the same lines can be read while they are written:
+
+```sh
+adb logcat -s theia
+```
+
+### "App not installed" or `INSTALL_FAILED_UPDATE_INCOMPATIBLE`
+
+The app is called **Theia Impact 3D** and has the id `com.issisx.theiaimpact3d`, so it installs next to any other
+Theia app. Only a copy of itself can be in the way: every workflow run signs its APK with a new throwaway key, and
+Android updates an app only when the key matches. Uninstall the old copy first:
+
+```sh
+adb uninstall com.issisx.theiaimpact3d
+```
+
+or long-press the icon and choose Uninstall. **This deletes the saved runs and settings on the phone.**
+
+No signing key belongs in this repository.
+
+## Build on a computer
+
+Needs JDK 17 or newer (the workflow uses 21) and the Android SDK with these packages:
+
+```sh
+sdkmanager "platforms;android-36" "ndk;30.0.16248370" "cmake;3.31.5"
+cd android
+./gradlew assembleRelease      # app/build/outputs/apk/release/app-release.apk
+./gradlew testDebugUnitTest lintDebug
+```
+
+`ANDROID_HOME` must point to the SDK, or `local.properties` must contain `sdk.dir=/path/to/sdk`.
+The workflow runs these Gradle tasks on Linux.
+
+The physics, data code and GPU solver also run without Android, on any Vulkan 1.3 driver. On Ubuntu 24.04:
+
+```sh
+sudo apt install mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev glslc cmake ninja-build g++
+cmake -S android/native-tests -B build/native -G Ninja
+cmake --build build/native
+ctest --test-dir build/native --output-on-failure
+```
+
+## Build in Termux on the phone (not tried)
+
+Google's NDK has no tools that run on an ARM phone. This uses the community rebuild
+[lzhiyong/termux-ndk](https://github.com/lzhiyong/termux-ndk), which is the same NDK version, 30.0.16248370, with
+ARM tools including `glslc`. It is not an official Google release. Use Termux from
+[F-Droid](https://f-droid.org/packages/com.termux/), and plan for several GB of free space.
+
+```sh
+pkg update
+pkg install git openjdk-21 aapt2 cmake ninja wget unzip xz-utils
+export ANDROID_HOME=$HOME/Android/Sdk
+export JAVA_HOME=$PREFIX/lib/jvm/java-21-openjdk
+mkdir -p $ANDROID_HOME/cmdline-tools $ANDROID_HOME/ndk
+```
+
+SDK: download "Command line tools only" for Linux from
+<https://developer.android.com/studio#command-line-tools-only>, then:
+
+```sh
+unzip ~/storage/downloads/commandlinetools-linux-*.zip -d $ANDROID_HOME/cmdline-tools
+mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
+termux-fix-shebang $ANDROID_HOME/cmdline-tools/latest/bin/*
+$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;35.0.0"
+```
+
+NDK:
+
+```sh
+wget https://github.com/lzhiyong/termux-ndk/releases/download/android-ndk/android-ndk-r30-aarch64.tar.xz
+echo "b72c72f94583c5b4e717c82b383fe9daae60fd9fa76f50cc4e51ccc1c2d4c336  android-ndk-r30-aarch64.tar.xz" | sha256sum -c
+tar xf android-ndk-r30-aarch64.tar.xz
+mv android-ndk-r30 $ANDROID_HOME/ndk/30.0.16248370
+```
+
+The checksum is of the file as downloaded on 2026-12-23. The project may replace that file later.
+
+Build:
+
+```sh
+mkdir -p ~/.gradle
+echo "android.aapt2FromMavenOverride=$PREFIX/bin/aapt2" >> ~/.gradle/gradle.properties
+git clone https://github.com/IssisX/Theia-sim2 && cd Theia-sim2/android
+printf 'sdk.dir=%s\ncmake.dir=%s\n' "$ANDROID_HOME" "$PREFIX" > local.properties
+./gradlew assembleRelease --no-daemon
+termux-open app/build/outputs/apk/release/app-release.apk
+```
+
+If Android kills Termux with "signal 9", keep Termux in the foreground and retry with
+`--no-parallel -Dorg.gradle.jvmargs=-Xmx2g`.

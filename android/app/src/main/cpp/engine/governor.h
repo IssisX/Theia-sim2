@@ -1,0 +1,43 @@
+// Quality governor: turns measured GPU time and device temperature into a frame rate, a solver
+// budget per frame and a render resolution. Pure logic, no GPU or clock access.
+#pragma once
+#include <cstdint>
+
+namespace theia {
+
+// Values of android.os.PowerManager THERMAL_STATUS_*.
+enum ThermalStatus : int { kThermalNone, kThermalLight, kThermalModerate, kThermalSevere, kThermalCritical, kThermalEmergency };
+
+class Governor {
+public:
+    struct Input {
+        double dt = 0;           // seconds since the previous frame
+        double drawMs = 0;       // smoothed GPU cost of drawing one frame
+        double drawShare = 1;    // share of that cost that scales with scene resolution
+        bool hardBalls = false;  // their cost comes with each ball: a coarse picture would hardly save any
+        bool simulating = false;
+        float displayHz = 120;
+        int thermalStatus = 0;
+    };
+    struct Plan {
+        float targetFps = 60;
+        double solverMs = 8;     // GPU milliseconds per frame for physics
+        float renderScale = 1.0f;
+        float duty = 1;          // share of the full solver budget that heat leaves
+        bool halt = false;       // too hot to simulate at all
+    };
+
+    const Plan& update(const Input& in);
+    const Plan& plan() const { return plan_; }
+
+    static constexpr float kScales[] = {0.36f, 0.45f, 0.55f, 0.68f, 0.84f, 1.0f};  // of the display's resolution
+    static constexpr int kSharp = 4;  // the coarsest of them for hard balls
+
+private:
+    Plan plan_;
+    int scale_ = 5;
+    double heavy_ = 0, light_ = 0;  // seconds spent over / under the drawing budget
+    double sinceChange_ = 0;
+};
+
+}  // namespace theia

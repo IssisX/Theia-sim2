@@ -1,0 +1,136 @@
+// The packed snapshot: GPU encoder against CPU decoder, and restarting from it.
+#include <algorithm>
+
+#include "core/snapshot.h"
+#include "gpu.h"
+
+using namespace theia;
+
+namespace {
+
+struct Taken {
+    gpu::SimState state;
+    std::vector<uint32_t> words;
+};
+
+// Runs until the last cycle is the one that wrote a snapshot.
+bool takeSnapshot(test::Sim& s, Taken& out) {
+    vk::Device& dev = test::gpu().device;
+    for (int i = 0; i < 400; ++i) {
+        s.cycles(1);
+        const gpu::SimState st = s.state();
+        if (st.snapCount == 0) continue;
+        const uint32_t slot = (st.snapCount - 1) % SNAPSHOT_SLOTS;
+        dev.invalidate(s.sim.snapshotHeaders());
+        dev.invalidate(s.sim.snapshotData());
+        const gpu::SimState header = s.sim.snapshotHeaders().as<gpu::SimState>()[slot];
+        dev.immediate([&](VkCommandBuffer cmd) { s.sim.recordSnapshotAck(cmd, st.snapCount); });
+        if (header.step != st.step || st.step < 70) continue;
+        const size_t words = size_t(s.sim.particles()) * SNAPSHOT_WORDS;
+        const uint32_t* base = s.sim.snapshotData().as<uint32_t>() + slot * words;
+        out = {header, std::vector<uint32_t>(base, base + words)};
+        return true;
+    }
+    return false;
+}
+
+bool halfClose(float decoded, float live) { return std::abs(decoded - live) <= std::abs(live) / 1500.0f + 1.0e-7f; }
+
+}  // namespace
+
+TEST("snapshot/decoded data matches the live buffers") {
+    test::Sim s(test::Sim::defaults(4096), 0.05);
+    s.start(2);
+    Taken snap;
+    CHECK(takeSnapshot(s, snap));
+    if (snap.words.empty()) return;
+    const test::Particles p = s.particles();
+    ParticleFrame f;
+    decodeSnapshot(snap.words, f);
+    CHECK(f.size() == p.pos.size());
+    double worstPos = 0;
+    int badVel = 0, badState = 0;
+    for (size_t k = 0; k < p.pos.size(); ++k) {
+        const size_t i = p.meta[k].id;
+        const float live[3] = {p.pos[k].x, p.pos[k].y, p.pos[k].z};
+        const float got[3] = {f.pos[i].x, f.pos[i].y, f.pos[i].z};
+        for (int c = 0; c < 3; ++c)
+            worstPos = std::max(worstPos, std::abs(double(got[c]) - live[c]) / std::sqrt(4.0 + double(live[c]) * live[c]));
+        badVel += !halfClose(f.vel[i].x, p.vel[k].x) + !halfClose(f.vel[i].y, p.vel[k].y) +
+                  !halfClose(f.vel[i].z, p.vel[k].z);
+        badState += !halfClose(f.u[i], p.vel[k].w) + !halfClose(f.rho[i], p.thermo[k].x) +
+                    !halfClose(f.heating[i], p.aux[k].w);
+    }
+    std::printf("    worst position error %.2e (scaled)\n", worstPos);
+    CHECK_LT(worstPos, 1e-5);
+    CHECK(badVel == 0);
+    CHECK(badState == 0);
+
+    std::vector<uint8_t> membership(f.size());
+    for (size_t i = 0; i < membership.size(); ++i) membership[i] = uint8_t(i % 17);
+    std::vector<uint32_t> words = snap.words;
+    writeMembership(words, membership);
+    int wrong = 0;
+    for (size_t i = 0; i < membership.size(); ++i) {
+        const size_t o = i * SNAPSHOT_WORDS;
+        wrong += (words[o + 5] >> 24) != membership[i] || (words[o + 5] & 0xFFFFFFu) != (snap.words[o + 5] & 0xFFFFFFu);
+        wrong += std::memcmp(&words[o], &snap.words[o], 20) != 0;
+    }
+    CHECK(wrong == 0);
+    CHECK_VALIDATION();
+}
+
+TEST("snapshot/the ring stops when unread and resumes on acknowledge") {
+    test::Sim s(test::Sim::defaults(2048), 1e-4);  // a snapshot wanted every cycle
+    s.start(0);
+    s.cycles(20);
+    CHECK(s.state().snapCount - s.state().snapAck == SNAPSHOT_SLOTS);
+    const uint32_t count = s.state().snapCount;
+    test::gpu().device.immediate([&](VkCommandBuffer cmd) { s.sim.recordSnapshotAck(cmd, count); });
+    s.cycles(3);
+    CHECK(s.state().snapCount == count + 3);
+    CHECK_VALIDATION();
+}
+
+TEST("snapshot/restore keeps total energy and stays stable") {
+    test::Sim s(test::Sim::defaults(4096), 0.05);
+    s.start(2);
+    Taken snap;
+    CHECK(takeSnapshot(s, snap));
+    if (snap.words.empty()) return;
+    const test::Particles p = s.particles();
+    ParticleFrame f;
+    decodeSnapshot(snap.words, f);
+    ParticleState state;
+    const size_t n = f.size();
+    state.posMass.resize(n);
+    state.velU.resize(n);
+    state.rho = f.rho;
+    state.material.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        state.posMass[i] = {f.pos[i].x, f.pos[i].y, f.pos[i].z, s.sim.config().particleMass};
+        state.velU[i] = {f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
+    }
+    for (size_t k = 0; k < n; ++k) state.material[p.meta[k].id] = p.meta[k].bits & 3u;
+
+    test::Sim r(test::Sim::defaults(4096), 0.05);
+    test::gpu().device.immediate([&](VkCommandBuffer cmd) {
+        r.sim.recordRestore(cmd, r.upload, state, snap.state, test::simTime(snap.state) + 0.05);
+    });
+    r.cycles(1);  // force evaluation, dt = 0
+    const gpu::SimState a = r.state();
+    const double e0 = test::totalEnergy(snap.state);
+    const double error = std::abs(test::totalEnergy(a) - e0) / std::abs(e0);
+    CHECK_NEAR(test::simTime(a), test::simTime(snap.state), 1e-6);
+    CHECK(a.step == snap.state.step);
+    CHECK_LT(error, 1e-3);
+    double worst = 0;
+    for (int i = 0; i < 25; ++i) {
+        r.cycles(1);
+        worst = std::max(worst, std::abs(test::totalEnergy(r.state()) - e0) / std::abs(e0));
+    }
+    std::printf("    restore energy error %.4f%%, worst over 100 more steps %.4f%%\n", 100 * error, 100 * worst);
+    CHECK_LT(worst, 2e-3);
+    CHECK(test::simTime(r.state()) > test::simTime(snap.state));
+    CHECK_VALIDATION();
+}

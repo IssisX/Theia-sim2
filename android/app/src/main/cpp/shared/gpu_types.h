@@ -1,0 +1,156 @@
+// Buffer layouts shared by C++ and GLSL. Only vec4-aligned blocks of scalars are used, so
+// std140, std430 and C++ agree without padding tricks.
+#ifndef THEIA_SHARED_GPU_TYPES_H
+#define THEIA_SHARED_GPU_TYPES_H
+
+#include "eos.h"
+
+#ifdef __cplusplus
+#include "core/math.h"
+#define ALIGN16 alignas(16)
+#define VEC4 Vec4f
+#define UVEC4 UVec4
+#define MAT4 Mat4
+namespace theia::gpu {
+using theia::Mat4;
+using theia::Material;
+using theia::UVec4;
+using theia::Vec4f;
+using uint = std::uint32_t;
+#else
+#define ALIGN16
+#define VEC4 vec4
+#define UVEC4 uvec4
+#define MAT4 mat4
+#endif
+
+// Implicit 8-ary bounding-volume tree over Hilbert-sorted particles: node k of level l covers
+// nodes 8k..8k+7 of level l-1; level 0 covers particles 8k..8k+7.
+#define TREE_ARITY 8u
+#define MAX_LEVELS 8
+
+// Neighbor lists: rows of four particle indices, interleaved over the 64 particles of a workgroup.
+// Particles with more neighbors than that queue up. Most of them only reach too far, see sim_fit.comp. The rest
+// search the tree in every pass, in workgroups of their own, because a GPU moves 64 or 128 particles in step and
+// one that takes long holds up the others. The queue has room for one particle in WALKER_SHARE; who comes after
+// that searches in place.
+#define LIST_ROWS 32u
+#define LIST_QUEUED 0xFFFFFFFFu
+#define WALKER_SHARE 16u
+
+// Gravity and the search for neighbors narrow down in three stages, so that work many particles have in
+// common is done once.
+//
+// Every node of level 1 is a group of 64 neighboring particles that shares one tree walk. Its block holds a
+// header row (rows in use: cells, leaves, near leaves), the pull of everything far away as a series (see
+// sim_series.glsl), and three lists, four entries a row: cells that pull as a whole, from the front of a
+// pool of rows, leaves whose particles pull one by one, from its back, and leaves that may hold neighbors.
+// More particles make longer lists. These hold what 262,144 of them need, because a group that runs over
+// sends its 64 particles to walk the tree one by one.
+#define SERIES_ROWS 5u
+#define GROUP_LEVEL 1u
+#define GROUP_SHIFT 6u
+#define GROUP_POOL_ROWS 704u
+#define GROUP_NEAR_ROWS 191u
+#define GROUP_POOL (1u + SERIES_ROWS)  // where the lists start
+#define GROUP_NEAR (GROUP_POOL + GROUP_POOL_ROWS)
+#define GROUP_ROWS (GROUP_NEAR + GROUP_NEAR_ROWS)
+
+// Every leaf, eight particles, picks from its group's lists what concerns it. Its block holds a header row
+// (rows in use: near leaves, cells, leaves; the first row of cells), its own series, and one pool of rows for
+// the three lists, eight 16-bit entries a row: near leaves and then cells from the front, leaves from the back.
+#define LEAF_SHIFT 3u
+#define LEAF_POOL (1u + SERIES_ROWS)
+#define LEAF_POOL_ROWS 192u
+#define LEAF_ROWS (LEAF_POOL + LEAF_POOL_ROWS)
+#define LISTS_NONE 0xFFFFFFFFu     // in a header: the list ran over or was never made
+#define PACK_ROWS 3u               // a leaf's particles for whoever looks at all of them, see sim_pack.glsl
+
+// What the picture knows of a particle. For the last three synchronized moments: position and time
+// since the moment before, velocity. Then density, temperature, shock heating and smoothing length
+// at the latest one, and its surface normal and flags.
+#define PATH_VEC4S 8u
+
+#define RADIX_BITS 6u
+#define RADIX_BINS 64u
+#define SORT_BLOCK 256u
+
+#define SNAPSHOT_WORDS 6u
+#define SNAPSHOT_SLOTS 8u
+#define POS_COMPAND_A 2.0f
+#define POS_COMPAND_K 6.2383246f   // asinh(512 / 2) -> +-512 R_earth
+
+#define MAX_CLUMPS 16
+
+struct SimConfig {
+    uint n;
+    uint levels;          // number of tree levels
+    uint nodeCount;
+    uint seed;
+    UVEC4 level[MAX_LEVELS];  // x: first node, y: node count
+    float eps2;
+    float invTheta;
+    float eta;            // h = eta (m / rho)^(1/3)
+    float hMax;
+    float alphaVisc;
+    float betaVisc;       // signal-velocity form: v_sig = c_i + c_j - beta * w
+    float cfl;
+    float dtMax;
+    float dtMin;
+    float coolingK;       // du/dt = -coolingK * area/m * T^4 (kelvin), boost included
+    float spaceK;         // radiative background
+    float minK;           // floor temperature
+    float particleMass;
+    float hFloor;
+    float listReach;      // neighbor lists cover this many times the kernel support
+    float substeps;       // steps per gravity evaluation
+    float groupOpen;      // scales a cell's squared opening radius for walks shared by a group
+    uint walkerRoom;      // length of the queue described at LIST_ROWS, whole workgroups
+    float pad0, pad1;
+    Material mat[2];
+};
+
+// GPU-resident clock and diagnostics. Copied to host-visible memory after every submission.
+struct SimState {
+    float timeHi, timeLo; // compensated clock
+    float dt;             // step size in use
+    float dtPrev;
+    uint step;
+    uint dtCandidate;     // atomicMin target, bit pattern of a positive float
+    float openKick;       // time span of gravity already applied ahead, half of the planned cycle
+    float velocityKeep;   // 1 = dynamics, < 1 = damped relaxation
+
+    float snapNext, snapInterval;
+    uint snapCount;       // snapshots written by the GPU
+    uint snapAck;         // snapshots consumed by the CPU (host-written)
+
+    uint dispatchX, dispatchY, dispatchZ;  // indirect arguments of the snapshot pass
+    uint snapSlot;
+
+    float kinetic, internal, potential, radiated;
+    float angX, angY, angZ, shockPower;
+    float momX, momY, momZ, peakTempK;
+    float shockX, shockY, shockZ, peakDensity;
+    float radiatedLo, maxSpeed, vaporMass, meltMass;
+    float dissipated, dissipatedLo;  // time integral of shockPower
+    float cycleTime;      // since the last gravity evaluation
+    float lastCycle;      // time the last complete cycle covered
+    float approachEnd;    // until this time steps are at most approachStep long
+    float approachStep;
+};
+
+// What the renderer consumes, whether it came from the live solver or from the recorder.
+struct RenderParticle {
+    VEC4 posH;      // xyz, smoothing length
+    UVEC4 attr;     // x: half(T/1000), half(speed)  y: half(rho), half(heating)  z: material|phase|clump  w: normal
+};
+
+#ifdef __cplusplus
+static_assert(sizeof(Material) == 64);
+static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 80 + 128);
+static_assert(sizeof(SimState) == 168);
+static_assert(sizeof(RenderParticle) == 32);
+}  // namespace theia::gpu
+#endif
+#undef ALIGN16
+#endif

@@ -1,0 +1,125 @@
+// Two-body elements, trajectory prediction and impact staging.
+#include <limits>
+
+#include "check.h"
+#include "core/scenario.h"
+
+using namespace theia;
+
+TEST("orbit/Kepler elements match analytic cases") {
+    const double mu = 1.02;
+    for (double a : {1.5, 6.0, 40.0})
+        for (double e : {0.0, 0.3, 0.9}) {
+            const double rp = a * (1 - e), vp = std::sqrt(mu / a * (1 + e) / (1 - e));
+            const OrbitalElements el = elementsFromState({rp, 0, 0}, {0, vp, 0}, mu);
+            CHECK(el.bound);
+            CHECK_NEAR(el.semiMajor / a, 1.0, 1e-9);
+            CHECK_NEAR(el.eccentricity, e, 1e-9);
+            CHECK_NEAR(el.periapsis / rp, 1.0, 1e-9);
+            CHECK_NEAR(el.apoapsis / (a * (1 + e)), 1.0, 1e-9);
+            CHECK_NEAR(el.period / (2 * kPi * std::sqrt(a * a * a / mu)), 1.0, 1e-9);
+            CHECK_NEAR(el.inclinationDeg, 0.0, 1e-6);
+        }
+    // Hyperbola at periapsis, inclined 30 degrees.
+    const double rp = 2.0, e = 1.8, vp = std::sqrt(mu * (1 + e) / rp), inc = 30 * kPi / 180;
+    const OrbitalElements h = elementsFromState({rp, 0, 0}, {0, vp * std::cos(inc), vp * std::sin(inc)}, mu);
+    CHECK(!h.bound);
+    CHECK_NEAR(h.eccentricity, e, 1e-9);
+    CHECK_NEAR(h.semiMajor, rp / (1 - e), 1e-9);
+    CHECK_NEAR(h.periapsis, rp, 1e-9);
+    CHECK_NEAR(h.inclinationDeg, 30.0, 1e-6);
+    CHECK(std::isinf(h.period) && std::isinf(h.apoapsis));
+}
+
+TEST("orbit/integrated trajectory closes after one period") {
+    const double mu = 1.0, a = 4.0, e = 0.6, rp = a * (1 - e), vp = std::sqrt(mu / a * (1 + e) / (1 - e));
+    const double period = 2 * kPi * std::sqrt(a * a * a / mu);
+    const TrajectoryPrediction t = predictTrajectory({rp, 0, 0}, {0, vp, 0}, mu, 0.1, period, 256);
+    CHECK(!t.hits);
+    CHECK_LT(length(t.contactPos - Vec3d{rp, 0, 0}), 2e-3 * a);
+    CHECK_NEAR(t.closestApproach, rp, 1e-3);
+    CHECK(t.path.size() <= 256);
+}
+
+TEST("orbit/staged approach reaches the requested angle and speed") {
+    double worstSpeed = 0, worstAngle = 0, worstMomentum = 0;
+    ScenarioBuilder builder;
+    for (float ratio : {0.02f, 0.13f, 0.5f})
+        for (float angle : {0.f, 15.f, 30.f, 45.f, 60.f, 75.f, 85.f})
+            for (float speed : {0.8f, 0.95f, 1.0f, 1.05f, 1.5f, 2.0f, 3.0f}) {
+                ImpactParams p;
+                p.massRatio = ratio;
+                p.angleDeg = angle;
+                p.velocity = speed;
+                p.particleCount = 2048;
+                const Staging& s = builder.stage(p);
+                CHECK(s.approach.hits);
+                const double want = double(speed) * s.escapeSpeed;
+                worstSpeed = std::max(worstSpeed, std::abs(s.approach.impactSpeed / want - 1.0));
+                // Relative to the angle itself, with 45 degrees as the floor near head-on.
+                const double err = std::abs(s.approach.impactAngleDeg - angle) / std::max(double(angle), 45.0);
+                worstAngle = std::max(worstAngle, err);
+                const Vec3d mom = s.target.vel * s.target.mass + s.impactor.vel * s.impactor.mass;
+                const Vec3d com = s.target.pos * s.target.mass + s.impactor.pos * s.impactor.mass;
+                worstMomentum = std::max({worstMomentum, length(mom), length(com)});
+                CHECK(length(s.impactor.pos - s.target.pos) > 1.05 * s.contactDistance);
+                CHECK(s.target.particles + s.impactor.particles == 2048);
+            }
+    std::printf("    worst speed error %.2e, angle error %.2e, momentum %.1e\n", worstSpeed, worstAngle, worstMomentum);
+    CHECK_LT(worstSpeed, 2e-3);
+    CHECK_LT(worstAngle, 2e-3);
+    CHECK_LT(worstMomentum, 1e-9);
+}
+
+TEST("orbit/custom launch that misses reports the closest approach") {
+    ImpactParams p;
+    p.custom = true;
+    p.customPos = {8.0f, 5.0f, 0.0f};
+    p.customVel = {-0.8f, 0.0f, 0.0f};
+    p.particleCount = 2048;
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    const double mu = s.target.mass + s.impactor.mass;
+    const OrbitalElements e = elementsFromState(toDouble(p.customPos), toDouble(p.customVel), mu);
+    CHECK(!s.approach.hits);
+    CHECK_NEAR(s.approach.closestApproach / e.periapsis, 1.0, 2e-3);
+    CHECK_NEAR(s.impactParameter, s.approach.closestApproach / s.contactDistance, 1e-9);
+    CHECK(s.approach.closestApproach > s.contactDistance);
+
+    // Dragged on top of the target: pushed out to a clear separation.
+    p.customPos = {0.1f, 0.0f, 0.0f};
+    const Staging& t = builder.stage(p);
+    CHECK_NEAR(length(t.impactor.pos - t.target.pos), 1.35 * t.contactDistance, 1e-6);
+}
+
+TEST("orbit/bad input is clamped, including NaN and infinity") {
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    for (float bad : {nan, inf, -inf, -1e30f, 1e30f}) {
+        ImpactParams p;
+        p.angleDeg = p.velocity = p.massRatio = p.coreFraction = p.totalMass = p.coolingBoost = bad;
+        p.particleCount = 0;
+        const ImpactParams q = sanitized(p);
+        CHECK(q.angleDeg >= kMinAngle && q.angleDeg <= kMaxAngle);
+        CHECK(q.velocity >= kMinVelocity && q.velocity <= kMaxVelocity);
+        CHECK(q.massRatio >= kMinMassRatio && q.massRatio <= kMaxMassRatio);
+        CHECK(q.coreFraction >= kMinCoreFraction && q.coreFraction <= kMaxCoreFraction);
+        CHECK(std::isfinite(q.totalMass) && std::isfinite(q.coolingBoost));
+        CHECK(q.particleCount == kMinParticles);
+
+        ImpactParams c;
+        c.custom = true;
+        c.particleCount = 2048;
+        c.customPos = {bad, 1.0f, 0.0f};
+        c.customVel = {0.0f, bad, 0.0f};
+        ScenarioBuilder builder;
+        const Staging& s = builder.stage(c);
+        CHECK(std::isfinite(length(s.impactor.pos)) && std::isfinite(length(s.target.pos)));
+        CHECK(std::isfinite(length(s.impactor.vel)) && std::isfinite(length(s.target.vel)));
+        CHECK(std::isfinite(s.approach.closestApproach) && std::isfinite(s.angularMomentum));
+        std::vector<ParticleInit> out;
+        builder.particles(out);
+        int broken = 0;
+        for (const ParticleInit& i : out) broken += !std::isfinite(length(i.pos));
+        CHECK(broken == 0);
+    }
+}

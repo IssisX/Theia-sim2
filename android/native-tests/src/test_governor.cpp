@@ -1,0 +1,114 @@
+// Quality governor: pure logic, driven with synthetic frames.
+#include "check.h"
+#include "engine/governor.h"
+
+using namespace theia;
+
+namespace {
+
+Governor::Input frame(double drawMs, bool simulating, int status = kThermalNone) {
+    Governor::Input in;
+    in.dt = 1.0 / 60;
+    in.drawMs = drawMs;
+    in.simulating = simulating;
+    in.thermalStatus = status;
+    return in;
+}
+
+Governor::Plan run(Governor& g, const Governor::Input& in, double seconds) {
+    Governor::Plan p = g.plan();
+    for (int i = 0; i < int(seconds * 60); ++i) p = g.update(in);
+    return p;
+}
+
+}  // namespace
+
+TEST("governor/load cuts resolution and solver budget") {
+    Governor g;
+    const Governor::Plan light = run(g, frame(1.0, true), 30);
+    const Governor::Plan heavy = run(g, frame(14.0, true), 30);
+    CHECK(heavy.renderScale < light.renderScale);
+    CHECK(heavy.renderScale == Governor::kScales[0]);
+    CHECK(heavy.solverMs < light.solverMs);
+    CHECK(heavy.solverMs > 0);  // physics never starves
+    // Also not where one frame takes far longer than planned: a quarter of it stays with physics.
+    Governor slow;
+    const double crawl = run(slow, frame(300.0, true), 30).solverMs;
+    CHECK_NEAR(crawl / (crawl + 300.0), 0.25, 1e-6);
+    CHECK(run(g, frame(1.0, true), 3).renderScale <= Governor::kScales[1]);  // recovers one notch at a time
+    CHECK(run(g, frame(1.0, true), 60).renderScale == light.renderScale);
+}
+
+TEST("governor/hard balls stay sharp, however many there are") {
+    Governor g;
+    Governor::Input in = frame(14.0, true);
+    in.hardBalls = true;
+    CHECK(run(g, in, 30).renderScale == Governor::kScales[Governor::kSharp]);
+    in.hardBalls = false;  // fuzzier: now it is the pixels that cost
+    CHECK(run(g, in, 30).renderScale == Governor::kScales[0]);
+    in.hardBalls = true;
+    CHECK(run(g, in, 0.1).renderScale == Governor::kScales[Governor::kSharp]);
+}
+
+TEST("governor/a warm phone runs at full speed") {
+    for (int status : {kThermalNone, kThermalLight, kThermalModerate}) {
+        Governor g;
+        const Governor::Plan p = run(g, frame(3.0, true, status), 600);
+        CHECK(p.duty == 1.0f && p.targetFps == 60 && !p.halt);
+        CHECK(run(g, frame(3.0, false, status), 1).targetFps == 120);
+    }
+}
+
+TEST("governor/severe heat slows physics gently and it settles") {
+    Governor g;
+    const double full = run(g, frame(3.0, true), 1).solverMs;
+    const Governor::Plan early = run(g, frame(3.0, true, kThermalSevere), 5);
+    CHECK(early.duty > 0.85f && early.duty < 0.95f && early.targetFps == 40 && !early.halt);
+    const Governor::Plan later = run(g, frame(3.0, true, kThermalSevere), 10);
+    CHECK(later.duty < 0.75f && later.duty > 0.65f);
+    // Cooler, but still warm: what helped stays as it is.
+    const Governor::Plan held = run(g, frame(3.0, true, kThermalModerate), 300);
+    CHECK_NEAR(held.duty, later.duty, 1e-6);
+    CHECK(held.solverMs < full);
+    CHECK(run(g, frame(3.0, true, kThermalLight), 5).duty < 0.85f);
+    CHECK(run(g, frame(3.0, true, kThermalLight), 20).duty == 1.0f);
+    CHECK_NEAR(run(g, frame(3.0, true, kThermalSevere), 300).duty, 0.30, 1e-3);  // never slower than this
+}
+
+TEST("governor/critical heat slows at once, an emergency stops") {
+    Governor g;
+    const Governor::Plan critical = run(g, frame(3.0, true, kThermalCritical), 5);
+    CHECK_NEAR(critical.duty, 0.15, 1e-3);
+    CHECK(critical.targetFps == 30 && !critical.halt);
+    CHECK(run(g, frame(3.0, true, kThermalSevere), 5).duty <= critical.duty);  // no way up while it is hot
+    const Governor::Plan stop = run(g, frame(3.0, true, kThermalEmergency), 1);
+    CHECK(stop.halt && stop.solverMs == 0);
+    CHECK(!run(g, frame(3.0, true), 1).halt);
+}
+
+TEST("governor/constant input never flaps") {
+    for (bool simulating : {true, false})
+        for (double base = 0.2; base < 30.0; base *= 1.07) {
+            // Open loop (fixed cost) and closed loop (cost follows the chosen resolution).
+            for (bool closed : {false, true}) {
+                Governor g;
+                Governor::Plan p = g.plan();
+                int late = 0, reversals = 0, direction = 0;
+                for (int i = 0; i < 60 * 90; ++i) {
+                    const double s = p.renderScale / Governor::kScales[2];
+                    const Governor::Plan next = g.update(frame(closed ? base * s * s : base, simulating));
+                    if (next.renderScale != p.renderScale || next.targetFps != p.targetFps) late += i > 60 * 40;
+                    if (next.renderScale != p.renderScale) {
+                        const int d = next.renderScale > p.renderScale ? 1 : -1;
+                        reversals += direction && d != direction;
+                        direction = d;
+                    }
+                    p = next;
+                }
+                if (late || reversals)
+                    std::printf("    flaps: sim %d closed %d base %.2f ms\n", simulating, closed, base);
+                CHECK(late == 0);
+                CHECK(reversals == 0);
+            }
+        }
+}

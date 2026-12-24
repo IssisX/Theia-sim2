@@ -1,0 +1,764 @@
+// The engine as the app drives it: launch, recording, replay, branching, slingshot and windows.
+#include <filesystem>
+
+#include "core/units.h"
+#include "engine/engine.h"
+
+#include "check.h"
+
+using namespace theia;
+
+namespace {
+
+constexpr uint32_t kParticles = 4096;
+
+// An engine drawing off screen on its own clock.
+class Rig {
+public:
+    Engine engine;
+    double now = 1, frameTime;
+
+    explicit Rig(double solverMs = 1e6, double frameTime_ = 0.05) : engine(options(solverMs)), frameTime(frameTime_) {
+        ok = engine.init({}, false);
+        if (!ok) std::printf("    %s\n", engine.error().c_str());
+        CHECK(ok);
+        if (ok) engine.attachOffscreen(320, 240, 1.0f);
+    }
+    bool ok = false;
+
+    static Engine::Options options(double solverMs) {
+        Engine::Options o;
+        o.validation = true;
+        o.autoParticles = kParticles;
+        o.settleCycles = 5;
+        o.solverMs = solverMs;
+        o.renderScale = 0.28f;
+        return o;
+    }
+    bool step() { return engine.frame(now += frameTime); }
+    void frames(int n) {
+        for (int i = 0; i < n; ++i) step();
+    }
+    template <class Done> bool until(Done done, int limit = 20000) {
+        for (int i = 0; i < limit; ++i) {
+            if (done()) return true;
+            step();
+        }
+        return false;
+    }
+    void launch() {
+        engine.post([](Engine& e) { e.start(); });
+        CHECK(until([&] { return engine.mode() == RunMode::Running; }));
+    }
+    bool runTo(double hours) {
+        return until([&] { return units::hours(engine.recorder().endTime()) >= hours; });
+    }
+    Telemetry telemetry() {
+        frames(5);  // published ten times a second
+        return engine.published().telemetry;
+    }
+    void done() { CHECK(engine.device().validationErrors() == 0); }
+};
+
+ImpactParams angled(float degrees) {
+    ImpactParams p;
+    p.particleCount = 0;  // the engine's own choice, like every other run here
+    p.angleDeg = degrees;
+    return p;
+}
+
+// Both recordings hold the same moments with the same bits, as far as both go.
+void checkSameRecording(const Recorder& a, const Recorder& b, size_t atLeast) {
+    const size_t n = std::min(a.size(), b.size());
+    CHECK(n >= atLeast);
+    size_t different = 0;
+    for (size_t i = 0; i < n; ++i)
+        different += a[i].time != b[i].time || std::memcmp(a[i].words.get(), b[i].words.get(), a.bytesPerSnapshot()) != 0;
+    std::printf("    %zu snapshots compared, %zu differ\n", n, different);
+    CHECK(different == 0);
+}
+
+}  // namespace
+
+TEST("engine/a run repeats bit for bit, however it was set up and however fast frames come") {
+    Rig a;
+    a.launch();
+    CHECK(a.runTo(0.85));
+    a.engine.waitForAnalysis();
+
+    Rig b(25.0, 0.017);  // physics in portions, a faster display
+    b.frames(3);
+    b.engine.post([](Engine& e) { e.setParams(angled(12)); });
+    b.frames(30);
+    b.engine.post([](Engine& e) { e.setParams(angled(70)); });
+    b.frames(4);
+    b.engine.post([](Engine& e) { e.setParams(angled(45)); });
+    b.launch();
+    CHECK(b.runTo(0.85));
+    b.engine.waitForAnalysis();
+
+    checkSameRecording(a.engine.recorder(), b.engine.recorder(), 25);
+    CHECK(a.engine.bookmarks().size() == 1 && b.engine.bookmarks().size() == 1);
+    if (!a.engine.bookmarks().empty() && !b.engine.bookmarks().empty())
+        CHECK(a.engine.bookmarks()[0].time == b.engine.bookmarks()[0].time);
+    a.done();
+    b.done();
+}
+
+TEST("engine/replay, scrubbing and branching") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    CHECK(e.mode() == RunMode::Paused);
+    const double end = r.telemetry().endHours, live = e.frameClock().hours;
+    CHECK(e.bookmarks().size() == 1);
+    if (e.bookmarks().empty()) return;
+    const ImpactEvent impact = e.bookmarks()[0];
+    const double impactHours = units::hours(impact.time);
+    std::printf("    impact at %.3f h, recorded to %.3f h\n", impactHours, end);
+    CHECK(impact.type == ImpactEvent::Type::PeakImpact);
+    CHECK_NEAR(impactHours, 0.72, 0.08);
+
+    // Paused, the shown moment stands still.
+    r.frames(20);
+    CHECK_NEAR(e.frameClock().hours, live, 1e-9);
+
+    e.post([](Engine& g) { g.scrubTo(0.4); });
+    CHECK_NEAR(r.telemetry().hours, 0.4, 1e-6);
+    CHECK(e.mode() == RunMode::Replay);
+    r.frames(20);
+    CHECK_NEAR(e.frameClock().hours, 0.4, 1e-6);
+
+    // Forward at double speed: 0.4 simulated hours a second, and the impact is felt in passing.
+    const uint32_t pulses = e.frameClock().pulses;
+    e.post([](Engine& g) { g.replay(2.0f); });
+    r.frames(1);
+    double from = e.frameClock().hours;
+    r.frames(10);
+    CHECK_NEAR(e.frameClock().hours - from, 10 * r.frameTime * 0.4, 1e-6);
+    CHECK(e.frameClock().pulses == pulses);
+    CHECK(r.until([&] { return e.frameClock().hours > impactHours + 0.02; }, 200));
+    CHECK(e.frameClock().pulses == pulses + 1);
+
+    e.post([](Engine& g) { g.replay(-0.5f); });
+    r.frames(1);
+    from = e.frameClock().hours;
+    r.frames(10);
+    CHECK_NEAR(e.frameClock().hours - from, -10 * r.frameTime * 0.1, 1e-6);
+    e.post([](Engine& g) { g.stopReplay(); });
+    r.frames(2);
+    from = e.frameClock().hours;
+    r.frames(10);
+    CHECK_NEAR(e.frameClock().hours, from, 1e-9);
+
+    e.post([](Engine& g) { g.scrubTo(1e6); });
+    CHECK_NEAR(r.telemetry().hours, end, 1e-6);
+    e.post([](Engine& g) { g.scrubTo(-3); });
+    CHECK_NEAR(r.telemetry().hours, 0, 1e-6);
+    e.post([](Engine& g) { g.goLive(); });
+    r.frames(2);
+    CHECK(e.mode() == RunMode::Paused);
+    CHECK_NEAR(e.frameClock().hours, live, 1e-6);
+
+    // Branch before the impact: the future is dropped, the past stays, and the impact comes again.
+    const size_t before = e.recorder().size();
+    const double drift = e.published().telemetry.energyDriftPct;
+    e.post([](Engine& g) { g.scrubTo(0.5); });
+    r.frames(2);
+    e.post([](Engine& g) { g.branchHere(); });
+    r.step();
+    CHECK(e.mode() == RunMode::Running);
+    CHECK(e.recorder().size() < before);
+    CHECK(e.bookmarks().empty());
+    CHECK_NEAR(units::hours(e.recorder().endTime()), 0.5, 0.03);
+    CHECK_NEAR(r.telemetry().branchedAtHours, 0.5, 0.03);
+    CHECK(r.runTo(1.0));
+    e.waitForAnalysis();
+    CHECK(e.bookmarks().size() == 1);
+    if (!e.bookmarks().empty()) CHECK_NEAR(units::hours(e.bookmarks()[0].time), impactHours, 0.05);
+    const Telemetry t = r.telemetry();
+    std::printf("    energy drift %.4f %% before the branch, %.4f %% after it\n", drift, t.energyDriftPct);
+    CHECK_LT(std::abs(t.energyDriftPct), 0.3);
+    for (size_t i = 1; i < e.recorder().size(); ++i) CHECK(e.recorder()[i].time > e.recorder()[i - 1].time);
+
+    e.post([](Engine& g) { g.reset(); });
+    r.frames(3);
+    CHECK(e.mode() == RunMode::Staged);
+    CHECK(r.telemetry().hours == 0);
+    r.done();
+}
+
+namespace {
+
+// What a user would compare by eye: the same moment seen from above, whatever the camera did before.
+std::vector<uint8_t> seenFromAbove(Rig& r, double hours) {
+    r.engine.post([=](Engine& e) {
+        e.snap(CameraSnap::Top);
+        e.scrubTo(hours);
+    });
+    r.frames(120);  // the camera takes its time
+    return r.engine.readPixels();
+}
+
+double meanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    double sum = 0;
+    for (size_t i = 0; i < a.size(); ++i) sum += std::abs(int(a[i]) - int(b[i]));
+    return a.size() == b.size() ? sum / double(a.size()) : 255;
+}
+
+// Out of the engine, through a file that is gone before the run is used, as if the app had been closed in between.
+SavedRun throughFile(Rig& r) {
+    SavedRun run;
+    r.engine.post([&](Engine& e) { run = e.capture(); });
+    r.step();
+    CHECK(!run.moments.empty());
+    const std::string path = (std::filesystem::temp_directory_path() / "theia-engine-test.run").string();
+    std::atomic<float> progress;
+    CHECK(writeRun(path, std::move(run), progress) == RunFile::Ok);
+    CHECK(readRun(path, run) == RunFile::Ok);
+    std::filesystem::remove(path);
+    return run;
+}
+
+void open(Rig& r, const SavedRun& run) {
+    r.engine.post([=](Engine& e) { e.open(run); });
+    r.step();
+}
+
+}  // namespace
+
+TEST("engine/a saved run opens as it was left, whatever the app was doing, and goes on") {
+    Rig a;
+    a.engine.post([](Engine& e) { e.setParams(angled(40)); });
+    a.launch();
+    CHECK(a.runTo(1.0));
+    a.engine.post([](Engine& e) { e.pause(); });
+    a.frames(3);
+    const SavedRun run = throughFile(a);
+    const Published left = a.engine.published();
+    const double end = left.result.hours;
+    const size_t moments = a.engine.recorder().size();
+    CHECK(end >= 1.0 && left.telemetry.mode == RunMode::Paused && a.engine.bookmarks().size() == 1);
+    CHECK_NEAR(left.telemetry.endHours, end, 1e-9);  // what was saved ends where the run stands
+    const std::vector<uint8_t> middle = seenFromAbove(a, 0.65), after = seenFromAbove(a, 0.9);
+    CHECK(meanDifference(middle, after) > 1);
+
+    auto check = [&](Rig& r, const char* where) {
+        const Published p = r.engine.published();
+        const Telemetry &t = p.telemetry, &l = left.telemetry;
+        CHECK(t.mode == RunMode::Paused && !t.playing);
+        CHECK_NEAR(t.hours, end, 1e-9);
+        CHECK_NEAR(t.endHours, end, 1e-9);
+        CHECK_NEAR(p.result.hours, end, 1e-9);
+        CHECK(t.particles == kParticles && p.params.particleCount == kParticles && p.params.angleDeg == 40);
+        CHECK(r.engine.recorder().size() == moments && p.bookmarks.size() == 1 && p.bodies.size() == left.bodies.size());
+        CHECK(t.outcome.diskMassLunar == l.outcome.diskMassLunar && p.result.peakTempK == left.result.peakTempK);
+        CHECK(t.energyDriftPct == left.result.energyDriftPct);
+        r.frames(30);  // paused: the solver has taken the particles in, and nothing moves
+        const Published q = r.engine.published();
+        CHECK_NEAR(q.telemetry.hours, end, 1e-6);
+        CHECK_NEAR(q.telemetry.energyDriftPct, l.energyDriftPct, 0.02);
+        CHECK_NEAR(q.telemetry.maxSpeedKms, l.maxSpeedKms, 0.05);
+        const double d1 = meanDifference(seenFromAbove(r, 0.65), middle), d2 = meanDifference(seenFromAbove(r, 0.9), after);
+        std::printf("    %s: the pictures differ by %.4f and %.4f of 255 on average\n", where, d1, d2);
+        CHECK_LT(d1, 0.05);
+        CHECK_LT(d2, 0.05);
+        r.engine.post([](Engine& e) { e.goLive(); });
+        r.frames(3);
+        CHECK(r.engine.mode() == RunMode::Paused);
+        CHECK_NEAR(r.engine.frameClock().hours, end, 1e-6);
+        const SavedRun again = throughFile(r);  // saved once more without going on: the same run
+        CHECK(again.moments.size() == run.moments.size() && again.moments.back().time == run.moments.back().time);
+    };
+
+    // In the same app, back at the start with other settings.
+    a.engine.post([](Engine& e) { e.reset(); });
+    a.step();
+    a.engine.post([](Engine& e) { e.setParams(angled(10)); });
+    a.frames(3);
+    CHECK(a.engine.mode() == RunMode::Staged);
+    open(a, run);
+    check(a, "after a reset");
+
+    // In the middle of another run, with another number of particles.
+    Rig b;
+    b.engine.post([](Engine& e) {
+        ImpactParams p = angled(20);
+        p.particleCount = 2 * kParticles;
+        e.setParams(p);
+    });
+    b.launch();
+    CHECK(b.runTo(0.05));
+    CHECK(b.telemetry().particles == 2 * kParticles);
+    open(b, run);
+    check(b, "over another run");
+
+    // It goes on like any run: no second first impact, the books still balance, one recording.
+    const double drift = left.telemetry.energyDriftPct;
+    b.engine.post([](Engine& e) { e.resume(); });
+    CHECK(b.runTo(end + 0.6));
+    b.engine.post([](Engine& e) { e.pause(); });
+    b.frames(3);
+    b.engine.waitForAnalysis();
+    const Telemetry on = b.telemetry();
+    std::printf("    from %.2f h to %.2f h, energy drift %.4f %% then %.4f %%\n", end, on.endHours, drift, on.energyDriftPct);
+    CHECK_LT(std::abs(on.energyDriftPct - drift), 0.1);
+    size_t impacts = 0;
+    for (const ImpactEvent& e : b.engine.bookmarks()) impacts += e.type == ImpactEvent::Type::PeakImpact;
+    CHECK(impacts == 1);
+    const Recorder& r = b.engine.recorder();
+    CHECK(r.size() > moments + 10 && r.startTime() == 0);
+    for (size_t i = 1; i < r.size(); ++i) CHECK(r[i].time > r[i - 1].time);
+
+    // Saved again, now from its old file and new moments, and while an earlier moment is shown.
+    b.engine.post([](Engine& e) { e.scrubTo(0.8); });
+    b.frames(3);
+    open(a, throughFile(b));
+    CHECK(a.engine.mode() == RunMode::Replay);
+    CHECK_NEAR(a.engine.published().telemetry.hours, 0.8, 1e-6);
+    CHECK(a.engine.recorder().size() == r.size());
+    CHECK_NEAR(a.engine.recorder().endTime(), r.endTime(), 1e-9);
+    a.engine.post([](Engine& e) { e.branchHere(); });
+    CHECK(a.runTo(0.95));
+    CHECK_LT(std::abs(a.telemetry().energyDriftPct), 0.3);
+
+    a.engine.post([](Engine& e) { e.reset(); });
+    a.launch();
+    CHECK(a.runTo(0.05));
+    a.done();
+    b.done();
+}
+
+TEST("engine/saving does not change the run, and there is nothing to save before the start") {
+    Rig a;
+    a.launch();
+    CHECK(a.runTo(0.85));
+    a.engine.waitForAnalysis();
+
+    Rig b(25.0, 0.017);
+    SavedRun run;
+    b.engine.post([&](Engine& e) { run = e.capture(); });
+    b.step();
+    CHECK(run.moments.empty());
+    b.engine.post([](Engine& e) { e.open({}); });
+    b.step();
+    CHECK(b.engine.mode() == RunMode::Staged);
+    b.launch();
+    size_t extra = 0;
+    for (double at : {0.0, 0.2, 0.5}) {
+        CHECK(b.runTo(at));
+        b.frames(2);
+        const size_t before = b.engine.recorder().size();
+        run = b.engine.capture(false);  // only what is recorded: the GPU has nothing to do with it
+        CHECK(run.moments.size() == before && b.engine.recorder().size() == before);
+        b.engine.post([&](Engine& e) { run = e.capture(); });
+        b.step();
+        CHECK(b.engine.mode() == RunMode::Running);
+        CHECK(run.moments.size() >= before && run.moments.back().time == b.engine.recorder().endTime());
+        extra += run.moments.size() - before;
+    }
+    CHECK(b.runTo(0.85));
+    b.engine.waitForAnalysis();
+    const Recorder &r = a.engine.recorder(), &q = b.engine.recorder();
+    size_t found = 0, different = 0;
+    for (size_t i = 0; i < r.size(); ++i)
+        for (size_t k = 0; k < q.size(); ++k)
+            if (r[i].time == q[k].time) {
+                ++found;
+                different += std::memcmp(r[i].words.get(), q[k].words.get(), r.bytesPerSnapshot()) != 0;
+            }
+    std::printf("    %zu of %zu moments found again, %zu differ, %zu more from saving\n", found, r.size(), different, extra);
+    CHECK(found + 1 >= r.size() && different == 0);
+    CHECK(a.engine.bookmarks().size() == 1 && b.engine.bookmarks().size() == 1);
+    a.done();
+    b.done();
+}
+
+TEST("engine/a GPU that gives up ends a run, but what is recorded of it goes on elsewhere") {
+    Rig a(25.0, 0.017);
+    a.launch();
+    CHECK(a.runTo(0.3));
+    a.engine.device().done(VK_ERROR_DEVICE_LOST, "a test");
+    CHECK(!a.step() && a.engine.mode() == RunMode::Paused);
+    CHECK(!a.engine.published().failure.empty());
+    const size_t moments = a.engine.recorder().size();
+    const double end = a.engine.recorder().endTime();
+    for (int i = 0; i < 5; ++i) CHECK(!a.step());
+    const SavedRun run = throughFile(a);
+    CHECK(run.moments.size() == moments && run.moments.back().time == end);
+
+    Rig b;
+    open(b, run);
+    CHECK(b.engine.mode() == RunMode::Paused && b.engine.published().failure.empty());
+    b.engine.post([](Engine& e) { e.resume(); });
+    CHECK(b.runTo(0.6));
+    CHECK_LT(std::abs(b.telemetry().energyDriftPct), 0.1);
+    b.done();
+}
+
+TEST("engine/the slingshot aims and launches") {
+    Rig r;
+    Engine& e = r.engine;
+    r.frames(5);
+    const Vec3d start = e.staging().impactor.pos;
+    const Published first = e.published();
+    CHECK(!first.params.custom);
+
+    e.post([](Engine& g) { g.setAiming(true); });
+    r.frames(3);
+    float x = 0, y = 0, depth = 0;
+    CHECK(e.camera().matrices().project(toFloat(e.staging().impactor.pos), x, y, depth));
+    e.post([=](Engine& g) { g.touchDown(x, y); });
+    r.step();
+    for (int i = 1; i <= 5; ++i) {
+        e.post([=](Engine& g) { g.touchMove(x + 6.0f * float(i), y - 4.0f * float(i)); });
+        r.step();
+    }
+    e.post([](Engine& g) { g.touchUp(0, 0); });
+    r.frames(6);
+    const Published pulled = e.published();
+    CHECK(pulled.params.custom);
+    CHECK_LT(length(e.staging().impactor.pos - start), 1e-3);  // pulling sets the speed, not the place
+    const Vec3f v = pulled.params.customVel;
+    std::printf("    pulled to %.2f %.2f %.2f code units, %s\n", v.x, v.y, v.z, pulled.hits ? "hits" : "misses");
+    CHECK(length(v) > 0.05f);
+
+    // The other tool carries Theia itself.
+    e.post([](Engine& g) { g.setAimTool(AimTool::Move); });
+    r.step();
+    CHECK(e.camera().matrices().project(toFloat(e.staging().impactor.pos), x, y, depth));
+    e.post([=](Engine& g) {
+        g.touchDown(x, y);
+        g.touchMove(x + 30, y);
+        g.touchUp(0, 0);
+    });
+    r.frames(6);
+    CHECK(length(e.staging().impactor.pos - start) > 0.1);
+
+    // An aimed run launches like any other, and settings are locked while it goes.
+    e.post([](Engine& g) { g.setAiming(false); });
+    r.launch();
+    const ImpactParams aimed = e.published().params;
+    e.post([](Engine& g) { g.setParams(angled(3)); });
+    CHECK(r.runTo(0.1));
+    CHECK(e.published().params.custom == aimed.custom);
+    CHECK(e.published().params.angleDeg == aimed.angleDeg);
+    r.done();
+}
+
+// A cycle of physics at 250,000 particles takes a phone several pictures, and whoever moves a slider looks at it meanwhile.
+TEST("engine/changed planets are in the next picture, and the solver waits until nobody changes them") {
+    Rig r;
+    Engine& e = r.engine;
+    auto rested = [&] {
+        for (int i = 0; i < 2000 && r.step(); ++i) {}
+        return e.readPixels();
+    };
+    rested();
+    e.post([](Engine& g) {
+        g.setOverlays(0);
+        g.pinch(1, 0, 0);  // a camera held by hand stays at Earth and does not look for a better place
+    });
+    auto apart = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        double sum = 0;
+        for (size_t i = 0; i < a.size(); ++i) sum += std::abs(int(a[i]) - int(b[i]));
+        return sum;
+    };
+    const auto before = rested();
+    CHECK(e.published().telemetry.settling == 1.0);
+    ImpactParams p = angled(45);
+    for (int i = 1; i <= 12; ++i) {
+        p.massRatio = 0.13f + 0.02f * float(i);
+        p.coreFraction = 0.30f + 0.02f * float(i);
+        e.post([p](Engine& g) { g.setParams(p); });
+        r.step();
+    }
+    const auto next = e.readPixels();
+    CHECK(e.published().telemetry.settling == 0.0);
+    const auto after = rested();
+    CHECK(e.published().telemetry.settling == 1.0);
+    std::printf("    the next picture is %.1f %% of the way there\n", 100 * (1 - apart(next, after) / apart(before, after)));
+    CHECK_LT(apart(next, after), 0.15 * apart(before, after));
+    r.done();
+}
+
+TEST("engine/the first picture stands still, with the panels where they are") {
+    Rig r;
+    r.engine.post([](Engine& e) { e.setInsets(60, 0, 0, 80); });
+    r.step();
+    const CameraMatrices first = r.engine.camera().matrices();
+    r.frames(20);
+    const CameraMatrices later = r.engine.camera().matrices();
+    std::printf("    zoom %.3f, then %.3f; middle at %.3f %.3f, then %.3f %.3f\n", first.projScale, later.projScale, first.offsetX, first.offsetY,
+                later.offsetX, later.offsetY);
+    CHECK(first.projScale == later.projScale && first.offsetX == later.offsetX && first.offsetY == later.offsetY);
+    r.done();
+}
+
+TEST("engine/fingers on the screen before there is a picture change nothing") {
+    Rig a, b;
+    b.engine.post([](Engine& e) {
+        e.touchDown(20, 20);
+        e.touchMove(300, 200);
+        e.touchUp(4000, -3000);
+        e.pinch(0.3f, 120, -80);
+        e.touchDown(20, 20);
+        e.touchMove(200, 100);
+    });
+    a.frames(20);
+    b.frames(20);
+    const CameraPose p = a.engine.camera().pose(), q = b.engine.camera().pose();
+    std::printf("    camera %.3f R away, %.3f R beside where it belongs, turned by %.3f\n", q.distance, length(q.target - p.target), q.yaw - p.yaw);
+    CHECK(q.distance == p.distance && length(q.target - p.target) == 0 && q.yaw == p.yaw && q.pitch == p.pitch);
+    // The finger that is still down takes the camera along from where it is by then.
+    b.engine.post([](Engine& e) { e.touchMove(210, 100); });
+    b.frames(40);
+    CHECK_NEAR(b.engine.camera().pose().yaw - p.yaw, -10 * 3.6 / 240, 1e-3);
+    a.done();
+    b.done();
+}
+
+TEST("engine/a camera button pressed before there is a picture counts as soon as there is one") {
+    for (const CameraSnap s : {CameraSnap::Impact, CameraSnap::Disk, CameraSnap::Edge}) {
+        Rig early, late;
+        early.engine.post([=](Engine& e) { e.snap(s); });
+        early.frames(8);
+        late.frames(8);
+        late.engine.post([=](Engine& e) { e.snap(s); });
+        late.frames(60);
+        const CameraPose p = early.engine.camera().pose(), q = late.engine.camera().pose();
+        std::printf("    button %d: %.3f R away and %.3f, %.4f R apart\n", int(s), p.distance, q.distance, length(p.target - q.target));
+        CHECK_NEAR(p.distance, q.distance, 0.01);
+        CHECK(length(p.target - q.target) < 0.01);
+        CHECK_NEAR(p.yaw, q.yaw, 0.01);
+        CHECK_NEAR(p.pitch, q.pitch, 0.01);
+        CHECK(early.engine.published().camera == s);
+        early.done();
+        late.done();
+    }
+}
+
+TEST("engine/a window can come, change size and go") {
+    Engine e(Rig::options(1e6));
+    const bool ok = e.init({VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME}, true);
+    CHECK(ok);
+    if (!ok) return;
+    const auto create = reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(
+        vkGetInstanceProcAddr(e.device().instance(), "vkCreateHeadlessSurfaceEXT"));
+    auto surface = [&] {
+        const VkHeadlessSurfaceCreateInfoEXT ci{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
+        VkSurfaceKHR s = VK_NULL_HANDLE;
+        CHECK(create(e.device().instance(), &ci, nullptr, &s) == VK_SUCCESS);
+        return s;
+    };
+    double now = 1;
+    auto frames = [&](int n) {
+        for (int i = 0; i < n; ++i) e.frame(now += 0.02);
+    };
+    frames(2);  // nothing to draw into yet
+    e.attachSurface(surface(), 320, 240, 1.0f);
+    frames(8);
+    e.resize(500, 200, 1.5f);  // unfolded
+    frames(8);
+    e.detachSurface();  // in the background
+    frames(3);
+    e.attachSurface(surface(), 240, 320, 1.0f);
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 400 && e.mode() != RunMode::Running; ++i) frames(1);
+    CHECK(e.mode() == RunMode::Running);
+    frames(20);
+    CHECK(e.frameClock().hours > 0);
+    CHECK(e.published().failure.empty());
+    CHECK(e.device().validationErrors() == 0);
+}
+
+namespace {
+
+// An engine with a window that can be taken away, as when the user leaves the app.
+class WindowRig {
+public:
+    Engine engine;
+    double now = 1;
+    bool ok = false;
+
+    explicit WindowRig(const Engine::Options& o) : engine(o) {
+        ok = engine.init({VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME}, true);
+        CHECK(ok);
+        if (ok) come();
+    }
+    void come() {
+        const auto create = reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(
+            vkGetInstanceProcAddr(engine.device().instance(), "vkCreateHeadlessSurfaceEXT"));
+        const VkHeadlessSurfaceCreateInfoEXT ci{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
+        VkSurfaceKHR s = VK_NULL_HANDLE;
+        CHECK(create(engine.device().instance(), &ci, nullptr, &s) == VK_SUCCESS);
+        engine.post([](Engine& e) { e.setBackground(false); });
+        engine.attachSurface(s, 320, 240, 1.0f);
+    }
+    void leave() {
+        engine.post([](Engine& e) { e.setBackground(true); });
+        engine.detachSurface();
+    }
+    bool step() { return engine.frame(now += 0.02); }
+    template <class Done> bool until(Done done, int limit = 60000) {
+        for (int i = 0; i < limit; ++i) {
+            if (done()) return true;
+            step();
+        }
+        return false;
+    }
+    double hours() const { return units::hours(engine.recorder().endTime()); }
+};
+
+}  // namespace
+
+TEST("engine/a run goes on bit for bit without a window, and the picture is there again at once") {
+    Rig seen;
+    seen.launch();
+    CHECK(seen.runTo(0.85));
+    seen.engine.waitForAnalysis();
+
+    Engine::Options o = Rig::options(0);  // the app's own portions
+    o.renderScale = 0;
+    WindowRig r(o);
+    if (!r.ok) return;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.start(); });
+    r.step();
+    r.leave();  // while the bodies still settle
+    CHECK(r.until([&] { return r.hours() >= 0.3; }));
+    CHECK(e.mode() == RunMode::Running && e.rest() == 0);
+    e.setSpeed(0.05f);  // the pace is for watching
+    r.come();
+    // From where the run is, not from the last recorded moment: how far it is past that depends on
+    // how much a computer gets done in one portion.
+    const double back = e.frameClock().hours;
+    CHECK(back > r.hours() - 0.03);
+    r.step();
+    CHECK_NEAR(e.frameClock().hours, back, 0.03);
+    double last = e.frameClock().hours;
+    for (int i = 0; i < 25; ++i) {  // half a second of watching at a twentieth of normal pace
+        r.step();
+        CHECK(e.frameClock().hours >= last);
+        last = e.frameClock().hours;
+    }
+    CHECK_LT(last - back, 0.03);
+    r.leave();
+    CHECK(r.until([&] { return r.hours() >= 0.85; }));
+    e.waitForAnalysis();
+    checkSameRecording(seen.engine.recorder(), e.recorder(), 25);
+    CHECK(e.bookmarks().size() == 1);
+
+    // Without permission to go on, a run without a window stands still.
+    e.post([](Engine& g) { g.setBackground(false); });
+    CHECK(!r.step());
+    const double still = r.hours();
+    for (int i = 0; i < 20; ++i) CHECK(!r.step());
+    CHECK(r.hours() == still && e.mode() == RunMode::Running);
+    seen.done();
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("engine/a run in the background respects heat, pauses when told and ends by itself") {
+    Engine::Options o = Rig::options(1e-3);  // one slice of work at a time, however fast this computer is
+    o.renderScale = 0;
+    o.backgroundHours = 0.6;
+    WindowRig r(o);
+    if (!r.ok) return;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.start(); });
+    r.step();
+    r.leave();
+    CHECK(r.step() && e.published().telemetry.launchPending);
+    e.post([](Engine& g) { g.pause(); });  // Stop, before the run has even begun
+    for (int i = 0; i < 20; ++i) CHECK(!r.step());
+    CHECK(e.mode() == RunMode::Staged && !e.published().telemetry.launchPending);
+    r.come();
+    e.post([](Engine& g) { g.start(); });
+    CHECK(r.until([&] { return e.mode() == RunMode::Running; }));
+    r.leave();
+    CHECK(r.until([&] { return r.hours() > 0.03; }));
+
+    e.post([](Engine& g) { g.setThermal(kThermalSevere); });
+    for (int i = 0; i < 60; ++i) r.step();
+    CHECK(e.rest() > 0);
+    e.post([](Engine& g) { g.setThermal(kThermalEmergency); });
+    CHECK(r.step());  // asks to be looked at again
+    CHECK(e.rest() >= 1);
+    for (int i = 0; i < 5; ++i) r.step();
+    const double held = r.hours();
+    for (int i = 0; i < 20; ++i) r.step();
+    CHECK(r.hours() == held && e.mode() == RunMode::Running);
+    e.post([](Engine& g) { g.setThermal(kThermalNone); });
+
+    // It pauses at the full 0.6 hours and says so.
+    CHECK(r.until([&] { return e.mode() == RunMode::Paused; }));
+    CHECK(!r.step());
+    CHECK_NEAR(e.published().telemetry.hours, 0.6, 0.02);
+    CHECK(e.published().telemetry.mode == RunMode::Paused);
+
+    // Resumed and left again it goes to the next one, unless told to stop.
+    r.come();
+    e.post([](Engine& g) { g.resume(); });
+    for (int i = 0; i < 5; ++i) r.step();
+    r.leave();
+    CHECK(r.until([&] { return r.hours() > 0.65; }));
+    CHECK(e.mode() == RunMode::Running);
+    e.post([](Engine& g) { g.pause(); });
+    CHECK(!r.step());
+    CHECK(e.mode() == RunMode::Paused);
+    const double stopped = r.hours();
+    CHECK(!r.step());
+    CHECK(r.hours() == stopped);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("engine/liquid skin and cut open change the picture, in every view and softness, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) {
+        g.scrubTo(0.95);
+        g.setOverlays(0);
+    });
+    r.frames(400);  // the last thousandths of the camera's way there
+    auto shows = [&](bool liquid, bool cut) {
+        e.post([=](Engine& g) {
+            g.setLiquidSkin(liquid);
+            g.setCutOpen(cut);
+        });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    auto covered = [](const std::vector<uint8_t>& px) {
+        size_t n = 0;
+        for (size_t i = 0; i < px.size(); i += 4) n += px[i] + px[i + 1] + px[i + 2] > 30;
+        return double(n);
+    };
+    auto closes = [](double more) { return more >= 0.99 && more < 1.25; };
+    for (uint32_t view : {VIEW_THERMAL, VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE})
+        for (float softness : {0.0f, 0.5f, 1.0f}) {
+            e.post([=](Engine& g) {
+                g.setViewMode(view);
+                g.setSoftness(softness);
+            });
+            const auto plain = shows(false, false), liquid = shows(true, false), cut = shows(false, true), both = shows(true, true);
+            CHECK(shows(false, false) == plain);
+            CHECK((liquid == plain) == (softness == 1.0f));  // where only glow is left, there are no balls to close
+            CHECK((both == cut) == (softness == 1.0f));
+            // The skin closes the gaps between the balls and stays where they are.
+            CHECK(closes(covered(liquid) / covered(plain)));
+            CHECK(covered(cut) < covered(plain));
+            CHECK(covered(cut) > 0.3 * covered(plain));
+            CHECK(closes(covered(both) / covered(cut)));
+        }
+    r.done();
+}

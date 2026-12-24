@@ -1,0 +1,23 @@
+#version 460
+// First half-kick and drift (kick-drift-kick leapfrog), plus full-step predictions for the force
+// pass. The first step of a cycle (pc.a = 1) also applies gravity for the first half of the cycle.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= cfg.n) return;
+    float dt = st.dt;
+    bool opens = pc.a == 1u;
+    vec4 a = acc[i];
+    vec4 v = vel[i] + 0.5 * dt * a;
+    if (opens) v.xyz += st.openKick * grav[i].xyz;
+    v.w = max(v.w, 0.0);
+    if (opens) ledger[i] = 0.0;
+    pos[i].xyz += dt * v.xyz;
+    vel[i] = v;
+
+    float h = pred[i].w * clamp(1.0 + dt * aux[i].z / 3.0, 0.85, 1.15);
+    pred[i] = vec4(v.xyz + 0.5 * dt * a.xyz, clamp(h, cfg.hFloor, cfg.hMax));
+    aux[i].x = max(v.w + 0.5 * dt * a.w, 0.0);
+}

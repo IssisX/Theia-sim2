@@ -1,0 +1,474 @@
+#include "engine/scene.h"
+
+#include <cstdio>
+
+#include "core/units.h"
+
+namespace theia {
+namespace {
+
+constexpr Color kInk = rgb(0xEAF0F3), kMuted = rgb(0x9FB0BA), kAmber = rgb(0xF4B63F), kCyan = rgb(0x67D6F5),
+                kBlue = rgb(0x6FA6FF), kRust = rgb(0xF2794B);
+
+template <class... Args> std::string format(const char* f, Args... args) {
+    char buffer[96];
+    std::snprintf(buffer, sizeof buffer, f, args...);
+    return buffer;
+}
+
+Color bodyColor(ClumpKind k) {
+    switch (k) {
+        case ClumpKind::Earth: return kInk;
+        case ClumpKind::Impactor: return kAmber;
+        case ClumpKind::MoonSeed: return kCyan;
+        case ClumpKind::Escaping: return kBlue;
+        default: return rgb(0xD5C6B0);
+    }
+}
+
+SceneBody bodyFrom(const Clump& c, uint32_t slot, uint32_t ordinal) {
+    SceneBody b;
+    b.id = c.id;
+    b.kind = c.kind;
+    b.slot = slot;
+    b.ordinal = ordinal;
+    b.pos = toFloat(c.pos);
+    b.vel = toFloat(c.vel);
+    b.radius = float(c.radius);
+    b.massLunar = c.mass / units::kLunarMass;
+    b.distance = c.distance;
+    b.orbit = c.orbit;
+    return b;
+}
+
+void applyOutcome(Scene& s, const Outcome& o) {
+    s.planetMass = o.planetMass;
+    s.planetRadius = float(o.planetRadius);
+    s.roche = float(o.rocheLimit);
+    s.extent = float(o.extent);
+}
+
+struct Box { float x0, y0, x1, y1; };
+
+// Text laid out around what is already there, in the part of the picture no panel covers.
+class Tags {
+public:
+    explicit Tags(DrawList& d) : d_(d), taken_{{0, 0, d.camera().cornerX, d.camera().cornerY}} {}
+
+    // Whether a point is in that part, or at most `margin` pixels outside it.
+    bool sees(float x, float y, float marginX, float marginY) const {
+        const CameraMatrices& c = d_.camera();
+        return x >= c.freeL - marginX && x <= c.freeR + marginX && y >= c.freeT - marginY && y <= c.freeB + marginY;
+    }
+    // The way a box has to move to lie in it.
+    Vec3f inward(const Box& b) const {
+        const CameraMatrices& c = d_.camera();
+        const float m = d_.dp(4);
+        return {std::max(c.freeL + m - b.x0, std::min(0.0f, c.freeR - m - b.x1)),
+                std::max(c.freeT + m - b.y0, std::min(0.0f, c.freeB - m - b.y1)), 0};
+    }
+    bool fits(const Box& b) const {
+        const Vec3f out = inward(b);
+        return out.x == 0 && out.y == 0 && std::none_of(taken_.begin(), taken_.end(), [&](const Box& t) {
+                   return b.x0 < t.x1 && b.x1 > t.x0 && b.y0 < t.y1 && b.y1 > t.y0;
+               });
+    }
+    void take(const Box& b) { taken_.push_back(b); }
+    // A drawn line. What is placed after it stays off it.
+    void takeLine(const Vec3f& from, const Vec3f& to) {
+        float ax, ay, bx, by, depth;
+        if (!d_.camera().project(from, ax, ay, depth) || !d_.camera().project(to, bx, by, depth)) return;
+        const float half = d_.dp(4);
+        const int n = std::clamp(int(std::hypot(bx - ax, by - ay) / (2 * half)), 1, 64);
+        for (int i = 0; i <= n; ++i) {
+            const float x = std::lerp(ax, bx, float(i) / float(n)), y = std::lerp(ay, by, float(i) / float(n));
+            take({x - half, y - half, x + half, y + half});
+        }
+    }
+
+    // Tags cover neither bodies nor each other as long as there is room elsewhere.
+    void addBody(float x, float y, float r) { bodies_.push_back({x, y, r}); }
+    bool clear(const Box& b) const {
+        return fits(b) && std::none_of(bodies_.begin(), bodies_.end(), [&](const Vec3f& c) {
+                   return std::hypot(c.x - std::clamp(c.x, b.x0, b.x1), c.y - std::clamp(c.y, b.y0, b.y1)) < c.z;
+               });
+    }
+
+    // Centers the text on the first wish that is free, otherwise on the first one, pushed inside.
+    void put(std::initializer_list<Vec3f> wishes, const std::string& s, float size, const Color& c) {
+        const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
+        auto box = [&](const Vec3f& p) { return Box{p.x - w, p.y - h, p.x + w, p.y + h}; };
+        Vec3f at = *wishes.begin();
+        if (!sees(at.x, at.y, w, h)) return;
+        for (const Vec3f& p : wishes)
+            if (fits(box(p))) {
+                at = p;
+                break;
+            }
+        at = at + inward(box(at));
+        take(box(at));
+        d_.text(at.x, at.y, s, size, c, Align::Center);
+    }
+
+private:
+    DrawList& d_;
+    std::vector<Box> taken_;
+    std::vector<Vec3f> bodies_;  // center and radius in pixels
+};
+
+// Name tag tied to the body's limb by a short leader. It stays where it was in the previous frame
+// for as long as it covers nothing there, so tags do not hop around while bodies pass each other.
+void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory) {
+    float x, y, depth;
+    const CameraMatrices& cam = d.camera();
+    if (!cam.project(b.pos, x, y, depth)) return;
+    if (!tags.sees(x, y, d.dp(40), d.dp(40))) return;
+    const float r = std::min(b.radius / cam.pixelSize(depth), cam.height);
+    const Color c = bodyColor(b.kind);
+    const std::string name = bodyName(b.kind, b.ordinal);
+    const bool earth = b.kind == ClumpKind::Earth;
+    const std::string detail = earth ? "" : format(b.massLunar >= 0.095 ? "%.2f lunar masses" : "%.3f lunar masses", b.massLunar);
+    const float size = 11.0f, small = 9.0f, line = d.dp(8);
+    const float w = std::max(d.textWidth(name, size), d.textWidth(detail, small)) + d.dp(12), h = d.dp(earth ? 15 : 27);
+    const float outward = x >= awayFrom ? 1.0f : -1.0f;
+
+    // The leader starts on the limb, or outside the corner brackets of a tracked body.
+    const float limb = tracked ? r + d.dp(9) : r * 0.7071f;
+    struct Place { float side, ax, ay, ex, ey; };
+    auto place = [&](int k) {
+        const float side = k & 1 ? -outward : outward, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(k & 4 ? 30 : 12);
+        const float ax = x + side * limb, ay = y + up * limb;
+        return Place{side, ax, ay, ax + side * reach, ay + up * reach};
+    };
+    auto boxOf = [&](const Place& p) {
+        return Box{p.side > 0 ? p.ex : p.ex - w, p.ey - line, p.side > 0 ? p.ex + w : p.ex, p.ey - line + h};
+    };
+    // Close to the edge a tag is pushed back into view.
+    auto pushed = [&](int k) {
+        Place p = place(k);
+        const Vec3f push = tags.inward(boxOf(p));
+        p.ex += push.x;
+        p.ey += push.y;
+        return p;
+    };
+    auto cost = [&](int k) {
+        return tags.clear(boxOf(place(k))) ? 0 : tags.clear(boxOf(pushed(k))) ? 1 : tags.fits(boxOf(place(k))) ? 2 : 3;
+    };
+    int pick = memory ? *memory & 7 : 0;
+    if (int best = cost(pick); best > 1)
+        for (int k = 0; k < 8; ++k)
+            if (const int c = cost(k); c < best) {
+                best = c;
+                pick = k;
+            }
+    if (memory) *memory = uint8_t(pick);
+    const Place p = pushed(pick);
+    tags.take(boxOf(p));
+    d.line2d(p.ax, p.ay, p.ex, p.ey, c.withAlpha(0.8f), 1.0f);
+    d.line2d(p.ex, p.ey, p.ex + p.side * d.dp(5), p.ey, c.withAlpha(0.8f), 1.0f);
+    const Align align = p.side > 0 ? Align::Left : Align::Right;
+    d.text(p.ex + p.side * d.dp(9), p.ey, name, size, c, align);
+    if (!earth) d.text(p.ex + p.side * d.dp(9), p.ey + d.dp(12), detail, small, kMuted, align);
+    if (tracked) {
+        const float q = r + d.dp(7), t = std::min(d.dp(9), q * 0.6f);
+        for (int k = 0; k < 4; ++k) {  // corner brackets
+            const float sx = k & 1 ? 1.0f : -1.0f, sy = k & 2 ? 1.0f : -1.0f;
+            d.line2d(x + sx * q, y + sy * q, x + sx * (q - t), y + sy * q, c, 1.5f);
+            d.line2d(x + sx * q, y + sy * q, x + sx * q, y + sy * (q - t), c, 1.5f);
+        }
+    }
+}
+
+void gridNumbers(DrawList& d) {
+    const Color c = rgb(0x8FA6B2, 0.9f);
+    const CameraMatrices& cam = d.camera();
+    float x0, y0, x1, y1, depth;
+    for (int axis = 0; axis < 2; ++axis) {
+        auto at = [axis](float v) { return axis ? Vec3f{0, v, 0} : Vec3f{v, 0, 0}; };
+        for (int k = -5; k <= 5; ++k) {
+            if (k == 0) continue;
+            const float v = float(k) * 10.0f;
+            if (!cam.project(at(v), x0, y0, depth) || !cam.project(at(v * 0.8f), x1, y1, depth)) continue;
+            const float gap = std::hypot(x1 - x0, y1 - y0);  // on-screen size of two grid units
+            const float fade = std::clamp((gap / d.dp(1) - 5.0f) / 8.0f, 0.0f, 1.0f);
+            if (fade <= 0.0f || (k % 2 && std::abs(k) != 5 && gap < d.dp(10))) continue;
+            const std::string s = format("%s%d%s", v < 0 ? "^" : "+", std::abs(int(v)), std::abs(k) == 5 ? " R\x7F" : "");
+            d.text(x0, y0 + d.dp(9), s, 9.0f, c.withAlpha(fade), Align::Center, 0.6f);
+        }
+    }
+}
+
+// Where a body is between two moments that know its place and its speed.
+Vec3f between(const Vec3f& p0, const Vec3f& v0, const Vec3f& p1, const Vec3f& v1, float t, float duration) {
+    const float t2 = t * t, t3 = t2 * t;
+    return p0 * (2 * t3 - 3 * t2 + 1) + v0 * ((t3 - 2 * t2 + t) * duration) + p1 * (3 * t2 - 2 * t3) + v1 * ((t3 - t2) * duration);
+}
+
+void trails(DrawList& d, const ScenePaint& p) {
+    constexpr size_t kWindow = 72;
+    const Recorder& h = *p.history;
+    if (h.size() < 2 || !p.scene.hasEarth()) return;
+    const size_t end = h.indexAt(p.scene.time), begin = end + 1 > kWindow ? end + 1 - kWindow : 0;
+    const SceneBody& earth = p.scene.earth();
+    // The old end moves on with the time shown, not in jumps from one recorded moment to the next.
+    double oldest = h[begin].time;
+    if (begin > 0) {
+        const double next = end + 1 < h.size() ? h[end + 1].time - h[end].time : h.interval();
+        oldest = std::lerp(oldest, h[begin + 1].time, std::clamp((p.scene.time - h[end].time) / next, 0.0, 1.0));
+    }
+    struct Point { double time; Vec3f pos, vel; };  // seen from Earth
+    std::vector<Point> path;
+    int drawn = 0;
+    for (const SceneBody& b : p.scene.bodies) {
+        if (b.kind == ClumpKind::Earth) continue;
+        if (++drawn > 6) break;
+        path.clear();
+        for (size_t i = begin; i <= end; ++i) {
+            const Snapshot& s = h[i];
+            for (const Clump& c : s.clumps)
+                if (c.id == b.id && s.time < p.scene.time)
+                    path.push_back({s.time, toFloat(c.pos - s.clumps[0].pos), toFloat(c.vel - s.clumps[0].vel)});
+        }
+        path.push_back({p.scene.time, b.pos - earth.pos, b.vel - earth.vel});
+        const Color c = bodyColor(b.kind);
+        const double start = std::max(oldest, path[0].time), span = std::max(p.scene.time - start, 1e-9);
+        Vec3f from = path[0].pos;
+        float f0 = 0;
+        bool goesOn = false;
+        for (size_t i = 1; i < path.size(); ++i) {
+            const Point &a = path[i - 1], &z = path[i];
+            const float duration = float(z.time - a.time), speeds = length(a.vel) * length(z.vel);
+            const float turn = speeds > 0 ? std::acos(std::clamp(dot(a.vel, z.vel) / speeds, -1.0f, 1.0f)) : 0;
+            const int pieces = std::clamp(int(std::ceil(turn / 0.03f)), 1, 16);  // corners too flat to be seen
+            for (int k = 1; k <= pieces; ++k) {
+                const float t = float(k) / float(pieces);
+                const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
+                // Newest end is widest and brightest.
+                const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
+                if (f1 > 0) {
+                    const bool inside = length(from - path.back().pos) < 2 * b.radius;  // there the body hides it for good
+                    d.line(earth.pos + from, earth.pos + to, c.withAlpha(0.55f * f0 * f0), c.withAlpha(0.55f * f1 * f1),
+                           {0.6f + 2.6f * f0, 0.0f, inside ? 1.0f : 0.8f}, goesOn);
+                    goesOn = true;
+                }
+                from = to;
+                f0 = f1;
+            }
+        }
+    }
+}
+
+// Osculating ellipse of the tracked clump, so the listed elements can be seen.
+void orbitEllipse(DrawList& d, const Scene& s, const SceneBody& b) {
+    if (b.kind == ClumpKind::Earth || !b.orbit.bound || b.orbit.apoapsis > 120.0) return;
+    const Vec3d r = toDouble(b.pos - s.earth().pos), v = toDouble(b.vel - s.earth().vel);
+    const double mu = s.planetMass + b.massLunar * units::kLunarMass;
+    const Vec3d h = cross(r, v), ev = cross(v, h) / mu - normalize(r);
+    const double e = length(ev), a = b.orbit.semiMajor;
+    const Vec3d ph = e > 1e-6 ? ev / e : normalize(r), qh = normalize(cross(h, ph));
+    std::vector<Vec3f> path;
+    for (int i = 0; i <= 144; ++i) {
+        const double E = 2.0 * kPi * i / 144.0;
+        path.push_back(toFloat(ph * (a * (std::cos(E) - e)) + qh * (a * std::sqrt(std::max(0.0, 1 - e * e)) * std::sin(E))));
+    }
+    const Color c = bodyColor(b.kind).withAlpha(0.6f);
+    d.polyline(path, s.earth().pos, c, c, {1.2f, 7.0f, 0.9f});
+}
+
+void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
+    const Staging& s = *p.staging;
+    const Vec3f target = toFloat(s.target.pos), impactor = toFloat(s.impactor.pos);
+    const Vec3f right = d.camera().right, up = d.camera().up;
+    const TrajectoryPrediction& t = s.approach;
+    const Vec3f vel = toFloat(s.impactor.vel - s.target.vel);
+    const float speed = length(vel);
+    float x, y, depth;
+
+    d.polyline(t.path, target, kAmber.withAlpha(0.95f), (t.hits ? kRust : kBlue).withAlpha(0.95f), {2.0f, 8.0f, 0.35f});
+    if (t.hits) {
+        const Vec3f contact = target + toFloat(t.contactPos);
+        const float radius = float(s.impactor.radius);
+        d.circle(contact, right, up, radius, kRust.withAlpha(0.9f), {1.4f, 5.0f, 0.2f});
+        // Impact parameter: distance from Earth's center to the line of flight at contact.
+        const Vec3f dir = normalize(toFloat(t.contactVel));
+        const Vec3f rel = toFloat(t.contactPos);
+        const Vec3f foot = target + rel - dir * dot(rel, dir);
+        d.line(contact, foot, kMuted.withAlpha(0.7f), kMuted.withAlpha(0.7f), {1.0f, 4.0f, 0.2f});
+        const float b = length(foot - target);
+        if (b > 0.05f) {
+            d.arrow(target, foot, kCyan, {1.8f, 0.0f, 0.1f});
+            if (d.camera().project(foot, x, y, depth))
+                tags.put({{x, y - d.dp(12), 0}, {x, y + d.dp(14), 0}}, format("b %.2f", double(b) / s.contactDistance), 10.0f, kCyan);
+        }
+        if (d.camera().project(contact, x, y, depth)) {
+            const float px = radius / d.camera().pixelSize(depth) + d.dp(11);
+            tags.put({{x, y + px, 0}, {x, y - px, 0}}, format("%.0f` ~ %.1f km/s", t.impactAngleDeg, units::kms(t.impactSpeed)),
+                     10.0f, kRust);
+        }
+    } else if (t.path.size() > 2) {
+        size_t nearest = 0;
+        for (size_t i = 1; i < t.path.size(); ++i)
+            if (length(t.path[i]) < length(t.path[nearest])) nearest = i;
+        const Vec3f at = target + t.path[nearest];
+        d.line(target, at, kBlue, kBlue, {1.2f, 5.0f, 0.2f});
+        if (d.camera().project(lerp(target, at, 0.5f), x, y, depth))
+            tags.put({{x, y - d.dp(12), 0}, {x, y + d.dp(12), 0}},
+                     format("misses by %.1f R\x7F", t.closestApproach - s.contactDistance), 10.0f, kBlue);
+    }
+
+    if (speed > 1e-4f) {
+        const Vec3f dir = vel / speed;
+        const Vec3f a = impactor + dir * float(s.impactor.radius), b = a + dir * (0.35f + 0.9f * speed);
+        d.arrow(a, b, kAmber, {2.2f, 0.0f, 0.0f});
+        if (d.camera().project(b, x, y, depth))
+            tags.put({{x, y - d.dp(13), 0}, {x, y + d.dp(13), 0}, {x, y - d.dp(27), 0}, {x, y + d.dp(27), 0}},
+                     format("%.1f km/s", units::kms(speed)), 10.0f, kAmber);
+        tags.takeLine(a, b);
+    }
+    for (size_t i = 8; i < t.path.size(); i += 8) tags.takeLine(target + t.path[i - 8], target + t.path[i]);
+    if (p.aiming) {
+        d.circle(impactor, right, up, float(s.impactor.radius) * 1.28f, kAmber.withAlpha(p.pulling ? 1.0f : 0.65f),
+                 {p.pulling ? 2.0f : 1.4f, 0.0f, 0.0f});
+        if (p.pulling) {
+            d.line(impactor, p.sling, kAmber.withAlpha(0.9f), kAmber.withAlpha(0.2f), {2.0f, 6.0f, 0.0f});
+            d.circle(p.sling, right, up, 0.10f, kAmber, {1.6f, 0.0f, 0.0f}, 24);
+        }
+    }
+}
+
+}  // namespace
+
+const SceneBody* Scene::find(uint32_t id) const {
+    for (const SceneBody& b : bodies)
+        if (b.id == id) return &b;
+    return nullptr;
+}
+
+std::string bodyName(ClumpKind kind, uint32_t ordinal) {
+    switch (kind) {
+        case ClumpKind::Earth: return "EARTH";
+        case ClumpKind::Impactor: return "THEIA";
+        case ClumpKind::MoonSeed: return ordinal > 1 ? "MOON-SEED-" + std::to_string(ordinal) : "MOON-SEED";
+        case ClumpKind::Escaping: return "EJECTA-" + std::to_string(ordinal);
+        default: return "CLUMP-" + std::to_string(ordinal);
+    }
+}
+
+std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps) {
+    std::vector<uint32_t> out(clumps.size());
+    uint32_t next[8] = {};
+    for (size_t i = 0; i < clumps.size(); ++i) out[i] = ++next[size_t(clumps[i].kind)];
+    return out;
+}
+
+Scene sceneFromStaging(const Staging& s) {
+    Scene out;
+    SceneBody earth;
+    earth.id = 1;
+    earth.kind = ClumpKind::Earth;
+    earth.pos = toFloat(s.target.pos);
+    earth.radius = float(s.target.radius);
+    earth.massLunar = s.target.mass / units::kLunarMass;
+    SceneBody theia;
+    theia.id = 2;
+    theia.kind = ClumpKind::Impactor;
+    theia.pos = toFloat(s.impactor.pos);
+    theia.radius = float(s.impactor.radius);
+    theia.massLunar = s.impactor.mass / units::kLunarMass;
+    theia.distance = length(s.impactor.pos - s.target.pos);
+    theia.orbit = s.approach.elements;
+    out.bodies = {earth, theia};
+    out.planetMass = s.target.mass;
+    out.planetRadius = earth.radius;
+    out.roche = 2.456f * earth.radius * std::cbrt(float(s.target.mass / (4.0 / 3.0 * kPi * std::pow(s.target.radius, 3)) *
+                                                        units::kDensityKgM3 / 3300.0));
+    return out;
+}
+
+Scene sceneFromAnalysis(const std::vector<Clump>& clumps, const Outcome& outcome, double at, double time) {
+    Scene s;
+    s.time = time;
+    applyOutcome(s, outcome);
+    const std::vector<uint32_t> ordinals = bodyOrdinals(clumps);
+    const float dt = float(time - at);
+    for (size_t i = 0; i < clumps.size(); ++i) {
+        SceneBody b = bodyFrom(clumps[i], uint32_t(i + 1), ordinals[i]);
+        Vec3f accel{};
+        if (i > 0) {
+            const Vec3f r = b.pos - toFloat(clumps[0].pos);
+            const float d = std::max(length(r), 0.5f);
+            accel = r * (-float(outcome.planetMass) / (d * d * d));
+        }
+        b.pos += b.vel * dt + accel * (0.5f * dt * dt);
+        s.bodies.push_back(b);
+    }
+    return s;
+}
+
+Scene sceneFromRecording(const Recorder& recorder, double time) {
+    const Recorder::Bracket k = recorder.bracket(time);
+    if (recorder.empty()) return {};
+    const Snapshot &a = recorder[k.a], &b = recorder[k.b];
+    const Snapshot& near = k.fraction < 0.5 || !b.analyzed ? a : b;
+    Scene s;
+    s.time = time;
+    applyOutcome(s, near.outcome);
+    const std::vector<uint32_t> ordinals = bodyOrdinals(near.clumps);
+    const float t = float(k.fraction), dt = float(k.duration);
+    for (size_t i = 0; i < near.clumps.size(); ++i) {
+        SceneBody body = bodyFrom(near.clumps[i], uint32_t(i + 1), ordinals[i]);
+        auto match = [&](const Snapshot& x) -> const Clump* {
+            for (const Clump& c : x.clumps)
+                if (c.id == body.id) return &c;
+            return nullptr;
+        };
+        const Clump *ca = match(a), *cb = match(b);
+        if (ca && cb) {
+            body.pos = between(toFloat(ca->pos), toFloat(ca->vel), toFloat(cb->pos), toFloat(cb->vel), t, dt);
+            body.vel = lerp(toFloat(ca->vel), toFloat(cb->vel), t);
+        } else {
+            body.pos += body.vel * float(time - near.time);
+        }
+        s.bodies.push_back(body);
+    }
+    return s;
+}
+
+void paintScene(DrawList& d, const ScenePaint& p) {
+    const Scene& s = p.scene;
+    if (p.overlays & OVERLAY_GRID) gridNumbers(d);
+    if ((p.overlays & OVERLAY_TRAILS) && p.history) {
+        trails(d, p);
+        if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
+    }
+    Tags tags(d);
+    if (p.staging) approach(d, tags, p);
+    if (!(p.overlays & OVERLAY_LABELS) || !s.hasEarth()) return;
+
+    // Tags lean away from Earth; Earth's own sits on the left, where the next blow does not come from.
+    float x, y, depth, earthX = 0;
+    d.camera().project(s.earth().pos, earthX, y, depth);
+    for (const SceneBody& b : s.bodies)
+        if (float bx, by, bz; d.camera().project(b.pos, bx, by, bz)) tags.addBody(bx, by, b.radius / d.camera().pixelSize(bz));
+    size_t shown = 0;
+    for (const SceneBody& b : s.bodies)
+        if (shown++ < 8)
+            label(d, tags, b, b.kind == ClumpKind::Earth ? earthX + 1.0f : earthX, p.trackId == b.id && b.id > 1,
+                  p.labelMemory ? &(*p.labelMemory)[b.id % p.labelMemory->size()] : nullptr);
+    const Vec3f c = s.earth().pos;
+    if ((p.overlays & OVERLAY_ROCHE) && s.roche > 0) {
+        // Near the point of the ring that faces the camera, where nothing hides it.
+        const Vec3f out = d.camera().eye - c;
+        const float facing = std::atan2(out.y, out.x);
+        auto below = [&](float turn) {
+            d.camera().project(c + Vec3f{std::cos(facing + turn), std::sin(facing + turn), 0} * s.roche, x, y, depth);
+            return Vec3f{x, y + d.dp(14), 0};
+        };
+        tags.put({below(0), below(-0.6f), below(0.6f), below(-1.2f), below(1.2f)}, format("ROCHE %.2f R\x7F", double(s.roche)),
+                 9.5f, kAmber);
+    }
+    if ((p.overlays & OVERLAY_ESCAPE) && p.escapeRadius > 0 && d.camera().project(c + d.camera().up * p.escapeRadius, x, y, depth))
+        tags.put({{x, y + d.dp(14), 0}, {x, y - d.dp(12), 0}}, "ESCAPE 5 km/s", 9.5f, kBlue);
+}
+
+}  // namespace theia

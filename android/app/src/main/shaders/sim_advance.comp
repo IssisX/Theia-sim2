@@ -1,0 +1,78 @@
+#version 460
+// Finishes a step: advances the clock and picks the next step size. After the last step of a cycle
+// (pc.first = 1) positions, velocities and gravity belong to the same moment: it then also folds
+// the last partial sums into the state (pc.a of them at pc.b) and arms the snapshot pass.
+#include "sim_common.glsl"
+layout(local_size_x = 1) in;
+
+// Knuth two-sum: accumulates tiny increments into (hi, lo) without losing them.
+void accumulate(inout float hi, inout float lo, float x) {
+    precise float y = x + lo;
+    precise float s = hi + y;
+    precise float bb = s - hi;
+    precise float err = (hi - (s - bb)) + (y - bb);
+    hi = s;
+    lo = err;
+}
+
+// The next step size. A cycle keeps the size it began with unless the limit drops by two fifths. Only with equal
+// steps does the work done around its two gravity kicks cancel, so each cycle that gets shorter on the way costs a
+// little energy, while the limit has room for the few steps that are too long until the next one begins.
+void nextStep(bool lastOfCycle) {
+    accumulate(st.timeHi, st.timeLo, st.dt);
+    if (st.dt > 0.0) st.step += 1u;
+    st.cycleTime += st.dt;
+    float next = clamp(uintBitsToFloat(st.dtCandidate), cfg.dtMin, cfg.dtMax);
+    if (st.timeHi < st.approachEnd) next = min(next, st.approachStep);
+    if (!lastOfCycle) next = next < 0.6 * st.dt ? next : st.dt;
+    else if (st.dt > 0.0) next = min(next, 1.3 * st.dt);
+    st.dtPrev = st.dt;
+    st.dt = next;
+    st.dtCandidate = 0x7F7FFFFFu;
+}
+
+void main() {
+    if (pc.first == 0u) {
+        nextStep(false);
+        return;
+    }
+    vec4 e = vec4(0.0), l = vec4(0.0), p = vec4(0.0), s = vec4(0.0), x = vec4(0.0);
+    for (uint k = 0u; k < pc.a; ++k) {
+        uint o = pc.b + k * 5u;
+        e += scratch[o];
+        l += scratch[o + 1u];
+        vec4 pp = scratch[o + 2u], ss = scratch[o + 3u], xx = scratch[o + 4u];
+        p = vec4(p.xyz + pp.xyz, max(p.w, pp.w));
+        s = vec4(s.xyz + ss.xyz, max(s.w, ss.w));
+        x = vec4(max(x.x, xx.x), x.yz + xx.yz, 0.0);
+    }
+    st.kinetic = e.x;
+    st.internal = e.y;
+    st.potential = e.z;
+    accumulate(st.radiated, st.radiatedLo, e.w);
+    st.angX = l.x; st.angY = l.y; st.angZ = l.z;
+    st.shockPower = l.w;
+    st.momX = p.x; st.momY = p.y; st.momZ = p.z;
+    st.peakTempK = p.w;
+    if (l.w > 0.0) { st.shockX = s.x / l.w; st.shockY = s.y / l.w; st.shockZ = s.z / l.w; }
+    st.peakDensity = s.w;
+    st.maxSpeed = x.x;
+    st.vaporMass = x.y;
+    st.meltMass = x.z;
+
+    accumulate(st.dissipated, st.dissipatedLo, l.w * (st.cycleTime + st.dt));
+    nextStep(true);
+    st.lastCycle = st.cycleTime;
+    st.cycleTime = 0.0;
+    st.openKick = 0.5 * cfg.substeps * st.dt;
+
+    st.dispatchX = 0u;
+    st.dispatchY = 1u;
+    st.dispatchZ = 1u;
+    if (st.snapInterval > 0.0 && st.timeHi >= st.snapNext && st.snapCount - st.snapAck < SNAPSHOT_SLOTS) {
+        st.snapSlot = st.snapCount % SNAPSHOT_SLOTS;
+        st.snapCount += 1u;
+        st.dispatchX = (cfg.n + 63u) / 64u;
+        st.snapNext = (floor(st.timeHi / st.snapInterval) + 1.0) * st.snapInterval;
+    }
+}

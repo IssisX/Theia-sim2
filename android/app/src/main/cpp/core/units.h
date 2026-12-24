@@ -1,0 +1,22 @@
+// Code units: length = 1 R_earth, mass = 1 M_earth, G = 1.
+#pragma once
+
+namespace theia::units {
+
+constexpr double kEarthRadiusM = 6.371e6;
+constexpr double kEarthMassKg = 5.9722e24;
+constexpr double kGravity = 6.6743e-11;
+constexpr double kTimeS = 805.4551713590361;        // sqrt(R^3 / (G M))
+constexpr double kVelocityMs = 7909.81326651647;    // R / T
+constexpr double kEnergyJkg = 6.2565145911159955e7; // V^2
+constexpr double kDensityKgM3 = 23094.657606020024; // M / R^3
+constexpr double kPressurePa = 1.4449206227488929e12;
+constexpr double kStefanBoltzmann = 5.670374e-8;
+constexpr double kLunarMass = 0.0123;               // in M_earth
+constexpr double kEarthMoonAngMom = 0.1162946847;   // 3.5e34 kg m^2/s in code units
+
+constexpr double hours(double t) { return t * kTimeS / 3600.0; }
+constexpr double fromHours(double h) { return h * 3600.0 / kTimeS; }
+constexpr double kms(double v) { return v * kVelocityMs / 1000.0; }
+
+}  // namespace theia::units

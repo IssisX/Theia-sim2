@@ -1,0 +1,353 @@
+// The simulator as the app sees it: staging, live physics, recording, replay, branching,
+// camera, slingshot and quality scaling, advanced one display frame at a time.
+//
+// Threading: everything runs on one render thread. Other threads use only post(), published()
+// and frameClock().
+#pragma once
+#include <array>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "core/run_file.h"
+#include "engine/analyzer.h"
+#include "engine/governor.h"
+#include "engine/pacer.h"
+#include "engine/scene.h"
+#include "gpu/swapchain.h"
+
+namespace theia {
+
+// Enum order is shared with the Kotlin model.
+enum class RunMode : uint8_t { Staged, Running, Paused, Replay };
+enum class CameraSnap : uint8_t { Auto, Top, Edge, Tilt, Impact, Disk, Track, Free };  // Free: moved by hand
+enum class AimTool : uint8_t { Pull, Move };
+enum class AimPlane : uint8_t { Orbital, Screen };
+
+struct Telemetry {
+    RunMode mode = RunMode::Staged;
+    double hours = 0, endHours = 0;
+    double settling = 0;              // 0..1, launch becomes possible at 1
+    bool launchPending = false, playing = false;
+    double energyDriftPct = 0, angularMomentumDriftPct = 0;
+    double angularMomentum = 0;       // of today's Earth-Moon system
+    double maxSpeedKms = 0, vaporPct = 0, meltPct = 0;
+    Outcome outcome;                  // at the shown moment
+    double stepSeconds = 0, stepsPerSecond = 0, rate = 0;
+    double reach = 0;                 // the fastest pace this GPU manages with these particles, 1 = normal, 0 = not known yet
+    float speed = 1;
+    double fps = 0, gpuMs = 0, renderScale = 0;
+    uint32_t particles = 0;
+    int thermalStatus = 0;
+    double duty = 1, recordedMb = 0, branchedAtHours = -1;
+};
+
+// The part of the telemetry that is worth reading on every display frame.
+struct FrameClock {
+    double hours = 0, endHours = 0;
+    uint32_t pulses = 0;              // increments with every collision that should be felt
+    double pulseStrength = 0;
+};
+
+// What the run has come to, whatever moment is on screen.
+struct RunResult {
+    double hours = 0, energyDriftPct = 0, angularMomentumDriftPct = 0, peakTempK = 0;
+    Outcome outcome;
+};
+
+struct Published {
+    Telemetry telemetry;
+    RunResult result;
+    ImpactParams params;              // the slingshot edits these natively; particleCount 0 = automatic
+    uint32_t autoParticles = 0;       // measured for this device, 0 until then
+    bool hits = true;
+    double impactAngleDeg = 0, impactSpeedKms = 0, impactSpeedRatio = 0, missDistance = 0, impactParameter = 0,
+           angularMomentum = 0, speedAtInfinityKms = 0;
+    std::vector<Clump> bodies;        // Earth first
+    std::vector<uint32_t> ordinals;   // for bodyName()
+    uint32_t trackedId = 0;
+    CameraSnap camera = CameraSnap::Auto;
+    std::vector<ImpactEvent> bookmarks;
+    std::vector<float> shockCurve;    // shock heating over the recording, evenly spaced, 0..1
+    std::string failure;              // set once the GPU can no longer be used
+};
+
+class Engine {
+public:
+    struct Options {
+        bool validation = false;
+        Recorder::Budget recorder{size_t(384) << 20, {}, size_t(4) << 30};  // the folder decides which one counts
+        int settleCycles = 15;
+        uint32_t autoParticles = 0;   // from an earlier measurement on this device, 0 = measure
+        double solverMs = 0;          // headless runs: fixed physics budget per frame, 0 = governed
+        double backgroundHours = 24;  // a run nobody watches pauses at every multiple of this, in simulated time
+        float renderScale = 0;        // headless runs: fixed resolution, 0 = governed
+        std::string pipelineFile;     // keeps what the GPU driver has translated for the next start
+    };
+    explicit Engine(const Options& options);
+    ~Engine();
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
+
+    bool init(const std::vector<const char*>& instanceExtensions, bool presentable);
+    const std::string& error() const { return device_.error(); }
+    vk::Device& device() { return device_; }
+
+    // --- Any thread ---------------------------------------------------------------------------
+    void post(std::function<void(Engine&)> command);
+    void setWake(std::function<void()> wake) { wake_ = std::move(wake); }  // before other threads exist
+    Published published() const;
+    FrameClock frameClock() const;
+
+    // --- Render thread: output ----------------------------------------------------------------
+    bool attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp);  // false: see error()
+    void resize(uint32_t width, uint32_t height, float pxPerDp);
+    void detachSurface();
+    void attachOffscreen(uint32_t width, uint32_t height, float pxPerDp);
+    std::vector<uint8_t> readPixels();  // RGBA of the last offscreen frame
+
+    // Advances by one display frame. False when nothing moves: sleep until the wake callback.
+    // Without an output it only does physics, and only in the background. `showAt`: when the picture is meant to appear
+    // if physics runs, in nanoseconds of the monotonic clock; 0 = as soon as it can.
+    bool frame(double now, int64_t showAt = 0);
+    double rest() const { return rest_; }  // seconds to leave the GPU alone before the next frame() in the background
+    float targetFps() const { return governor_.plan().targetFps; }
+
+    // --- Render thread: commands --------------------------------------------------------------
+    void setParams(const ImpactParams& p);  // before launch only; particleCount 0 = automatic
+    void start();
+    void pause();
+    void resume();
+    void reset();
+    void scrubTo(double hours);
+    void replay(float speed);
+    void stopReplay();
+    void goLive();
+    void branchHere();
+    // The whole run, for any thread to write to storage. Without moments when there is none. It ends where the run
+    // stands now, which takes the GPU a moment, or else with what is recorded and costs nothing.
+    SavedRun capture(bool present = true);
+    // Puts a saved run in place of the present one, paused where it was left. From there it goes on like any other.
+    void open(SavedRun run);
+    void setSpeed(float speed);  // 1 = normal; anything above what the GPU can do = as fast as it goes
+    // On: a run goes on at full speed while there is nothing to draw into, and pauses at the next full day.
+    void setBackground(bool on);
+
+    void setViewMode(uint32_t mode);
+    void setOverlays(uint32_t mask);
+    void setSoftness(float softness);  // 0 = hard solid balls .. 1 = soft glow
+    void setLiquidSkin(bool on);       // the balls close into one liquid surface
+    void setCutOpen(bool on);          // the half above the plane of the orbits is left out
+    void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
+    void snap(CameraSnap s);
+    void track(uint32_t id);  // 0 stops following
+    void setAiming(bool on);
+    void setAimTool(AimTool t) { aimTool_ = t; }
+    void setAimPlane(AimPlane p) { aimPlane_ = p; }
+    void touchDown(float x, float y);
+    void touchMove(float x, float y);
+    void touchUp(float vx, float vy);  // pixels per second
+    void pinch(float scale, float dx, float dy);
+
+    void setThermal(int status) { thermalStatus_ = status; }
+    void setDisplayHz(float hz) { displayHz_ = hz; }
+
+    // --- Tests --------------------------------------------------------------------------------
+    RunMode mode() const { return mode_; }
+    const Recorder& recorder() const { return recorder_; }
+    const std::vector<ImpactEvent>& bookmarks() const { return bookmarks_; }
+    const gpu::SimState& liveState() const { return live_; }
+    const Staging& staging() const { return builder_.staging(); }
+    const Scene& scene() const { return scene_; }
+    const Governor::Plan& plan() const { return governor_.plan(); }
+    const Camera& camera() const { return camera_; }
+    double shockScale() const { return shockScale_; }
+    void waitForAnalysis();  // everything recorded so far has clumps and events
+
+private:
+    static constexpr uint32_t kMaxMarks = 128;
+    static constexpr uint32_t kPictureStamp = kMaxMarks + 2, kStamps = kPictureStamp + 2;  // after those of the physics
+    struct Slot {
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VkCommandBuffer draw = VK_NULL_HANDLE, solve = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+        VkQueryPool queries = VK_NULL_HANDLE;
+        vk::Buffer state, staging;
+        std::vector<GpuSim::Slice> marks;
+        bool pending = false, launched = false, running = false;
+        bool drawn = false;  // also holds a picture, not only physics
+        bool drawnLast = false;  // after the physics
+        uint64_t runId = 0, cyclesDone = 0;
+        bool ready = false;  // a finished cycle was waiting for its hand-over
+        uint64_t snapA = 0, snapB = 0, membership = 0;  // what the renderer's inputs hold
+    };
+    enum class Work : uint8_t { None, Upload, Translate, Restore };
+
+    void runCommands();
+    void collect(Slot& s);
+    void takeSnapshots(const gpu::SimState& s);
+    void takeAnalysis();
+    void drain();  // collects every submitted frame; the device is idle afterwards
+    void applyStaging();
+    void applyParticleCount(uint32_t n);
+    double staminaPace(double particles) const;
+    void measureParticleCount();
+    void beginRun();
+    void continueFrom(const Snapshot& at);
+    void recordPresent();
+    void prepareSolver();
+    bool editing() const;
+    bool hidden() const { return !swapchain_ && !offscreen_.handle; }
+    bool workHidden(Slot& s, double dt);
+    bool submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapchain::Frame* output, int64_t showAt, VkFence done);
+    bool submitSolver(Slot& s, double dt, VkFence done);
+    bool submit(VkCommandBuffer cmd, const vk::Swapchain::Frame* output, VkFence done);
+    bool giveUp();
+    void recordSolver(VkCommandBuffer cmd, Slot& s, double dt);
+    void copyState(VkCommandBuffer cmd, const vk::Buffer& to);
+    void advanceReplay(double dt);
+    void updateScene(double dt);
+    void updateCamera(double dt);
+    void loadReplayFrame(Slot& s, uint32_t index);
+    void fillUniforms(uint32_t index, const CameraMatrices& m);
+    Renderer::Counts paintOverlays(uint32_t index, const CameraMatrices& m);
+    void ensureRenderer(VkFormat format);
+    bool prepareTargets();
+    void feel(double strength);
+    void publish();
+    void logPace();
+    bool animating() const;
+
+    double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
+    double shownTime() const;
+    const gpu::SimState& shownState() const;
+    double energyDrift(const gpu::SimState& s) const;
+    double angularDrift(const gpu::SimState& s) const;
+    double shockLevel(double power) const;
+    double eventStrength(const ImpactEvent& e) const;
+    float escapeRadius() const;
+    bool aimPoint(float x, float y, Vec3f& out) const;
+    void follow(uint32_t id);
+    void touch() { drawFrames_ = int(kFrameSlots) + 1; }
+
+    Options options_;
+    vk::Device device_;
+    std::unique_ptr<RadixSortPipelines> sortPipelines_;
+    std::unique_ptr<GpuSim> sim_;
+    std::unique_ptr<Renderer> renderer_;
+    std::unique_ptr<vk::Swapchain> swapchain_;
+    vk::Image offscreen_;
+    VkFormat format_ = VK_FORMAT_UNDEFINED;
+    uint32_t width_ = 0, height_ = 0;
+    float pxPerDp_ = 2.6f, scale_ = 0;
+    bool reconfigure_ = false;
+    Slot slots_[kFrameSlots];
+    uint64_t frame_ = 0;
+    int drawFrames_ = int(kFrameSlots) + 1;  // still to draw although nothing moves
+    double lastFrame_ = 0, now_ = 0;
+    bool asleep_ = true;
+
+    mutable std::mutex commandMutex_;
+    std::vector<std::function<void(Engine&)>> commands_;
+    std::function<void()> wake_;
+
+    // Staging.
+    RunMode mode_ = RunMode::Staged;
+    ImpactParams params_;                    // as set; particleCount 0 = automatic
+    uint32_t autoParticles_ = 32768;
+    bool autoMeasured_ = false;
+    ScenarioBuilder builder_;
+    std::vector<ParticleInit> particles_;
+    std::vector<uint32_t> materials_;
+    bool stageDirty_ = true, rebuild_ = true;
+    Work work_ = Work::None;
+    Vec3d placedTarget_, placedImpactor_;    // where the particles on the GPU are
+    bool drifted_ = false;                   // bodies were moved after settling began
+    double lastEdit_ = -1;
+    int settleLeft_ = 0;
+    double settleBegan_ = 0;
+    float stepSize_ = 0.01f;  // the solver's latest
+    bool launchPending_ = false, launchNow_ = false;
+
+    // Live run.
+    ParticleState restoreState_;
+    gpu::SimState restoreAt_{};
+    uint64_t runId_ = 1, cyclesDone_ = 0;
+    gpu::SimState live_{};
+    double liveTime_ = 0;                    // end of the last completed step
+    Pacer pacer_;                            // shown moment inside the current step
+    double liveShown_ = 0;
+    uint64_t easingRun_ = 0;                 // run whose live picture the last frame showed, 0 = none
+    double baseEnergy_ = 0, energyScale_ = 1, angularScale_ = 1, shockScale_ = 1;
+    Vec3d baseAngular_{};
+    uint32_t snapshotsTaken_ = 0;
+    bool ackPending_ = false, intervalPending_ = false;
+    float speed_ = 1;
+    double branchedAt_ = -1;
+    bool background_ = false, wasHidden_ = false;
+    double backgroundEnd_ = 0;               // code time
+    double rest_ = 0, hiddenMs_ = 10;        // hiddenMs_: measured GPU time of one portion
+
+    // Recording.
+    Recorder recorder_;
+    Analyzer analyzer_;
+    std::vector<Clump> clumps_;              // latest live analysis
+    Outcome outcome_;
+    double analyzedAt_ = 0;
+    std::vector<uint8_t> membership_;
+    uint64_t membershipVersion_ = 1;
+    std::vector<ImpactEvent> bookmarks_;
+    double playhead_ = 0;
+    float replaySpeed_ = 1;
+    bool playing_ = false;
+
+    // View.
+    Scene scene_;
+    Camera camera_;
+    CameraSnap snap_ = CameraSnap::Auto;
+    CameraSnap firstSnap_ = CameraSnap::Free;  // asked for before there was anything to look at
+    bool autoFrame_ = true;
+    bool cameraReady_ = false;               // before, nobody can see what a finger would move, nor does the camera know
+    double autoRadius_ = 0;
+    Vec3d autoCenter_{};
+    Vec3f followPos_{};
+    uint32_t followId_ = 1, trackId_ = 0;
+    uint32_t viewMode_ = VIEW_THERMAL;
+    uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
+    float softness_ = 0;
+    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false;
+    float gridFade_ = 0, rocheFade_ = 0, escapeFade_ = 0;
+    float newsFade_ = 1;  // an event is known shortly after its peak: its shell must not pop up
+    std::array<uint8_t, 64> labelMemory_{};
+    bool aiming_ = false, grabbing_ = false, dragged_ = false;
+    AimTool aimTool_ = AimTool::Pull;
+    AimPlane aimPlane_ = AimPlane::Orbital;
+    Vec3f sling_{}, grabOffset_{};
+    float touchX_ = 0, touchY_ = 0;
+
+    // Quality and timing.
+    Governor governor_;
+    int thermalStatus_ = 0;
+    float displayHz_ = 120;
+    std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
+    bool passMeasured_ = false;
+    double drawMs_ = 0, gpuMs_ = 0, idleMs_ = 0;  // of the GPU, per frame
+    uint64_t gpuEnd_ = 0;                         // when it was through with the frame before, by its own clock
+    double windowStart_ = -1, windowTime_ = 0, rate_ = 0, stepRate_ = 0, fps_ = 0;
+    uint64_t windowSteps_ = 0, windowFrames_ = 0, totalSteps_ = 0;
+    double logFrom_ = 0, logAt_ = -1, logTime_ = 0;  // the first and the last entry of logPace()
+    uint64_t logSteps_ = 0, logFrame_ = 0;
+    FrameClock clockNow_;                    // hours and shock level are refreshed every frame
+    bool pulseArmed_ = true;
+
+    mutable std::mutex publishMutex_;
+    Published published_;
+    FrameClock publishedClock_;
+    double lastPublish_ = -1;
+    uint64_t curveKey_ = 0;
+    std::vector<float> shockCurve_;
+};
+
+}  // namespace theia

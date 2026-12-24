@@ -1,0 +1,69 @@
+#version 460
+// Finds a reach that suits the list for each particle whose list ran over. Where matter is thin, particles reach
+// far, and the few that reach into a planet from there had up to 35,000 neighbors where 90 are usual, nearly all
+// at the kernel's rim where it is next to zero. Particles go in lockstep, so everyone waited for those few. Now
+// a particle reaches as far as its list lasts. The density pass holds its smoothing length to that, and the
+// particle leaves the queue. Only one that too many others reach out to goes on as it was.
+#define POS_ACCESS readonly
+#define PRED_ACCESS readonly
+#define LIST_ACCESS
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+
+const uint ROOM = 4u * LIST_ROWS, RINGS = 32u;
+const float SPARE = 1.05;  // the list's reach over the longest kernel it serves, for what moves within a cycle
+
+void main() {
+    uint k = gl_GlobalInvocationID.x;
+    if (k >= min(listHead[walkerCount()].x, cfg.walkerRoom)) return;
+    uint i = listHead[walkerSlot(k)].x;
+    vec3 xi = pos[i].xyz;
+    float grow = 2.0 * cfg.listReach, ring = grow * pred[i].w / float(RINGS);
+    uint inRing[RINGS], within = 0u, comers = 0u, found = 0u;
+    for (uint r = 0u; r < RINGS; ++r) inRing[r] = 0u;
+    uint rings = RINGS;  // that still belong to its reach
+
+    for (int turn = 0; turn < 2; ++turn) {  // first find the reach, then make the list
+        int lvl = int(cfg.levels) - 1;
+        uint idx = 0u;
+        while (true) {
+            vec4 lo = boxMin(cfg.level[lvl].x + idx);
+            vec3 d = max(max(lo.xyz - xi, xi - boxMax(cfg.level[lvl].x + idx).xyz), vec3(0.0));
+            float reach = max(ring * float(rings), grow * lo.w);
+            if (dot(d, d) < reach * reach) {
+                if (lvl > 0) {
+                    --lvl;
+                    idx *= TREE_ARITY;
+                    continue;
+                }
+                for (uint j = idx * TREE_ARITY; j < min((idx + 1u) * TREE_ARITY, cfg.n); ++j) {
+                    float r = distance(pos[j].xyz, xi);
+                    bool comes = r < grow * pred[j].w;  // reaches out to i, however far i does
+                    uint at = uint(r / ring);
+                    if (turn == 1) {
+                        if (comes || at < rings) {
+                            list[listRow(i, found >> 2)][found & 3u] = j;
+                            ++found;
+                        }
+                    } else if (comes) {
+                        ++comers;
+                    } else if (at < rings) {
+                        ++inRing[at];
+                        ++within;
+                    }
+                }
+                while (comers + within > ROOM && rings > RINGS / 2u) within -= inRing[--rings];
+            }
+            if (!treeNext(lvl, idx)) break;
+        }
+        if (comers > ROOM) return;
+        listHead[i].y = floatBitsToUint(ring * float(rings) / (2.0 * SPARE));
+        if (comers + within > ROOM) return;  // half as far at most, the rest is for the next cycle
+    }
+    listHead[i].x = found;
+    listHead[walkerSlot(k)].x = cfg.n;  // nobody
+    while ((found & 3u) != 0u) {
+        list[listRow(i, found >> 2)][found & 3u] = cfg.n;
+        ++found;
+    }
+}

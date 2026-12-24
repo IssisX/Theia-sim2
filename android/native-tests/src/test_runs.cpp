@@ -1,0 +1,220 @@
+// Saved runs on storage: what goes into the file comes out again, and a broken file is refused.
+#include <sys/resource.h>
+
+#include <csignal>
+#include <filesystem>
+#include <fstream>
+
+#include "check.h"
+#include "core/run_file.h"
+
+using namespace theia;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr uint32_t kParticles = 3000;
+constexpr size_t kWords = size_t(kParticles) * SNAPSHOT_WORDS;
+
+// A folder of its own that is gone after the test.
+struct Folder {
+    const fs::path path = fs::temp_directory_path() / "theia-runs-test";
+    Folder() {
+        fs::remove_all(path);
+        fs::create_directory(path);
+    }
+    ~Folder() { fs::remove_all(path); }
+    std::string file(const char* name = "1.run") const { return (path / name).string(); }
+};
+
+// Every value differs from every other, so that a mix-up shows.
+SavedRun example(size_t moments) {
+    float next = 0.123f;
+    auto v = [&] { return next += 1.0f; };
+    SavedRun r;
+    r.params = {v(), v(), v(), v(), v(), v(), 0xFEDCBA9876543210u, kParticles, true, {v(), v(), v()}, {v(), v(), v()}};
+    r.baseEnergy = -1.0 / 3;
+    r.energyScale = v();
+    r.angularScale = v();
+    r.shockScale = v();
+    r.baseAngular = {v(), 1e-17, v()};
+    r.branchedAtHours = v();
+    r.interval = 0.2;
+    r.playhead = 1.7;
+    r.bookmarks = {{ImpactEvent::Type::PeakImpact, 0.5, v(), v(), {v(), v(), v()}},
+                   {ImpactEvent::Type::Recollision, 1.5, v(), v(), {v(), v(), v()}}};
+    for (uint32_t i = 0; i < kParticles; ++i) r.materials.push_back(i % 4);
+    for (size_t i = 0; i < moments; ++i) {
+        Snapshot s;
+        s.time = 0.1 * double(i) + 1e-9;
+        s.pinned = i == 3;
+        s.analyzed = true;
+        s.words.reset(new uint32_t[kWords]);
+        for (size_t k = 0; k < kWords; ++k) s.words[k] = uint32_t(k * 2654435761u + i);
+        auto* state = reinterpret_cast<float*>(&s.state);
+        for (size_t k = 0; k < sizeof s.state / 4; ++k) state[k] = v();
+        s.state.step = 123456789 + uint32_t(i);
+        s.outcome = {v(), v(), v(), v(), v(), v(), v(), v(), v(), v()};
+        for (uint32_t c = 0; c <= i % 3; ++c) {
+            Clump b;
+            b.id = c + 1;
+            b.kind = ClumpKind(c + 2);
+            b.count = c * 7;
+            b.mass = v();
+            b.radius = v();
+            b.ironFraction = v();
+            b.distance = v();
+            b.meanTempK = v();
+            b.pos = {v(), v(), v()};
+            b.vel = {v(), v(), v()};
+            b.orbit = {v(), v(), v(), v(), INFINITY, INFINITY, v(), c == 1};
+            b.incoming = c == 2;
+            s.clumps.push_back(b);
+        }
+        r.moments.push_back(s);
+    }
+    return r;
+}
+
+bool same(const Vec3d& a, const Vec3d& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+bool same(const Vec3f& a, const Vec3f& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+bool same(const Clump& a, const Clump& b) {
+    const OrbitalElements &o = a.orbit, &q = b.orbit;
+    return a.id == b.id && a.kind == b.kind && a.count == b.count && a.mass == b.mass && a.radius == b.radius &&
+           a.ironFraction == b.ironFraction && a.distance == b.distance && a.meanTempK == b.meanTempK && same(a.pos, b.pos) &&
+           same(a.vel, b.vel) && a.incoming == b.incoming && o.semiMajor == q.semiMajor && o.eccentricity == q.eccentricity &&
+           o.inclinationDeg == q.inclinationDeg && o.periapsis == q.periapsis && o.apoapsis == q.apoapsis &&
+           o.period == q.period && o.energy == q.energy && o.bound == q.bound;
+}
+bool sameWords(const Snapshot& a, const Snapshot& b) { return std::memcmp(a.words.get(), b.words.get(), kWords * 4) == 0; }
+
+}  // namespace
+
+TEST("runs/a file gives back every value and every particle, even after it was deleted") {
+    const Folder folder;
+    const SavedRun a = example(20);
+    std::atomic<float> progress{0.5f};
+    CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
+    CHECK(progress == 1.0f);
+    SavedRun b;
+    CHECK(readRun(folder.file(), b) == RunFile::Ok);
+    fs::remove(folder.file());
+
+    const ImpactParams &p = a.params, &q = b.params;
+    CHECK(p.angleDeg == q.angleDeg && p.velocity == q.velocity && p.massRatio == q.massRatio && p.coreFraction == q.coreFraction);
+    CHECK(p.totalMass == q.totalMass && p.coolingBoost == q.coolingBoost && p.seed == q.seed && p.particleCount == q.particleCount);
+    CHECK(p.custom == q.custom && same(p.customPos, q.customPos) && same(p.customVel, q.customVel));
+    CHECK(a.baseEnergy == b.baseEnergy && a.energyScale == b.energyScale && a.angularScale == b.angularScale);
+    CHECK(a.shockScale == b.shockScale && same(a.baseAngular, b.baseAngular) && a.branchedAtHours == b.branchedAtHours);
+    CHECK(a.interval == b.interval && a.playhead == b.playhead && a.materials == b.materials);
+    CHECK(b.bookmarks.size() == 2 && b.moments.size() == 20);
+    for (size_t i = 0; i < b.bookmarks.size(); ++i) {
+        const ImpactEvent &e = a.bookmarks[i], &f = b.bookmarks[i];
+        CHECK(e.type == f.type && e.time == f.time && e.power == f.power && e.massLunar == f.massLunar && same(e.position, f.position));
+    }
+    for (size_t i = 0; i < b.moments.size(); ++i) {
+        const Snapshot &s = a.moments[i], &t = b.moments[i];
+        CHECK(s.time == t.time && s.pinned == t.pinned && t.analyzed && !t.spilled && sameWords(s, t));
+        CHECK(std::memcmp(&s.outcome, &t.outcome, sizeof s.outcome) == 0);
+        CHECK(s.clumps.size() == t.clumps.size());
+        for (size_t c = 0; c < t.clumps.size(); ++c) CHECK(same(s.clumps[c], t.clumps[c]));
+        // Not kept: how far the solver was inside a cycle, and its work on snapshots.
+        gpu::SimState u = s.state;
+        u.dtCandidate = 0;
+        u.openKick = u.velocityKeep = u.snapNext = u.snapInterval = u.cycleTime = 0;
+        u.snapCount = u.snapAck = u.dispatchX = u.dispatchY = u.dispatchZ = u.snapSlot = 0;
+        CHECK(std::memcmp(&u, &t.state, sizeof u) == 0);
+    }
+    // The recorder takes the moments over and goes on behind them.
+    Recorder r;
+    r.reset(kParticles, {64 * kWords * 4, folder.path.string(), 200 * kWords * 4}, b.interval);
+    r.adopt(b.moments);
+    b.moments.clear();
+    const std::vector<uint32_t> words(kWords, 7);
+    r.append(5.0, {}, words.data());
+    CHECK(r.size() == 21 && r.endTime() == 5.0 && r.interval() == 0.2 && r.find(r[4].serial) == &r[4]);
+    for (size_t i = 0; i < 20; ++i) {
+        r.rest(r[i]);
+        r.prefetch(i);
+        CHECK(sameWords(r[i], a.moments[i]) && (i == 0 || r[i].serial > r[i - 1].serial));
+    }
+    CHECK(r[20].serial > r[19].serial && r[20].words[5] == 7);
+}
+
+TEST("runs/with little room a long recording keeps moments from all of it") {
+    const Folder folder;
+    std::atomic<float> progress;
+    const uint64_t block = (kWords * 4 + 65535) / 65536 * 65536;
+    CHECK(writeRun(folder.file(), example(100), progress, 21 * block + 5) == RunFile::Ok);
+    SavedRun r;
+    CHECK(readRun(folder.file(), r) == RunFile::Ok);
+    CHECK(r.moments.size() > 14 && r.moments.size() <= 21);
+    CHECK_NEAR(r.moments.front().time, 0, 1e-8);
+    CHECK_NEAR(r.moments.back().time, 9.9, 1e-8);
+    size_t pinned = 0;
+    for (size_t i = 0; i < r.moments.size(); ++i) {
+        const size_t was = size_t(std::lround(r.moments[i].time * 10));
+        CHECK(r.moments[i].words[1] == uint32_t(2654435761u + was) && r.moments[i].words[kWords - 1] == uint32_t((kWords - 1) * 2654435761u + was));
+        pinned += r.moments[i].pinned && was == 3;
+        if (i) CHECK(r.moments[i].time > r.moments[i - 1].time && r.moments[i].time < r.moments[i - 1].time + 0.8);
+    }
+    CHECK(pinned == 1);
+    // More marked moments than room: evenly spread ones are worth more, and a run without marks more than none.
+    SavedRun marked = example(100);
+    for (size_t i = 1; i < 30; ++i) marked.moments[i].pinned = true;
+    CHECK(writeRun(folder.file(), marked, progress, 21 * block + 5) == RunFile::Ok);
+    CHECK(readRun(folder.file(), r) == RunFile::Ok);
+    CHECK(r.moments.size() > 14 && r.moments.size() <= 21);
+    for (size_t i = 1; i < r.moments.size(); ++i) CHECK(r.moments[i].time < r.moments[i - 1].time + 0.8);
+    CHECK(writeRun(folder.file(), example(100), progress, 2 * block) == RunFile::Ok);
+    CHECK(readRun(folder.file(), r) == RunFile::Ok && r.moments.size() == 2);
+    CHECK_NEAR(r.moments.back().time, 9.9, 1e-8);
+    CHECK(writeRun(folder.file("2.run"), example(100), progress, block) == RunFile::NoRoom);
+    CHECK(!fs::exists(folder.file("2.run")));
+}
+
+TEST("runs/a full phone is told apart from a broken one, and nothing is left behind") {
+    const Folder folder;
+    std::atomic<float> progress;
+    // The kernel refuses to let files grow past this, as it does on a full disk.
+    rlimit old{};
+    getrlimit(RLIMIT_FSIZE, &old);
+    const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit tight = old;
+    tight.rlim_cur = 300000;
+    setrlimit(RLIMIT_FSIZE, &tight);
+    const RunFile result = writeRun(folder.file(), example(20), progress);
+    setrlimit(RLIMIT_FSIZE, &old);
+    std::signal(SIGXFSZ, handler);
+    CHECK(result == RunFile::NoRoom);
+    CHECK(fs::is_empty(folder.path));
+    CHECK(writeRun(folder.file("no/such/folder"), example(2), progress) == RunFile::Failed);
+    CHECK(writeRun(folder.file(), SavedRun{}, progress) == RunFile::Failed);
+    CHECK(fs::is_empty(folder.path));
+}
+
+TEST("runs/damaged and foreign files are refused") {
+    const Folder folder;
+    std::atomic<float> progress;
+    CHECK(writeRun(folder.file(), example(3), progress) == RunFile::Ok);
+    std::ifstream in(folder.file(), std::ios::binary);
+    const std::string good((std::istreambuf_iterator<char>(in)), {});
+    SavedRun r;
+    auto opens = [&](const std::string& content) {
+        std::ofstream(folder.file("x"), std::ios::binary) << content;
+        const RunFile result = readRun(folder.file("x"), r);
+        CHECK(result == RunFile::Ok || r.moments.empty());
+        return result == RunFile::Ok;
+    };
+    CHECK(opens(good));
+    CHECK(readRun(folder.file("missing"), r) == RunFile::Unreadable && r.moments.empty());
+    CHECK(!opens("") && !opens("THEIARUN") && !opens(std::string(good.size(), '\0')));
+    CHECK(!opens(good.substr(0, good.size() - 1)) && !opens(good + "x") && !opens(good.substr(0, 1000)));
+    int opened = 0;
+    for (size_t at = 0; at < 56 + 2000; at += at < 56 ? 1 : 97) {  // the header, and samples of what follows it
+        std::string bad = good;
+        bad[at] = char(bad[at] ^ 0x41);
+        opened += opens(bad);
+    }
+    CHECK(opened == 0);
+}

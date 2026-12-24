@@ -1,0 +1,605 @@
+#include "gpu/sim.h"
+
+#include <array>
+#include <cstddef>
+#include <cstring>
+
+#include "core/scenario.h"
+#include "core/units.h"
+
+namespace theia {
+namespace {
+
+constexpr double kGroupTheta = 0.65;        // opening angle seen from the nearest point of a group
+constexpr uint32_t kSortEvery = 2;         // cycles between Hilbert re-sorts; order only affects speed
+constexpr uint32_t kGatherArrays = 6;
+constexpr uint32_t kSharedBuffers = 21, kOwnBuffers = 2;  // that all passes see, and that a single pass may add
+static_assert(kSharedBuffers + kOwnBuffers <= vk::kStageBuffers);
+static_assert(kMaxParticles <= 1u << 18);  // a group's walk remembers four levels of open nodes, see sim_groups.comp
+constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code units
+constexpr double kContactStep = 0.15;     // kernel supports two bodies may close in per step before they touch
+constexpr float kListReach = 1.10f;        // room for what moves within a cycle
+constexpr float kSettleKeep = 0.90f;
+
+}  // namespace
+
+const char* GpuSim::passName(Pass p) {
+    static constexpr std::array names{"sort", "drift", "tree", "search", "density", "hydro", "reach", "groups", "leaves", "lists", "gravity", "kick", "clock", "finish"};
+    return names[size_t(p)];
+}
+
+bool GpuSim::divisible(Pass p) {
+    return p == Pass::Search || p == Pass::Density || p == Pass::Hydro || p == Pass::Lists || p == Pass::Gravity || p == Pass::Groups || p == Pass::Leaves;
+}
+
+double GpuSim::stepCost(const std::array<double, kPassCount>& pass) {
+    auto of = [&](Pass p) { return pass[size_t(p)]; };
+    const double perCycle = of(Pass::Tree) + of(Pass::Reach) + of(Pass::Groups) + of(Pass::Leaves) + of(Pass::Lists) + of(Pass::Gravity) + of(Pass::Finish) +
+                            of(Pass::Sort) / kSortEvery + of(Pass::Clock) * (kCycle - 1);
+    return of(Pass::Drift) + of(Pass::Density) + of(Pass::Hydro) + of(Pass::Kick) + perCycle / kCycle;
+}
+
+GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(device), sortPipelines_(sort) {
+    std::vector<VkDescriptorSetLayoutBinding> b;
+    b.push_back({0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    for (uint32_t i = 1; i <= kSharedBuffers; ++i)
+        b.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    setLayout_ = device.createSetLayout(b);
+    const VkDescriptorSetLayoutBinding aux[] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    auxLayout_ = device.createSetLayout(aux);
+    const VkDescriptorSetLayout layouts[] = {setLayout_, auxLayout_};
+    layout_ = device.createPipelineLayout(layouts, sizeof(SimPush), VK_SHADER_STAGE_COMPUTE_BIT);
+    kickdrift_ = device.createCompute("sim_kickdrift.comp", layout_);
+    keys_ = device.createCompute("sim_keys.comp", layout_);
+    gather_ = device.createCompute("sim_gather.comp", layout_);
+    gatherMeta_ = device.createCompute("sim_gathermeta.comp", layout_);
+    leaf_ = device.createCompute("sim_leaf.comp", layout_);
+    upward_ = device.createCompute("sim_upward.comp", layout_);
+    hmax_ = device.createCompute("sim_hmax.comp", layout_);
+    groups_ = device.createCompute("sim_groups.comp", layout_);
+    leaves_ = device.createCompute("sim_leaves.comp", layout_);
+    lists_ = device.createCompute("sim_lists.comp", layout_);
+    fit_ = device.createCompute("sim_fit.comp", layout_);
+    density_ = device.createCompute("sim_density.comp", layout_);
+    gravity_ = device.createCompute("sim_gravity.comp", layout_);
+    hydro_ = device.createCompute("sim_hydro.comp", layout_);
+    kick_ = device.createCompute("sim_kick.comp", layout_);
+    diag_ = device.createCompute("sim_diag.comp", layout_);
+    advance_ = device.createCompute("sim_advance.comp", layout_);
+    snapshot_ = device.createCompute("sim_snapshot.comp", layout_);
+    launch_ = device.createCompute("sim_launch.comp", layout_);
+    path_ = device.createCompute("sim_path.comp", layout_);
+}
+
+GpuSim::~GpuSim() {
+    release();
+    for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, gravity_,
+                         hydro_, kick_, diag_, advance_, snapshot_, launch_, path_})
+        vkDestroyPipeline(device_.handle(), p, nullptr);
+    vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
+    vkDestroyDescriptorSetLayout(device_.handle(), setLayout_, nullptr);
+    vkDestroyDescriptorSetLayout(device_.handle(), auxLayout_, nullptr);
+}
+
+void GpuSim::release() {
+    sort_.reset();
+    if (pool_) vkDestroyDescriptorPool(device_.handle(), pool_, nullptr);
+    pool_ = VK_NULL_HANDLE;
+    for (vk::Buffer* b : {&config_, &state_, &pos_, &vel_, &acc_, &pred_, &thermo_, &aux_, &grav_, &surf_, &meta_,
+                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &snapData_,
+                          &snapHeaders_})
+        device_.destroy(*b);
+}
+
+void GpuSim::configure(const SimSettings& s) {
+    const bool resize = s.particles != cfg_.n;
+    settings_ = s;
+    const uint32_t n = s.particles;
+
+    gpu::SimConfig& c = cfg_;
+    c = {};
+    c.n = n;
+    uint32_t count = n;
+    do {
+        count = (count + TREE_ARITY - 1) / TREE_ARITY;
+        c.level[c.levels++] = {c.nodeCount, count, 0, 0};
+        c.nodeCount += count;
+    } while (count > 1);
+    const double m = s.totalMass / n;
+    const double spacing = std::cbrt(m / 0.22);  // mean spacing inside an Earth-like body
+    c.particleMass = float(m);
+    c.eps2 = float(std::pow(0.6 * spacing, 2));
+    c.invTheta = 1.0f / s.theta;
+    c.eta = float(kSmoothing);
+    c.hMax = 1.2f;
+    c.hFloor = float(0.15 * spacing);
+    c.listReach = kListReach;
+    c.substeps = float(kCycle);
+    c.groupOpen = float(std::pow(s.theta / kGroupTheta, 2));
+    c.walkerRoom = (n / WALKER_SHARE + 63) / 64 * 64;
+    c.alphaVisc = 1.5f;
+    c.betaVisc = 3.0f;
+    c.cfl = s.cfl;
+    c.dtMax = 0.05f;
+    c.dtMin = 2.0e-4f;
+    // Specific cooling rate for area 4 pi h^2 per mass, converted from W/m^2 to code units.
+    const double fluxUnit = units::kEarthMassKg * units::kEnergyJkg /
+                            (units::kEarthRadiusM * units::kEarthRadiusM * units::kTimeS);
+    c.coolingK = float(4.0 * kPi * units::kStefanBoltzmann / fluxUnit * s.coolingBoost);
+    c.spaceK = 250.0f;
+    c.minK = kColdestK;
+    c.mat[kSilicate] = materials().mat[kSilicate];
+    c.mat[kIron] = materials().mat[kIron];
+
+    if (resize) {
+        release();
+        constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        constexpr VkBufferUsageFlags kCopy = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        // One more than there are particles: slot n is the void particle that fills neighbor rows.
+        auto particleBuffer = [&](uint32_t bytes) {
+            return device_.createBuffer((VkDeviceSize(n) + 1) * bytes, kStorage | kCopy, vk::Memory::Device);
+        };
+        config_ = device_.createBuffer(sizeof(gpu::SimConfig), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | kCopy,
+                                       vk::Memory::Device);
+        state_ = device_.createBuffer(sizeof(gpu::SimState), kStorage | kCopy | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                                      vk::Memory::Device);
+        pos_ = particleBuffer(16);
+        vel_ = particleBuffer(16);
+        acc_ = particleBuffer(16);
+        pred_ = particleBuffer(16);
+        thermo_ = particleBuffer(16);
+        aux_ = particleBuffer(16);
+        grav_ = particleBuffer(16);
+        surf_ = particleBuffer(16);
+        mates_ = particleBuffer(16);
+        meta_ = particleBuffer(8);
+        metaTmp_ = particleBuffer(8);
+        ledger_ = particleBuffer(4);
+        ledgerTmp_ = particleBuffer(4);
+        paths_ = particleBuffer(16 * PATH_VEC4S);
+        scratch_ = particleBuffer(16 * kGatherArrays);
+        nodes_ = device_.createBuffer(VkDeviceSize(c.nodeCount + 1) * 32, kStorage | kCopy, vk::Memory::Device);
+        boxes_ = device_.createBuffer(VkDeviceSize(c.nodeCount) * 32, kStorage, vk::Memory::Device);
+        list_ = device_.createBuffer(VkDeviceSize((n + 63) / 64) * 64 * LIST_ROWS * 16, kStorage, vk::Memory::Device);
+        listHead_ = device_.createBuffer(VkDeviceSize(n + c.walkerRoom + 1) * 8, kStorage | kCopy, vk::Memory::Device);
+        group_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * GROUP_ROWS * 16, kStorage | kCopy,
+                                      vk::Memory::Device);
+        leafLists_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * TREE_ARITY * LEAF_ROWS * 16, kStorage | kCopy,
+                                          vk::Memory::Device);
+        cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4, kStorage, vk::Memory::Upload);
+        for (int k = 0; k < 2; ++k)
+            std::memcpy(cold_.as<float>() + k * COLD_SAMPLES, materials().cold[size_t(k)].data(), COLD_SAMPLES * 4);
+        snapData_ = device_.createBuffer(VkDeviceSize(n) * SNAPSHOT_WORDS * 4 * SNAPSHOT_SLOTS, kStorage,
+                                         vk::Memory::Readback);
+        snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
+        sort_ = std::make_unique<RadixSort>(device_, sortPipelines_, n, 30);
+
+        pool_ = device_.createPool(5, kSharedBuffers + 4 * kOwnBuffers, 1, 0);
+        set_ = device_.allocateSet(pool_, setLayout_);
+        constexpr auto S = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        const vk::Buffer* order = &sort_->outputValues();
+        const vk::Binding b[] = {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &config_},
+                                 {1, S, &state_}, {2, S, &pos_}, {3, S, &vel_}, {4, S, &acc_}, {5, S, &pred_},
+                                 {6, S, &thermo_}, {7, S, &aux_}, {8, S, &grav_}, {9, S, &surf_}, {10, S, &meta_},
+                                 {11, S, &ledger_}, {12, S, &nodes_}, {13, S, &boxes_}, {14, S, &cold_},
+                                 {15, S, &scratch_}, {16, S, order}, {17, S, &list_}, {18, S, &listHead_},
+                                 {19, S, &mates_}, {20, S, &group_}, {21, S, &leafLists_}};
+        device_.write(set_, b);
+        keySet_ = device_.allocateSet(pool_, auxLayout_);
+        const vk::Binding kb[] = {{0, S, &sort_->inputKeys()}, {1, S, &sort_->inputValues()}};
+        device_.write(keySet_, kb);
+        metaSet_ = device_.allocateSet(pool_, auxLayout_);
+        const vk::Binding mb[] = {{0, S, &metaTmp_}, {1, S, &ledgerTmp_}};
+        device_.write(metaSet_, mb);
+        pathSet_ = device_.allocateSet(pool_, auxLayout_);
+        const vk::Binding pb[] = {{0, S, &paths_}, {1, S, &paths_}};
+        device_.write(pathSet_, pb);
+        snapSet_ = device_.allocateSet(pool_, auxLayout_);
+        const vk::Binding sb[] = {{0, S, &snapData_}, {1, S, &snapHeaders_}};
+        device_.write(snapSet_, sb);
+        // resetState() leaves the snapshot counters alone, so they need a defined start.
+        device_.immediate([&](VkCommandBuffer cmd) { vkCmdFillBuffer(cmd, state_.handle, 0, VK_WHOLE_SIZE, 0); });
+    }
+    cycles_ = 0;
+    planCycle();
+}
+
+GpuSim::View GpuSim::view() const {
+    return {&config_, &paths_, &cold_};
+}
+
+// Staging layout per particle: pos+mass (16), vel+u (16), pred v+h (16), aux (16), meta (8), and if seen: thermo (16), surf (16).
+void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen) {
+    const VkDeviceSize n = cfg_.n;
+    struct Copy { const vk::Buffer* dst; VkDeviceSize offset, size; };
+    std::vector<Copy> copies = {{&pos_, 0, 16 * n}, {&vel_, 16 * n, 16 * n}, {&pred_, 32 * n, 16 * n},
+                                {&aux_, 48 * n, 16 * n}, {&meta_, 64 * n, 8 * n}};
+    if (seen) copies.insert(copies.end(), {{&thermo_, 72 * n, 16 * n}, {&surf_, 88 * n, 16 * n}});
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    for (const auto& c : copies) {
+        const VkBufferCopy region{c.offset, 0, c.size};
+        vkCmdCopyBuffer(cmd, staging.handle, c.dst->handle, 1, &region);
+    }
+    vkCmdUpdateBuffer(cmd, config_.handle, 0, sizeof cfg_, &cfg_);
+    vkCmdFillBuffer(cmd, acc_.handle, 0, VK_WHOLE_SIZE, 0);
+    for (const vk::Buffer* b : {&thermo_, &surf_}) vkCmdFillBuffer(cmd, b->handle, seen ? 16 * n : 0, VK_WHOLE_SIZE, 0);
+    vkCmdFillBuffer(cmd, grav_.handle, 0, VK_WHOLE_SIZE, 0);
+    vkCmdFillBuffer(cmd, listHead_.handle, 0, VK_WHOLE_SIZE, 0);
+    vkCmdFillBuffer(cmd, mates_.handle, 0, VK_WHOLE_SIZE, 0);
+    // The void particle: massless and far from everything.
+    const Vec4f away{1e6f, 1e6f, 1e6f, 0};
+    vkCmdUpdateBuffer(cmd, pos_.handle, 16 * n, 16, &away);
+    const Vec4f voidCell[2] = {away, {}};
+    vkCmdUpdateBuffer(cmd, nodes_.handle, VkDeviceSize(cfg_.nodeCount) * 32, 32, voidCell);
+    cycles_ = 0;
+    planCycle();
+}
+
+void GpuSim::updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size) {
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdUpdateBuffer(cmd, state_.handle, offset, size, data);
+    vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
+
+void GpuSim::resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float keep) {
+    gpu::SimState s{};
+    s.timeHi = from.timeHi;
+    s.timeLo = from.timeLo;
+    s.step = from.step;
+    s.dtCandidate = 0x7F7FFFFFu;
+    s.velocityKeep = keep;
+    s.snapNext = float(nextSnapshot);
+    s.snapInterval = keep == 1.0f ? float(settings_.snapshotInterval) : 0.0f;
+    s.dispatchY = s.dispatchZ = 1;
+    s.radiated = from.radiated;
+    s.radiatedLo = from.radiatedLo;
+    s.dissipated = from.dissipated;
+    s.dissipatedLo = from.dissipatedLo;
+    s.approachEnd = from.approachEnd;
+    s.approachStep = from.approachStep;
+    // The snapshot counters survive: the host tracks them across launches.
+    constexpr size_t kCounters = offsetof(gpu::SimState, snapCount), kAfter = offsetof(gpu::SimState, dispatchX);
+    updateState(cmd, 0, &s, kCounters);
+    updateState(cmd, kAfter, reinterpret_cast<const char*>(&s) + kAfter, sizeof s - kAfter);
+}
+
+void GpuSim::recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const std::vector<ParticleInit>& p) {
+    const size_t n = cfg_.n;
+    char* base = staging.as<char>();
+    auto* pos = reinterpret_cast<Vec4f*>(base);
+    auto* vel = reinterpret_cast<Vec4f*>(base + 16 * n);
+    auto* pred = reinterpret_cast<Vec4f*>(base + 32 * n);
+    auto* aux = reinterpret_cast<Vec4f*>(base + 48 * n);
+    auto* meta = reinterpret_cast<uint32_t*>(base + 64 * n);
+    auto* thermo = reinterpret_cast<Vec4f*>(base + 72 * n);
+    auto* surf = reinterpret_cast<Vec4f*>(base + 88 * n);
+    for (size_t i = 0; i < n; ++i) {
+        const ParticleInit& q = p[i];
+        const float h = cfg_.eta * std::cbrt(cfg_.particleMass / q.rho);
+        pos[i] = {q.pos.x, q.pos.y, q.pos.z, cfg_.particleMass};
+        vel[i] = {0, 0, 0, q.u};
+        pred[i] = {0, 0, 0, h};
+        aux[i] = {q.u, q.tempK, 0, 0};
+        meta[2 * i] = uint32_t(i);
+        meta[2 * i + 1] = q.material | (q.phase << 8);
+        thermo[i] = {q.foundRho, 0, 0, 0};
+        surf[i] = {q.surface.x, q.surface.y, q.surface.z, length(q.surface)};
+    }
+    copyParticles(cmd, staging, true);
+    resetState(cmd, {}, 0.0, kSettleKeep);
+    recordPath(cmd, true);
+}
+
+void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& s,
+                           const gpu::SimState& at, double nextSnapshot) {
+    const size_t n = cfg_.n;
+    char* base = staging.as<char>();
+    auto* pred = reinterpret_cast<Vec4f*>(base + 32 * n);
+    auto* aux = reinterpret_cast<Vec4f*>(base + 48 * n);
+    auto* meta = reinterpret_cast<uint32_t*>(base + 64 * n);
+    std::memcpy(base, s.posMass.data(), 16 * n);
+    std::memcpy(base + 16 * n, s.velU.data(), 16 * n);
+    for (size_t i = 0; i < n; ++i) {
+        const float h = std::clamp(cfg_.eta * std::cbrt(s.posMass[i].w / s.rho[i]), cfg_.hFloor, cfg_.hMax);
+        pred[i] = {s.velU[i].x, s.velU[i].y, s.velU[i].z, h};
+        aux[i] = {s.velU[i].w, 0, 0, 0};
+        meta[2 * i] = uint32_t(i);
+        meta[2 * i + 1] = s.material[i];
+    }
+    copyParticles(cmd, staging, false);
+    resetState(cmd, at, nextSnapshot, 1.0f);
+}
+
+void GpuSim::recordSettleMode(VkCommandBuffer cmd) {
+    const float keep = kSettleKeep, noSnapshots = 0.0f;
+    updateState(cmd, offsetof(gpu::SimState, velocityKeep), &keep, 4);
+    updateState(cmd, offsetof(gpu::SimState, snapInterval), &noSnapshots, 4);
+}
+
+void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime,
+                          double contactSpeed) {
+    vk::computeBarrier(cmd);
+    SimPush push;
+    push.v0 = {target.x, target.y, target.z, 0};
+    push.v1 = {impactor.x, impactor.y, impactor.z, 0};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
+    dispatch(cmd, launch_, cfg_.n, push);
+    vk::computeBarrier(cmd);
+    gpu::SimState start{};
+    if (contactSpeed > 0) {
+        const double support = 2.0 * kSmoothing * std::cbrt(cfg_.particleMass / kSurfaceDensity);
+        start.approachEnd = float(contactTime + 2.0 * support / contactSpeed);
+        start.approachStep = float(kContactStep * support / contactSpeed);
+    }
+    resetState(cmd, start, 0.0, 1.0f);
+    cycles_ = 0;
+    planCycle();
+}
+
+void GpuSim::recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor) {
+    vk::computeBarrier(cmd);
+    SimPush push;
+    push.a = 1;
+    push.v0 = {target.x, target.y, target.z, 0};
+    push.v1 = {impactor.x, impactor.y, impactor.z, 0};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
+    dispatch(cmd, launch_, cfg_.n, push);
+    vk::computeBarrier(cmd);
+    recordPath(cmd, true);
+    planCycle();
+}
+
+void GpuSim::recordPath(VkCommandBuffer cmd, bool still) {
+    SimPush push;
+    push.a = still;
+    const VkDescriptorSet sets[] = {set_, pathSet_};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0, nullptr);
+    dispatch(cmd, path_, cfg_.n, push);
+    vk::computeBarrier(cmd);
+}
+
+void GpuSim::recordSnapshot(VkCommandBuffer cmd, uint32_t taken) {
+    const uint32_t slot = taken % SNAPSHOT_SLOTS, count = taken + 1;
+    updateState(cmd, offsetof(gpu::SimState, snapSlot), &slot, 4);
+    updateState(cmd, offsetof(gpu::SimState, snapCount), &count, 4);
+    const VkDescriptorSet sets[] = {set_, snapSet_};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0, nullptr);
+    dispatch(cmd, snapshot_, cfg_.n);
+    vk::computeBarrier(cmd);
+}
+
+void GpuSim::recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed) {
+    updateState(cmd, offsetof(gpu::SimState, snapAck), &consumed, 4);
+}
+
+void GpuSim::recordSnapshotInterval(VkCommandBuffer cmd, double interval) {
+    settings_.snapshotInterval = interval;
+    const float value = float(interval);
+    updateState(cmd, offsetof(gpu::SimState, snapInterval), &value, 4);
+}
+
+double GpuSim::progress(const std::array<double, kPassCount>& cost) const {
+    double done = 0, total = 0;
+    for (size_t i = 0; i < plan_.size(); ++i) {
+        const double c = cost[size_t(plan_[i].pass)] * plan_[i].count;
+        total += c;
+        if (i < cursor_) done += c;
+        else if (i == cursor_) done += cost[size_t(plan_[i].pass)] * offset_;
+    }
+    return total > 0 ? done / total : 0.0;
+}
+
+void GpuSim::dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push) {
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push);
+    vkCmdDispatch(cmd, (invocations + 63) / 64, 1, 1);
+}
+
+// Invocations for the last `count` particles and, in workgroups behind them, the queue of walkers.
+uint32_t GpuSim::withWalkers(uint32_t count) const { return (count + 63) / 64 * 64 + cfg_.walkerRoom; }
+
+// The first cycle after an upload or launch is a single step of length zero. It finds the forces
+// everything else starts from, and its smoothing lengths need a full search because no list exists yet.
+void GpuSim::planCycle() {
+    cursor_ = 0;
+    offset_ = 0;
+    plan_.clear();
+    auto add = [&](Pass p, bool flag = false) { plan_.push_back({p, 0, cfg_.n, flag}); };
+    const bool first = cycles_ == 0, sorts = cycles_ % kSortEvery == 0;
+    for (uint32_t step = first ? kCycle : 1; step <= kCycle; ++step) {
+        const bool opens = first || step == 1, closes = step == kCycle;
+        add(Pass::Drift, opens);
+        if (closes) {
+            if (sorts) add(Pass::Sort);
+            add(Pass::Tree);
+            if (first) add(Pass::Search);
+            add(Pass::Reach);
+            add(Pass::Groups, sorts);
+            add(Pass::Leaves, sorts);
+            add(Pass::Lists);
+            add(Pass::Gravity);
+        }
+        if (!first) add(Pass::Density);
+        add(Pass::Hydro, closes);
+        add(Pass::Kick, closes);
+        add(closes ? Pass::Finish : Pass::Clock);
+    }
+}
+
+void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
+    const uint32_t n = cfg_.n;
+    SimPush push;
+    push.first = s.first;
+    push.count = s.count;
+    push.a = s.flag;
+    const bool last = s.first + s.count == n;  // the slices of a pass are independent of each other
+    switch (s.pass) {
+        case Pass::Sort: {
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &keySet_, 0, nullptr);
+            dispatch(cmd, keys_, n);
+            vk::computeBarrier(cmd);
+            sort_->record(cmd, n);
+            const VkDescriptorSet sets[] = {set_, metaSet_};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0, nullptr);
+            dispatch(cmd, gather_, n);
+            dispatch(cmd, gatherMeta_, n);
+            vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            const vk::Buffer* targets[kGatherArrays] = {&pos_, &vel_, &pred_, &thermo_, &aux_, &surf_};
+            for (uint32_t k = 0; k < kGatherArrays; ++k) {
+                const VkBufferCopy region{VkDeviceSize(k) * n * 16, 0, VkDeviceSize(n) * 16};
+                vkCmdCopyBuffer(cmd, scratch_.handle, targets[k]->handle, 1, &region);
+            }
+            const VkBufferCopy metas{0, 0, VkDeviceSize(n) * 8}, ledgers{0, 0, VkDeviceSize(n) * 4};
+            vkCmdCopyBuffer(cmd, metaTmp_.handle, meta_.handle, 1, &metas);
+            vkCmdCopyBuffer(cmd, ledgerTmp_.handle, ledger_.handle, 1, &ledgers);
+            vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+            break;
+        }
+        case Pass::Drift:
+            dispatch(cmd, kickdrift_, n, push);
+            vk::computeBarrier(cmd);
+            break;
+        case Pass::Tree:
+            dispatch(cmd, leaf_, cfg_.level[0].y);
+            vk::computeBarrier(cmd);
+            for (uint32_t l = 1; l < cfg_.levels; ++l) {
+                push.first = l;
+                dispatch(cmd, upward_, cfg_.level[l].y, push);
+                vk::computeBarrier(cmd);
+            }
+            break;
+        case Pass::Groups:
+            push.first = s.first >> GROUP_SHIFT;
+            push.count = (s.count + 63) >> GROUP_SHIFT;
+            dispatch(cmd, groups_, push.count, push);
+            if (last) vk::computeBarrier(cmd);
+            break;
+        case Pass::Leaves:
+            push.first = s.first >> LEAF_SHIFT;
+            push.count = (s.count + TREE_ARITY - 1) >> LEAF_SHIFT;
+            dispatch(cmd, leaves_, push.count, push);
+            if (last) vk::computeBarrier(cmd);
+            break;
+        case Pass::Lists:
+            if (s.first == 0) {  // nobody queues yet
+                vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                vkCmdFillBuffer(cmd, listHead_.handle, VkDeviceSize(n + cfg_.walkerRoom) * 8, 8, 0);
+                vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+            }
+            dispatch(cmd, lists_, s.count, push);
+            if (last) {
+                vk::computeBarrier(cmd);
+                dispatch(cmd, fit_, cfg_.walkerRoom);
+                vk::computeBarrier(cmd);
+            }
+            break;
+        case Pass::Search:
+        case Pass::Density:
+            push.a = s.pass == Pass::Search;
+            dispatch(cmd, density_, last && s.pass == Pass::Density ? withWalkers(s.count) : s.count, push);
+            if (last) vk::computeBarrier(cmd);
+            break;
+        case Pass::Reach:
+            for (uint32_t l = 0; l < cfg_.levels; ++l) {
+                push.first = l;
+                dispatch(cmd, hmax_, cfg_.level[l].y, push);
+                vk::computeBarrier(cmd);
+            }
+            break;
+        case Pass::Gravity:
+            dispatch(cmd, gravity_, s.count, push);
+            if (last) vk::computeBarrier(cmd);
+            break;
+        case Pass::Hydro:
+            push.a = 0;
+            push.b = s.flag;
+            dispatch(cmd, hydro_, last ? withWalkers(s.count) : s.count, push);
+            if (last) vk::computeBarrier(cmd);
+            break;
+        case Pass::Kick:
+            dispatch(cmd, kick_, n, push);
+            vk::computeBarrier(cmd);
+            break;
+        case Pass::Clock:
+            push.first = 0;
+            dispatch(cmd, advance_, 1, push);
+            vk::computeBarrier(cmd);
+            break;
+        case Pass::Finish: {
+            // Sums of 64 particles, then of 64 sums; `advance` folds the remainder.
+            const uint32_t partials = (n + 63) / 64;
+            SimPush d;
+            d.first = 0;
+            d.count = 0;
+            dispatch(cmd, diag_, partials, d);
+            vk::computeBarrier(cmd);
+            d.first = 1;
+            d.a = partials;
+            d.b = 0;
+            d.count = partials * 5;
+            const uint32_t tops = (partials + 63) / 64;
+            dispatch(cmd, diag_, tops, d);
+            vk::computeBarrier(cmd);
+            SimPush adv;
+            adv.first = 1;
+            adv.a = tops;
+            adv.b = partials * 5;
+            dispatch(cmd, advance_, 1, adv);
+            vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapSet_, 0, nullptr);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshot_);
+            vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
+            vk::computeBarrier(cmd);
+            break;
+        }
+        case Pass::Count: break;
+    }
+}
+
+bool GpuSim::recordCycle(VkCommandBuffer cmd, const Admit& admit, const Mark& mark) {
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
+    while (cursor_ < plan_.size()) {
+        Slice s = plan_[cursor_];  // what is left of the pass
+        s.first = offset_;
+        s.count -= offset_;
+        if (admit) {
+            const uint32_t fits = admit(s);
+            if (fits < s.count) s.count = divisible(s.pass) ? fits / kGrain * kGrain : 0;
+            if (!s.count) {
+                vk::computeBarrier(cmd);  // the next submission may continue with a dependent pass
+                return false;
+            }
+        }
+        recordSlice(cmd, s);
+        if (mark) mark(s);
+        offset_ += s.count;
+        if (offset_ < plan_[cursor_].count) continue;
+        ++cursor_;
+        offset_ = 0;
+    }
+    return true;
+}
+
+void GpuSim::recordHandover(VkCommandBuffer cmd) {
+    recordPath(cmd, cycles_ == 0);
+    ++cycles_;
+    planCycle();
+}
+
+void GpuSim::recordFullCycle(VkCommandBuffer cmd) {
+    recordCycle(cmd);
+    recordHandover(cmd);
+}
+
+}  // namespace theia
