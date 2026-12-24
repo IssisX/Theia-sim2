@@ -73,6 +73,8 @@ layout(push_constant) uniform Push {
     vec4 v1;
 } pc;
 
+uint bitsOf(bvec4 b) { return uint(b.x) | uint(b.y) << 1 | uint(b.z) << 2 | uint(b.w) << 3; }
+
 // A node's bounding radius from its squared opening radius.
 float nodeRadius(float open2) { return sqrt(open2) / cfg.invTheta; }
 
@@ -113,7 +115,7 @@ bool takeParticle(out uint i, out bool walks) {
         uint k = i - queue;
         if (k >= listHead[walkerCount()].x) return false;
         i = listHead[walkerSlot(k)].x;
-        return true;
+        return i < cfg.n;
     }
     if (i >= pc.first + pc.count) return false;
     if (pc.a == 1u) return true;

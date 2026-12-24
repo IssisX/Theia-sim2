@@ -34,31 +34,33 @@ void pullCells(uvec4 k) {
     total += vec4(sum(qx * ir5 - dx * p), sum(qy * ir5 - dy * p), sum(qz * ir5 - dz * p), -sum(c.m * ir + 0.5 * dqd * ir5));
 }
 
-// Pull and potential of four particles of mass one, or none.
-vec4 pullFour(vec4 dx, vec4 dy, vec4 dz, vec4 on) {
-    vec4 ir = on * inversesqrt(dx * dx + dy * dy + dz * dz + cfg.eps2);
+void pullFour(vec4 dx, vec4 dy, vec4 dz) {
+    vec4 ir = inversesqrt(dx * dx + dy * dy + dz * dz + cfg.eps2);
     vec4 s = ir * ir * ir;
-    return -vec4(dot(dx, s), dot(dy, s), dot(dz, s), sum(ir));
+    particles -= vec4(dot(dx, s), dot(dy, s), dot(dz, s), sum(ir));
+}
+
+void pullExactly(uint leaf) {
+    for (uint r = 0u; r < 2u; ++r) {
+        uvec4 k = leafRow(leaf, r);
+        vec3 d0 = xi - pos[k.x].xyz, d1 = xi - pos[k.y].xyz, d2 = xi - pos[k.z].xyz, d3 = xi - pos[k.w].xyz;
+        pullFour(vec4(d0.x, d1.x, d2.x, d3.x), vec4(d0.y, d1.y, d2.y, d3.y), vec4(d0.z, d1.z, d2.z, d3.z));
+    }
 }
 
 void pullLeaf(uint leaf) {
-    if (leaf >= cfg.level[0].y) return;  // the rest of a list's last row
+    if (leaf >= cfg.level[0].y || leaf == ownLeaf) return;  // the rest of a list's last row, or done already
     uvec4 head = scratch[PACK_ROWS * leaf];
     vec3 from = xi - uintBitsToFloat(head.xyz), size = packedSize(head.w).xyz;
-    bool exact = leaf == ownLeaf || max(size.x, max(size.y, size.z)) > coarse;
-    for (uint r = 0u; r < 2u; ++r) {
-        uvec4 j = leaf * TREE_ARITY + 4u * r + uvec4(0u, 1u, 2u, 3u);
+    // The last leaf may have fewer than eight, which its packed form does not tell.
+    if (max(size.x, max(size.y, size.z)) > coarse || leaf == cfg.level[0].y - 1u) {
+        pullExactly(leaf);
+        return;
+    }
+    for (uint r = 1u; r < 3u; ++r) {
         vec4 dx, dy, dz;
-        if (exact) {
-            uvec4 k = min(j, uvec4(cfg.n));
-            vec3 d0 = xi - pos[k.x].xyz, d1 = xi - pos[k.y].xyz, d2 = xi - pos[k.z].xyz, d3 = xi - pos[k.w].xyz;
-            dx = vec4(d0.x, d1.x, d2.x, d3.x);
-            dy = vec4(d0.y, d1.y, d2.y, d3.y);
-            dz = vec4(d0.z, d1.z, d2.z, d3.z);
-        } else {
-            packedOffsets(scratch[PACK_ROWS * leaf + 1u + r], from, size, dx, dy, dz);
-        }
-        particles += pullFour(dx, dy, dz, vec4(lessThan(j, uvec4(cfg.n))));
+        packedOffsets(scratch[PACK_ROWS * leaf + r], from, size, dx, dy, dz);
+        pullFour(dx, dy, dz);
     }
 }
 
@@ -68,6 +70,7 @@ void main() {
     xi = pos[i].xyz;
     ownLeaf = i >> LEAF_SHIFT;
     coarse = 0.05 * PACK_STEPS * sqrt(cfg.eps2);
+    pullExactly(ownLeaf);
     uint block = ownLeaf * LEAF_ROWS;
     uvec4 head = leaves[block];
     Series far;

@@ -1,7 +1,9 @@
 #version 460
 // Collects for every particle the neighbors it can touch before the lists are built again, from the
-// leaves its own leaf found near by. A particle with more neighbors than a list holds queues up to walk the
-// tree in the force passes instead.
+// leaves its own leaf found near by. A particle with more neighbors than a list holds queues up for sim_fit.comp.
+// Phone GPUs run up to 128 particles in lockstep: a branch that one of them takes, all sit through, and a loop
+// lasts as long as the longest. Hence three plain stages instead of nested loops with branches: which leaves are
+// in reach, which of their particles are, and last those particles one by one.
 #define POS_ACCESS readonly
 #define PRED_ACCESS readonly
 #define SCRATCH_ACCESS readonly
@@ -11,40 +13,73 @@
 #include "sim_pack.glsl"
 layout(local_size_x = 64) in;
 
-uint i, found = 0u;
+const uint CHUNK = 16u;  // rows of eight leaves whose answers fit into 128 bits
+const uint ROOM = 4u * LIST_ROWS;
+
+uint i, top, block, found = 0u;  // top: the list's first row
 vec3 xi;
 float grow, ri;
-uvec4 row;
+// Leaves with neighbors, each as its number << 8 | one bit per neighbor, the last particle's bit lowest. They
+// wait in the list's own rows; the last four are in `part` too, the latest in w.
+uvec4 part;
+uint parts = 0u;
+int partRow;
 
-void test(uint first, uvec4 packed4, vec3 from, vec4 size, float rounding) {
+uint count(uvec4 bits) {
+    ivec4 c = bitCount(bits);
+    return uint(c.x + c.y + c.z + c.w);
+}
+
+// Which of four leaves have a box within reach, one bit in every other place. Numbers past the end have none.
+uint leavesInReach(uvec4 leaf) {
+    uvec4 k = PACK_ROWS * min(leaf, uvec4(cfg.level[0].y - 1u));
+    uvec4 a = scratch[k.x], b = scratch[k.y], c = scratch[k.z], d = scratch[k.w];
+    vec4 sa = packedSize(a.w), sb = packedSize(b.w), sc = packedSize(c.w), sd = packedSize(d.w);
+    vec4 x = xi.x - uintBitsToFloat(uvec4(a.x, b.x, c.x, d.x)), y = xi.y - uintBitsToFloat(uvec4(a.y, b.y, c.y, d.y));
+    vec4 z = xi.z - uintBitsToFloat(uvec4(a.z, b.z, c.z, d.z));
+    x = max(max(-x, x - vec4(sa.x, sb.x, sc.x, sd.x)), 0.0);
+    y = max(max(-y, y - vec4(sa.y, sb.y, sc.y, sd.y)), 0.0);
+    z = max(max(-z, z - vec4(sa.z, sb.z, sc.z, sd.z)), 0.0);
+    vec4 reach = max(vec4(ri), grow * vec4(sa.w, sb.w, sc.w, sd.w));
+    uvec4 near = uvec4(lessThan(x * x + y * y + z * z, reach * reach)) & uvec4(lessThan(leaf, uvec4(cfg.level[0].y)));
+    return near.x | near.y << 2 | near.z << 4 | near.w << 6;
+}
+
+uint inReach(uvec4 packed4, vec3 from, vec4 size, float rounding) {
     vec4 dx, dy, dz;
     packedOffsets(packed4, from, size.xyz, dx, dy, dz);
     vec4 lacks = vec4(packed4 >> 27) / 32.0;
     vec4 reach = max(vec4(ri), grow * size.w * (1.0 - lacks * lacks)) + rounding;
-    bvec4 near = lessThan(dx * dx + dy * dy + dz * dz, reach * reach);
-    if (!any(near)) return;
-    for (uint s = 0u; s < 4u; ++s) {
-        if (!near[s] || first + s >= cfg.n) continue;
-        row[found & 3u] = first + s;
-        ++found;
-        if ((found & 3u) == 0u) {
-            if (found <= 4u * LIST_ROWS) list[listRow(i, (found >> 2) - 1u)] = row;
-            row = uvec4(cfg.n);
-        }
-    }
+    uvec4 near = uvec4(lessThan(dx * dx + dy * dy + dz * dz, reach * reach));
+    return near.w | near.z << 1 | near.y << 2 | near.x << 3;
 }
 
-void testLeaf(uint leaf) {
-    if (leaf >= cfg.level[0].y) return;  // past the end of the list
-    uvec4 head = scratch[PACK_ROWS * leaf];
+void visit(uint leaf) {
+    uint k = PACK_ROWS * leaf;
+    uvec4 head = scratch[k];
     vec3 from = xi - uintBitsToFloat(head.xyz);
     vec4 size = packedSize(head.w);
-    vec3 gap = max(max(-from, from - size.xyz), vec3(0.0));
-    float reach = max(ri, grow * size.w);
-    if (dot(gap, gap) >= reach * reach) return;
     float rounding = 0.6 * length(size.xyz) / PACK_STEPS;
-    test(leaf * TREE_ARITY, scratch[PACK_ROWS * leaf + 1u], from, size, rounding);
-    test(leaf * TREE_ARITY + 4u, scratch[PACK_ROWS * leaf + 2u], from, size, rounding);
+    uint near = inReach(scratch[k + 1u], from, size, rounding) << 4 | inReach(scratch[k + 2u], from, size, rounding);
+    near &= 255u << max(int((leaf + 1u) * TREE_ARITY - cfg.n), 0);  // the last leaf may have fewer than eight
+    if (near == 0u) return;
+    found += uint(bitCount(near));
+    part = uvec4(part.yzw, leaf << 8 | near);
+    if ((++parts & 3u) != 0u) return;
+    list[partRow] = part;
+    partRow += 64;
+}
+
+// The last neighbor not taken yet. `next` holds the four waiting leaves before those in `part`.
+uint take(uvec4 next) {
+    bool spent = (part.w & 255u) == 0u;
+    if (spent) --parts;
+    bool all = spent && (parts & 3u) == 0u;
+    part = all ? next : spent ? part.xxyz : part;
+    if (all) partRow -= 64;
+    uint k = (part.w >> 8) * TREE_ARITY + 7u - uint(findLSB(part.w));
+    part.w &= part.w - 1u;
+    return k;
 }
 
 bool reaches(uint k) {
@@ -61,15 +96,30 @@ void main() {
     float h = pred[i].w;
     grow = 2.0 * cfg.listReach;
     ri = grow * h;
-    row = uvec4(cfg.n);
-    uint block = (i >> LEAF_SHIFT) * LEAF_ROWS;
+    top = listRow(i, 0u);
+    partRow = int(top);
+    block = (i >> LEAF_SHIFT) * LEAF_ROWS;
     uint rows = leaves[block].x;
+    block += LEAF_POOL;
     if (rows != LISTS_NONE) {
-        for (uint r = 0u; r < rows; ++r) {
-            uvec4 k = leaves[block + LEAF_POOL + r];
-            for (int s = 0; s < 4; ++s) {
-                testLeaf(k[s] & 0xFFFFu);
-                testLeaf(k[s] >> 16);
+        for (uint from = 0u; from < rows && found <= ROOM; from += CHUNK) {
+            uvec4 near = uvec4(0u);
+            uint end = min(rows - from, CHUNK);
+            for (uint r = 0u; r < end; ++r) {
+                uvec4 two = leaves[block + from + r];
+                near[r >> 2] |= (leavesInReach(two & 0xFFFFu) | leavesInReach(two >> 16) << 1) << (8u * (r & 3u));
+            }
+            uint at = from * 8u;
+            for (uint left = count(near); left != 0u && found <= ROOM;) {
+                if (near.x == 0u) {
+                    near = uvec4(near.yzw, 0u);
+                    at += 32u;
+                    continue;
+                }
+                --left;
+                uint k = at + uint(findLSB(near.x));
+                near.x &= near.x - 1u;
+                visit(bitfieldExtract(leaves[block + (k >> 3)][(k >> 1) & 3u], int(k & 1u) * 16, 16));
             }
         }
     } else {
@@ -82,13 +132,25 @@ void main() {
                     idx *= TREE_ARITY;
                     continue;
                 }
-                testLeaf(idx);
+                visit(idx);
             }
-            if (!treeNext(lvl, idx)) break;
+            if (found > ROOM || !treeNext(lvl, idx)) break;
         }
     }
-    if ((found & 3u) != 0u && found <= 4u * LIST_ROWS) list[listRow(i, found >> 2)] = row;
-    if (found > 4u * LIST_ROWS) {
+    if (found <= ROOM) {
+        // From the last to the first, so that no waiting leaf is written over: before it there is at least one
+        // neighbor for each that still waits. The rest of the last row is the void particle.
+        partRow -= (parts & 3u) == 0u ? 128 : 64;
+        for (uint r = (found + 3u) >> 2; r > 0u; --r) {
+            uvec4 next = list[max(partRow, int(top))], row = uvec4(cfg.n);
+            uint more = found - 4u * (r - 1u);
+            if (more > 3u) row.w = take(next);
+            if (more > 2u) row.z = take(next);
+            if (more > 1u) row.y = take(next);
+            row.x = take(next);
+            list[top + 64u * (r - 1u)] = row;
+        }
+    } else {
         uint k = atomicAdd(listHead[walkerCount()].x, 1u);
         if (k < cfg.walkerRoom) {
             listHead[walkerSlot(k)].x = i;

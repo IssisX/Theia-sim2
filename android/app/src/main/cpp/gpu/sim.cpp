@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include "core/scenario.h"
 #include "core/units.h"
 
 namespace theia {
@@ -14,6 +15,7 @@ constexpr uint32_t kSortEvery = 2;         // cycles between Hilbert re-sorts; o
 constexpr uint32_t kGatherArrays = 6;
 constexpr uint32_t kSharedBuffers = 21, kOwnBuffers = 2;  // that all passes see, and that a single pass may add
 static_assert(kSharedBuffers + kOwnBuffers <= vk::kStageBuffers);
+static_assert(kMaxParticles <= 1u << 18);  // a group's walk remembers four levels of open nodes, see sim_groups.comp
 constexpr float kEta = 1.25f;              // ~65 neighbors
 constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code units
 constexpr double kContactStep = 0.15;     // kernel supports two bodies may close in per step before they touch
@@ -60,6 +62,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     groups_ = device.createCompute("sim_groups.comp", layout_);
     leaves_ = device.createCompute("sim_leaves.comp", layout_);
     lists_ = device.createCompute("sim_lists.comp", layout_);
+    fit_ = device.createCompute("sim_fit.comp", layout_);
     density_ = device.createCompute("sim_density.comp", layout_);
     gravity_ = device.createCompute("sim_gravity.comp", layout_);
     hydro_ = device.createCompute("sim_hydro.comp", layout_);
@@ -73,7 +76,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
 
 GpuSim::~GpuSim() {
     release();
-    for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, groups_, leaves_, lists_, density_, gravity_,
+    for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, gravity_,
                          hydro_, kick_, diag_, advance_, snapshot_, launch_, path_})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
@@ -164,7 +167,8 @@ void GpuSim::configure(const SimSettings& s) {
         listHead_ = device_.createBuffer(VkDeviceSize(n + c.walkerRoom + 1) * 8, kStorage | kCopy, vk::Memory::Device);
         group_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * GROUP_ROWS * 16, kStorage | kCopy,
                                       vk::Memory::Device);
-        leafLists_ = device_.createBuffer(VkDeviceSize(c.level[0].y) * LEAF_ROWS * 16, kStorage | kCopy, vk::Memory::Device);
+        leafLists_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * TREE_ARITY * LEAF_ROWS * 16, kStorage | kCopy,
+                                          vk::Memory::Device);
         cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4, kStorage, vk::Memory::Upload);
         for (int k = 0; k < 2; ++k)
             std::memcpy(cold_.as<float>() + k * COLD_SAMPLES, materials().cold[size_t(k)].data(), COLD_SAMPLES * 4);
@@ -488,7 +492,11 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
             }
             dispatch(cmd, lists_, s.count, push);
-            if (last) vk::computeBarrier(cmd);
+            if (last) {
+                vk::computeBarrier(cmd);
+                dispatch(cmd, fit_, cfg_.walkerRoom);
+                vk::computeBarrier(cmd);
+            }
             break;
         case Pass::Density:
             dispatch(cmd, density_, last && !s.flag ? withWalkers(s.count) : s.count, push);

@@ -30,9 +30,10 @@ using uint = std::uint32_t;
 #define MAX_LEVELS 8
 
 // Neighbor lists: rows of four particle indices, interleaved over the 64 particles of a workgroup.
-// The few particles with more neighbors than that search the tree in every pass. They queue up to do so
-// in workgroups of their own, because a GPU moves 64 or 128 particles in step and one that takes long
-// holds up the others. The queue has room for one particle in WALKER_SHARE; the rest search in place.
+// Particles with more neighbors than that queue up. Most of them only reach too far, see sim_fit.comp. The rest
+// search the tree in every pass, in workgroups of their own, because a GPU moves 64 or 128 particles in step and
+// one that takes long holds up the others. The queue has room for one particle in WALKER_SHARE; who comes after
+// that searches in place.
 #define LIST_ROWS 32u
 #define LIST_QUEUED 0xFFFFFFFFu
 #define WALKER_SHARE 16u

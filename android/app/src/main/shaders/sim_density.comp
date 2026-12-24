@@ -36,7 +36,7 @@ void main() {
     float h = pred[i].w;
     uvec2 head = listHead[i];
     uint rows = (head.x + 3u) >> 2;
-    float hMost = walk ? cfg.hMax : min(cfg.hMax, uintBitsToFloat(head.y));
+    float hMost = pc.a == 1u ? cfg.hMax : min(cfg.hMax, uintBitsToFloat(head.y));
     h = min(h, hMost);
 
     float omega = 1.0, late = 0.0;  // late: the correction of h left to the next step

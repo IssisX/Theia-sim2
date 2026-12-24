@@ -21,6 +21,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   on every step, gravity as one push per four steps.
 - **Few memory reads,** which are probably what holds a phone GPU back: what neighbors ask about besides a position
   is packed into one 128-bit read, and eight positions into three.
+- **Made for lockstep:** a phone GPU moves up to 128 particles in step, so one that takes a branch or runs long holds
+  up the others. The searches therefore only set bits and turn them into lists afterward. And no particle reaches
+  further than its list of 128 neighbors lasts. Without that limit a few loose ones, whose reach is wide because
+  matter around them is thin, had up to 35,000, nearly all at the rim of their reach where nothing is felt.
 - **Particles:** 10,000 to 250,000, all of equal mass. Position, velocity, mass, density, internal energy,
   temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them.
 - **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
