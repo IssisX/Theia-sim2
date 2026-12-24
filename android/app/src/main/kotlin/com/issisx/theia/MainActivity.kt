@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
     /** Not in onStop: that can come ten seconds after the app has gone, and a service may only start in the first five. */
     override fun onPause() {
         super.onPause()
-        if (!isChangingConfigurations && !isFinishing && model.leave()) RunService.start(this)
+        if (isFinishing) closeIfLast() else if (!isChangingConfigurations && model.leave()) RunService.start(this)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -123,9 +123,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (isFinishing) closeIfLast()
         windows--
-        // Leaving keeps the window or at least its place among the recent apps. This one was swiped away from there.
-        if (isFinishing && windows == 0) app.close()
+    }
+
+    /**
+     * Leaving keeps the window or at least its place among the recent apps. One that is finishing was swiped away
+     * from there. A window still in front hears of it first in onPause, and Android may leave it at that while the
+     * recent apps are open. One that had been paused before hears of it in onDestroy only.
+     */
+    private fun closeIfLast() {
+        if (windows == 1) app.close()
     }
 
     /** Once, with the first run: from then on leaving the app shows how the run is doing. It goes on either way. */

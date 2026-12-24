@@ -106,6 +106,17 @@ press() {
     return 1
 }
 
+# Taps a text field until it takes what is typed.
+focus() {
+    for _ in $(seq 6); do
+        tap "$1" || return
+        sleep 2
+        look && grep -qE "content-desc=\"$1\"[^>]* focused=\"true\"" "$out/ui.xml" && return
+    done
+    { echo "::error title=Emulator::\"$1\" takes no input"; shot stuck; } >&2
+    return 1
+}
+
 # Waits for a line of the app's own log. Usage: logged PATTERN SECONDS
 logged() { timeout "$2" adb logcat -s theia:I -m 1 -e "$1" 2>/dev/null | grep -E "$1"; }
 
@@ -149,6 +160,7 @@ ended() {
     echo "::error title=Emulator::the run does not end $1 (process \"$pid\", engine $engine, service $service, notification \"$(progress)\")"
     section "Services" < "$out/services.txt"
     adb logcat -d -s ActivityManager ActivityTaskManager theia | grep -E "theia|issisx" | tail -40 | section "What Android did" || true
+    adb logcat -d -b events | grep -E "wm_.*issisx" | tail -40 | section "What the app was told" || true
     shot not-ended
     exit 1
 }
@@ -161,6 +173,17 @@ load() {
     press Runs Load
     press Load
     locate Resume > /dev/null
+}
+
+# The app's number among the recent apps, empty when it is not there.
+task() { adb shell am stack list | sed -n "s|.*taskId=\([0-9]*\): $app/.*|\1|p" | head -1; }
+
+# Opens the recent apps straight out of a run.
+recent_apps() {
+    press Resume
+    sleep 10
+    adb shell input keyevent KEYCODE_APP_SWITCH
+    sleep 8
 }
 
 # Number of the device state with this name, empty when the AVD has none.
@@ -197,7 +220,7 @@ seen+=("opened")
 
 # The seed is the one thing in the menu that is typed.
 press Menu
-tap "Random seed"
+focus "Random seed"
 adb shell input keyevent KEYCODE_MOVE_END
 adb shell input text 7
 sleep 2
@@ -224,8 +247,7 @@ cover
 press Resume
 go_home
 moves_on "" > /dev/null
-task=$(adb shell am stack list | sed -n "s|.*taskId=\([0-9]*\): $app/.*|\1|p" | head -1)
-adb shell am stack remove "$task"
+adb shell am stack remove "$(task)"
 ended "when the app is closed from the home screen"
 
 load
@@ -235,25 +257,31 @@ shot 2-loaded
 alive "after loading"
 seen+=("loading the saved run after a restart")
 
-press Resume
-sleep 10
-adb shell input keyevent KEYCODE_APP_SWITCH
-sleep 8
+recent_apps
 shot 2-recent-apps
-closed="swiping it away"
-for ms in 150 300 600; do  # the first touch may only close a tip that Android shows there
-    adb shell input swipe 242 760 242 40 $ms
-    sleep 3
-    task=$(adb shell am stack list | sed -n "s|.*taskId=\([0-9]*\): $app/.*|\1|p" | head -1)
-    [ -n "$task" ] || break
+# The launcher takes a card away by key as well as by touch. On this slow device it may take neither.
+adb shell input keyevent KEYCODE_DEL
+sleep 5
+for ms in 150 300; do
+    [ -n "$(task)" ] || break
+    look || true
+    card=$(center "Theia Impact 3D")
+    x=${card%% *}
+    adb shell input swipe "${x:-242}" 700 "${x:-242}" 40 $ms
+    sleep 5
 done
-if [ -n "$task" ]; then  # the slow launcher takes none of them for a swipe: ask Android for what it would have asked
-    closed="closing it in the recent apps"
-    adb shell am stack remove "$task"
+if [ -z "$(task)" ]; then
+    ended "when the app is swiped away"
+    load
+    recent_apps
+else
+    echo "::warning title=Emulator::the recent apps take no swipe"
 fi
-ended "when the app is swiped away"
-seen+=("$closed")
-shot 2-swiped-away
+shot 2-before-removal
+# What the launcher asks Android for in the end. Android holds back most of what follows while the recent apps are open.
+adb shell am stack remove "$(task)"
+ended "when it is taken out of the recent apps"
+shot 2-removed
 
 load
 # Android may end an app that is out of sight and does nothing. A paused run must be back all the same.

@@ -137,8 +137,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         engine = 0
         awayNow.value = false
         haptics.rest()
+        if (closing == 0L) return
+        NativeEngine.command(closing, Command.PAUSE.ordinal, 0.0)
+        // Swiped away, the app may still have its window for a while.
+        if (window != null) NativeEngine.setSurface(closing, null, 0, 0, 1f)
         // Waits for the GPU and for a run that is just being saved, which must not hold up the screen.
-        if (closing != 0L) CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(Dispatchers.IO).launch {
             files.withLock {
                 NativeEngine.destroy(closing)
                 runs.kept.delete()
