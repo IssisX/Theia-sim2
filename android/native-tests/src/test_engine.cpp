@@ -743,6 +743,7 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
         for (size_t i = 0; i < px.size(); i += 4) n += px[i] + px[i + 1] + px[i + 2] > 30;
         return double(n);
     };
+    auto closes = [](double more) { return more >= 0.99 && more < 1.25; };
     for (uint32_t view : {VIEW_THERMAL, VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE})
         for (float softness : {0.0f, 0.5f, 1.0f}) {
             e.post([=](Engine& g) {
@@ -753,10 +754,11 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
             CHECK(shows(false, false) == plain);
             CHECK((liquid == plain) == (softness == 1.0f));  // where only glow is left, there are no balls to close
             CHECK((both == cut) == (softness == 1.0f));
-            CHECK_NEAR(covered(liquid) / covered(plain), 1.0, 0.15);
+            // The skin closes the gaps between the balls and stays where they are.
+            CHECK(closes(covered(liquid) / covered(plain)));
             CHECK(covered(cut) < covered(plain));
             CHECK(covered(cut) > 0.3 * covered(plain));
-            CHECK_NEAR(covered(both) / covered(cut), 1.0, 0.15);
+            CHECK(closes(covered(both) / covered(cut)));
         }
     r.done();
 }

@@ -91,7 +91,6 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private val values = DoubleArray(4096)  // as many as the bridge ever writes
     private val clock = DoubleArray(4)
     private var reads = 0
-    private var latest: EngineState? = null
 
     /** Settings the engine has not reported back yet; until then its older ones are ignored. */
     private var unconfirmed: ImpactParams? = null
@@ -244,10 +243,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     /** Something else comes in front of the app. False when nothing goes on that Android would have to know of. */
     internal fun leave(): Boolean {
-        if (interrupted) {
-            lookedAt = ui.value.telemetry.hours
-            goOn()
-        }
+        lookedAt = if (interrupted) ui.value.telemetry.hours else null
+        if (interrupted) goOn()
         if (!goesOn()) {
             keep()
             return saves.value > 0
@@ -322,7 +319,6 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (engine == 0L) return
         if (reads++ % 10 == 0 && ui.value.fatalError == null) NativeEngine.failure(engine)?.let(::giveUp)
         val s = decodeState(values, NativeEngine.read(engine, values))
-        latest = s
         if (unconfirmed == s.params || SystemClock.uptimeMillis() > confirmBy) unconfirmed = null
         ui.update {
             val aimed = unconfirmed == null && s.params != it.params  // changed by the slingshot
@@ -421,19 +417,26 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     private var moves = 0
 
-    override fun setParams(params: ImpactParams) {
-        moveOn()
+    /** For all that changes the run on screen. Nothing does while another one is about to take its place. */
+    private inline fun change(sameRun: Boolean = false, action: () -> Unit) {
+        if (ui.value.filing is Filing.Loading) return
+        moveOn(sameRun)
+        action()
+    }
+
+    override fun setParams(params: ImpactParams) = change {
         ui.update { it.copy(params = params) }
         push(params)
     }
 
     override fun start() {
         press()
-        if (ui.value.aiming) setAiming(false)
-        moveOn()
-        expect(true)
-        send(Command.START)
-        save { it.copy(lastParams = ui.value.params) }
+        change {
+            if (ui.value.aiming) setAiming(false)
+            expect(true)
+            send(Command.START)
+            save { it.copy(lastParams = ui.value.params) }
+        }
     }
 
     override fun pause() = tap { stop() }
@@ -448,16 +451,16 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     override fun resume() = tap { goOn() }
 
-    private fun goOn() {
-        moveOn(sameRun = true)
+    private fun goOn() = change(sameRun = true) {
         expect(true)
         send(Command.RESUME)
     }
 
     override fun reset() = tap {
-        moveOn()
-        expect(false)
-        send(Command.RESET)
+        change {
+            expect(false)
+            send(Command.RESET)
+        }
     }
 
     override fun scrubTo(hours: Double) {
@@ -481,9 +484,10 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private var interrupted = false
 
     override fun branchHere() = tap {
-        moveOn(sameRun = true)
-        expect(true)
-        send(Command.BRANCH)
+        change(sameRun = true) {
+            expect(true)
+            send(Command.BRANCH)
+        }
     }
     override fun setSpeed(speed: Float) = send(Command.SPEED, speed.toDouble())
 
@@ -550,19 +554,20 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     override fun saveExperiment(name: String) = tap {
-        interrupted = false  // who saves out of a replay is done with the run
-        filing(Filing.Saving(0f)) { engine ->
-            val saved = moves
+        if (engine == 0L || ui.value.filing != null) return@tap
+        stop(andKeep = false)  // whatever was reported last: a run that goes on would no longer be the saved one
+        val captured = NativeEngine.captureRun(engine, present = true)  // now, whatever is tapped next
+        val saved = moves
+        filing(Filing.Saving(0f)) {
             val draft = io { runs.draft() }
-            val captured = io { NativeEngine.captureRun(engine, present = true) }
-            if (captured == 0L) return@filing RunFile.FAILED
-            read()  // now, because the run may go on while it is being written
-            val run = latest?.let { s ->
+            val numbers = DoubleArray(values.size)
+            val count = io { NativeEngine.readRun(captured, numbers) }
+            val run = if (count == 0) null else decodeState(numbers, count).let { s ->
                 Experiment(
                     id = 0,
                     name = name,
                     savedAtMillis = System.currentTimeMillis(),
-                    params = ui.value.params,
+                    params = s.params,
                     particles = s.telemetry.particles,
                     hours = s.runHours,
                     branchedAtHours = s.telemetry.branchedAtHours.takeIf { it >= 0 },
@@ -590,6 +595,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     override fun loadExperiment(id: Long) = tap {
         val run = ui.value.experiments.firstOrNull { it.id == id } ?: return@tap
+        if (ui.value.filing != null) return@tap
         if (run.fileBytes == 0L) {
             expect(false)
             send(Command.RESET)
@@ -614,7 +620,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     putBack()
                 }
             }
-            ui.update { it.copy(currentExperimentId = id.takeIf { it != KEPT }, aiming = false) }
+            ui.update { it.copy(currentExperimentId = id.takeIf { it != KEPT && it !in deleted }, aiming = false) }
             watch()
         }
         result
@@ -645,9 +651,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     /** Writes the run of engine [e] to a file of its own, where [begin] finds it. Only for holders of [files]. */
     private suspend fun putAside(e: Long, what: Copy = Copy.ALL) {
         val now = moves
+        val captured = NativeEngine.captureRun(e, present = what == Copy.ALL)
         val draft = io { runs.draft() }
-        val captured = io { NativeEngine.captureRun(e, present = what == Copy.ALL) }
-        if (captured == 0L) return
         val most = if (what == Copy.ALL) Long.MAX_VALUE else EARLIER_BYTES
         val result = RunFile.entries[io { NativeEngine.writeRun(captured, draft.path, most) }]
         if (result == RunFile.OK && now == moves && io { runs.keep(draft) }) copy = what else io { draft.delete() }
@@ -710,7 +715,11 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch(quietly) { runs.rename(id, name) }
     }
 
+    /** A run may be on its way onto the screen when it is deleted. */
+    private val deleted = HashSet<Long>()
+
     override fun deleteExperiment(id: Long) {
+        deleted += id
         if (ui.value.currentExperimentId == id) moveOn()
         viewModelScope.launch(quietly) { withContext(NonCancellable) { io { runs.delete(id) } } }
     }

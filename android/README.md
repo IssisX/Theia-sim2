@@ -112,6 +112,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Solver, engine and camera tests with every shader in that second form | all pass |
 | A run of 250,000 particles saved after 3 hours, opened by another process, continued | 229 MB, written in 1.1 s, opened in 0.1 s on a computer; same picture, same numbers |
 | The app's own logic for saving, loading, deleting, leaving and closing, and its background service, with stand-ins for Android | every step as described above, also with a damaged file, a full phone, a GPU driver that gives up, the app ended by Android or by a restart of the phone or gone without a word in the middle of a run, and the app left, stopped, swiped away or opened again while a run is still being written |
+| Random taps on every control, faster than fingers: about 75,000 on the engine, checked for wrong memory access, undefined behavior and threads in each other's way, and long rounds on the app's own logic | no crash, no hang, no invalid number any more; the five mistakes they found are fixed |
+| All native tests on an ARM processor, the kind in the phone, with every push | all pass, a run repeats bit for bit |
 | A stand-in GPU that gives up at eight different moments of a run | the run is kept to its last recorded moment each time; before, the app crashed each time |
 | The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |

@@ -34,6 +34,19 @@ bool onRenderThread(Host& h, std::function<void(Engine&)> job) {
     return done->get_future().wait_for(std::chrono::seconds(60)) == std::future_status::ready;
 }
 
+// A run on its way from the render thread.
+struct Capture {
+    SavedRun run;
+    Published state;  // as it was then
+    std::promise<void> done;
+    std::shared_future<void> taken = done.get_future().share();
+};
+
+// Waits for it. False when there was no run to be had.
+bool taken(const Capture& c) {
+    return c.taken.wait_for(std::chrono::seconds(60)) == std::future_status::ready && !c.run.moments.empty();
+}
+
 std::atomic<float> written{0};  // of the run being saved, 0..1
 
 // Values in the order NativeState.decode() reads them.
@@ -87,6 +100,16 @@ void write(Writer& w, const Published& p) {
         w << units::hours(e.time) << double(e.type) << std::sqrt(e.power / strongest) << e.massLunar;
     w << double(p.shockCurve.size());
     for (float v : p.shockCurve) w << v;
+}
+
+// Fills `out` and returns how many values the full state has; more than fit means a bigger array is needed.
+jint fill(JNIEnv* env, const Published& p, jdoubleArray out) {
+    double values[4096];
+    Writer w(values, std::size(values));
+    write(w, p);
+    const jsize n = std::min({jsize(w.size()), jsize(std::size(values)), env->GetArrayLength(out)});
+    env->SetDoubleArrayRegion(out, 0, n, values);
+    return jint(w.size());
 }
 
 // Kotlin's Command enum, in the same order.
@@ -154,14 +177,8 @@ NATIVE(jstring, failure)(JNIEnv* env, jobject, jlong handle) {
     return s.empty() ? nullptr : env->NewStringUTF(s.c_str());
 }
 
-// Fills `out` and returns how many values the full state has; more than fit means a bigger array is needed.
 NATIVE(jint, read)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
-    double values[4096];
-    Writer w(values, std::size(values));
-    write(w, host(handle).engine().published());
-    const jsize n = std::min({jsize(w.size()), jsize(std::size(values)), env->GetArrayLength(out)});
-    env->SetDoubleArrayRegion(out, 0, n, values);
-    return jint(w.size());
+    return fill(env, host(handle).engine().published(), out);
 }
 
 // What changes on every frame: shown time, end of the recording (hours), pulse count and strength.
@@ -192,17 +209,30 @@ NATIVE(void, command)(JNIEnv*, jobject, jlong handle, jint code, jdouble value) 
     host(handle).engine().post([=](Engine& e) { execute(e, Command(code), value); });
 }
 
-// These three take their time, so they are not for the main thread, and only one of them runs at a time.
-// The run belongs to the caller until writeRun().
+// Returns at once, so that whatever is asked for next comes after it. The capture belongs to the caller until writeRun().
 NATIVE(jlong, captureRun)(JNIEnv*, jobject, jlong handle, jboolean present) {
-    const auto run = std::make_shared<SavedRun>();
-    if (!onRenderThread(host(handle), [=](Engine& e) { *run = e.capture(present); }) || run->moments.empty()) return 0;
-    return reinterpret_cast<jlong>(new SavedRun(std::move(*run)));
+    const auto c = std::make_shared<Capture>();
+    if (host(handle).answers())
+        host(handle).engine().post([=](Engine& e) {
+            c->run = e.capture(present);
+            c->state = e.published();
+            c->done.set_value();
+        });
+    else
+        c->done.set_value();
+    return reinterpret_cast<jlong>(new std::shared_ptr<Capture>(c));
+}
+
+// These three take their time, so they are not for the main thread, and only one of them runs at a time.
+NATIVE(jint, readRun)(JNIEnv* env, jobject, jlong captured, jdoubleArray out) {
+    const Capture& c = **reinterpret_cast<std::shared_ptr<Capture>*>(captured);
+    return taken(c) ? fill(env, c.state, out) : 0;
 }
 
 NATIVE(jint, writeRun)(JNIEnv* env, jobject, jlong captured, jstring path, jlong mostBytes) {
-    const std::unique_ptr<SavedRun> run(reinterpret_cast<SavedRun*>(captured));
-    return jint(writeRun(text(env, path), std::move(*run), written, uint64_t(mostBytes)));
+    const std::unique_ptr<std::shared_ptr<Capture>> c(reinterpret_cast<std::shared_ptr<Capture>*>(captured));
+    if (!taken(**c)) return jint(RunFile::Failed);
+    return jint(writeRun(text(env, path), std::move((*c)->run), written, uint64_t(mostBytes)));
 }
 
 NATIVE(jint, openRun)(JNIEnv* env, jobject, jlong handle, jstring path) {

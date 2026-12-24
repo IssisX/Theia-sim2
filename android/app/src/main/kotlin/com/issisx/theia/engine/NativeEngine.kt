@@ -4,7 +4,7 @@ import android.view.Surface
 
 /**
  * The C++ engine (cpp/jni/bridge.cpp). Commands are queued for its render thread and return at
- * once. [setSurface] waits until the previous surface is no longer in use. [captureRun],
+ * once. [setSurface] waits until the previous surface is no longer in use. [readRun],
  * [writeRun] and [openRun] wait until all is done, so they are not for the main thread.
  */
 internal object NativeEngine {
@@ -42,7 +42,7 @@ internal object NativeEngine {
     /** Fills [out] for [decodeState] and returns how many values the state has. */
     external fun read(engine: Long, out: DoubleArray): Int
 
-    /** Shown hours, recorded hours, shock level 0..1, number of collisions so far, strength of the last one. */
+    /** Shown hours, recorded hours, number of collisions so far, strength of the last one. */
     external fun readClock(engine: Long, out: DoubleArray)
 
     external fun setParams(
@@ -55,10 +55,13 @@ internal object NativeEngine {
     external fun command(engine: Long, code: Int, value: Double)
 
     /**
-     * The whole run for exactly one [writeRun]; 0 when there is none to be had. It ends with the [present] moment, for
-     * which the picture stops briefly, or else with the last recorded one.
+     * Captures the whole run for exactly one [writeRun], as it is after all commands so far and before all that come
+     * later. It ends with the [present] moment, for which the picture stops briefly, or else with the last recorded one.
      */
     external fun captureRun(engine: Long, present: Boolean): Long
+
+    /** [read] for the state in which a run was captured; 0 when there was no run. */
+    external fun readRun(run: Long, out: DoubleArray): Int
 
     /**
      * Writes a captured run to [path] and lets go of it. If that takes more than [mostBytes], it leaves out moments

@@ -1480,7 +1480,7 @@ void Engine::publish() {
         }
         p.bodies = *bodies;
         p.ordinals = bodyOrdinals(*bodies);
-        p.result.hours = units::hours(clockOf(live_));
+        p.result.hours = t.endHours;  // the solver may be ahead of that, but only what is recorded can be saved
         p.result.energyDriftPct = energyDrift(live_);
         p.result.angularMomentumDriftPct = angularDrift(live_);
         p.result.outcome = outcome_;

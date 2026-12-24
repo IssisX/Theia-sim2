@@ -112,10 +112,7 @@ private fun SaveButton(screen: Screen, modifier: Modifier) {
             running -> "Pause and save"
             else -> "Save run"
         },
-        {
-            if (running) screen.actions.pause()
-            screen.actions.saveExperiment(defaultRunName(state.params, state.experiments.map { it.name }))
-        },
+        { screen.actions.saveExperiment(defaultRunName(state.params, state.experiments.map { it.name })) },
         modifier, enabled = filing == null && unsaved(screen),
     )
 }

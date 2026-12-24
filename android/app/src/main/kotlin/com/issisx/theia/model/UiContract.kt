@@ -55,7 +55,7 @@ interface SimActions {
     /** Replays from the shown moment. Negative speeds run backward. */
     fun replay(speed: Float)
     fun stopReplay()
-    /** Leaves the replay and shows the live simulation again, paused. */
+    /** Leaves the replay for the present moment. A run that the replay has stopped goes on. */
     fun goLive()
     /** Restarts live physics from the shown moment; the recording after it is discarded. */
     fun branchHere()
@@ -81,7 +81,7 @@ interface SimActions {
     /** Puts what the app has noted about itself on the clipboard: speed, heat, how it was left and why it ended. */
     fun copyReport()
 
-    /** Keeps the whole run up to its present moment. */
+    /** Pauses the run and keeps all of it. */
     fun saveExperiment(name: String)
     /** Brings a saved run back as it was left, paused; one without a file only sets up its start. */
     fun loadExperiment(id: Long)
