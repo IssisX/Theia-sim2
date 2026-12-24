@@ -20,7 +20,7 @@ defaults:
 jobs:
   physics:
     name: Physics
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm  # the phone's kind of processor
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
