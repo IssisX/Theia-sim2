@@ -85,6 +85,9 @@ if m:
 PY
 }
 
+# Prints the seed that the last look showed: the app starts with 4527, and this script adds to it.
+seed() { sed -n 's/.*text="\(4527[0-9]*\)".*/\1/p' "$out/ui.xml" | head -1; }
+
 # Waits for the control with this text and prints its center.
 locate() {
     for _ in $(seq 12); do
@@ -266,8 +269,10 @@ for _ in 1 2 3; do
     adb shell input keyevent KEYCODE_ENTER
     sleep 3
     look || true
-    if [ -n "$(center 45277)" ]; then seen+=("typing a seed"); break; fi
+    typed=$(seed)  # more than one 7 at the end when the first look came too early
+    if [ -n "$typed" ] && [ "$typed" != 4527 ]; then seen+=("typing a seed"); break; fi
 done
+[ -n "$typed" ] || { locate "Random seed" > /dev/null; typed=$(seed); }
 shot 1-menu
 press "Close menu"
 
@@ -296,9 +301,9 @@ if wants update; then
     sleep 15
     alive "after the update"
     press Menu
-    look || true
+    locate "Random seed" > /dev/null
     shot 1-updated
-    [ -n "$(center 45277)" ] || { echo "::error title=Emulator::the settings are gone after the update"; exit 1; }
+    [ "$(seed)" = "$typed" ] || { echo "::error title=Emulator::the seed was $typed, and after the update it is $(seed)"; exit 1; }
     press Runs Load
     twice Load 'Loading\(id=[1-9].*: OK'
     locate Resume > /dev/null
