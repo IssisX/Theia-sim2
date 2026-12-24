@@ -469,9 +469,16 @@ void paintScene(DrawList& d, const ScenePaint& p) {
     d.camera().project(s.earth().pos, earthX, y, depth);
     for (const SceneBody& b : s.bodies)
         if (float bx, by, bz; d.camera().project(b.pos, bx, by, bz)) tags.addBody(bx, by, b.radius / d.camera().pixelSize(bz));
+    // From the ground only what is above the horizon has a name to show.
+    auto hidden = [&](const SceneBody& b) {
+        if (!p.grounded) return false;
+        const Vec3f eye = d.camera().eye - s.earth().pos, way = normalize(b.pos - d.camera().eye);
+        const float along = dot(eye, way), limit = 0.97f * s.planetRadius;
+        return b.kind == ClumpKind::Earth || (along < 0 && dot(eye, eye) - along * along < limit * limit);
+    };
     size_t shown = 0;
     for (const SceneBody& b : s.bodies)
-        if (shown++ < 8)
+        if (!hidden(b) && shown++ < 8)
             label(d, tags, b, b.kind == ClumpKind::Earth ? earthX + 1.0f : earthX, p.trackId == b.id && b.id > 1,
                   p.labelMemory ? &(*p.labelMemory)[b.id % p.labelMemory->size()] : nullptr);
     const Vec3f c = s.earth().pos;

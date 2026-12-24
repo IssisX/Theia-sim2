@@ -484,6 +484,121 @@ TEST("engine/spins follow the orbit when a launch by hand turns around") {
     r.done();
 }
 
+// What the GPU saw of the ground comes back pictures later, when the viewer may be somewhere else.
+TEST("engine/leaving the ground at once stays left, and coming back at once lands in the right place") {
+    Rig r;
+    Engine& e = r.engine;
+    auto rest = [&] { for (int i = 0; i < 2000 && r.step(); ++i) {} };
+    rest();
+    for (int seen = 1; seen <= 3; ++seen) {
+        for (CameraSnap to : {CameraSnap::Tilt, CameraSnap::Top, CameraSnap::Track}) {
+            e.post([](Engine& g) { g.snap(CameraSnap::Ground); });
+            r.frames(seen);
+            CHECK(e.camera().grounded());
+            e.post([to](Engine& g) { g.snap(to); });
+            for (int i = 0; i < 6; ++i) {
+                r.step();
+                CHECK(!e.camera().grounded());
+            }
+            rest();
+            CHECK(e.published().camera == to && !e.camera().grounded() && e.camera().flight() == 0);
+        }
+    }
+    e.post([](Engine& g) { g.snap(CameraSnap::Ground); });
+    rest();
+    const Vec3d place = e.camera().ground().place();
+    e.post([](Engine& g) { g.snap(CameraSnap::Tilt); });
+    rest();
+    e.post([](Engine& g) { g.snap(CameraSnap::Ground); });
+    r.step();
+    e.post([](Engine& g) { g.snap(CameraSnap::Tilt); g.snap(CameraSnap::Ground); });
+    rest();
+    CHECK(e.published().camera == CameraSnap::Ground && e.camera().flight() == 1);
+    CHECK(length(e.camera().ground().place() - place) < 1e-3);
+    r.done();
+}
+
+// The view from the ground has passes, inputs and a read-back of its own.
+TEST("engine/standing on Earth shows Theia over the horizon, rides with the rock, and leaves nothing behind") {
+    Rig r;
+    Engine& e = r.engine;
+    ImpactParams p;
+    p.particleCount = kParticles;
+    p.targetSpin = 8.0f;
+    e.post([p](Engine& g) { g.setParams(p); g.setOverlays(0); g.snap(CameraSnap::Tilt); });
+    auto rested = [&] {
+        for (int i = 0; i < 2000 && r.step(); ++i) {}
+        return e.readPixels();
+    };
+    const std::vector<uint8_t> orbit = rested();
+    e.post([](Engine& g) { g.snap(CameraSnap::Ground); });
+    rested();
+    CHECK(e.published().camera == CameraSnap::Ground);
+    auto theia = [&](float& x, float& y) {
+        const SceneBody* b = nullptr;
+        for (const SceneBody& k : e.scene().bodies)
+            if (k.kind == ClumpKind::Impactor) b = &k;
+        float depth;
+        return b && e.camera().matrices().project(b->pos, x, y, depth) && x > 0 && x < 320 && y > 0 && y < 200;
+    };
+    float x = 0, y = 0;
+    CHECK(theia(x, y));
+    // The GPU has found the ground: the outermost particles lie half a spacing below the surface.
+    const double equator = e.staging().target.equator(), pole = equator * (1 - e.staging().target.flatness);
+    std::printf("    ground at %.3f, Earth from %.3f to %.3f\n", e.camera().ground().height(), pole, equator);
+    CHECK(e.camera().ground().height() > pole - 0.12 && e.camera().ground().height() < equator + 0.02);
+
+    // It turns with Earth, at any pace and backward in the replay.
+    const Vec3d start = e.camera().ground().place();
+    auto turned = [&](const Vec3d& from) {
+        const Vec3d q = e.camera().ground().place();
+        return std::atan2(from.x * q.y - from.y * q.x, from.x * q.x + from.y * q.y);
+    };
+    r.launch();
+    CHECK(r.runTo(0.3));
+    e.post([](Engine& g) { g.pause(); });
+    r.step();
+    const double angle = turned(start), due = e.staging().target.spin * units::fromHours(e.frameClock().hours);
+    std::printf("    turned by %.3f, Earth by %.3f\n", angle, due);
+    // The GPU tells where the ground goes two or three pictures later, each of them a hundredth of an hour here.
+    CHECK(angle < 1.02 * due && angle > 0.98 * due - 3.5 * e.staging().target.spin * units::fromHours(0.01));
+    CHECK(theia(x, y));
+    e.post([](Engine& g) { g.replay(-1); });
+    CHECK(r.until([&] { return e.frameClock().hours < 0.02; }));
+    std::printf("    %.3f away from the start after going back\n", turned(start));
+    CHECK(std::abs(turned(start)) < 0.15 * due);
+
+    // Every way to look at it, also in the middle of the impact.
+    e.post([](Engine& g) { g.goLive(); g.resume(); });
+    CHECK(r.runTo(1.0));
+    for (uint32_t view = 0; view < 4; ++view)
+        for (float soft : {0.0f, 0.5f, 1.0f})
+            for (int look = 0; look < 4; ++look) {
+                e.post([=](Engine& g) {
+                    g.setViewMode(view);
+                    g.setSoftness(soft);
+                    g.setLiquidSkin(look & 1);
+                    g.setCutOpen(look & 2);
+                    g.setOverlays(63);
+                });
+                r.frames(3);
+            }
+    e.post([](Engine& g) { g.touchDown(100, 100); g.touchMove(140, 90); g.touchUp(300, 0); g.pinch(1.5f, 20, 10); });
+    r.frames(5);
+    CHECK(e.published().camera == CameraSnap::Ground);
+
+    e.post([p](Engine& g) {
+        g.setViewMode(0); g.setSoftness(0); g.setLiquidSkin(false); g.setCutOpen(false); g.setOverlays(0);
+        g.reset();
+        g.setParams(p);
+    });
+    rested();
+    CHECK(theia(x, y));
+    e.post([](Engine& g) { g.snap(CameraSnap::Tilt); });
+    CHECK(rested() == orbit);
+    r.done();
+}
+
 // A cycle of physics at 250,000 particles takes a phone several pictures, and whoever moves a slider looks at it meanwhile.
 TEST("engine/changed planets are in the next picture, and the solver waits until nobody changes them") {
     Rig r;

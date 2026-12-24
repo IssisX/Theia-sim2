@@ -2,6 +2,7 @@
 // Balls and glow + bloom + analytic shells, ACES filmic tone mapping, sRGB encoding and dither.
 #include "particle.glsl"
 #include "balls.glsl"
+#include "light.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 layout(set = 1, binding = 2) uniform sampler2D bloomTex;
@@ -69,20 +70,26 @@ Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D d
     vec3 glow = textureLod(glows, vUv, 0.0).rgb / s.w;
     vec3 n = normalize(vec3(s.yz / s.w / (2.6 * ballRadius(0.0, false)), 1.0));
     vec3 sun = vec3(dot(fr.sun.xyz, fr.camRight.xyz), dot(fr.sun.xyz, fr.camUp.xyz), -dot(fr.sun.xyz, fr.camForward.xyz));
-    float lit = max(dot(n, sun), 0.0);
+    float lit = max(dot(n, sun), 0.0), even = 0.18;
+    if (skin > 0.5) l.z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
+    if (grounded()) {
+        vec3 ray = viewRay(vUv * 2.0 - 1.0);
+        if (lit > 0.0) lit *= sunAt(fr.camPos.xyz + ray * (l.z / dot(ray, fr.camForward.xyz)));
+        even *= fr.groundLook.z;
+        lit *= 1.0 + 0.8 * fr.groundLook.y;  // the eye is used to the dark sky
+    }
     vec3 c;
     if (fr.mode.x == VIEW_THERMAL) {
         vec3 crust = iron ? vec3(0.050, 0.075, 0.090) : vec3(0.105, 0.074, 0.058);
         float nh = max(dot(n, normalize(sun + vec3(0.0, 0.0, 1.0))), 0.0);
         float sheen = pow(nh, 60.0) * 0.55 + pow(nh, 12.0) * 0.08;
-        c = glow * (0.42 + 0.68 * n.z + 0.5 * pow(1.0 - n.z, 4.0)) + crust * (0.18 + 1.5 * lit) +
+        c = glow * (0.42 + 0.68 * n.z + 0.5 * pow(1.0 - n.z, 4.0)) + crust * (even + 1.5 * lit) +
             sheen * lit * vec3(1.0, 0.95, 0.88);
     } else {
         c = glow * (0.34 + 0.72 * lit);
     }
     l.color = mix(l.color, c, skin);
     l.opacity = max(l.opacity, skin);
-    if (skin > 0.5) l.z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
     return l;
 }
 
@@ -123,7 +130,9 @@ void main() {
         vec4 scene = textureLod(sceneTex, vUv, 0.0);
         opacity = scene.a;
         if (opacity > 1e-3) volumeZ = textureLod(depthTex, vUv, 0.0).r / opacity;
-        color = mix(color, litVolume(scene, ray, cosView), soft);
+        // From the ground no glow comes through the rock, until the balls are nearly gone.
+        float through = grounded() && opacity > 1e-3 ? smoothstep(0.1, 0.3, volumeZ - ballZ) * (1.0 - smoothstep(0.7, 1.0, soft)) : 0.0;
+        color = mix(color, litVolume(scene, ray, cosView), soft * (1.0 - through));
     }
     if (fr.quality.z > 0.0) color += textureLod(bloomTex, vUv, 0.0).rgb * (fr.output_.w * fr.quality.z);
     for (int k = 0; k < MAX_SHELLS; ++k) {

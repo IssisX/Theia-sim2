@@ -4,6 +4,7 @@ namespace theia {
 namespace {
 constexpr double kHalfFov = 17.0 * kPi / 180.0;  // half angle across the smaller free dimension
 constexpr double kMaxPitch = 89.5 * kPi / 180.0;
+constexpr double kFlight = 1.3;  // seconds from orbit to the ground
 }  // namespace
 
 bool CameraMatrices::project(const Vec3f& w, float& x, float& y, float& depth) const {
@@ -71,23 +72,39 @@ double Camera::framingDistance(double radius, double fill) const { return radius
 void Camera::orbit(float dx, float dy) {
     const double s = 3.6 / std::min(width_, height_);
     stop();
+    if (grounded_) {  // the picture sticks to the finger
+        const double turn = 2 * std::tan(ground_.eye().halfFov) / std::max(double(shown_.size) * height_, 1.0);
+        ground_.look(dx * turn, dy * turn);
+        return;
+    }
     goal_.yaw -= dx * s;
     goal_.pitch = std::clamp(goal_.pitch + dy * s, -kMaxPitch, kMaxPitch);
 }
 
 void Camera::fling(float vx, float vy) {
+    if (grounded_) {
+        const double turn = 2 * std::tan(ground_.eye().halfFov) / std::max(double(shown_.size) * height_, 1.0);
+        ground_.fling(vx * turn, vy * turn);
+        return;
+    }
     const double s = 3.6 / std::min(width_, height_);
     flingYaw_ = std::clamp(-vx * s, -6.0, 6.0);
     flingPitch_ = std::clamp(vy * s, -4.0, 4.0);
 }
 
 void Camera::pan(float dx, float dy) {
+    if (grounded_) {
+        const double s = 1.0 / std::min(width_, height_);  // across the screen: an Earth radius
+        ground_.walk(-dx * s, dy * s);
+        return;
+    }
     const CameraMatrices m = matrices();
     const double s = m.pixelSize(float(pose_.distance));
     goal_.target += (toDouble(m.right) * -dx + toDouble(m.up) * dy) * s;
 }
 
 void Camera::zoom(float factor) {
+    if (grounded_) return ground_.zoom(factor);
     goal_.distance = std::clamp(goal_.distance / std::max(factor, 0.05f), kMinDistance, kMaxDistance);
 }
 
@@ -99,8 +116,26 @@ void Camera::moveTo(const CameraPose& p) {
     goal_.yaw += turns * 2 * kPi;
 }
 
+void Camera::land(const Vec3d& place, const Vec3d& ahead) {
+    stop();
+    ground_.stand(place, ahead);
+    grounded_ = true;
+}
+
+void Camera::leaveGround() {
+    ground_.fling(0, 0);
+    grounded_ = false;
+}
+
+void Camera::setPlanet(const Vec3d& center) {
+    planet_ = center;
+    ground_.setCenter(center);
+}
+
 void Camera::update(double dt) {
     dt = std::clamp(dt, 0.0, 0.1);
+    if (grounded_ || flight_ > 0) ground_.update(dt);
+    flight_ = std::clamp(flight_ + (grounded_ ? dt : -dt) / kFlight, 0.0, 1.0);
     goal_.yaw += flingYaw_ * dt;
     goal_.pitch = std::clamp(goal_.pitch + flingPitch_ * dt, -kMaxPitch, kMaxPitch);
     const double decay = std::exp(-dt * 4.0);
@@ -119,22 +154,56 @@ void Camera::update(double dt) {
 }
 
 bool Camera::settled() const {
+    if (flight_ != (grounded_ ? 1.0 : 0.0) || (grounded_ && !ground_.settled())) return false;
     return flingYaw_ == 0 && flingPitch_ == 0 && length(goal_.target - pose_.target) < 2e-4 * pose_.distance &&
            std::abs(goal_.yaw - pose_.yaw) < 2e-4 && std::abs(goal_.pitch - pose_.pitch) < 2e-4 &&
            std::abs(std::log(goal_.distance / pose_.distance)) < 2e-4 && std::abs(frame_.x - shown_.x) < 5e-4f &&
            std::abs(frame_.y - shown_.y) < 5e-4f && std::abs(frame_.size - shown_.size) < 5e-4f;
 }
 
-CameraMatrices Camera::matrices() const {
-    CameraMatrices m;
+GroundView::Eye Camera::orbitEye() const {
     const double cp = std::cos(pose_.pitch), sp = std::sin(pose_.pitch);
     const Vec3d back{cp * std::cos(pose_.yaw), cp * std::sin(pose_.yaw), sp};
     const Vec3d right{-std::sin(pose_.yaw), std::cos(pose_.yaw), 0};
-    const Vec3d eye = pose_.target + back * pose_.distance;
-    m.eye = toFloat(eye);
-    m.right = toFloat(right);
-    m.up = toFloat(cross(back, right));
-    m.forward = toFloat(-back);
+    return {pose_.target + back * pose_.distance, right, cross(back, right), -back, kHalfFov};
+}
+
+GroundView::Eye Camera::presentEye() const {
+    if (flight_ <= 0) return orbitEye();
+    const GroundView::Eye down = ground_.eye();
+    if (flight_ >= 1) return down;
+    const GroundView::Eye high = orbitEye();
+    const double t = flight();
+    // Around the planet: the way from its center turns while the distance shrinks.
+    const Vec3d from = high.pos - planet_, to = down.pos - planet_;
+    const double a = std::max(length(from), 1e-6), b = std::max(length(to), 1e-6);
+    const Vec3d fromWay = from / a, toWay = to / b;
+    const double angle = std::acos(std::clamp(dot(fromWay, toWay), -1.0, 1.0));
+    Vec3d side = toWay - fromWay * dot(fromWay, toWay);
+    if (length(side) < 1e-6) side = high.right;
+    const Vec3d way = fromWay * std::cos(angle * t) + normalize(side) * std::sin(angle * t);
+    GroundView::Eye e;
+    e.pos = planet_ + way * (a * std::pow(b / a, t));
+    // Turns about one axis: two nearly opposite views have no straight way between them.
+    Vec3d forward = lerp(high.forward, down.forward, t);
+    forward = length(forward) > 0.1 ? normalize(forward) : normalize(forward + high.up * 0.2);
+    Vec3d right = lerp(high.right, down.right, t);
+    right = right - forward * dot(right, forward);
+    if (length(right) < 0.05) right = cross(forward, lerp(high.up, down.up, t));
+    e.forward = forward;
+    e.right = normalize(right);
+    e.up = cross(e.right, e.forward);
+    e.halfFov = std::lerp(high.halfFov, down.halfFov, t);
+    return e;
+}
+
+CameraMatrices Camera::matrices() const {
+    CameraMatrices m;
+    const GroundView::Eye eye = presentEye();
+    m.eye = toFloat(eye.pos);
+    m.right = toFloat(eye.right);
+    m.up = toFloat(eye.up);
+    m.forward = toFloat(eye.forward);
     m.width = width_;
     m.height = height_;
     m.freeL = insetL_;
@@ -144,7 +213,7 @@ CameraMatrices Camera::matrices() const {
     m.cornerX = cornerX_;
     m.cornerY = cornerY_;
     m.aspect = width_ / height_;
-    m.projScale = float(shown_.size / std::tan(kHalfFov));
+    m.projScale = float(shown_.size / std::tan(eye.halfFov));
     m.offsetX = shown_.x;
     m.offsetY = shown_.y;
 

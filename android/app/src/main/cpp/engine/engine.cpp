@@ -29,7 +29,7 @@ constexpr double kPhysicsShare = 0.65;    // of the GPU's time while a run is on
 constexpr double kReserve = 1.5;          // a phone gets slower as it warms up, and faster settings need room too
 constexpr double kImpactStep = 0.7;       // steps during an impact are this much shorter than before it
 constexpr uint32_t kTiers[] = {10000, 20000, 50000, 100000, 150000, 200000, 250000};
-constexpr float kNear = 0.05f, kFar = 600.0f;
+constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
 constexpr double kEscapeKms = 5.0;        // the escape shell marks where this speed is just enough
@@ -359,6 +359,7 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
         s.membership = membershipVersion_;
     }
     fillUniforms(index, view);
+    s.probed = camera_.grounded() ? landing_ : 0;
     const Renderer::Counts counts = paintOverlays(index, view);
     renderer_->recordPrepare(s.draw, index, replaying ? Renderer::Source::Replay : Renderer::Source::Live);
     RenderTargetInfo target;
@@ -484,6 +485,7 @@ void Engine::collect(Slot& s) {
     // What a GPU leaves behind that has given up is no result.
     if (!device_.done(vkWaitForFences(device_.handle(), 1, &s.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) return;
     vkResetFences(device_.handle(), 1, &s.fence);
+    if (const uint32_t landing = std::exchange(s.probed, 0); landing == landing_ && camera_.grounded()) readGround(uint32_t(&s - slots_));
 
     std::array<uint64_t, kStamps> t;
     const uint32_t marks = uint32_t(s.marks.size());
@@ -883,8 +885,11 @@ void Engine::reset() {
     liveTime_ = liveShown_ = playhead_ = 0;
     branchedAt_ = -1;
     trackId_ = 0;
+    sky_ = {};
+    ++landing_;
     stageDirty_ = rebuild_ = true;
     if (snap_ == CameraSnap::Track || snap_ == CameraSnap::Free) snap(CameraSnap::Auto);
+    if (snap_ == CameraSnap::Ground) snap(CameraSnap::Ground);  // another Earth, before the impact
 }
 
 // --- Replay ---------------------------------------------------------------------------------------
@@ -1058,6 +1063,7 @@ void Engine::open(SavedRun run) {
 
     trackId_ = 0;
     if (snap_ != CameraSnap::Top && snap_ != CameraSnap::Edge && snap_ != CameraSnap::Tilt) snap(CameraSnap::Auto);
+    sky_ = {};
     cameraReady_ = false;  // another world: no sliding there from the old one
     newsFade_ = 1;
     THEIA_LOGI("Opened a run of %u particles at %.2f h", n, units::hours(recorder_.endTime()));
@@ -1111,9 +1117,93 @@ void Engine::updateScene(double dt) {
     newsFade_ = std::min(newsFade_ + float(dt) * 2.5f, 1.0f);
 }
 
+// What the viewer on the ground looks up to, from Earth's center: Theia until it hits, then the place where it does,
+// later the largest piece that is left or else most of the debris. Zero when there is nothing.
+Vec3d Engine::overhead() const {
+    const Vec3d earth = toDouble(scene_.earth().pos);
+    const SceneBody* most = nullptr;
+    for (const SceneBody& b : scene_.bodies)
+        if (b.kind != ClumpKind::Earth && b.massLunar > 0.25 && b.distance < 20.0 && (!most || b.massLunar > most->massLunar)) most = &b;
+    if (most) return toDouble(most->pos) - earth;
+    const TrajectoryPrediction& way = builder_.staging().approach;
+    if (way.hits && std::abs(shownTime() - way.contactTime) < units::fromHours(0.4)) return way.contactPos;
+    return sky_ * 3.0;
+}
+
+// Beside what there is to see, on the side above the plane of the orbits, so that it stands in the sky in front of the
+// viewer. Before the impact that is the place that Theia hits.
+void Engine::stand() {
+    const Staging& st = builder_.staging();
+    const double left = st.approach.contactTime - shownTime();
+    const bool before = st.approach.hits && left > 0;
+    Vec3d way = before ? st.approach.contactPos : overhead();
+    if (length(way) < 1e-6) way = {1, 0, 0};
+    way = normalize(way);
+    constexpr double kAside = 46.0 * kPi / 180;
+    const Vec3d north = std::abs(way.z) < 0.99 ? normalize(Vec3d{0, 0, 1} - way * way.z) : Vec3d{1, 0, 0};
+    Vec3d place = way * std::cos(kAside) + north * std::sin(kAside);
+    if (before) {  // the ground turns until then
+        const double turn = -st.target.spin * left;
+        place = {place.x * std::cos(turn) - place.y * std::sin(turn), place.x * std::sin(turn) + place.y * std::cos(turn), place.z};
+    }
+    camera_.land(place, way);
+    camera_.ground().setGround(scene_.earth().radius, {});
+    groundTime_ = shownTime();
+}
+
+double Engine::groundBin() const {
+    return std::max(std::cbrt(4.19 / double(sim_->particles())), 4.0 / double(GROUND_BINS));
+}
+
+// How high the rock reaches under the eye. What flies above it, past a gap, is no ground.
+void Engine::readGround(uint32_t index) {
+    const vk::Buffer& counted = *renderer_->inputs(index).ground;
+    device_.invalidate(counted);
+    const int32_t* bin = counted.as<int32_t>();
+    int32_t top = 0, empty = 0;
+    std::array<const int32_t*, 2> last{};
+    for (uint32_t b = 0; b < GROUND_BINS && empty < 2; ++b, bin += GROUND_WORDS) {
+        if (bin[0] == 0) {
+            if (top) ++empty;
+            continue;
+        }
+        empty = 0;
+        top = bin[1];
+        last = {last[1], bin};
+    }
+    const int32_t* sky = counted.as<int32_t>() + SKY_OFFSET;
+    sky_ = Vec3d{double(sky[1]), double(sky[2]), double(sky[3])} / (double(SKY_WAY) * std::max(sky[0], 1));
+    if (length(sky_) < 0.25 || uint32_t(sky[0]) < sim_->particles() / 2000) sky_ = {};
+    if (std::exchange(looking_, false)) stand();
+    if (!top) return;
+    Vec3d v{};
+    double count = 0;
+    for (const int32_t* b : last)
+        if (b) {
+            v += Vec3d{double(b[2]), double(b[3]), double(b[4])} / double(GROUND_SPEED);
+            count += b[0];
+        }
+    GroundView& g = camera_.ground();
+    g.setGround(double(top) / double(GROUND_HEIGHT), v / count);
+    const double ball = 1.4 * std::cbrt(double(sim_->config().particleMass) / (4.189 * 0.152));
+    g.setEyeHeight(ball + std::max(0.02, 0.6 * ball));
+}
+
+void Engine::updateGround() {
+    camera_.setPlanet(toDouble(scene_.earth().pos));
+    if (!camera_.grounded()) return;
+    const double t = shownTime(), passed = t - std::exchange(groundTime_, t);
+    if (std::abs(passed) < 0.25) camera_.ground().ride(passed);  // further is a jump to another moment
+    GroundView& g = camera_.ground();
+    const Vec3d to = overhead();
+    if (dot(to, g.place()) > 0.6 * g.height()) g.watch(to);  // it may have set, or never come up
+    else g.watchNothing();
+}
+
 void Engine::updateCamera(double dt) {
     if (scene_.hasEarth()) {
         snap(std::exchange(firstSnap_, CameraSnap::Free));
+        updateGround();
         const SceneBody& earth = scene_.earth();
         if (autoFrame_ && !grabbing_) {
             // A sphere around Earth and Theia while they are apart, later around the debris that matters.
@@ -1169,7 +1259,22 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const float w = float(renderer_->sceneWidth()), h = float(renderer_->sceneHeight());
     u.target = {w, h, 1.0f / w, 1.0f / h};
     u.output_ = {float(width_), float(height_), pxPerDp_, kBloom};
-    const Vec3f sun = normalize(m.right * -0.55f + m.up * 0.62f - m.forward * 0.62f);  // over the viewer's shoulder
+    Vec3f sun = normalize(m.right * -0.55f + m.up * 0.62f - m.forward * 0.62f);  // over the viewer's shoulder
+    float near = kNear;
+    if (const float down = float(camera_.flight()); down > 0) {  // it stands still in the sky for who stands on Earth
+        const Vec3f hit = normalize(toFloat(builder_.staging().approach.contactPos));
+        sun = normalize(lerp(sun, normalize(cross(Vec3f{0, 0, 1}, hit) * 0.75f + hit * 0.35f + Vec3f{0, 0, 0.55f}), down));
+        near = std::lerp(kNear, kNearOnGround, down);
+        const Vec3f across = normalize(cross(std::abs(sun.z) < 0.9f ? Vec3f{0, 0, 1} : Vec3f{1, 0, 0}, sun)), upward = cross(sun, across);
+        u.sunRight = {across.x, across.y, across.z, 0};
+        u.sunUp = {upward.x, upward.y, upward.z, 0};
+        u.groundLook = {float(groundBin()), down, std::lerp(1.0f, 0.25f, down), 0.3f};
+    }
+    if (camera_.grounded()) {
+        const Vec3f up = toFloat(camera_.ground().place());
+        u.ground = {up.x, up.y, up.z, float(std::max(1.5 * std::cbrt(4.19 / double(sim_->particles())), 0.035))};
+        u.groundLook.x = float(groundBin());
+    }
     u.sun = {sun.x, sun.y, sun.z, 1.0f};
     u.surface = {0.050f, 0.030f, 0.024f, 1.3f};
     if (scene_.hasEarth()) {
@@ -1183,7 +1288,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
                              (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
                              (cutOpen_ ? LOOK_CUT : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
-    u.range = {kNear, kFar, 1.0f / std::log(kFar / kNear), float(pacer_.shown())};
+    u.range = {near, kFar, 1.0f / std::log(kFar / near), float(pacer_.shown())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
     if (mode_ == RunMode::Replay) {
         const Recorder::Bracket k = recorder_.bracket(playhead_);
@@ -1199,7 +1304,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     // The start of the softness range only lets the balls glow. Past it they dissolve.
     const float melt = std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f);
     // A cut shows the core as it is. The skin still needs it as a layer of its own, or rock and iron would run together.
-    const float shine = cutOpen_ ? (skinReady_ ? 1e-3f : 0.0f) : viewMode_ == VIEW_VELOCITY ? 0.0f : kCoreShine;
+    const float shine = cutOpen_ ? (skinReady_ ? 1e-3f : 0.0f) : viewMode_ == VIEW_VELOCITY || camera_.flight() >= 1 ? 0.0f : kCoreShine * (1 - float(camera_.flight()));  // from the ground rock is rock
     u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), std::sin(melt * float(kPi) * 0.5f),
                  std::min(softness_ * 2.0f, 1.0f), shine};
 
@@ -1241,6 +1346,7 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) 
     p.history = mode_ == RunMode::Staged ? nullptr : &recorder_;
     p.trackId = trackId_;
     p.escapeRadius = escapeRadius();
+    p.grounded = camera_.flight() >= 1;
     p.labelMemory = &labelMemory_;
     paintScene(d, p);
     return {d.lineCount(), d.glyphCount(), true};
@@ -1283,6 +1389,13 @@ void Engine::snap(CameraSnap s) {
     trackId_ = 0;
     autoFrame_ = s == CameraSnap::Auto || s == CameraSnap::Top || s == CameraSnap::Edge || s == CameraSnap::Tilt;
     follow(1);
+    if (s == CameraSnap::Ground) {
+        stand();
+        looking_ = true;
+        ++landing_;
+        return;
+    }
+    camera_.leaveGround();
     CameraPose p = camera_.goal();
     const Vec3f earth = scene_.hasEarth() ? scene_.earth().pos : Vec3f{};
     switch (s) {
@@ -1326,6 +1439,7 @@ void Engine::track(uint32_t id) {
     snap_ = CameraSnap::Track;
     autoFrame_ = false;
     follow(id);
+    camera_.leaveGround();
     CameraPose p = camera_.goal();
     p.target = toDouble(b->pos);
     p.distance = camera_.framingDistance(std::max(3.2 * double(b->radius), 0.8));
@@ -1340,6 +1454,7 @@ void Engine::pinch(float scale, float dx, float dy) {
     }
     camera_.zoom(scale);
     camera_.pan(dx, dy);
+    if (camera_.grounded()) return;
     if (snap_ != CameraSnap::Track) snap_ = CameraSnap::Free;
 }
 

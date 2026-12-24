@@ -22,7 +22,7 @@ namespace theia {
 
 // Enum order is shared with the Kotlin model.
 enum class RunMode : uint8_t { Staged, Running, Paused, Replay };
-enum class CameraSnap : uint8_t { Auto, Top, Edge, Tilt, Impact, Disk, Track, Free };  // Free: moved by hand
+enum class CameraSnap : uint8_t { Auto, Top, Edge, Tilt, Impact, Disk, Track, Ground, Free };  // Free: moved by hand
 enum class AimTool : uint8_t { Pull, Move };
 enum class AimPlane : uint8_t { Orbital, Screen };
 
@@ -184,6 +184,7 @@ private:
         bool drawnLast = false;  // after the physics
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
+        uint32_t probed = 0;     // for which landing it looked at the ground under the eye, 0 = none
         uint64_t snapA = 0, snapB = 0, membership = 0;  // what the renderer's inputs hold
     };
     enum class Work : uint8_t { None, Upload, Translate, Restore };
@@ -213,6 +214,11 @@ private:
     void advanceReplay(double dt);
     void updateScene(double dt);
     void updateCamera(double dt);
+    void updateGround();
+    void readGround(uint32_t index);
+    void stand();
+    Vec3d overhead() const;
+    double groundBin() const;
     void loadReplayFrame(Slot& s, uint32_t index);
     void fillUniforms(uint32_t index, const CameraMatrices& m);
     Renderer::Counts paintOverlays(uint32_t index, const CameraMatrices& m);
@@ -323,6 +329,10 @@ private:
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
     bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false;
+    Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
+    bool looking_ = false;   // for the best place, until that is known
+    uint32_t landing_ = 0;   // counts them, and worlds. What a picture saw before is no news for a later one
+    double groundTime_ = 0;  // shown when the eye last rode with the ground
     float gridFade_ = 0, rocheFade_ = 0, escapeFade_ = 0;
     float newsFade_ = 1;  // an event is known shortly after its peak: its shell must not pop up
     std::array<uint8_t, 64> labelMemory_{};

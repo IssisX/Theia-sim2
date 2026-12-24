@@ -1,5 +1,6 @@
-// Damped orbit camera, z up.
+// Damped camera, z up: in orbit around a target, or standing on Earth.
 #pragma once
+#include "core/ground.h"
 #include "core/math.h"
 
 namespace theia {
@@ -41,7 +42,20 @@ public:
     void pan(float dx, float dy);
     void zoom(float factor);                  // > 1 moves closer
     void fling(float vx, float vy);           // pixels per second
-    void stop() { flingYaw_ = flingPitch_ = 0; }
+    void stop() {
+        flingYaw_ = flingPitch_ = 0;
+        if (grounded_) ground_.fling(0, 0);
+    }
+
+    // On the ground the same gestures look around, walk and change the angle of view. The way there and back is a flight
+    // around Earth, not through it.
+    void land(const Vec3d& place, const Vec3d& ahead);
+    void leaveGround();
+    bool grounded() const { return grounded_; }
+    double flight() const { return flight_ * flight_ * (3 - 2 * flight_); }  // 0 = in orbit .. 1 = on the ground
+    GroundView& ground() { return ground_; }
+    const GroundView& ground() const { return ground_; }
+    void setPlanet(const Vec3d& center);
 
     void jumpTo(const CameraPose& p) { goal_ = pose_ = p; shown_ = frame_; stop(); }
     void moveTo(const CameraPose& p);
@@ -61,8 +75,14 @@ public:
 
 private:
     void findFrame();
+    GroundView::Eye orbitEye() const;
+    GroundView::Eye presentEye() const;
     CameraPose pose_, goal_;
     double flingYaw_ = 0, flingPitch_ = 0;
+    GroundView ground_;
+    Vec3d planet_{};
+    bool grounded_ = false;
+    double flight_ = 0;  // 0 = in orbit .. 1 = on the ground
     float width_ = 1, height_ = 1;
     float insetL_ = 0, insetT_ = 0, insetR_ = 0, insetB_ = 0, cornerX_ = 0, cornerY_ = 0;
     // The circle the scene is framed in: center in NDC, diameter over the viewport height.
