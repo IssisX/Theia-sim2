@@ -91,7 +91,13 @@ internal fun RunsPage(screen: Screen, wide: Boolean) {
 private val LoadWidth = 78.dp
 
 /** Whether there is a run on screen that would be lost to another one. */
-private fun unsaved(screen: Screen) = screen.state.run { telemetry.mode != RunMode.STAGED && currentExperimentId == null }
+internal fun unsaved(screen: Screen) = screen.state.run { telemetry.mode != RunMode.STAGED && currentExperimentId == null }
+
+/** A button that puts something else in the place of the run on screen. Asks for a second tap when that is not saved. */
+@Composable
+internal fun ReplaceButton(
+    label: String, screen: Screen, onReplace: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.NORMAL,
+) = if (unsaved(screen)) ConfirmButton(label, onReplace, modifier, kind) else Button(label, onReplace, modifier, kind)
 
 /** Saves the whole run so far. A running one is paused first, so that what is saved is what is on screen. */
 @Composable
@@ -125,8 +131,8 @@ private fun LoadButton(label: String, run: Experiment, screen: Screen, modifier:
     }
     when {
         open -> Button("Open now", {}, modifier, enabled = false)
-        screen.state.filing == null && unsaved(screen) -> ConfirmButton(label, load, modifier)
-        else -> Button(label, load, modifier, enabled = screen.state.filing == null)
+        screen.state.filing != null -> Button(label, {}, modifier, enabled = false)
+        else -> ReplaceButton(label, screen, load, modifier)
     }
 }
 

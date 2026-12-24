@@ -60,8 +60,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   the ball of rock or iron each particle stands for.
 - **Replay:** the GPU writes 24 bytes per particle at regular simulated times. The recording is a nameless file in the
   app's cache, at most 4 GB and a quarter of the free storage, so 24 simulated hours of 250,000 particles fit with a
-  frame every 2.7 minutes. It is gone when the app ends. With little free storage it uses 384 MB of memory
-  instead. "Branch from here" loads a frame back into the solver.
+  frame every 2.7 minutes. It ends with the app, but not without a copy, see "Nothing to lose". With little free
+  storage it uses 384 MB of memory instead. "Branch from here" loads a frame back into the solver and drops the later ones.
 - **Saved runs:** Save keeps the whole recording and all that the solver needs in one file per run, in the app's own
   storage. Load opens that file in place, so it takes no time to copy: the run is back as it was left, paused, ready to
   replay, branch or go on. A file takes at most half of the free storage; if that is not enough it keeps fewer frames,
@@ -73,10 +73,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   drawing. A silent notification shows how far it is and has a Stop button. **Swiping the app away from the recent apps
   stops the run and closes the app.** At every full 24 simulated hours the run pauses by itself. Heat protection stays
   on. The run also survives Android closing the app's window.
-- **Nothing to lose:** the run on screen is there again at the next start, paused, also when it was never saved. It is
-  written to a file when the app is closed, when you leave it paused, when the phone restarts and when the GPU driver
-  stops responding. Only a run that is still going when the app crashes or the battery runs out is lost. "New setup" in
-  the menu clears it.
+- **Nothing to lose:** a run that was never saved is there again at the next start, paused. It is written to a file when
+  the app is closed, when you leave it paused, when the phone restarts and when the GPU driver stops responding. Only a
+  run that is still going when the app crashes or the battery runs out is lost. Whatever would cost an unsaved run asks
+  for a second tap: "New setup", "Branch", another particle count and opening another run.
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.
@@ -85,7 +85,8 @@ The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Fo
 
 Every push runs the solver tests, the Kotlin tests, lint, the APK build and an APK check on GitHub. The solver
 and the renderer run there and on the development machine on Mesa's CPU Vulkan driver, not on a phone GPU.
-With `[emulator]` in its message, a commit also starts the app in an emulator there, which takes about 13 minutes.
+With `[emulator]` in its message, a commit also starts the app in an emulator there, which takes about a quarter of an
+hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_smoke.sh` lists them all.
 
 | Checked | Result |
 | --- | --- |

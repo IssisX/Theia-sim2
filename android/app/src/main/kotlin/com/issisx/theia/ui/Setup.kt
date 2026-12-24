@@ -46,7 +46,7 @@ internal fun SetupPage(screen: Screen, wide: Boolean) {
     if (screen.state.telemetry.mode == RunMode.STAGED) {
         StagedSetup(screen)
     } else {
-        ConfirmButton("New setup", screen.actions::reset, Modifier.fillMaxWidth())
+        ReplaceButton("New setup", screen, screen.actions::reset, Modifier.fillMaxWidth())
         LockedParams(screen.state, if (wide) 5 else 3)
     }
 }

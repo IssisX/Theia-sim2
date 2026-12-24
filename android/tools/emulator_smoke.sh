@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, saves a run, closes the app and loads the
-# run again, waits for a real impact, heats the phone, replays, branches and goes through unfolded, tabletop and
-# cover layout. Then it leaves the app and comes back.
+# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, starts a run and saves it. Then come
+#   closing     closes the app in every way and looks what is there afterward
+#   impact      waits for a real impact, heats the phone, replays and branches
+#   postures    half folded and cover layout
+#   background  leaves the app and comes back
+#   crash       lets it crash and reads the notes about it
+#   restart     restarts the phone in the middle of a run
 # Records screenshots and logs on the way and reports only what it has seen.
-# Usage: emulator_smoke.sh APK OUTPUT_DIR
+# Usage: emulator_smoke.sh APK OUTPUT_DIR [PART...], all of them without any
 set -euo pipefail
 apk=$1
 out=$2
+shift 2
+parts=" ${*:-closing impact postures background crash restart} "
+wants() { [[ $parts == *" $1 "* ]]; }
 app=com.issisx.theiaimpact3d
 activity=$app/com.issisx.theia.MainActivity
 mkdir -p "$out"
@@ -22,6 +29,7 @@ seen=()
 section() { echo "::group::$1"; cat; echo "::endgroup::"; }
 
 finish() {
+    echo "::notice title=Emulator::seen in$parts: $(printf '%s; ' "${seen[@]}")"
     grep -iE "vulkan|gpu|error|fatal|lavapipe|swiftshader" "$out/emulator.log" | head -60 | section "Emulator log" || true
     # adb waits forever when there is no device.
     timeout 30 adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
@@ -125,8 +133,23 @@ press() {
     return 1
 }
 
-# Waits for a line of the app's own log. Usage: logged PATTERN SECONDS
-logged() { timeout "$2" adb logcat -s theia:I -m 1 -e "$1" 2>/dev/null | grep -E "$1"; }
+# The phone's own clock, for logged.
+now() { adb shell "date '+%m-%d %H:%M:%S.000'"; }
+
+# Waits for a line of the app's own log, for one from now on if $3 is given. Usage: logged PATTERN SECONDS [SINCE]
+logged() { timeout "$2" adb logcat -s theia:I -m 1 ${3:+-T "$3"} -e "$1" 2>/dev/null | grep -E "$1"; }
+
+# Taps a control twice, as those ask for that would cost the run on screen, until the app has noted $2.
+twice() {
+    local since; since=$(now)
+    for _ in $(seq 4); do
+        spot=$(locate "$1") || return
+        adb shell "input tap $spot; sleep 0.5; input tap $spot"
+        logged "$2" 20 "$since" > /dev/null && return
+    done
+    { echo "::error title=Emulator::\"$1\" does nothing"; shot stuck; } >&2
+    return 1
+}
 
 # Presses Home until the app has really left the screen: right after other events the emulator drops the key.
 go_home() {
@@ -174,13 +197,13 @@ ended() {
     exit 1
 }
 
-# Starts the app and opens the saved run.
+# Starts the app and opens the saved run in place of the one that was left.
 load() {
     adb shell am start -W -n "$activity" > /dev/null
     sleep 15
     press Menu
     press Runs Load
-    press Load
+    twice Load 'Loading\(id=[1-9].*: OK'
     locate Resume > /dev/null
 }
 
@@ -256,65 +279,69 @@ press "Save run" Saved
 seen+=("saving")
 press "Close menu"
 
-# --- Closing the app ends the run, and it is there afterward, as is the saved one ---
 cover() { adb shell wm size 484x1188; adb shell wm density 210; sleep 10; }
-cover
-press Resume
-go_home
-moves_on "" > /dev/null
-adb shell am stack remove "$(task)"
-ended "when the app is closed from the home screen"
 
-adb shell am start -W -n "$activity" > /dev/null
-if opened=$(logged "Opened a run" 60); then echo "::notice title=Run from before::${opened##*: }"; else exit 1; fi
-locate Resume > /dev/null
-sleep 5
-shot 2-there-again
-seen+=("a run that was never saved is there again at the next start")
-load
-sleep 5
-shot 2-loaded
-alive "after loading"
-seen+=("loading the saved run after a restart")
+# --- Closing the app ends the run, and it is there afterward, as is the saved one ---
+if wants closing; then
+    cover
+    press Resume
+    go_home
+    moves_on "" > /dev/null
+    adb shell am stack remove "$(task)"
+    ended "when the app is closed from the home screen"
 
-recent_apps
-shot 2-recent-apps
-# The launcher takes a card away by key as well as by touch. On this slow device it may take neither.
-adb shell input keyevent KEYCODE_DEL
-sleep 5
-for ms in 150 300; do
-    [ -n "$(task)" ] || break
-    look || true
-    card=$(center "Theia Impact 3D")
-    x=${card%% *}
-    adb shell input swipe "${x:-242}" 700 "${x:-242}" 40 $ms
+    adb shell am start -W -n "$activity" > /dev/null
+    if opened=$(logged "Opened a run" 60); then echo "::notice title=Run from before::${opened##*: }"; else exit 1; fi
+    locate Resume > /dev/null
     sleep 5
-done
-if [ -z "$(task)" ]; then
-    ended "when the app is swiped away"
+    shot 2-there-again
+    seen+=("a run that was never saved is there again at the next start")
     load
-    recent_apps
-else
-    echo "::warning title=Emulator::the recent apps take no swipe"
-fi
-shot 2-before-removal
-# What the launcher asks Android for in the end. Android holds back most of what follows while the recent apps are open.
-adb shell am stack remove "$(task)"
-ended "when it is taken out of the recent apps"
-shot 2-removed
+    sleep 5
+    shot 2-loaded
+    alive "after loading"
+    seen+=("loading the saved run after a restart")
 
-load
-# Android may end an app that is out of sight and does nothing. A paused run must be back all the same.
-press Resume
-sleep 5
-press Pause
-go_home
-logged "Kept for the next start" 60
-adb shell am kill "$app"
-sleep 3
-if [ -n "$(adb shell pidof "$app" || true)" ]; then
-    echo "::warning title=Emulator::Android did not end the app"
-else
+    recent_apps
+    shot 2-recent-apps
+    # The launcher takes a card away by key as well as by touch. On this slow device it may take neither.
+    adb shell input keyevent KEYCODE_DEL
+    sleep 5
+    for ms in 150 300; do
+        [ -n "$(task)" ] || break
+        look || true
+        card=$(center "Theia Impact 3D")
+        x=${card%% *}
+        adb shell input swipe "${x:-242}" 700 "${x:-242}" 40 $ms
+        sleep 5
+    done
+    if [ -z "$(task)" ]; then
+        ended "when the app is swiped away"
+        load
+        recent_apps
+    else
+        echo "::warning title=Emulator::the recent apps take no swipe"
+    fi
+    shot 2-before-removal
+    # What the launcher asks Android for in the end. Android holds back most of what follows while the recent apps are open.
+    adb shell am stack remove "$(task)"
+    ended "when it is taken out of the recent apps"
+    shot 2-removed
+
+    load
+    # Android may end an app that is out of sight and does nothing. A paused run must be back all the same.
+    press Resume
+    sleep 5
+    press Pause
+    since=$(now)
+    go_home
+    logged "Kept for the next start: OK" 60 "$since" > /dev/null
+    for _ in $(seq 10); do
+        adb shell am kill "$app"
+        sleep 3
+        [ -n "$(adb shell pidof "$app" || true)" ] || break
+    done
+    [ -z "$(adb shell pidof "$app" || true)" ] || echo "::warning title=Emulator::Android did not end the app"
     adb shell am start -W -n "$activity" > /dev/null
     locate Resume > /dev/null
     sleep 5
@@ -322,174 +349,186 @@ else
     seen+=("a paused run is back after Android ended the app")
 fi
 
-adb shell wm size 928x1080
-adb shell wm density 210
-sleep 10
-
 # --- The impact. The CPU driver takes minutes for what a phone does in seconds ---
-press Resume
-if logged "Impact at" 780; then
-    seen+=("impact")
-    sleep 15
-    shot 3-impact
-else
-    echo "::warning title=Emulator::no impact within 13 minutes"
-    shot 3-no-impact
-fi
-alive "around the impact"
+if wants impact; then
+    adb shell wm size 928x1080
+    adb shell wm density 210
+    sleep 10
 
-adb shell dumpsys thermalservice | head -60 | section "Heat before" || true
-adb shell cmd thermalservice override-status 3
-sleep 12
-shot 3-hot
-adb shell cmd thermalservice reset
-alive "while hot"
-press Pause
+    press Resume
+    if logged "Impact at" 780; then
+        seen+=("impact")
+        sleep 15
+        shot 3-impact
+    else
+        echo "::warning title=Emulator::no impact within 13 minutes"
+        shot 3-no-impact
+    fi
+    alive "around the impact"
 
-press Menu
-press Look Velocity
-tap Velocity
-tap Top
-sleep 3
-shot 4-velocity-top
-tap Thermal
-tap Auto
-press "Close menu"
-tap Timeline
-sleep 6
-shot 5-replay
-alive "after replaying and changing the view"
-seen+=("pause, view mode, camera and timeline taps")
+    adb shell dumpsys thermalservice | head -60 | section "Heat before" || true
+    adb shell cmd thermalservice override-status 3
+    sleep 12
+    shot 3-hot
+    adb shell cmd thermalservice reset
+    alive "while hot"
+    press Pause
 
-tap "Branch from here"
-if logged "Branched at" 60; then
+    press Menu
+    press Look Velocity
+    tap Velocity
+    tap Top
+    sleep 3
+    shot 4-velocity-top
+    tap Thermal
+    tap Auto
+    press "Close menu"
+    tap Timeline
+    sleep 6
+    shot 5-replay
+    alive "after replaying and changing the view"
+    seen+=("pause, view mode, camera and timeline taps")
+
+    twice "Branch from here" "Branched at"
     sleep 20
     seen+=("branching from the replay")
-else
-    echo "::warning title=Emulator::did not branch"
+    shot 6-branched
+    alive "after branching"
+    press Pause
 fi
-shot 6-branched
-alive "after branching"
-press Pause
 
-# Android takes the place of the hinge from this setting. It is an upright line in the middle of the
-# standing screen, at the screen's own size, and lies flat across it after the turn.
-adb shell wm size reset
-adb shell wm density reset
-read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | head -1)
-echo "Hinge setting so far: $(adb shell settings get global display_features)"
-adb shell "settings put global display_features 'fold-[$((width / 2)),0,$((width / 2)),$height]-half-opened'"
-half=$(posture HALF_OPENED)
-[ -z "$half" ] || adb shell cmd device_state state "$half"
-adb shell settings put system user_rotation 1
-if logged "layout: Tabletop" 40; then seen+=("tabletop layout"); else echo "::warning title=Emulator::no tabletop layout"; fi
-sleep 10
-shot 7-tabletop
-alive "half folded"
-[ -z "$half" ] || adb shell cmd device_state state reset
-adb shell settings delete global display_features
-adb shell settings put system user_rotation 0
+# --- Half folded, and closed ---
+if wants postures; then
+    # Android takes the place of the hinge from this setting. It is an upright line in the middle of the
+    # standing screen, at the screen's own size, and lies flat across it after the turn.
+    adb shell wm size reset
+    adb shell wm density reset
+    read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | head -1)
+    echo "Hinge setting so far: $(adb shell settings get global display_features)"
+    adb shell "settings put global display_features 'fold-[$((width / 2)),0,$((width / 2)),$height]-half-opened'"
+    half=$(posture HALF_OPENED)
+    [ -z "$half" ] || adb shell cmd device_state state "$half"
+    adb shell settings put system user_rotation 1
+    if logged "layout: Tabletop" 40; then seen+=("tabletop layout"); else echo "::warning title=Emulator::no tabletop layout"; fi
+    sleep 10
+    shot 7-tabletop
+    alive "half folded"
+    [ -z "$half" ] || adb shell cmd device_state state reset
+    adb shell settings delete global display_features
+    adb shell settings put system user_rotation 0
 
-cover
-shot 8-cover
-alive "on the cover screen"
-logged "layout: Cover" 5 && seen+=("cover layout")
+    cover
+    shot 8-cover
+    alive "on the cover screen"
+    logged "layout: Cover" 5 && seen+=("cover layout")
+fi
 
 # --- A run goes on while the app is out of sight ---
-press Resume
-go_home
-first=$(moves_on "")
-second=$(moves_on "$first")
-echo "::notice title=Background run::$first, then $second"
-adb shell cmd statusbar expand-notifications
-sleep 3
-shot 9-background
-adb shell dumpsys power | grep -F theia:run | section "Kept awake by" || true
-seen+=("run goes on at the home screen")
-adb shell cmd statusbar collapse
+if wants background; then
+    press Resume
+    go_home
+    first=$(moves_on "")
+    second=$(moves_on "$first")
+    echo "::notice title=Background run::$first, then $second"
+    adb shell cmd statusbar expand-notifications
+    sleep 3
+    shot 9-background
+    adb shell dumpsys power | grep -F theia:run | section "Kept awake by" || true
+    seen+=("run goes on at the home screen")
+    adb shell cmd statusbar collapse
 
-# Same with the screen off.
-adb shell input keyevent KEYCODE_SLEEP
-dark=$(progress)
-later=$(moves_on "$dark")
-echo "::notice title=Background run, screen off::$dark, then $later"
-seen+=("run goes on with the screen off")
-adb shell input keyevent KEYCODE_WAKEUP
-adb shell wm dismiss-keyguard
+    # Same with the screen off.
+    adb shell input keyevent KEYCODE_SLEEP
+    dark=$(progress)
+    later=$(moves_on "$dark")
+    echo "::notice title=Background run, screen off::$dark, then $later"
+    seen+=("run goes on with the screen off")
+    adb shell input keyevent KEYCODE_WAKEUP
+    adb shell wm dismiss-keyguard
 
-# Android may take the window apart meanwhile; the run and its picture must still be there.
-adb shell settings put global always_finish_activities 1
-adb shell am start -W -n "$activity" > /dev/null
-sleep 10
-[ -z "$(progress)" ] || { echo "::error title=Emulator::the notification stays while the app is on screen"; exit 1; }
-shot 10-back
-alive "after coming back to the run"
-go_home
-first=$(moves_on "")
-moves_on "$first"
-adb shell am start -W -n "$activity" > /dev/null
-sleep 10
-shot 11-new-window
-alive "with a new window"
-locate Pause > /dev/null
-adb shell settings put global always_finish_activities 0
-seen+=("same run in a new window")
+    # Android may take the window apart meanwhile; the run and its picture must still be there.
+    adb shell settings put global always_finish_activities 1
+    adb shell am start -W -n "$activity" > /dev/null
+    sleep 10
+    [ -z "$(progress)" ] || { echo "::error title=Emulator::the notification stays while the app is on screen"; exit 1; }
+    shot 10-back
+    alive "after coming back to the run"
+    go_home
+    first=$(moves_on "")
+    moves_on "$first"
+    adb shell am start -W -n "$activity" > /dev/null
+    sleep 10
+    shot 11-new-window
+    alive "with a new window"
+    locate Pause > /dev/null
+    adb shell settings put global always_finish_activities 0
+    seen+=("same run in a new window")
 
-go_home
-moves_on "" > /dev/null
-adb shell cmd statusbar expand-notifications
-sleep 3
-tap Stop
-sleep 5
-[ -z "$(progress)" ] || { echo "::error title=Emulator::Stop does not end the background run"; shot not-stopped; exit 1; }
-adb shell cmd statusbar collapse
-adb shell am start -W -n "$activity" > /dev/null
-locate Resume > /dev/null
-seen+=("Stop in the notification pauses the run")
+    go_home
+    moves_on "" > /dev/null
+    adb shell cmd statusbar expand-notifications
+    sleep 3
+    tap Stop
+    sleep 5
+    [ -z "$(progress)" ] || { echo "::error title=Emulator::Stop does not end the background run"; shot not-stopped; exit 1; }
+    adb shell cmd statusbar collapse
+    adb shell am start -W -n "$activity" > /dev/null
+    locate Resume > /dev/null
+    seen+=("Stop in the notification pauses the run")
+fi
 
-# After a crash the next start must find out where it happened, and the report must reach the clipboard.
-adb shell wm size 928x1080
-adb root > /dev/null
-sleep 5
-adb shell kill -SEGV "$(adb shell pidof "$app")"
-sleep 10
-adb shell am start -W -n "$activity" > /dev/null
-if logged "SIGSEGV .* in " 30; then seen+=("a crash is noted"); else echo "::warning title=Emulator::the crash is not in the notes"; fi
-press Menu
-press Data "Copy report"
-tap "Copy report"
-logged "Report copied" 30
-seen+=("report copied")
-shot 12-report
+# --- After a crash the next start must find out where it happened, and the report must reach the clipboard ---
+if wants crash; then
+    adb shell wm size 928x1080
+    sleep 5
+    press Resume
+    sleep 5
+    press Pause
+    go_home
+    adb shell am start -W -n "$activity" > /dev/null
+    adb root > /dev/null
+    sleep 5
+    adb shell kill -SEGV "$(adb shell pidof "$app")"
+    sleep 10
+    adb shell am start -W -n "$activity" > /dev/null
+    if logged "SIGSEGV .* in " 30; then seen+=("a crash is noted"); else echo "::warning title=Emulator::the crash is not in the notes"; fi
+    press Menu
+    press Data "Copy report"
+    tap "Copy report"
+    logged "Report copied" 30
+    seen+=("report copied")
+    shot 12-report
 
-adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -200 | section "The app's own notes" || true
-look || true
-if [ -n "$(center Resume)" ]; then seen+=("the paused run is there again after the crash"); else echo "::warning title=Emulator::the run is gone after the crash"; fi
-echo "::notice title=Emulator::seen without a crash: $(printf '%s; ' "${seen[@]}")"
+    adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -200 | section "The app's own notes" || true
+    look || true
+    if [ -n "$(center Resume)" ]; then seen+=("the paused run is there again after the crash"); else echo "::warning title=Emulator::the run is gone after the crash"; fi
+    press "Close menu"
+fi
 
 # --- The phone restarts in the middle of a run ---
-press "Close menu"
-look || true
-if [ -n "$(center START)" ]; then press START; else press Resume; fi
-sleep 20
-go_home
-moves_on "" > /dev/null
-adb logcat -d > "$out/logcat-before-restart.txt"
-booted() { [ "$(timeout 10 adb shell getprop sys.boot_completed 2> /dev/null || true)" = 1 ]; }
-adb shell svc power reboot
-for _ in $(seq 60); do booted || break; sleep 2; done
-for _ in $(seq 100); do ! booted || break; sleep 3; done
-booted || { echo "::warning title=Emulator::the phone does not come up again"; exit 0; }
-adb shell input keyevent KEYCODE_WAKEUP
-adb shell wm dismiss-keyguard
-sleep 20
-adb shell am start -W -n "$activity" > /dev/null
-if opened=$(logged "Opened a run" 90); then
-    echo "::notice title=After a restart of the phone::the run is there again: ${opened##*: }"
-else
-    echo "::warning title=Emulator::the run is not back after a restart of the phone"
+if wants restart; then
+    look || true
+    if [ -n "$(center START)" ]; then press START; else press Resume; fi
+    sleep 20
+    go_home
+    moves_on "" > /dev/null
+    adb logcat -d > "$out/logcat-before-restart.txt"
+    booted() { [ "$(timeout 10 adb shell getprop sys.boot_completed 2> /dev/null || true)" = 1 ]; }
+    adb shell svc power reboot
+    for _ in $(seq 60); do booted || break; sleep 2; done
+    for _ in $(seq 100); do ! booted || break; sleep 3; done
+    booted || { echo "::warning title=Emulator::the phone does not come up again"; exit 0; }
+    adb shell input keyevent KEYCODE_WAKEUP
+    adb shell wm dismiss-keyguard
+    sleep 20
+    adb shell am start -W -n "$activity" > /dev/null
+    if opened=$(logged "Opened a run" 90); then
+        seen+=("the run is there again after a restart of the phone: ${opened##*: }")
+    else
+        echo "::warning title=Emulator::the run is not back after a restart of the phone"
+    fi
+    shot 13-restarted
+    adb root > /dev/null
+    sleep 5
+    adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -40 | section "The app's own notes after the restart" || true
 fi
-shot 13-restarted
-adb root > /dev/null
-sleep 5
-adb shell cat "/data/data/$app/no_backup/notes.txt" | tail -40 | section "The app's own notes after the restart" || true

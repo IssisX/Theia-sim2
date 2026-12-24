@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -145,16 +146,23 @@ internal fun Button(
     }
 }
 
-/** A button that only acts on a second press, for things that cannot be undone. */
+/** For things that cannot be undone: the first press only sets this, for three seconds, and a second one acts. */
 @Composable
-internal fun ConfirmButton(label: String, onConfirm: () -> Unit, modifier: Modifier = Modifier) {
-    var armed by remember { mutableStateOf(false) }
-    LaunchedEffect(armed) {
-        if (armed) {
+internal fun rememberArmed(): MutableState<Boolean> {
+    val armed = remember { mutableStateOf(false) }
+    LaunchedEffect(armed.value) {
+        if (armed.value) {
             delay(3000)
-            armed = false
+            armed.value = false
         }
     }
+    return armed
+}
+
+/** A button that only acts on a second press. */
+@Composable
+internal fun ConfirmButton(label: String, onConfirm: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.NORMAL) {
+    var armed by rememberArmed()
     Button(
         if (armed) "Tap again" else label,
         {
@@ -162,7 +170,7 @@ internal fun ConfirmButton(label: String, onConfirm: () -> Unit, modifier: Modif
             armed = !armed
         },
         modifier,
-        kind = if (armed) ButtonKind.DANGER else ButtonKind.NORMAL,
+        kind = if (armed) ButtonKind.DANGER else kind,
     )
 }
 

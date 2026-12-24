@@ -134,10 +134,13 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal fun begin(left: Long?) {
         viewModelScope.launch(quietly) {
             ready.await()
-            val untouched = moves
             val run = left ?: KEPT
+            // When the app was closed only a moment ago, the run may still be on its way into its file.
+            val coming = saves.value > 0
+            if (coming) ui.update { it.copy(filing = Filing.Loading(run)) }
             val file = files.withLock { io { if (run == KEPT) runs.takeKept() else runs.file(run).takeIf { it.exists() } } }
-                .takeIf { moves == untouched }
+            if (coming) ui.update { it.copy(filing = null) }
+            // Whatever has been tapped meanwhile, it is worth less than this run.
             if (file != null) open(file, run)
             files.withLock { io { runs.tidy(but = file) } }
         }

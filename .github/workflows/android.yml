@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 40
     env:
       # The phone's processor, and the emulator's when a commit asks for that.
-      ABIS: ${{ contains(github.event.head_commit.message, '[emulator]') && 'arm64-v8a,x86_64' || 'arm64-v8a' }}
+      ABIS: ${{ contains(github.event.head_commit.message, '[emulator') && 'arm64-v8a,x86_64' || 'arm64-v8a' }}
     defaults:
       run:
         shell: bash
@@ -110,8 +110,9 @@ jobs:
   emulator:
     name: Emulator (may fail)
     needs: app
-    # Takes half an hour, so it only runs when a commit asks for it.
-    if: contains(github.event.head_commit.message, '[emulator]')
+    # Takes a quarter of an hour, so it only runs when a commit asks for it: [emulator], or [emulator crash restart] for
+    # some parts of it. The script lists them.
+    if: contains(github.event.head_commit.message, '[emulator')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     continue-on-error: true
@@ -141,7 +142,11 @@ jobs:
           LD_LIBRARY_PATH="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib" \
             ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64-headless" | grep "not found" || true
       - name: Start the app and look at it
-        run: bash android/tools/emulator_smoke.sh app-release.apk smoke
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          parts=$(sed -n 's/.*\[emulator\([a-z ]*\)\].*/\1/p' <<< "$MESSAGE" | head -1)
+          bash android/tools/emulator_smoke.sh app-release.apk smoke $parts
       - uses: actions/upload-artifact@v7
         if: always()
         with:

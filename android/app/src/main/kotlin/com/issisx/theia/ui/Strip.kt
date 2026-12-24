@@ -254,11 +254,18 @@ internal fun CountButton(screen: Screen, onClick: () -> Unit) {
 private fun particlesInUse(screen: Screen): String =
     particleLabel(screen.state.telemetry.particles.takeIf { it > 0 } ?: screen.state.params.particles)
 
-/** The two ways out of a replay. */
+/** The two ways out of a replay. A branch replaces what was recorded after this moment, so it may ask for a second tap. */
 @Composable
 internal fun RowScope.ReplayExits(screen: Screen) {
-    StripButton("Branch from here", screen.actions::branchHere) {
-        Txt("Branch", size = 13.sp, color = Ink.amber, weight = FontWeight.Medium, maxLines = 1)
+    var armed by rememberArmed()
+    StripButton(
+        if (armed) "Tap again" else "Branch from here",
+        {
+            if (armed || !unsaved(screen)) screen.actions.branchHere() else armed = true
+        },
+    ) {
+        if (armed) Txt("Tap\nagain", size = 12.sp, color = Ink.red, weight = FontWeight.Medium, align = TextAlign.Center)
+        else Txt("Branch", size = 13.sp, color = Ink.amber, weight = FontWeight.Medium, maxLines = 1)
     }
     StripButton("Back to live", screen.actions::goLive) {
         Txt("Live", size = 13.sp, weight = FontWeight.Medium, maxLines = 1)
@@ -342,8 +349,8 @@ internal fun ParticleControl(screen: Screen, modifier: Modifier = Modifier) {
             onRelease = { if (staged && choice != params.particles) screen.actions.setParams(params.copy(particles = choice)) },
         )
         if (!staged && choice != params.particles) {
-            Button(
-                "Restart with ${particleLabel(choice)}",
+            ReplaceButton(
+                "Restart with ${particleLabel(choice)}", screen,
                 {
                     screen.memory.panel = Panel.NONE
                     screen.actions.reset()
