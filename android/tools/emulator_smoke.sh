@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, waits for a real impact, heats the
-# phone, saves, closes the app and loads the saved run, replays, branches and goes through unfolded, tabletop and
+# Starts the AVD "theia" at the size of a Galaxy Z Fold 6, installs an APK, saves a run, closes the app and loads the
+# run again, waits for a real impact, heats the phone, replays, branches and goes through unfolded, tabletop and
 # cover layout. Then it leaves the app and comes back.
 # Records screenshots and logs on the way and reports only what it has seen.
 # Usage: emulator_smoke.sh APK OUTPUT_DIR
@@ -45,12 +45,16 @@ alive() {
     exit 1
 }
 
-# Prints the center of the control with this text. The dump fails while the screen keeps changing, so it is retried.
-locate() {
-    for _ in $(seq 12); do
-        adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" > /dev/null 2>&1 || true
-        adb shell cat /sdcard/ui.xml > "$out/ui.xml" 2>/dev/null || true
-        at=$(python3 - "$out/ui.xml" "$1" <<'PY'
+# Reads what is on the screen into ui.xml. Fails while the screen keeps changing.
+look() {
+    adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" > /dev/null 2>&1 || true
+    adb shell cat /sdcard/ui.xml > "$out/ui.xml" 2>/dev/null || true
+    grep -q "</hierarchy>" "$out/ui.xml"
+}
+
+# Prints the center of the control with this text, if the last look showed it.
+center() {
+    python3 - "$out/ui.xml" "$1" <<'PY'
 import re, sys
 label = re.escape(sys.argv[2])
 m = re.search(rf'(?:text|content-desc)="{label}"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', open(sys.argv[1]).read())
@@ -58,7 +62,13 @@ if m:
     x0, y0, x1, y1 = map(int, m.groups())
     print((x0 + x1) // 2, (y0 + y1) // 2)
 PY
-)
+}
+
+# Waits for the control with this text and prints its center.
+locate() {
+    for _ in $(seq 12); do
+        look || true
+        at=$(center "$1")
         [ -n "$at" ] && echo "$at" && return
         sleep 5
     done
@@ -67,8 +77,27 @@ PY
 }
 
 tap() {
-    spot=$(locate "$1")
+    spot=$(locate "$1") || return
     adb shell input tap $spot
+}
+
+# Taps a control until it has worked, because the emulator drops some taps: until the control with the
+# text $2 is on the screen, or without $2 until the tapped one is gone.
+press() {
+    for _ in $(seq 4); do
+        tap "$1" || return
+        for _ in $(seq 6); do
+            sleep 1
+            look || continue
+            if [ $# -gt 1 ]; then
+                [ -n "$(center "$2")" ] && return
+            else
+                [ -z "$(center "$1")" ] && return
+            fi
+        done
+    done
+    { echo "::error title=Emulator::\"$1\" does nothing"; shot stuck; } >&2
+    return 1
 }
 
 # Waits for a line of the app's own log. Usage: logged PATTERN SECONDS
@@ -118,9 +147,9 @@ ended() {
 load() {
     adb shell am start -W -n "$activity" > /dev/null
     sleep 15
-    tap Menu
-    tap Runs
-    tap Load
+    press Menu
+    press Runs Load
+    press Load
     locate Resume > /dev/null
 }
 
@@ -157,7 +186,7 @@ alive "15 s after opening"
 seen+=("opened")
 
 # The seed is the one thing in the menu that is typed.
-tap Menu
+press Menu
 tap "Random seed"
 adb shell input keyevent KEYCODE_MOVE_END
 adb shell input text 7
@@ -166,41 +195,23 @@ shot 1-typing
 adb shell input keyevent KEYCODE_ENTER
 if locate 45277 > /dev/null; then seen+=("typing a seed"); fi
 shot 1-menu
-tap "Close menu"
+press "Close menu"
 
-# The CPU driver takes minutes for what a phone does in seconds.
-tap START
+press START
 # The first run asks once whether the app may show how far it is while out of sight.
-if tap Allow; then seen+=("asked for notifications"); fi
-if logged "Impact at" 780; then
-    seen+=("impact")
-    sleep 15
-    shot 2-impact
-else
-    echo "::warning title=Emulator::no impact within 13 minutes"
-    shot 2-no-impact
-fi
-alive "around the impact"
-
-adb shell dumpsys thermalservice | head -60 | section "Heat before" || true
-adb shell cmd thermalservice override-status 3
-sleep 12
-shot 3-hot
-adb shell cmd thermalservice reset
-alive "while hot"
-
-tap Pause
-tap Menu
-tap Runs
-tap "Save run"
-locate Saved > /dev/null
+if press Allow; then seen+=("asked for notifications"); fi
+sleep 20
+press Pause
+press Menu
+press Runs "Save run"
+press "Save run" Saved
 seen+=("saving")
-tap "Close menu"
+press "Close menu"
 
 # --- Closing the app ends the run, and the saved one is there afterward ---
 cover() { adb shell wm size 484x1188; adb shell wm density 210; sleep 10; }
 cover
-tap Resume
+press Resume
 go_home
 moves_on "" > /dev/null
 task=$(adb shell am stack list | sed -n "s|.*taskId=\([0-9]*\): $app/.*|\1|p" | head -1)
@@ -210,25 +221,25 @@ ended "when the app is closed from the home screen"
 load
 if opened=$(logged "Opened a run" 60); then echo "::notice title=Saved run::${opened##*: }"; else exit 1; fi
 sleep 5
-shot 3-loaded
+shot 2-loaded
 alive "after loading"
 seen+=("loading the saved run after a restart")
 
-tap Resume
+press Resume
 sleep 10
 adb shell input keyevent KEYCODE_APP_SWITCH
 sleep 8
-shot 3-recent-apps
+shot 2-recent-apps
 adb shell input swipe 242 640 242 60 150
 sleep 3
 ended "when the app is swiped away"
-shot 3-swiped-away
+shot 2-swiped-away
 
 load
 # Android may end an app that is out of sight and does nothing. A paused run must be back all the same.
-tap Resume
+press Resume
 sleep 5
-tap Pause
+press Pause
 go_home
 logged "Kept in case" 60
 adb shell am kill "$app"
@@ -239,7 +250,7 @@ else
     adb shell am start -W -n "$activity" > /dev/null
     locate Resume > /dev/null
     sleep 5
-    shot 3-back-after-the-end
+    shot 2-back-after-the-end
     seen+=("a paused run is back after Android ended the app")
 fi
 
@@ -247,15 +258,35 @@ adb shell wm size 928x1080
 adb shell wm density 210
 sleep 10
 
-tap Menu
-tap Look
+# --- The impact. The CPU driver takes minutes for what a phone does in seconds ---
+press Resume
+if logged "Impact at" 780; then
+    seen+=("impact")
+    sleep 15
+    shot 3-impact
+else
+    echo "::warning title=Emulator::no impact within 13 minutes"
+    shot 3-no-impact
+fi
+alive "around the impact"
+
+adb shell dumpsys thermalservice | head -60 | section "Heat before" || true
+adb shell cmd thermalservice override-status 3
+sleep 12
+shot 3-hot
+adb shell cmd thermalservice reset
+alive "while hot"
+press Pause
+
+press Menu
+press Look Velocity
 tap Velocity
 tap Top
 sleep 3
 shot 4-velocity-top
 tap Thermal
 tap Auto
-tap "Close menu"
+press "Close menu"
 tap Timeline
 sleep 6
 shot 5-replay
@@ -271,7 +302,7 @@ else
 fi
 shot 6-branched
 alive "after branching"
-tap Pause
+press Pause
 
 # Android takes the place of the hinge from this setting. It is an upright line in the middle of the
 # standing screen, at the screen's own size, and lies flat across it after the turn.
@@ -297,7 +328,7 @@ alive "on the cover screen"
 logged "layout: Cover" 5 && seen+=("cover layout")
 
 # --- A run goes on while the app is out of sight ---
-tap Resume
+press Resume
 go_home
 first=$(moves_on "")
 second=$(moves_on "$first")
