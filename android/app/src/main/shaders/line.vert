@@ -11,8 +11,8 @@ float depthOf(vec3 p) { return dot(p - fr.camPos.xyz, fr.camForward.xyz); }
 
 // The point itself, or where the way from it to `to` passes the near plane.
 vec3 inFront(vec3 p, vec3 to) {
-    float z = depthOf(p), n = fr.range.x;
-    return z < n ? mix(p, to, (n - z) / (depthOf(to) - z)) : p;
+    float z = depthOf(p), n = fr.range.x, ahead = depthOf(to) - z;
+    return z < n && ahead > 0.0 ? mix(p, to, min((n - z) / ahead, 1.0)) : p;
 }
 
 vec2 pixel(vec3 p) {
