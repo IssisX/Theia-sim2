@@ -55,6 +55,11 @@ alive() {
 look() {
     adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" > /dev/null 2>&1 || true
     adb shell cat /sdcard/ui.xml > "$out/ui.xml" 2>/dev/null || true
+    # The whole emulator freezes at times, not only the app. Android then asks what to do.
+    if frozen=$(grep -o '"[^"]*t responding"' "$out/ui.xml"); then
+        echo "::warning title=Emulator::Android says $frozen" >&2
+        adb shell input tap $(center Wait)
+    fi
     grep -q "</hierarchy>" "$out/ui.xml"
 }
 
@@ -80,6 +85,20 @@ locate() {
     done
     { echo "::error title=Emulator::no \"$1\" on the screen"; shot missing; } >&2
     return 1
+}
+
+# Waits until the app has nothing left to draw: for five seconds the engine uses no processor time.
+rested() {
+    pid=$(adb shell pidof "$app")
+    thread=$(adb shell ps -T -p "$pid" | awk '/theia-render/ {print $3}')
+    before=
+    for _ in $(seq 36); do
+        now=$(adb shell "cut -d' ' -f14,15 /proc/$pid/task/$thread/stat" || true)
+        [ -n "$now" ] && [ "$now" = "$before" ] && seen+=("rests while nothing moves") && return
+        before=$now
+        sleep 5
+    done
+    echo "::warning title=Emulator::the engine is still at work after 3 minutes"
 }
 
 tap() {
@@ -206,6 +225,7 @@ sleep 15
 shot 1-staged
 alive "15 s after opening"
 seen+=("opened")
+rested
 
 # The seed is the one thing in the menu that is typed. What comes before the keyboard is up gets lost.
 press Menu

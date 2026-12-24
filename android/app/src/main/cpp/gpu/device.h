@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 
 #include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -54,7 +55,9 @@ class Device {
 public:
     ~Device();
     // Fills error() and returns false when the device cannot run the app. With a file, the pipelines that the
-    // driver has translated for this GPU stay there, and the next start does not wait for them again.
+    // driver has translated for this GPU stay there, and the next start does not wait for them again. While the driver
+    // is at work, the name of the program is in FILE.at. A crash ends the app, so it is up to the next start to add
+    // that name to FILE.crashed: then this one is translated without the driver's optimizer, or after two not at all.
     bool init(const std::vector<const char*>& instanceExtensions, bool presentable, bool validation,
               const std::string& pipelineFile = {});
     // Call when all pipelines exist. Until then there is no file: should a driver ever fail on what it wrote
@@ -134,6 +137,7 @@ private:
     std::string pipelineFile_;
     size_t pipelineBytes_ = 0;  // that are in the file
     bool hadPipelines_ = false;
+    std::map<std::string, int> crashes_;  // of the driver, by the program it was translating
     std::string error_;
     int validationErrors_ = 0;
 };

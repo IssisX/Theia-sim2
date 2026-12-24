@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <mutex>
 
 #include "core/checksum.h"
@@ -183,6 +184,8 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     pool.queueFamilyIndex = family_;
     check(vkCreateCommandPool(device_, &pool, nullptr, &immediatePool_), "vkCreateCommandPool");
     pipelineFile_ = pipelineFile;
+    std::string shader;
+    for (std::ifstream crashed(pipelineFile + ".crashed"); crashed >> shader;) ++crashes_[shader];
     const std::vector<char> stored = takePipelines();
     hadPipelines_ = !stored.empty();
     VkPipelineCacheCreateInfo cache{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
@@ -445,20 +448,29 @@ std::string Device::driverVersion() const {
     return std::to_string(v >> 22) + "." + std::to_string(v >> 12 & 0x3FF) + "." + std::to_string(v & 0xFFF);
 }
 
-// A driver may refuse a program that is in order. Often its optimizer is what fails, so there is a second try without.
+// A driver may refuse a program that is in order, or crash on it. Often its optimizer is what fails, so there is a
+// second try without: at once, or after a crash at the next start.
 VkPipeline Device::translated(std::string_view shader, VkPipelineCreateFlags& flags,
                               const std::function<VkResult(VkPipeline*)>& create) {
-    const std::string name(shader);
+    const std::string name(shader), at = pipelineFile_.empty() ? std::string{} : pipelineFile_ + ".at";
+    const int crashes = crashes_[name];
+    if (!at.empty()) std::ofstream(at) << name;
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult r = create(&p);
-    if (r == VK_SUCCESS && p) return p;
-    THEIA_LOGE("The driver refuses %s: %d. Trying without its optimizer.", name.c_str(), int(r));
-    flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
-    p = VK_NULL_HANDLE;
-    r = create(&p);
-    if (r == VK_SUCCESS && p) return p;
-    error_ = "The graphics driver refuses a part of the app: " + name + ", error " + std::to_string(int(r)) + ", " +
-             props_.deviceName + ", driver " + driverVersion() + ".";
+    VkResult r = VK_ERROR_UNKNOWN;
+    for (const bool plain : {false, true}) {
+        if (p || crashes > int(plain)) continue;
+        if (plain) {
+            THEIA_LOGE("The driver %s %s. Trying without its optimizer.", crashes ? "crashed on" : "refuses", name.c_str());
+            flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+        }
+        r = create(&p);
+        if (r != VK_SUCCESS) p = VK_NULL_HANDLE;
+    }
+    if (!at.empty()) std::remove(at.c_str());
+    if (p) return p;
+    error_ = std::string("The graphics driver ") + (crashes > 1 ? "crashes on" : "refuses") + " a part of the app: " + name +
+             (crashes > 1 ? std::string{} : ", error " + std::to_string(int(r))) + ", " + props_.deviceName + ", driver " +
+             driverVersion() + ".";
     throw Refused{};
 }
 
