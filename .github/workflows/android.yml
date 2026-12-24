@@ -107,14 +107,15 @@ jobs:
             android/app/schemas
 
   emulator:
-    name: Emulator (may fail)
+    name: ${{ contains(github.event.head_commit.message, '[emulator update') && 'Update over the app' || 'Emulator (may fail)' }}
     needs: app
     # Takes a quarter of an hour, so it only runs when a commit asks for it: [emulator], or [emulator crash restart] for
-    # some parts of it. The script lists them.
+    # some parts of it. The script lists them. A failed [emulator update] fails the run, so that such a build is not
+    # signed; the other parts may fail, the emulator is slow and drops taps.
     if: contains(github.event.head_commit.message, '[emulator')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    continue-on-error: true
+    continue-on-error: ${{ !contains(github.event.head_commit.message, '[emulator update') }}
     permissions:
       contents: read
       actions: read  # for the build of an earlier run
@@ -129,7 +130,7 @@ jobs:
           name: theia-apk-unsigned
           path: new
       - uses: actions/download-artifact@v8
-        if: contains(github.event.head_commit.message, '[emulator') && contains(github.event.head_commit.message, 'update')
+        if: contains(github.event.head_commit.message, '[emulator update')
         with:
           pattern: theia-apk*
           path: before

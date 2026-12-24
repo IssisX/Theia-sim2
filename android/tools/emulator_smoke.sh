@@ -147,7 +147,8 @@ twice() {
     for _ in $(seq 4); do
         spot=$(locate "$1") || return
         adb shell "input tap $spot; sleep 0.5; input tap $spot"
-        logged "$2" 20 "$since" > /dev/null && return
+        # Long, because this device is slow: another pair of taps would land on what comes up in the meantime.
+        logged "$2" 60 "$since" > /dev/null && return
     done
     { echo "::error title=Emulator::\"$1\" does nothing"; shot stuck; } >&2
     return 1

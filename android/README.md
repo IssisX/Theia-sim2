@@ -187,7 +187,8 @@ The result installs over the app with a tap in **My Files**, or with `adb instal
 the install, turn it off under Settings > Security and privacy, install, and turn it on again.
 
 A commit with `[emulator update]` in its message lets the workflow do that on Android 16: it installs the build that was
-handed out before, changes a setting, saves a run, installs the new build over it, and looks for both.
+handed out before, changes a setting, saves a run, installs the new build over it, and looks for both. If that fails, the
+workflow run is red. Other parts may follow `update` in the brackets, not come before it.
 
 ### Over ADB (not tried)
 
