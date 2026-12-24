@@ -122,7 +122,7 @@ TEST("camera/name tags stay off the names of the pages") {
     };
     const int before = lettersOnThem(false), after = lettersOnThem(true);
     std::printf("    %d letters on them, %d when the engine knows where they are\n", before, after);
-    CHECK(before > 100);
+    CHECK(before > 20);  // or the test shows nothing; how many there are depends on the processor's rounding
     CHECK_NEAR(after, 0, 0);
 }
 
