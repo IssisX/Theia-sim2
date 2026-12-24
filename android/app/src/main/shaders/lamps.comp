@@ -1,22 +1,31 @@
 #version 460
-// Turns the grid of light that publish_common.glsl summed up into a short list of lamps.
+// Turns the grid of light that publish_common.glsl summed up into a short list of lamps, the brightest first.
 #include "particle.glsl"
 layout(local_size_x = 64) in;
 layout(std430, set = 0, binding = 7) buffer LampBlock { int lamp[]; };
 
+uint cellAt(uint c) { return LAMP_HEAD + MAX_LAMPS * LAMP_WORDS + c * LAMP_CELL_WORDS; }
+
 void main() {
     uint c = gl_GlobalInvocationID.x;
-    if (c >= uint(LAMP_CELLS * LAMP_CELLS * LAMP_CELLS)) return;
-    uint o = LAMP_HEAD + MAX_LAMPS * LAMP_WORDS + c * LAMP_CELL_WORDS;
-    int weight = lamp[o + 6u];
+    const uint CELLS = uint(LAMP_CELLS * LAMP_CELLS * LAMP_CELLS);
+    if (c >= CELLS) return;
+    uint o = cellAt(c);
+    int weight = lamp[o + 6u];  // its light in all colors
+    if (weight < int(1e-4 * LAMP_UNIT)) return;
+    // Its place among all of them, the same in every run, or lamps would flicker once there are too many.
+    uint k = 0u;
+    for (uint i = 0u; i < CELLS; ++i) {
+        int other = lamp[cellAt(i) + 6u];
+        k += uint(other > weight || (other == weight && i < c));
+    }
+    if (k >= MAX_LAMPS) return;
+    atomicAdd(lamp[0], 1);
     vec3 color = vec3(lamp[o], lamp[o + 1u], lamp[o + 2u]) / LAMP_UNIT;
-    if (max(color.r, max(color.g, color.b)) < 1e-4) return;
-    vec3 lean = vec3(lamp[o + 3u], lamp[o + 4u], lamp[o + 5u]) / float(max(weight, 1));
+    vec3 lean = vec3(lamp[o + 3u], lamp[o + 4u], lamp[o + 5u]) / float(weight);
     uint n = uint(LAMP_CELLS);
     vec3 at = (vec3(c % n, (c / n) % n, c / (n * n)) + 0.5 + lean - 0.5 * float(n)) * LAMP_CELL + fr.planet.xyz;
-    int k = atomicAdd(lamp[0], 1);
-    if (uint(k) >= MAX_LAMPS) return;
-    uint q = LAMP_HEAD + uint(k) * LAMP_WORDS;
+    uint q = LAMP_HEAD + k * LAMP_WORDS;
     for (uint j = 0u; j < 3u; ++j) {
         lamp[q + j] = floatBitsToInt(at[j]);
         lamp[q + 4u + j] = floatBitsToInt(color[j]);

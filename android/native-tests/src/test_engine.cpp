@@ -484,6 +484,40 @@ TEST("engine/spins follow the orbit when a launch by hand turns around") {
     r.done();
 }
 
+// What the GPU saw of the ground comes back pictures later, when the viewer may be somewhere else.
+TEST("engine/leaving the ground at once stays left, and coming back at once lands in the right place") {
+    Rig r;
+    Engine& e = r.engine;
+    auto rest = [&] { for (int i = 0; i < 2000 && r.step(); ++i) {} };
+    rest();
+    for (int seen = 1; seen <= 3; ++seen) {
+        for (CameraSnap to : {CameraSnap::Tilt, CameraSnap::Top, CameraSnap::Track}) {
+            e.post([](Engine& g) { g.snap(CameraSnap::Ground); });
+            r.frames(seen);
+            CHECK(e.camera().grounded());
+            e.post([to](Engine& g) { g.snap(to); });
+            for (int i = 0; i < 6; ++i) {
+                r.step();
+                CHECK(!e.camera().grounded());
+            }
+            rest();
+            CHECK(e.published().camera == to && !e.camera().grounded() && e.camera().flight() == 0);
+        }
+    }
+    e.post([](Engine& g) { g.snap(CameraSnap::Ground); });
+    rest();
+    const Vec3d place = e.camera().ground().place();
+    e.post([](Engine& g) { g.snap(CameraSnap::Tilt); });
+    rest();
+    e.post([](Engine& g) { g.snap(CameraSnap::Ground); });
+    r.step();
+    e.post([](Engine& g) { g.snap(CameraSnap::Tilt); g.snap(CameraSnap::Ground); });
+    rest();
+    CHECK(e.published().camera == CameraSnap::Ground && e.camera().flight() == 1);
+    CHECK(length(e.camera().ground().place() - place) < 1e-3);
+    r.done();
+}
+
 // The view from the ground has passes, inputs and a read-back of its own.
 TEST("engine/standing on Earth shows Theia over the horizon, rides with the rock, and leaves nothing behind") {
     Rig r;

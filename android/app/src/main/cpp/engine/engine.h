@@ -184,7 +184,7 @@ private:
         bool drawnLast = false;  // after the physics
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
-        bool probed = false;     // looked at the ground under the eye
+        uint32_t probed = 0;     // for which landing it looked at the ground under the eye, 0 = none
         uint64_t snapA = 0, snapB = 0, membership = 0;  // what the renderer's inputs hold
     };
     enum class Work : uint8_t { None, Upload, Translate, Restore };
@@ -331,6 +331,7 @@ private:
     bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false;
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known
+    uint32_t landing_ = 0;   // counts them, and worlds. What a picture saw before is no news for a later one
     double groundTime_ = 0;  // shown when the eye last rode with the ground
     float gridFade_ = 0, rocheFade_ = 0, escapeFade_ = 0;
     float newsFade_ = 1;  // an event is known shortly after its peak: its shell must not pop up

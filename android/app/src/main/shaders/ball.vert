@@ -14,7 +14,7 @@ layout(location = 4) flat out vec4 vCenter;   // on the ground, in the view (rig
 // Light of the hot matter around. `share`: how much the ball is part of a body with the normal `n`.
 vec3 lampsAt(vec3 p, vec3 n, float share) {
     vec3 sum = vec3(0.0);
-    uint count = min(uint(lamp[0]), MAX_LAMPS);
+    uint count = uint(lamp[0]);
     for (uint k = 0u; k < count; ++k) {
         uint q = LAMP_HEAD + k * LAMP_WORDS;
         vec3 to = intBitsToFloat(ivec3(lamp[q], lamp[q + 1u], lamp[q + 2u])) - p;

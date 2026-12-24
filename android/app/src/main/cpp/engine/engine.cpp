@@ -359,7 +359,7 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
         s.membership = membershipVersion_;
     }
     fillUniforms(index, view);
-    s.probed = camera_.grounded();
+    s.probed = camera_.grounded() ? landing_ : 0;
     const Renderer::Counts counts = paintOverlays(index, view);
     renderer_->recordPrepare(s.draw, index, replaying ? Renderer::Source::Replay : Renderer::Source::Live);
     RenderTargetInfo target;
@@ -485,7 +485,7 @@ void Engine::collect(Slot& s) {
     // What a GPU leaves behind that has given up is no result.
     if (!device_.done(vkWaitForFences(device_.handle(), 1, &s.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) return;
     vkResetFences(device_.handle(), 1, &s.fence);
-    if (std::exchange(s.probed, false)) readGround(uint32_t(&s - slots_));
+    if (const uint32_t landing = std::exchange(s.probed, 0); landing == landing_ && camera_.grounded()) readGround(uint32_t(&s - slots_));
 
     std::array<uint64_t, kStamps> t;
     const uint32_t marks = uint32_t(s.marks.size());
@@ -886,6 +886,7 @@ void Engine::reset() {
     branchedAt_ = -1;
     trackId_ = 0;
     sky_ = {};
+    ++landing_;
     stageDirty_ = rebuild_ = true;
     if (snap_ == CameraSnap::Track || snap_ == CameraSnap::Free) snap(CameraSnap::Auto);
     if (snap_ == CameraSnap::Ground) snap(CameraSnap::Ground);  // another Earth, before the impact
@@ -1391,6 +1392,7 @@ void Engine::snap(CameraSnap s) {
     if (s == CameraSnap::Ground) {
         stand();
         looking_ = true;
+        ++landing_;
         return;
     }
     camera_.leaveGround();
