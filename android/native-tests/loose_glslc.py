@@ -2,8 +2,8 @@
 """Stands in for glslc and makes the shaders compute as loosely as a phone may.
 
 Vulkan lets a GPU miss the exact result of a division, a root, an exponential, a logarithm or a sine by a little. The
-CPU driver that runs the tests hardly does. This compiles as asked and then lets each such operation err by the most
-that is allowed: always up, always down, or, with a number as the seed, each one its own way.
+CPU driver that runs the tests hardly does. This compiles as asked and then lets each such operation err by half to all
+of what is allowed: always up, always down, or, with a number as the seed, each one its own way.
 
     ROUNDING=up cmake -S android/native-tests -B build/up -DGLSLC=$PWD/android/native-tests/loose_glslc.py
 """
@@ -17,8 +17,8 @@ import tempfile
 import zlib
 
 # Units in the last place, from "Precision and Operation of SPIR-V Instructions" for 32 bit floats. Where the
-# standard derives the error from other operations, their sum, rounded up.
-DIVISION = 3
+# standard derives the error from other operations, their sum. All of them even, see below.
+DIVISION = 2
 UNITS = {"InverseSqrt": 2, "Sqrt": 4, "Length": 4, "Distance": 4, "Normalize": 4, "Exp": 8, "Exp2": 8, "Log": 4,
          "Log2": 4, "Pow": 16}
 ABSOLUTE = {"Sin": 2.0**-11, "Cos": 2.0**-11, "Log": 2.0**-21, "Log2": 2.0**-21}
@@ -80,7 +80,9 @@ def loosen(lines, shader, rounding):
         out.append(l.replace(f"{result} =", f"{exact} =", 1))
         if units:
             scaled = fresh() if offset else result
-            out.append(f"{scaled} = OpFMul {kind} {exact} {constant(1.0 + side * units * 2.0**-23, kind)}")
+            # One part in 2^23 is one unit for a result just over a power of two and nearly two just below the next one.
+            # So half the units as such parts is never more than a phone may be off.
+            out.append(f"{scaled} = OpFMul {kind} {exact} {constant(1.0 + side * (units // 2) * 2.0**-23, kind)}")
             exact = scaled
         if offset:
             out.append(f"{result} = OpFAdd {kind} {exact} {constant(side * offset, kind)}")
