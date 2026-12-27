@@ -17,16 +17,24 @@ class NightLabTest {
         Body(3, kind, "", mass, 10.0, 6.0, periapsis, 0.5, period, 0.0, 30.0, 3000.0)
 
     @Test fun `a map cut short still covers everything`() {
-        val done = ArrayList<LabCrash>()
-        repeat(NightLab.cells.size) { done += crash(NightLab.next(NightLab.map(done, world))) }
-        assertEquals(NightLab.cells.toSet(), NightLab.map(done, world).keys)
-        val early = NightLab.map(done.take(16), world).keys
-        assertEquals(setOf(0, 2, 4, 6), early.map { it.row }.toSet())
-        assertEquals(setOf(0, 2, 4, 6), early.map { it.column }.toSet())
-        // Then a second round, with other seeds.
-        val again = NightLab.next(NightLab.map(done, world))
-        assertEquals(LabCell(0, 0), again)
-        assertEquals(world.seed + 1, NightLab.params(world, again, round = 1).seed)
+        val plan = NightLab.plan(emptySet(), emptyMap())
+        assertEquals(NightLab.cells.size, plan.size)
+        assertEquals(NightLab.cells.toSet(), plan.toSet())
+        assertEquals(setOf(0, 2, 4, 6), plan.take(16).map { it.row }.toSet())
+        assertEquals(setOf(0, 2, 4, 6), plan.take(16).map { it.column }.toSet())
+        // Started again it goes on with the rest, and with nothing left it runs a second round, with other seeds.
+        val done = plan.map(::crash)
+        assertEquals(plan.drop(16), NightLab.plan(emptySet(), NightLab.map(done.take(16), world)))
+        assertEquals(plan, NightLab.plan(emptySet(), NightLab.map(done, world)))
+        assertEquals(world.seed + 1, NightLab.params(world, plan[0], round = 1).seed)
+    }
+
+    @Test fun `marked squares are all it runs, with a result or without`() {
+        val marked = setOf(LabCell(5, 3), LabCell(2, 0), LabCell(3, 1))
+        val done = NightLab.map(listOf(crash(LabCell(3, 1)), crash(LabCell(0, 0))), world)
+        assertEquals(marked, NightLab.plan(marked, done).toSet())
+        assertEquals(3, NightLab.plan(marked, done).size)
+        assertEquals(54, NightLab.plan(emptySet(), done).size)
     }
 
     @Test fun `other planets have a map of their own`() {

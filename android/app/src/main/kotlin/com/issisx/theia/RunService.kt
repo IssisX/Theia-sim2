@@ -136,7 +136,7 @@ class RunService : Service() {
         else if (going) "Simulating" else "Simulation done"
     }
 
-    private fun textOf(state: SimUiState) = if (state.lab.running != null) labText(state.lab) else awayText(state.telemetry.hours)
+    private fun textOf(state: SimUiState) = if (state.lab.running != null) labText(state.lab, state.preview.escapeKms) else awayText(state.telemetry.hours)
 
     override fun onDestroy() {
         super.onDestroy()

@@ -16,6 +16,15 @@ template <class... Args> std::string format(const char* f, Args... args) {
     return buffer;
 }
 
+// Three digits say enough: "21,500 mph".
+std::string speedText(double v) {
+    const double mph = units::mph(v);
+    long step = 1;
+    while (mph / double(step) >= 999.5) step *= 10;
+    const long shown = std::lround(mph / double(step)) * step;
+    return shown < 1000 ? format("%ld mph", shown) : format("%ld,%03ld mph", shown / 1000, shown % 1000);
+}
+
 Color bodyColor(ClumpKind k) {
     switch (k) {
         case ClumpKind::Earth: return kInk;
@@ -322,8 +331,7 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
         }
         if (d.camera().project(contact, x, y, depth)) {
             const float px = radius / d.camera().pixelSize(depth) + d.dp(11);
-            tags.put({{x, y + px, 0}, {x, y - px, 0}}, format("%.0f` ~ %.1f km/s", t.impactAngleDeg, units::kms(t.impactSpeed)),
-                     10.0f, kRust);
+            tags.put({{x, y + px, 0}, {x, y - px, 0}}, format("%.0f` ~ ", t.impactAngleDeg) + speedText(t.impactSpeed), 10.0f, kRust);
         }
     } else if (t.path.size() > 2) {
         size_t nearest = 0;
@@ -343,8 +351,8 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
         const Vec3f a = impactor + dir * float(s.impactor.radius), b = a + dir * (0.35f + 0.9f * speed);
         d.arrow(a, b, kAmber, {2.2f, 0.0f, 0.0f});
         if (d.camera().project(b, x, y, depth))
-            tags.put({{x, y - d.dp(13), 0}, {x, y + d.dp(13), 0}, {x, y - d.dp(27), 0}, {x, y + d.dp(27), 0}},
-                     format("%.1f km/s", units::kms(speed)), 10.0f, kAmber);
+            tags.put({{x, y - d.dp(13), 0}, {x, y + d.dp(13), 0}, {x, y - d.dp(27), 0}, {x, y + d.dp(27), 0}}, speedText(speed),
+                     10.0f, kAmber);
         tags.takeLine(a, b);
     }
     for (size_t i = 8; i < t.path.size(); i += 8) tags.takeLine(target + t.path[i - 8], target + t.path[i]);
@@ -497,7 +505,7 @@ void paintScene(DrawList& d, const ScenePaint& p) {
                  9.5f, kAmber);
     }
     if ((p.overlays & OVERLAY_ESCAPE) && p.escapeRadius > 0 && d.camera().project(c + d.camera().up * p.escapeRadius, x, y, depth))
-        tags.put({{x, y + d.dp(14), 0}, {x, y - d.dp(12), 0}}, "ESCAPE 5 km/s", 9.5f, kBlue);
+        tags.put({{x, y + d.dp(14), 0}, {x, y - d.dp(12), 0}}, "ESCAPE " + speedText(kEscapeSpeed), 9.5f, kBlue);
 }
 
 }  // namespace theia

@@ -84,7 +84,7 @@ Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D d
     }
     vec3 c;
     if (fr.mode.x == VIEW_THERMAL) {
-        vec3 crust = iron ? vec3(0.050, 0.075, 0.090) : vec3(0.105, 0.074, 0.058);
+        vec3 crust = crustColor(iron) * CRUST_DARKEST;
         float nh = max(dot(n, normalize(sun + vec3(0.0, 0.0, 1.0))), 0.0);
         float sheen = pow(nh, 60.0) * 0.55 + pow(nh, 12.0) * 0.08;
         c = glow * (0.42 + 0.68 * n.z + 0.5 * pow(max(1.0 - n.z, 0.0), 4.0)) + crust * (even + 1.5 * lit) +

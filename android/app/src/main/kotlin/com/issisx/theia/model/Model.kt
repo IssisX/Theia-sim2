@@ -71,7 +71,10 @@ data class ApproachPreview(
     /** Total angular momentum over that of today's Earth-Moon system. */
     val angularMomentum: Float = 0f,
     val speedAtInfinityKms: Float = 0f,
-)
+) {
+    /** The speed that two such planets reach when nothing but their gravity pulls them together; 0 while it is not known. */
+    val escapeKms: Float get() = if (impactSpeedRatio > 0) impactSpeedKms / impactSpeedRatio else 0f
+}
 
 data class Telemetry(
     val mode: RunMode = RunMode.STAGED,

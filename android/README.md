@@ -45,12 +45,16 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   after the last change.
 - **Spin:** Earth and Theia can turn before they meet, with the orbit or against it, up to nine turns in 24 hours, which
   is a day of 2.7 hours. Much faster, planets would not hold together. A turning planet is staged flattened, and while it
-  settles the solver pushes it outward as the turning would, so it stands still in front of you and still has the
-  right shape at the moment of START. Angular momentum counts the spins from the start.
+  settles the solver pushes it outward as the turning would, so it has the right shape at the moment of START. On the
+  setup page it turns in the picture as fast as it will in the run. Angular momentum counts the spins from the start.
+- **Crust:** both planets begin with darker and lighter slabs of rock and glowing seams between them. That is paint on
+  the particles, and the physics knows nothing of it. It shows how a planet turns and, in the crash, where its rock
+  goes. What melts loses it. Saved runs get it too.
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
-  waits for the screen. When drawing takes too long, its resolution drops; when Android reports that the phone is hot,
+  waits for the screen. When drawing takes too long, its resolution drops, and a quarter of a second after the last
+  movement the picture gets every pixel; when Android reports that the phone is hot,
   physics slows down and the screen says so. Android's forecast of heat does not count:
   on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures the phone's GPU
   after every update and picks the most particles that play at normal pace with room to spare.
@@ -62,8 +66,7 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   direction and strength come from the power that the solver finds in the fronts. A long run thins out its recording, but
   not around a hit.
 - **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
-  Best together with "Cut open". The Look page has a line "Effects" with a switch for each of these, for sound and for
-  vibration.
+  Best together with "Cut open". The Look page has a box to tick for each of these, for sound and for vibration.
 - **Sound and vibration:** the app makes the sound itself from what the solver measures, nothing of it is recorded. A hit
   is a deep blow, the stronger the lower, and the shock fronts behind it roar for as long as they are strong. All of it
   keeps the pace of the picture, in a replay too, and stops when time does. Every hit is felt once, the stronger the
@@ -77,7 +80,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   next at the foot. A tap on a line opens its slider right there. Look, Data and Runs open in the same place, and nothing
   else covers the picture. While something plays and nobody touches them, the controls fold down to clock and pause.
   On the cover screen the same page lies below the picture. Dragging a slider sets it; in the setup a tap on its left or
-  right half moves it one step.
+  right half moves it one step. A page that goes on below what fits has a button "More" at its foot. Speeds are in miles
+  per hour.
 - **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
   the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
 - **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
@@ -109,11 +113,13 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   on. The run also survives Android closing the app's window.
 - **Night lab:** crash after crash without you, 20,000 particles each, over 8 angles and 7 speeds, with the planets you
   have in Setup. In the morning a map shows how many Moon masses each crash left in orbit, or that Theia flew off or is
-  still circling. A tap opens one of them in Setup. It starts with every second angle and speed, so a short night gives
-  a coarse map of everything, and the next night goes on where this one stopped. It leaves the GPU idle 30 % of the time
+  still circling. Tap the squares you want: they stay marked, and Start runs only those. With nothing marked it runs all
+  56, every second angle and speed first, so that a short night gives a coarse map of everything, and the next night goes
+  on where this one stopped. It leaves the GPU idle 30 % of the time
   and runs only on the charger: pull the plug and it pauses until the phone charges again. A box you have to tick lets
   it run on battery, and even then it stops at 15 %, so that the alarm still rings.
-- **Nothing to lose:** a run that was never saved is there again at the next start, paused. It is written to a file when
+- **Nothing to lose:** a run that was never saved is there again at the next start, paused, and the clock calls it "your
+  last run". It is written to a file when
   the app is closed, when you leave it paused, when the phone restarts and when the GPU driver stops responding. While a
   run goes on, the app also makes a smaller copy, 256 MB at most: every minute at first, every ten minutes in the end.
   So a crash or a dead battery costs a tenth of the time the run has been going, and frames to look back on. Whatever
@@ -131,8 +137,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 100 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
-| 86 Kotlin tests: state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 104 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
+| 90 Kotlin tests: state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |

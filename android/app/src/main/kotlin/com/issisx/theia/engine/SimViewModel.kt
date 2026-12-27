@@ -164,7 +164,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             val file = files.withLock { io { if (run == KEPT) runs.takeKept() else runs.file(run).takeIf { it.exists() } } }
             if (coming) ui.update { it.copy(filing = null) }
             // Whatever has been tapped meanwhile, it is worth less than this run.
-            if (file != null) open(file, run)
+            if (file != null) open(file, run, byItself = true)
             files.withLock { io { runs.tidy(but = file) } }
         }
     }
@@ -450,7 +450,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private fun moveOn(sameRun: Boolean = false) {
         moves++
         interrupted = false
-        ui.update { it.copy(currentExperimentId = null) }
+        ui.update { it.copy(currentExperimentId = null, reopened = false) }
         if (!sameRun) dropCopy()
         else if (copy == Copy.ALL) {
             copy = Copy.EARLIER  // better than nothing until there is a newer one
@@ -672,7 +672,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         open(runs.file(id), id)
     }
 
-    private fun open(file: File, id: Long) = filing(Filing.Loading(id)) { engine ->
+    private fun open(file: File, id: Long, byItself: Boolean = false) = filing(Filing.Loading(id)) { engine ->
         endLab()
         expect(false)
         val result = RunFile.entries[io { NativeEngine.openRun(engine, file.path) }]
@@ -688,7 +688,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     putBack()
                 }
             }
-            ui.update { it.copy(currentExperimentId = id.takeIf { it != KEPT && it !in deleted }, aiming = false) }
+            ui.update {
+                it.copy(currentExperimentId = id.takeIf { it != KEPT && it !in deleted }, reopened = byItself, aiming = false)
+            }
             watch()
         }
         result
@@ -811,6 +813,10 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     /** The user's own choice while a run of the lab, with few particles, is still on screen. */
     private var particlesBefore: Int? = null
 
+    override fun markLabCell(cell: LabCell) = tap {
+        if (lab == null) ui.update { it.copy(lab = it.lab.run { copy(marked = if (cell in marked) marked - cell else marked + cell) }) }
+    }
+
     override fun startLab(withoutCharger: Boolean) = tap {
         val now = ui.value
         val power = now.lab.power
@@ -823,13 +829,18 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.note("Night lab begins, ${power.percent} %, ${if (power.plugged) "charger" else "no charger"}")
         val begun = Lab(now.params, now.telemetry.speed, withoutCharger)
         lab = begun
+        val plan = NightLab.plan(now.lab.marked, NightLab.map(now.lab.crashes, now.params))
+        ui.update { it.copy(lab = it.lab.copy(left = plan.size)) }
         supply()
         begun.work = viewModelScope.launch {
             try {
                 coroutineScope {
-                    launch { followPower() }
-                    while (true) crash(begun)
+                    val power = launch { followPower() }
+                    for (cell in plan) crash(begun, cell)
+                    power.cancel()
                 }
+                begun.work = null  // ends here by itself
+                endLab(putBack = true)
             } catch (end: CancellationException) {
                 throw end
             } catch (failure: Exception) {
@@ -850,7 +861,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         val ended = lab ?: return
         lab = null
         ended.work?.cancel()
-        ui.update { it.copy(lab = it.lab.copy(running = null, waiting = null)) }
+        ui.update { it.copy(lab = it.lab.copy(running = null, waiting = null, left = 0)) }
         send(Command.SHARE, 1.0)
         send(Command.SPEED, ended.ownPace.toDouble())
         NativeEngine.note("Night lab ends")
@@ -888,9 +899,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     /** One crash of the lab, from the planets to its result in the database. */
-    private suspend fun crash(lab: Lab) {
+    private suspend fun crash(lab: Lab, cell: LabCell) {
         val done = NightLab.map(ui.value.lab.crashes, lab.own)
-        val cell = NightLab.next(done)
         val params = NightLab.params(lab.own, cell, round = done[cell]?.crashes ?: 0)
         ui.update { it.copy(lab = it.lab.copy(running = cell)) }
         send(Command.RESET)
@@ -920,6 +930,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                         "disk ${s.runOutcome.diskMassLunar}, $fate",
                 )
                 ui.first { it.lab.crashes.size > known }
+                ui.update { it.copy(lab = it.lab.copy(marked = it.lab.marked - cell, left = it.lab.left - 1)) }
                 return
             }
             delay(1000)

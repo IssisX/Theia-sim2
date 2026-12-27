@@ -14,13 +14,7 @@ layout(std430, set = 0, binding = 4) writeonly buffer VisibleBlock { uint visibl
 layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // an indexed indirect command each
 layout(std430, set = 0, binding = 6) buffer GroundBlock { int groundBin[]; };
 layout(std430, set = 0, binding = 7) buffer LampBlock { int lamp[]; };
-
-// Neighboring ids sit side by side in a planet, so they need a well-mixed hash.
-uint hashId(uint x) {
-    x = (x ^ (x >> 16)) * 0x7FEB352Du;
-    x = (x ^ (x >> 15)) * 0x846CA68Bu;
-    return x ^ (x >> 16);
-}
+layout(std430, set = 0, binding = 9) readonly buffer CrustBlock { uint crustOf[]; };  // see core/crust.h, a byte for each
 
 // Queues a ball unless nothing of it can show: outside the picture, or deep inside a body.
 void listBall(uint i, vec3 rel, float z, float rho, float surface, vec3 normal, bool iron) {
@@ -131,7 +125,7 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front
     outp[i].posH = vec4(p, h);
     outp[i].attr = uvec4(packHalf2x16(a), packHalf2x16(vec2(rho, 0.0)) | shown << 16,
                          mat | (phase << 4) | (clump << 8) | (escaping ? 1u << 13 : 0u) | (uint(rim) << 16) |
-                             (hashId(i) & 0xFF000000u),
+                             ((crustOf[i >> 2] >> ((i & 3u) * 8u)) << 24),
                          packSnorm2x16(octEncodeN(normal)));
     vec3 rel = p - fr.camPos.xyz;
     float z = dot(rel, fr.camForward.xyz);

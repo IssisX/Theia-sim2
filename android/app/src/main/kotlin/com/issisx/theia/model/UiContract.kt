@@ -32,6 +32,8 @@ data class SimUiState(
     val lab: LabState = LabState(),
     /** The saved run that is on screen, until it goes on or gives way to something else. */
     val currentExperimentId: Long? = null,
+    /** The app has opened the run on screen by itself, because it was there when the app ended, and nothing has happened to it since. */
+    val reopened: Boolean = false,
     /** While this is set, no other run can be saved or loaded. */
     val filing: Filing? = null,
     /** Why the last save or load failed, for a few seconds. */
@@ -95,6 +97,8 @@ interface SimActions {
     fun deleteExperiment(id: Long)
 
     /** Runs crash after crash with the present settings until told to stop. Needs the charger, or the user's word. */
+    /** Marks a square of the map for START, or takes its mark away. Not while the lab runs. */
+    fun markLabCell(cell: LabCell)
     fun startLab(withoutCharger: Boolean)
     /** Stops the lab and brings back the settings from before it. */
     fun stopLab()

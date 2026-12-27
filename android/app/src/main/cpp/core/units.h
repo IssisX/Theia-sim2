@@ -18,5 +18,7 @@ constexpr double kEarthMoonAngMom = 0.1162946847;   // 3.5e34 kg m^2/s in code u
 constexpr double hours(double t) { return t * kTimeS / 3600.0; }
 constexpr double fromHours(double h) { return h * 3600.0 / kTimeS; }
 constexpr double kms(double v) { return v * kVelocityMs / 1000.0; }
+constexpr double mph(double v) { return v * kVelocityMs * 2.236936; }
+constexpr double fromMph(double v) { return v / (kVelocityMs * 2.236936); }
 
 }  // namespace theia::units

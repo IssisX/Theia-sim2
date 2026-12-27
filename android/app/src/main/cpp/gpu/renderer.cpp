@@ -56,7 +56,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     };
     constexpr VkShaderStageFlags CS = VK_SHADER_STAGE_COMPUTE_BIT, FS = VK_SHADER_STAGE_FRAGMENT_BIT,
                                  VS = VK_SHADER_STAGE_VERTEX_BIT;
-    publishLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
+    publishLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
     liveLayout_ = layout({STORAGE, STORAGE}, CS);
     replayLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
     frameLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, IMAGE}, VS | FS);
@@ -173,7 +173,7 @@ void Renderer::releaseParticles() {
     particlePool_ = VK_NULL_HANDLE;
     for (vk::Buffer* b : {&particlesOut_, &indices_, &materials_, &visible_}) device_.destroy(*b);
     for (Slot& s : slots_)
-        for (vk::Buffer* b : {&s.clumps, &s.snapA, &s.snapB}) device_.destroy(*b);
+        for (vk::Buffer* b : {&s.clumps, &s.crust, &s.snapA, &s.snapB}) device_.destroy(*b);
 }
 
 void Renderer::setMaterials(std::span<const uint32_t> materialById) {
@@ -197,19 +197,20 @@ void Renderer::bindSim(const GpuSim& sim) {
         depthSort_ = std::make_unique<RadixSort>(device_, sortPipelines_, n, 18);
         for (Slot& s : slots_) {
             s.clumps = device_.createBuffer(n + 4, kStorage, vk::Memory::Upload);
+            s.crust = device_.createBuffer(n + 4, kStorage, vk::Memory::Upload);
             s.snapA = device_.createBuffer(VkDeviceSize(n) * SNAPSHOT_WORDS * 4, kStorage, vk::Memory::Upload);
             s.snapB = device_.createBuffer(VkDeviceSize(n) * SNAPSHOT_WORDS * 4, kStorage, vk::Memory::Upload);
         }
     }
     if (particlePool_) vkDestroyDescriptorPool(device_.handle(), particlePool_, nullptr);
-    particlePool_ = device_.createPool(6 * kFrameSlots, 24 * kFrameSlots, 4 * kFrameSlots, kFrameSlots);
+    particlePool_ = device_.createPool(6 * kFrameSlots, 25 * kFrameSlots, 4 * kFrameSlots, kFrameSlots);
     const GpuSim::View v = sim.view();
     for (Slot& s : slots_) {
         s.publish = device_.allocateSet(particlePool_, publishLayout_);
         const vk::Binding p[] = {{0, UNIFORM, &s.uniforms}, {1, STORAGE, &particlesOut_},
                                  {2, STORAGE, &depthSort_->inputKeys()}, {3, STORAGE, &depthSort_->inputValues()},
                                  {4, STORAGE, &visible_}, {5, STORAGE, &drawArgs_}, {6, STORAGE, &s.ground},
-                                 {7, STORAGE, &lampGrid_}, {8, STORAGE, &ramps_}};
+                                 {7, STORAGE, &lampGrid_}, {8, STORAGE, &ramps_}, {9, STORAGE, &s.crust}};
         device_.write(s.publish, p);
         s.live = device_.allocateSet(particlePool_, liveLayout_);
         const vk::Binding l[] = {{0, STORAGE, v.path}, {1, STORAGE, &s.clumps}};
@@ -339,7 +340,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, bool liquid) {
 Renderer::SlotInputs Renderer::inputs(uint32_t slot) {
     Slot& s = slots_[slot];
     return {s.uniforms.as<gpu::FrameUniforms>(), s.lines.as<gpu::LineSegment>(), s.glyphs.as<gpu::Glyph>(),
-            s.clumps.as<uint8_t>(), s.snapA.as<uint32_t>(), s.snapB.as<uint32_t>(), &s.ground};
+            s.clumps.as<uint8_t>(), s.crust.as<uint8_t>(), s.snapA.as<uint32_t>(), s.snapB.as<uint32_t>(), &s.ground};
 }
 
 void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) {

@@ -27,8 +27,9 @@ object NightLab {
     /** Coarse first, so that a map cut short still covers everything. */
     private val order = cells.sortedBy { (it.column % 2) + 2 * (it.row % 2) }
 
-    /** What to run next: the cell with the fewest results. When all have one, a second round makes them surer. */
-    fun next(done: Map<LabCell, LabResult>): LabCell = order.minBy { done[it]?.crashes ?: 0 }
+    /** What START runs: the marked cells, else all that have no result yet, else all of them once more. */
+    fun plan(marked: Set<LabCell>, done: Map<LabCell, LabResult>): List<LabCell> =
+        order.filter { it in marked }.ifEmpty { order.filter { it !in done } }.ifEmpty { order }
 
     fun params(world: ImpactParams, cell: LabCell, round: Int) = world.copy(
         angleDeg = cell.angleDeg, velocity = cell.velocity, custom = null, particles = PARTICLES, seed = world.seed + round,
@@ -116,6 +117,10 @@ enum class LabWait { CHARGER, BATTERY }
 
 data class LabState(
     val crashes: List<LabCrash> = emptyList(),
+    /** What START shall run, nothing for the whole map. A cell loses its mark with its result. */
+    val marked: Set<LabCell> = emptySet(),
+    /** How many crashes are still to come, with the one under way. */
+    val left: Int = 0,
     /** Null until Android has told. */
     val power: Power? = null,
     /** The crash under way; null while the lab is off. */

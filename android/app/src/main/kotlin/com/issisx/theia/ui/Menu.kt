@@ -1,43 +1,107 @@
 package com.issisx.theia.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** The open page, largest things first. What does not fit is the least important and scrolls. */
 @Composable
 internal fun PageColumn(screen: Screen, modifier: Modifier = Modifier) {
     val page = screen.memory.page
-    Column(
-        modifier.fillMaxWidth().verticalScroll(screen.memory.scrolls[page.ordinal]),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    Scrolling(screen.memory.scrolls[page.ordinal], modifier) { if (page == Page.HOME) HomePage(screen) else PageBody(screen) }
+}
+
+/** A column that scrolls where it has to, and says so: what goes on below its lower end fades out there, under a button. */
+@Composable
+internal fun Scrolling(scroll: ScrollState, modifier: Modifier = Modifier, gap: Dp = 8.dp, content: @Composable ColumnScope.() -> Unit) {
+    val density = LocalDensity.current
+    val more by remember(scroll, density) { derivedStateOf { scroll.maxValue - scroll.value > with(density) { 8.dp.toPx() } } }
+    val scope = rememberCoroutineScope()
+    var height by remember { mutableIntStateOf(0) }
+    Box(modifier.fillMaxWidth().onSizeChanged { height = it.height }) {
+        Column(
+            Modifier.fillMaxWidth().then(if (more) FadesOut else Modifier).verticalScroll(scroll),
+            verticalArrangement = Arrangement.spacedBy(gap),
+            content = content,
+        )
+        if (more) More(Modifier.align(Alignment.BottomCenter)) { scope.launch { scroll.animateScrollBy(height * 0.8f) } }
+    }
+}
+
+private val FadesOut = Modifier
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val end = 44.dp.toPx()
+        drawRect(
+            Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - end, endY = size.height),
+            topLeft = Offset(0f, size.height - end), size = Size(size.width, end), blendMode = BlendMode.DstIn,
+        )
+    }
+
+@Composable
+private fun More(modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier
+            .height(26.dp)
+            .clip(CircleShape)
+            .background(if (pressed) Ink.edge else Ink.picked)
+            .semantics(mergeDescendants = true) { contentDescription = "More below" }
+            .press(interaction, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (page == Page.HOME) HomePage(screen) else PageBody(screen)
+        Txt("More", size = 12.sp, weight = FontWeight.SemiBold, maxLines = 1)
+        Icon(Glyph.DOWN, Ink.amber, 10.dp)
     }
 }
 

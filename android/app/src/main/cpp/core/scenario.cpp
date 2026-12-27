@@ -1,5 +1,6 @@
 #include "core/scenario.h"
 
+#include "core/crust.h"
 #include "core/units.h"
 
 namespace theia {
@@ -99,6 +100,7 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
         builtMass_ = p.totalMass;
         builtSeed_ = p.seed;
         builtCount_ = p.particleCount;
+        ++placement_;
     }
 
     Staging& s = staging_;
@@ -163,6 +165,21 @@ void ScenarioBuilder::particles(std::vector<ParticleInit>& out) {
     };
     append(targetParticles_, staging_.target);
     append(impactorParticles_, staging_.impactor);
+}
+
+std::vector<uint8_t> ScenarioBuilder::crust(double targetTurned, double impactorTurned) const {
+    std::vector<uint8_t> out;
+    out.reserve(targetParticles_.size() + impactorParticles_.size());
+    auto append = [&](const std::vector<ParticleInit>& particles, const BodyState& b, double turned, uint32_t seed) {
+        const RoundPlanet planet{b.radius, b.coreRadius, b.radius * std::cbrt(4.19 / double(particles.size())), seed};
+        const float c = float(std::cos(turned)), s = float(std::sin(turned));
+        for (const ParticleInit& q : particles)
+            out.push_back(crustAt({c * q.pos.x + s * q.pos.y, c * q.pos.y - s * q.pos.x, q.pos.z}, q.material & 1, planet));
+    };
+    const uint32_t seed = uint32_t(staging_.params.seed);
+    append(targetParticles_, staging_.target, targetTurned, seed);
+    append(impactorParticles_, staging_.impactor, impactorTurned, seed + 77);
+    return out;
 }
 
 }  // namespace theia

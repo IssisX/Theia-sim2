@@ -29,8 +29,21 @@ bool grounded() { return fr.groundLook.y > 0.0; }
 // On the ground the balls of a body lie flat in its surface, `flat_` times thinner than wide, and a little wider.
 float plateSize(float r, float flat_) { return r * mix(1.0, 1.2, min(flat_ - 1.0, 1.0)); }
 
+// Neighboring ids sit side by side in a planet, so they need a well-mixed hash.
+uint hashId(uint x) {
+    x = (x ^ (x >> 16)) * 0x7FEB352Du;
+    x = (x ^ (x >> 15)) * 0x846CA68Bu;
+    return x ^ (x >> 16);
+}
+
 // Radius of the ball a particle condenses to. The factor closes the gaps between packed neighbors.
 float ballRadius(float rho, bool iron) {
     return 1.4 * pow(fr.replay.z / (4.189 * max(rho, iron ? 0.338 : 0.152)), 1.0 / 3.0);
 }
+
+// Plain crust in the sun. The liquid skin lights the darkest slab as a whole (composite.frag), and what a ball is
+// brighter than that comes along with its glow (ball.frag). Rock and iron have the same green: a ball reads
+// its own brightness from it.
+const float CRUST_GREEN = 0.075, CRUST_DARKEST = 0.32;
+vec3 crustColor(bool iron) { return iron ? vec3(0.050, CRUST_GREEN, 0.090) : vec3(0.105, CRUST_GREEN, 0.058); }
 #endif

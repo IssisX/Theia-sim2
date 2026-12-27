@@ -21,7 +21,8 @@ namespace {
 // 2: how fast the bodies turn. Before it, none did.
 // 3: when a shock last went through a particle. Before it, the heating by viscosity stood in that place.
 // 4: that shock with a longer memory, where the fronts are, and where the watch for blasts stood at each moment.
-constexpr uint32_t kVersion = 4;
+// 5: how far the planets had turned on the setup page. Before it, their crust began where it was made.
+constexpr uint32_t kVersion = 5;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
@@ -103,6 +104,7 @@ void describe(Values& v, Blast& b) {
 void describe(Values& v, SavedRun& r) {
     describe(v, r.params);
     v.each(r.baseEnergy, r.energyScale, r.angularScale, r.shockScale, r.baseAngular, r.branchedAtHours, r.interval, r.playhead);
+    if (v.version >= 5) v.each(r.turned[0], r.turned[1]);
     v.size(r.bookmarks, 65536);
     for (ImpactEvent& e : r.bookmarks) v.each(e.type, e.time, e.power, e.massLunar, e.position);
     if (v.version >= 3) {

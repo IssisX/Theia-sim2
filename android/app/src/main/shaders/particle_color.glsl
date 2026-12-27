@@ -6,9 +6,12 @@ layout(std430, set = 0, binding = 3) readonly buffer RampBlock { vec4 ramp[]; };
 #include "look.glsl"
 
 vec3 dataColor(RenderParticle p, Look l) {
-    if (fr.mode.x == VIEW_VELOCITY) return sampleRamp(RAMP_VELOCITY, unpackHalf2x16(p.attr.x).y / RAMP_MAX_SPEED).rgb;
-    if (fr.mode.x == VIEW_MATERIAL) return fr.materialColor[l.material].rgb;
-    return fr.phaseColor[min((p.attr.z >> 4) & 15u, 4u)].rgb * (0.62 + 0.38 * smoothstep(300.0, 9000.0, l.tempK));
+    // The crust shows how things turn and where its pieces go. Faintly where brightness has a meaning of its own.
+    float crust = l.crust * (l.crust < 0.0 ? 1.0 : 0.5);
+    if (fr.mode.x == VIEW_MATERIAL) return fr.materialColor[l.material].rgb * (1.0 + 0.66 * crust);
+    crust = 1.0 + 0.3 * crust;
+    if (fr.mode.x == VIEW_VELOCITY) return sampleRamp(RAMP_VELOCITY, unpackHalf2x16(p.attr.x).y / RAMP_MAX_SPEED).rgb * crust;
+    return fr.phaseColor[min((p.attr.z >> 4) & 15u, 4u)].rgb * (0.62 + 0.38 * smoothstep(300.0, 9000.0, l.tempK)) * crust;
 }
 
 vec3 markColor(vec3 c, Look l) {

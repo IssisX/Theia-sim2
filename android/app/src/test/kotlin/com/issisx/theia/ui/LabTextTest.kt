@@ -26,18 +26,45 @@ class LabTextTest {
         assertFalse(makesMoon(result(5.0, Fate.COMING_BACK)))
     }
 
-    @Test fun `says what it does and how far it is`() {
+    @Test fun `says what it does`() {
         val at = LabCell(3, 1)
-        assertEquals("40° at 1.05×", labText(LabState(running = at)))
-        assertEquals("Waiting for the charger", labText(LabState(running = at, waiting = LabWait.CHARGER)))
-        assertEquals("Waiting: battery below 15 %", labText(LabState(running = at, waiting = LabWait.BATTERY)))
-        val world = ImpactParams()
-        fun crashes(n: Int, seconds: Double) = List(n) {
-            LabCrash(NightLab.params(world, NightLab.cells[it % 56], it / 56), 12.0, seconds, OutcomeMetrics(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0), Fate.BROKEN)
+        assertEquals("40° at 21,900 mph", labText(LabState(running = at), escapeKms = 9.31f))
+        assertEquals("40° at 1.05×", labText(LabState(running = at), escapeKms = 0f))  // before the engine has told
+        assertEquals("Waiting for the charger", labText(LabState(running = at, waiting = LabWait.CHARGER), 9.31f))
+        assertEquals("Waiting: battery below 15 %", labText(LabState(running = at, waiting = LabWait.BATTERY), 9.31f))
+        assertEquals("Theia 13 %, iron 30 %, Earth's day 2.7 h, cooling ×500", worldText(ImpactParams(earthSpin = 9f)))
+    }
+
+    @Test fun `the button says what it runs`() {
+        val all = NightLab.cells.associateWith { result(1.0) }
+        val some = all.entries.take(12).associate { it.toPair() }
+        assertEquals("Run all 56", startText(emptySet(), emptyMap()))
+        assertEquals("Run the other 44", startText(emptySet(), some))
+        assertEquals("Run all 56 again", startText(emptySet(), all))
+        assertEquals("Run this crash", startText(setOf(LabCell(0, 0)), some))
+        assertEquals("Run these 3 crashes", startText(setOf(LabCell(0, 0), LabCell(1, 0), LabCell(2, 0)), all))
+    }
+
+    @Test fun `the page says what runs without a mark, and that is what runs`() {
+        val all = NightLab.cells.associateWith { result(1.0) }
+        for ((done, words) in listOf(0 to "all 56.", 1 to "the 55 that are still empty.", 55 to "the one that is still empty.", 56 to "all 56 again.")) {
+            val results = all.entries.take(done).associate { it.toPair() }
+            assertEquals("Tap the boxes you want. Tap none, and it runs $words", pickText(results))
+            assertEquals(if (done == 56) 56 else 56 - done, NightLab.plan(emptySet(), results).size)
         }
-        assertEquals("0 of 56 done.", tally(LabState(), world))
-        assertEquals("12 of 56 done, 4 min each.", tally(LabState(crashes(12, 236.0)), world))
-        assertEquals("60 crashes, 40 s each.", tally(LabState(crashes(60, 40.0)), world))
-        assertEquals("Theia 13 %, iron 30 %, Earth's day 2.7 h, cooling ×500", worldText(world.copy(earthSpin = 9f)))
+    }
+
+    @Test fun `says how long it takes, from the last crashes on this phone`() {
+        fun crashes(vararg seconds: Double) = seconds.map {
+            LabCrash(ImpactParams(), 12.0, it, OutcomeMetrics(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0), Fate.BROKEN)
+        }
+        assertEquals("After the first crash you see here how long the rest takes.", durationText(LabState(), 56))
+        val known = LabState(crashes(*DoubleArray(4) { 3000.0 }, *DoubleArray(10) { 236.0 }), left = 12)
+        assertEquals("About 4 min each, 3 h 40 min in all.", durationText(known, 56))
+        assertEquals("About 4 min.", durationText(known, 1))
+        assertEquals("12 left, about 47 min.", leftText(known))
+        assertEquals("The last one, about 4 min.", leftText(known.copy(left = 1)))
+        assertEquals("12 left.", leftText(LabState(left = 12)))
+        assertEquals(listOf("40 s", "2 min", "89 min", "1 h 30 min", "2 h"), listOf(40.0, 95.0, 5340.0, 5400.0, 7200.0).map(::timeText))
     }
 }

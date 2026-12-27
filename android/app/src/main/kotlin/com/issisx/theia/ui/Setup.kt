@@ -107,11 +107,11 @@ internal fun Hit(screen: Screen) {
         color = if (p.hits) Ink.amber else Ink.red,
         note = if (p.hits) null else "by ${fixed(p.missDistance, 1)} R⊕",
     ) { Parameter(angle, it, bare = true, height = 38.dp, knob = 9.dp) }
-    val hitting = p.hits && p.impactSpeedKms != 0f  // at first the planets are not there yet
-    Big(screen, "Speed", speed.text, Second, note = if (hitting) "hits at ${fixed(p.impactSpeedKms, 1)} km/s" else "of escape speed") {
-        Parameter(speed, it, bare = true, height = 34.dp, knob = 7.dp)
-    }
-    if (hitting) Txt(meetingText(p), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+    val hitting = meets(p)
+    Big(
+        screen, if (hitting) "Speed, mph" else "Speed", if (hitting) mph(p.impactSpeedKms * MPH_PER_KMS) else speed.text, Second,
+        note = if (hitting) "${speed.text} escape speed" else "of escape speed",
+    ) { Parameter(speed, it, bare = true, height = 34.dp, knob = 7.dp) }
 }
 
 /** Everything else about the start, a line each. */
@@ -130,7 +130,7 @@ internal fun RunSetup(screen: Screen) {
         screen,
         buildList {
             for (s in settings(screen)) if (s.scale !== SPIN_SCALE || s.value != 0f) add(Stat(s.label, s.text))
-            if (state.preview.hits) add(Stat("Hits at", "${fixed(state.preview.impactSpeedKms, 1)} km/s"))
+            if (state.preview.hits) add(Stat("Hits at", speedText(state.preview.impactSpeedKms)))
             add(Stat("Seed", params.seed.toString()))
             if (branchedAt >= 0) add(Stat("Branched at", formatHours(branchedAt)))
             if (params.custom != null) add(Stat("Aimed", "by hand"))
@@ -139,7 +139,10 @@ internal fun RunSetup(screen: Screen) {
 }
 
 /** The start of the run on screen in a few signs. */
-internal fun crashText(screen: Screen): String = settings(screen).let { "${it[0].text} at ${it[1].text}" }
+internal fun crashText(screen: Screen): String = settings(screen).let { "${it[0].text}, ${it[1].text}" }
+
+/** Whether Theia hits. At first the planets are not there yet. */
+internal fun meets(preview: ApproachPreview) = preview.hits && preview.impactSpeedKms != 0f
 
 /** What the course and all spins add up to. */
 internal fun meetingText(preview: ApproachPreview) =

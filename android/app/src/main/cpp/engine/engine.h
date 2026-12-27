@@ -187,10 +187,11 @@ private:
         bool pending = false, launched = false, running = false;
         bool drawn = false;  // also holds a picture, not only physics
         bool drawnLast = false;  // after the physics
+        bool still = false;      // the picture is one at rest, see still_
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
         uint32_t probed = 0;     // for which landing it looked at the ground under the eye, 0 = none
-        uint64_t snapA = 0, snapB = 0, membership = 0;  // what the renderer's inputs hold
+        uint64_t snapA = 0, snapB = 0, membership = 0, crust = 0;  // what the renderer's inputs hold
     };
     enum class Work : uint8_t { None, Upload, Translate, Restore };
 
@@ -205,6 +206,7 @@ private:
     double staminaPace(double particles) const;
     void measureParticleCount();
     void beginRun();
+    void setCrust(std::vector<uint8_t> crust, uint64_t placement);
     void continueFrom(const Snapshot& at);
     void recordPresent();
     void prepareSolver();
@@ -234,7 +236,9 @@ private:
     void feelBlasts();
     void publish();
     void logPace();
-    bool animating() const;
+    bool animating() const { return moving() || turning(); }
+    bool moving() const;
+    bool turning() const;  // planets that show on the setup page which way and how fast they turn
     bool held() const { return share_ <= 0; }
 
     double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
@@ -264,6 +268,10 @@ private:
     Slot slots_[kFrameSlots];
     uint64_t frame_ = 0;
     int drawFrames_ = int(kFrameSlots) + 1;  // still to draw although nothing moves
+    // What moves is drawn as finely as the GPU manages in time. A picture that rests has the time to get every pixel.
+    bool still_ = false;
+    double rested_ = 0, restTime_ = 0;  // for how many seconds, showing which moment
+    float restSoftness_ = 0;
     double lastFrame_ = 0, now_ = 0;
     bool asleep_ = true;
 
@@ -279,6 +287,10 @@ private:
     ScenarioBuilder builder_;
     std::vector<ParticleInit> particles_;
     std::vector<uint32_t> materials_;
+    std::vector<uint8_t> crust_;
+    uint64_t crustVersion_ = 1, crustPlacement_ = 0;  // the latter: the builder's it is for, 0 = none of them
+    double turned_[2] = {};                  // how far each planet has turned on the setup page, in radians
+    double launched_[2] = {};                // and how far when the run on screen began
     bool stageDirty_ = true, rebuild_ = true;
     Work work_ = Work::None;
     Vec3d placedTarget_, placedImpactor_;    // where the particles on the GPU are

@@ -18,11 +18,12 @@ public:
     Engine engine;
     double now = 1, frameTime;
 
-    explicit Rig(double solverMs = 1e6, double frameTime_ = 0.05) : engine(options(solverMs)), frameTime(frameTime_) {
+    explicit Rig(double solverMs = 1e6, double frameTime_ = 0.05) : Rig(options(solverMs), 320, 240) { frameTime = frameTime_; }
+    Rig(const Engine::Options& o, uint32_t width, uint32_t height) : engine(o), frameTime(0.05) {
         ok = engine.init({}, false);
         if (!ok) std::printf("    %s\n", engine.error().c_str());
         CHECK(ok);
-        if (ok) engine.attachOffscreen(320, 240, 1.0f);
+        if (ok) engine.attachOffscreen(width, height, 1.0f);
     }
     bool ok = false;
 
@@ -622,6 +623,79 @@ TEST("engine/spins follow the orbit when a launch by hand turns around") {
     r.done();
 }
 
+TEST("engine/spinning planets turn before the start, and in the run they go on from there") {
+    Engine::Options o = Rig::options(1e6);
+    o.renderScale = 1;
+    constexpr int kWide = 640, kHigh = 480;
+    Rig r(o, kWide, kHigh);
+    Engine& e = r.engine;
+    ImpactParams p = angled(45);
+    e.post([=](Engine& g) {
+        g.setParams(p);
+        g.setOverlays(0);
+        g.pinch(1, 0, 0);  // a camera held by hand stays where it is
+    });
+    for (int i = 0; i < 2000 && r.step(); ++i) {}
+    CHECK(!r.step());  // without spin there is nothing to draw
+    p.impactorSpin = 9;
+    e.post([=](Engine& g) { g.setParams(p); });
+    r.frames(60);
+    CHECK(r.step());
+    const auto early = e.readPixels();
+    r.frames(int(24.0 / 9 / 4 / 0.2 / r.frameTime));  // a quarter of a turn, at 0.2 hours per second
+    CHECK(r.step());
+    const auto before = e.readPixels();
+    r.launch();
+    const auto after = e.readPixels();
+    CHECK(e.frameClock().hours < 0.05);
+    // Theia in eight by eight parts. The single balls start where they were made, but each part keeps its brightness.
+    const Staging planets = e.staging();
+    float x = 0, y = 0, depth = 1;
+    CHECK(e.camera().matrices().project(toFloat(planets.impactor.pos), x, y, depth));
+    const float reach = 0.7f * float(planets.impactor.radius) / e.camera().matrices().pixelSize(depth);
+    auto parts = [&](const std::vector<uint8_t>& px) {
+        std::array<double, 64> sum{}, count{};
+        for (int row = 0; row < kHigh; ++row)
+            for (int column = 0; column < kWide; ++column) {
+                const float u = (float(column) + 0.5f - x) / reach, v = (float(row) + 0.5f - y) / reach;
+                if (std::abs(u) >= 1 || std::abs(v) >= 1) continue;
+                const size_t part = size_t(4 + 4 * u) + 8 * size_t(4 + 4 * v), at = size_t(row * kWide + column) * 4;
+                sum[part] += px[at] + px[at + 1] + px[at + 2];
+                ++count[part];
+            }
+        for (size_t k = 0; k < 64; ++k) sum[k] /= std::max(count[k], 1.0);
+        return sum;
+    };
+    auto apart = [&](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        const auto left = parts(a), right = parts(b);
+        std::array<double, 64> change;
+        for (size_t k = 0; k < 64; ++k) change[k] = std::abs(left[k] - right[k]);
+        std::sort(change.begin(), change.end());
+        return change[32];  // of most parts: the arrows across the others are gone after the start
+    };
+    std::printf("    Theia, %.0f dots across: the start changes most parts by less than %.1f, a quarter of a turn by more than %.1f\n", 2 * reach / 0.7,
+                apart(before, after), apart(early, before));
+    CHECK_LT(apart(before, after), 0.5 * apart(early, before));
+
+    // The marks belong to the run: a file brings them back, and a run that goes on from there keeps them.
+    CHECK(r.runTo(0.2));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    const auto shown = seenFromAbove(r, 0.1);
+    SavedRun run = throughFile(r);
+    CHECK(run.turned[1] != 0);
+    open(r, run);
+    const double kept = meanDifference(shown, seenFromAbove(r, 0.1));
+    CHECK(throughFile(r).turned[1] == run.turned[1]);
+    run.turned[1] = 0;  // as if the angle had not been kept
+    open(r, run);
+    const double lost = meanDifference(shown, seenFromAbove(r, 0.1));
+    std::printf("    reopened, a dot differs by %.3f on average, without the angle by %.3f\n", kept, lost);
+    CHECK_LT(kept, 0.05);
+    CHECK_LT(10 * kept, lost);
+    r.done();
+}
+
 // What the GPU saw of the ground comes back pictures later, when the viewer may be somewhere else.
 TEST("engine/leaving the ground at once stays left, and coming back at once lands in the right place") {
     Rig r;
@@ -660,16 +734,17 @@ TEST("engine/leaving the ground at once stays left, and coming back at once land
 TEST("engine/standing on Earth shows Theia over the horizon, rides with the rock, and leaves nothing behind") {
     Rig r;
     Engine& e = r.engine;
-    ImpactParams p;
-    p.particleCount = kParticles;
-    p.targetSpin = 8.0f;
-    e.post([p](Engine& g) { g.setParams(p); g.setOverlays(0); g.snap(CameraSnap::Tilt); });
+    ImpactParams calm;  // planets that turn never show the same picture twice
+    calm.particleCount = kParticles;
+    e.post([calm](Engine& g) { g.setParams(calm); g.setOverlays(0); g.snap(CameraSnap::Tilt); });
     auto rested = [&] {
         for (int i = 0; i < 2000 && r.step(); ++i) {}
         return e.readPixels();
     };
     const std::vector<uint8_t> orbit = rested();
-    e.post([](Engine& g) { g.snap(CameraSnap::Ground); });
+    ImpactParams p = calm;
+    p.targetSpin = 8.0f;
+    e.post([p](Engine& g) { g.setParams(p); g.snap(CameraSnap::Ground); });
     rested();
     CHECK(e.published().camera == CameraSnap::Ground);
     auto theia = [&](float& x, float& y) {
@@ -732,7 +807,7 @@ TEST("engine/standing on Earth shows Theia over the horizon, rides with the rock
     });
     rested();
     CHECK(theia(x, y));
-    e.post([](Engine& g) { g.snap(CameraSnap::Tilt); });
+    e.post([calm](Engine& g) { g.setParams(calm); g.snap(CameraSnap::Tilt); });
     CHECK(samePicture(rested(), orbit));
     r.done();
 }
@@ -770,6 +845,42 @@ TEST("engine/changed planets are in the next picture, and the solver waits until
     CHECK(e.published().telemetry.settling == 1.0);
     std::printf("    the next picture is %.1f %% of the way there\n", 100 * (1 - apart(next, after) / apart(before, after)));
     CHECK_LT(apart(next, after), 0.15 * apart(before, after));
+    r.done();
+}
+
+TEST("engine/a picture at rest gets every pixel, a moving one as many as the GPU has time for") {
+    Engine::Options o = Rig::options(1e6);
+    o.renderScale = 0;
+    Rig r(o, 1500, 1200);
+    Engine& e = r.engine;
+    ImpactParams p = angled(45);
+    p.impactorSpin = 9;
+    e.post([=](Engine& g) {
+        g.setParams(p);
+        g.setLiquidSkin(true);
+        g.setSoftness(0.5f);
+    });
+    auto finer = [&] { return e.published().telemetry.renderScale; };
+    CHECK(r.until([&] { return finer() > 0 && finer() < 1; }, 400));  // a computer without a GPU never has the time
+    r.frames(40);
+    CHECK(r.step() && finer() < 1);  // turning planets are never at rest
+
+    p.impactorSpin = 0;
+    e.post([=](Engine& g) { g.setParams(p); });
+    auto rested = [&] {
+        for (int i = 0; i < 400; ++i)
+            if (!r.step()) return true;
+        return false;
+    };
+    CHECK(rested() && finer() == 1);
+    e.post([](Engine& g) { g.setViewMode(VIEW_MATERIAL); });  // another look at what rests
+    r.frames(2);
+    CHECK(finer() == 1);
+    CHECK(rested() && finer() == 1);
+    e.post([](Engine& g) { g.pinch(1.3f, 0, 0); });
+    r.frames(3);
+    CHECK(finer() < 1);
+    CHECK(rested() && finer() == 1);
     r.done();
 }
 

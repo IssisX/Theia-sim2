@@ -43,6 +43,8 @@ SavedRun example(size_t moments) {
     r.branchedAtHours = v();
     r.interval = 0.2;
     r.playhead = 1.7;
+    r.turned[0] = -2.5;
+    r.turned[1] = 0.75;
     r.bookmarks = {{ImpactEvent::Type::PeakImpact, 0.5, v(), v(), {v(), v(), v()}},
                    {ImpactEvent::Type::Recollision, 1.5, v(), v(), {v(), v(), v()}}};
     for (int i = 0; i < 3; ++i) r.blasts.push_back({v(), v(), {v(), v(), v()}, v()});
@@ -119,6 +121,7 @@ TEST("runs/a file gives back every value and every particle, even after it was d
     CHECK(a.baseEnergy == b.baseEnergy && a.energyScale == b.energyScale && a.angularScale == b.angularScale);
     CHECK(a.shockScale == b.shockScale && same(a.baseAngular, b.baseAngular) && a.branchedAtHours == b.branchedAtHours);
     CHECK(a.interval == b.interval && a.playhead == b.playhead && a.materials == b.materials);
+    CHECK(a.turned[0] == b.turned[0] && a.turned[1] == b.turned[1]);
     CHECK(b.bookmarks.size() == 2 && b.moments.size() == 20);
     for (size_t i = 0; i < b.bookmarks.size(); ++i) {
         const ImpactEvent &e = a.bookmarks[i], &f = b.bookmarks[i];
@@ -254,11 +257,14 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
-    for (const Snapshot& s : a.moments) {
-        drop(s.state.frontX, 0, 3);
-        drop(s.watch.time, 0, 10);
+    drop(a.turned[0], 0, 2);
+    if (version < 4) {
+        for (const Snapshot& s : a.moments) {
+            drop(s.state.frontX, 0, 3);
+            drop(s.watch.time, 0, 10);
+        }
+        for (const Blast& b : a.blasts) drop(b.peak, 0, 1);
     }
-    for (const Blast& b : a.blasts) drop(b.peak, 0, 1);
     if (version < 3) {
         drop(a.blasts[0].time, 1, 1 + 5 * a.blasts.size());
         for (const Snapshot& s : a.moments) {
@@ -288,7 +294,7 @@ TEST("runs/files of every older version still open") {
     CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
     std::ifstream in(folder.file(), std::ios::binary);
     const std::string file((std::istreambuf_iterator<char>(in)), {});
-    for (const uint32_t version : {1u, 2u, 3u}) {
+    for (const uint32_t version : {1u, 2u, 3u, 4u}) {
         std::ofstream(folder.file("old"), std::ios::binary) << olderFile(file, version, a);
         SavedRun b;
         CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
@@ -298,6 +304,12 @@ TEST("runs/files of every older version still open") {
         CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
+        CHECK(b.turned[0] == 0 && b.turned[1] == 0);  // 4: from before the crust came along
+        if (version == 4) {
+            CHECK(b.blasts.size() == 3 && b.blasts[1].peak == a.blasts[1].peak && b.moments[2].state.frontX == a.moments[2].state.frontX);
+            CHECK(b.moments[2].watch.time == a.moments[2].watch.time && b.moments[2].watch.count == a.moments[2].watch.count);
+            continue;
+        }
         for (const Snapshot& s : b.moments) {
             CHECK(s.state.frontX == 0 && s.watch.time == s.time);
             CHECK(s.watch.count == size_t(std::count_if(b.blasts.begin(), b.blasts.end(), [&](const Blast& e) { return e.time < s.time; })));

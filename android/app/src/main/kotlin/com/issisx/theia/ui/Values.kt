@@ -109,12 +109,24 @@ internal fun Line(
                     if (opens) stateDescription = value + if (open) ", open" else ", closed"
                 }.press(interaction, onClick = onClick),
             ),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Txt(label, Modifier.weight(1f), size = 13.sp, color = if (open) Ink.text else Ink.soft, maxLines = 1, shadow = true)
-        Txt(value, size = 13.sp, color = if (open) Ink.amber else color, weight = FontWeight.Medium, maxLines = 1, shadow = true)
-        if (onClick != null && opens) Icon(if (open) Glyph.UP else Glyph.DOWN, if (open) Ink.amber else Ink.faint, 8.dp)
+        val shown = @Composable {
+            Txt(value, size = 13.sp, color = if (open) Ink.amber else color, weight = FontWeight.Medium, maxLines = 1, shadow = true)
+        }
+        if (onClick != null && opens) {
+            // On a field of its own, or nobody sees that there is something to press.
+            Row(
+                Modifier.height(24.dp).background(if (open) Ink.picked else Ink.raised, Corner).padding(horizontal = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                shown()
+                Icon(if (open) Glyph.UP else Glyph.DOWN, Ink.amber, 8.dp)
+            }
+        } else shown()
     }
 }
 
@@ -151,4 +163,4 @@ internal fun Facts(screen: Screen, stats: List<Stat>) =
 
 @Composable
 private fun <T> ItemGrid(items: List<T>, columns: Int, open: T?, cell: @Composable (T, Modifier) -> Unit, more: @Composable (T) -> Unit) =
-    OpeningList(items, columns, open, gap = if (columns > 1) 20.dp else 0.dp, cell = cell, more = more)
+    OpeningList(items, columns, open, gap = if (columns > 1) 14.dp else 0.dp, cell = cell, more = more)

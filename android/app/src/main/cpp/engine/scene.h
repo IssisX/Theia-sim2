@@ -6,9 +6,13 @@
 
 #include "core/recorder.h"
 #include "core/scenario.h"
+#include "core/units.h"
 #include "engine/draw_list.h"
 
 namespace theia {
+
+// The escape shell marks where this speed is just enough to get away from Earth.
+constexpr double kEscapeSpeed = units::fromMph(11000);
 
 struct SceneBody {
     uint32_t id = 0;
