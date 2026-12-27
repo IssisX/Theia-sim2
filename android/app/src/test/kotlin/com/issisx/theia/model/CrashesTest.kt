@@ -20,13 +20,9 @@ class CrashesTest {
         assertEquals(mine, elsewhere.own)
     }
 
-    @Test fun `the marks on the sliders agree with what the ready-made crashes promise`() {
-        for (preset in PRESETS) {
-            val zone = moonZone(preset.params)
-            val moon = preset.outcome.contains("in orbit")
-            assertEquals(preset.name, moon, zone != null && zone.holds(preset.params.angleDeg, preset.params.velocity))
-        }
-        assertTrue(PRESETS.any { it.outcome.contains("in orbit") })
+    @Test fun `a ready-made crash that leaves no Moon does not lie in the Moon range, and the ones it is made for do`() {
+        val inside = PRESETS.filter { moonZone(it.params)?.holds(it.params.angleDeg, it.params.velocity) == true }.map { it.name }
+        assertEquals(listOf("Makes a Moon", "One big moon", "Two moons", "Equal halves"), inside)
     }
 
     /** Moon masses in orbit 14 hours after a start with 10,000 particles, per mass of Theia: angle, speed, result. */
@@ -40,17 +36,17 @@ class CrashesTest {
             "42 1 1.68, 42 1.05 1.67, 42 1.1 1.03, 42 1.15 0.97, 42 1.2 0.36, 43 0.9 0.75, 43 0.95 1.34, " +
             "45 1 1.99, 45 1.05 1.69, 45 1.1 1.45, 45 1.15 1.03, 45 1.2 0.11, 46 0.95 1.72, 46 1.07 2.23, " +
             "46 1.1 0.49, 47 1.05 1.71, 48 1 1.68, 48 1.05 0.51, 48 1.1 0.17, 48 1.15 0.04, 48 1.2 0.05, " +
-            "52 1 2.46, 52 1.05 0.08, 52 1.1 0.08, 52 1.15 0.02, 52 1.2 0.02, 55 1 0.12, 55 1.05 0.02, " +
-            "55 1.1 0.06, 55 1.15 0.04, 55 1.2 0.06",
+            "52 0.97 1.37, 52 1 2.46, 52 1.05 0.08, 52 1.1 0.08, 52 1.15 0.02, 52 1.2 0.02, 55 1 0.12, " +
+            "55 1.05 0.02, 55 1.1 0.06, 55 1.15 0.04, 55 1.2 0.06",
         0.18f to "38 0.95 1.09, 38 1 1.42, 38 1.1 2.42, 42 1.1 1.92, 45 1 1.88, 46 1.05 2.28, 46 1.06 2.78, " +
-            "46 1.1 0.08",
+            "46 1.1 0.08, 52 0.97 3.18, 52 1 3",
         0.25f to "30 1 0.57, 30 1.1 1.35, 35 1 1.33, 35 1.05 1.47, 35 1.15 2.54, 36 0.95 1.19, 40 0.95 1.26, " +
-            "45 1 3.33, 45 1.05 3.41, 45 1.1 0.08, 45 1.15 0.04, 48 1.05 0.15, 55 1 4.49, 55 1.05 0.01, " +
-            "55 1.15 0",
+            "45 1 3.33, 45 1.05 3.41, 45 1.1 0.08, 45 1.15 0.04, 48 1.05 0.15, 50 1 4.02, 55 0.97 3.95, " +
+            "55 1 4.49, 55 1.05 0.01, 55 1.15 0",
         0.3f to "35 0.95 1.52",
         0.45f to "30 1 1.05, 30 1.1 1.5, 31 0.95 0.61, 34 0.97 1.26, 35 1 2.4, 35 1.05 2.44, 35 1.15 3.62, " +
             "40 0.95 2.31, 40 1.1 2.01, 45 1 3.69, 45 1.05 2, 45 1.1 0.01, 45 1.15 0.02, 48 1 4.15, " +
-            "55 1 6.73, 55 1.05 0, 55 1.15 0",
+            "55 0.97 4.66, 55 1 6.73, 55 1.05 0, 55 1.15 0",
     )
 
     @Test fun `every crash measured inside the marks left a Moon's mass in orbit`() {
@@ -65,9 +61,9 @@ class CrashesTest {
     }
 
     @Test fun `outside the marks nothing is promised, because some crashes there leave a Moon's mass too`() {
-        val graze = ImpactParams(angleDeg = 52f, velocity = 1f, massRatio = 0.13f)
-        assertTrue("52 1 2.46" in measured.getValue(graze.massRatio))
-        assertEquals("Outside the Moon range", ownText(graze))
+        val steep = ImpactParams(angleDeg = 35f, velocity = 1.15f, massRatio = 0.25f)
+        assertTrue("35 1.15 2.54" in measured.getValue(steep.massRatio))
+        assertEquals("Outside the Moon range", ownText(steep))
     }
 
     /** The same for spins and iron, all at 43 degrees and 1.02 times escape speed. */
@@ -106,8 +102,9 @@ class CrashesTest {
         assertNull(moonZone(ImpactParams(massRatio = 0.09f)))
         val zones = (10..50).map { moonZone(ImpactParams(massRatio = it / 100f))!! }
         for ((a, b) in zones.zipWithNext()) {
-            assertTrue(b.angles.start <= a.angles.start && a.angles.start - b.angles.start <= 1.01f)
-            assertTrue(b.angles.start < b.angles.endInclusive && b.speeds.start < b.speeds.endInclusive)
+            val (from, to) = a.anglesAt(1.05f) to b.anglesAt(1.05f)
+            assertTrue(to.start <= from.start && from.start - to.start <= 1.01f && to.start < to.endInclusive)
+            assertTrue(b.speedsAt(45f).run { start < endInclusive })
         }
     }
 }

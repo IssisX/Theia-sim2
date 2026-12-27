@@ -107,11 +107,11 @@ internal fun Hit(screen: Screen) {
             Button("Aim by hand", { screen.actions.setAiming(true) }, height = 28.dp)
         }
         Dial(screen, "Angle", if (p.hits) angle.text else "Misses", "", if (p.hits) Ink.text else Ink.red) {
-            Parameter(angle, it, bare = true, height = if (screen.low) 30.dp else 34.dp, knob = 9.dp, zone = zone?.angles)
+            Parameter(angle, it, bare = true, height = if (screen.low) 30.dp else 34.dp, knob = 9.dp, zone = zone?.anglesAt(speed.value))
         }
         val hitting = meets(p)
         Dial(screen, "Speed", if (hitting) mph(p.impactSpeedKms * MPH_PER_KMS) else speed.text, if (hitting) "mph" else "") {
-            Parameter(speed, it, bare = true, height = if (screen.low) 30.dp else 34.dp, knob = 9.dp, zone = zone?.speeds)
+            Parameter(speed, it, bare = true, height = if (screen.low) 30.dp else 34.dp, knob = 9.dp, zone = zone?.speedsAt(angle.value))
         }
         MoonMark(params, zone, p.hits && zone?.holds(angle.value, speed.value) == true)
     }

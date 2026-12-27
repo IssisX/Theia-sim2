@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,15 +20,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Leaves
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.moonZone
 import kotlin.math.PI
@@ -35,7 +40,7 @@ import kotlin.math.cbrt
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** The ready-made crashes and the user's own, each with what comes of it. A tap goes there, and a tap on another one back. */
+/** The ready-made crashes, named after what comes out, and the user's own. A tap goes there, and a tap on another one back. */
 @Composable
 internal fun Crashes(screen: Screen) {
     val params = screen.state.params
@@ -44,17 +49,19 @@ internal fun Crashes(screen: Screen) {
         screen.actions.setParams(it.copy(seed = params.seed, particles = params.particles))
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Title("Pick a crash")
-            Txt("and what a test left", Modifier.padding(bottom = 1.dp), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
-        }
+        Title("Pick what comes out")
         ChoiceGrid(PRESETS + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
             if (preset != null) {
-                Choice(preset.name, preset.outcome, preset.fits(params), modifier, { take(preset.params) }) { HitPicture(preset.params, screen.low) }
+                Pick(preset.name, preset.outcome, preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
             } else {
                 val own = screen.state.own
-                Choice("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let(::take) }) { HitPicture(own ?: params, screen.low) }
+                Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let(::take) }) { HitPicture(own ?: params) }
             }
+        }
+        val picked = PRESETS.find { it.fits(params) }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Txt(if (picked != null) "In tests" else "My own", size = 11.sp, color = Ink.amber, maxLines = 1, shadow = true)
+            Txt(picked?.outcome ?: ownText(params), size = 11.sp, color = Ink.text, maxLines = 1, shadow = true)
         }
     }
 }
@@ -71,36 +78,51 @@ internal fun ownText(own: ImpactParams?): String = when {
 internal fun Title(text: String, modifier: Modifier = Modifier) =
     Txt(text, modifier, size = 15.sp, weight = FontWeight.SemiBold, maxLines = 1, shadow = true)
 
+/** One of many to pick: its name and a [picture] in front. [detail] is for screen readers, the page shows that of the picked one. */
+@Composable
+private fun Pick(name: String, detail: String, picked: Boolean, modifier: Modifier, onClick: () -> Unit, picture: @Composable () -> Unit) =
+    Field(28.dp, "$name: $detail", picked, modifier, onClick) {
+        picture()
+        Txt(name, size = 14.sp, weight = FontWeight.SemiBold, maxLines = 1)
+    }
+
 /** Something large to pick: its name, what comes of it, and a [picture] in front. */
 @Composable
-internal fun Choice(name: String, outcome: String, picked: Boolean, modifier: Modifier, onClick: () -> Unit, picture: @Composable () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    Row(
-        modifier
-            .height(38.dp)
-            .clip(Corner)
-            .background(if (picked) Ink.picked else Ink.field(pressed))
-            .semantics(mergeDescendants = true) {
-                selected = picked
-                contentDescription = "$name: $outcome"
-            }
-            .press(interaction, onClick = onClick),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(3.dp, 38.dp).background(if (picked) Ink.amber else Color.Transparent))
+internal fun Choice(name: String, outcome: String, picked: Boolean, modifier: Modifier, onClick: () -> Unit, picture: @Composable () -> Unit) =
+    Field(38.dp, "$name: $outcome", picked, modifier, onClick) {
         picture()
         Column {
             Txt(name, size = 14.sp, weight = FontWeight.SemiBold, maxLines = 1)
             Txt(outcome, size = 11.sp, color = if (picked) Ink.text else Ink.soft, maxLines = 1)
         }
     }
+
+/** What can be picked, with an amber edge once it is. */
+@Composable
+private fun Field(height: Dp, words: String, picked: Boolean, modifier: Modifier, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier
+            .height(height)
+            .clip(Corner)
+            .background(if (picked) Ink.picked else Ink.field(pressed))
+            .semantics(mergeDescendants = true) {
+                selected = picked
+                contentDescription = words
+            }
+            .press(interaction, onClick = onClick),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(3.dp, height).background(if (picked) Ink.amber else Color.Transparent))
+        content()
+    }
 }
 
 /** The two planets at the first touch, to scale, and behind Theia a line as long as her speed. */
 @Composable
-private fun HitPicture(params: ImpactParams, small: Boolean) = Canvas(Modifier.size(if (small) 26.dp else 34.dp, 30.dp)) {
+private fun HitPicture(params: ImpactParams) = Canvas(Modifier.size(30.dp, 26.dp)) {
     val theiaSize = cbrt(params.massRatio) / cbrt(1 - params.massRatio)
     val angle = params.angleDeg * PI.toFloat() / 180
     val r = size.width * 0.23f
@@ -108,6 +130,40 @@ private fun HitPicture(params: ImpactParams, small: Boolean) = Canvas(Modifier.s
     val theia = earth + Offset(cos(angle), -sin(angle)) * (r * (1 + theiaSize))
     val tail = theia + Offset(r * (theiaSize + 0.6f * params.velocity), 0f)
     drawLine(Ink.amber, theia, tail, 1.5.dp.toPx(), StrokeCap.Round)
-    drawCircle(Color(0xFF5E8296), r, earth)
-    drawCircle(Color(0xFFC97B3C), r * theiaSize, theia)
+    drawCircle(EARTH, r, earth)
+    drawCircle(THEIA, r * theiaSize, theia)
 }
+
+/** Earth and what is left around it. Not to scale: it has to be told apart at a glance. */
+@Composable
+private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
+    val earth = Offset(size.width * 0.42f, size.height * 0.5f)
+    val r = size.height * 0.22f
+    fun moon(angle: Float, far: Float, size: Float, color: Color = Ink.moon) {
+        val a = angle * PI.toFloat() / 180
+        drawCircle(color, size.dp.toPx(), earth + Offset(cos(a) * far.dp.toPx(), -sin(a) * far.dp.toPx()))
+    }
+    fun ring(alpha: Float, width: Float) =
+        drawOval(Ink.moon.copy(alpha = alpha), earth - Offset(r * 2f, r * 0.85f), Size(r * 4f, r * 1.7f), style = Stroke(width.dp.toPx()))
+    val body = if (leaves == Leaves.NOTHING) r * 1.25f else r
+    if (leaves == Leaves.RING) ring(0.9f, 2f)
+    drawCircle(EARTH, body, earth)
+    when (leaves) {
+        Leaves.MOON -> { ring(0.35f, 1f); moon(35f, 11.5f, 2.2f) }
+        Leaves.BIG_MOON -> moon(28f, 12.5f, 3.8f)
+        Leaves.TWO_MOONS -> { moon(35f, 12f, 3.2f); moon(-30f, 13f, 2.2f) }
+        // The far half lies behind Earth.
+        Leaves.RING -> drawArc(EARTH, 180f, 180f, false, earth - Offset(r, r), Size(2 * r, 2 * r))
+        Leaves.THEIA -> {
+            val theia = earth + Offset(11.dp.toPx(), -6.dp.toPx())
+            drawLine(Ink.amber, theia, theia + Offset(6.dp.toPx(), -4.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+            drawCircle(THEIA, r * 0.6f, theia)
+        }
+        Leaves.NOTHING -> drawCircle(THEIA, r * 0.55f, earth)
+        Leaves.SPRAY -> for (k in 0..5) moon(-40f + 16f * k, 8.5f + 1.8f * (k * 2 % 5), 0.9f, THEIA)
+        Leaves.SWARM -> for (k in 0..6) moon(51f * k + 10f, 8.5f + 0.9f * (k * 3 % 4), if (k % 3 == 0) 1.8f else 1.1f)
+    }
+}
+
+private val EARTH = Color(0xFF5E8296)
+private val THEIA = Color(0xFFC97B3C)
