@@ -184,10 +184,10 @@ NATIVE(jint, read)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
     return fill(env, host(handle).engine().published(), out);
 }
 
-// What changes on every frame: shown time, end of the recording (hours), number of hits, strength of the last, force.
+// What changes on every frame, see NativeEngine.kt.
 NATIVE(void, readClock)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
     const FrameClock c = host(handle).engine().frameClock();
-    const double values[] = {c.hours, c.endHours, double(c.pulses), c.pulseStrength, c.force};
+    const double values[] = {c.hours, c.endHours, c.force, double(c.hits), c.strength[0], c.strength[1], c.strength[2], c.strength[3]};
     env->SetDoubleArrayRegion(out, 0, std::size(values), values);
 }
 

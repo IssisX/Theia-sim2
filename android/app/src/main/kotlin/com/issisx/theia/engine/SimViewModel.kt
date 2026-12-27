@@ -101,7 +101,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private var covered = Covered()
 
     private val values = DoubleArray(4096)  // as many as the bridge ever writes
-    private val clock = DoubleArray(5)
+    private val clock = DoubleArray(Hits.CLOCK)
+    private val hits = Hits()
     private var reads = 0
 
     /** Settings the engine has not reported back yet; until then its older ones are ignored. */
@@ -251,6 +252,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             }
         } finally {
             onScreen.value = false
+            hits.forget()
             haptics.rest()
             sound.rest()
             val own = lab?.own ?: ui.value.params
@@ -340,10 +342,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.readClock(engine, clock)
         playhead = if (clock[1] > 0) (clock[0] / clock[1]).toFloat() else 0f
         val live = ui.value.telemetry.run { mode == RunMode.RUNNING || playing }
-        val hits = clock[2].toInt()
-        val strength = clock[3].toFloat()
-        if (live && ui.value.haptics && lab == null) haptics.follow(hits, strength) else haptics.rest()
-        if (live && ui.value.sound && lab == null) sound.follow(hits, strength, clock[4].toFloat()) else sound.rest()
+        val sounds = live && ui.value.sound && lab == null
+        val shakes = live && ui.value.haptics && lab == null
+        if (sounds) sound.follow(clock[0], clock[2].toFloat()) else sound.rest()
+        if (!shakes) haptics.rest()
+        if (!live) hits.forget()
+        else hits.take(clock) { strengths ->
+            if (sounds) strengths.forEach(sound::hit)
+            if (shakes) haptics.hit(strengths.max())
+        }
         if (!live && !watching) moving.value = false
     }
 

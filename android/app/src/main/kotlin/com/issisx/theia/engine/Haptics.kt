@@ -33,13 +33,10 @@ internal class Haptics(context: Context) {
     private val graded = vibrator.hasAmplitudeControl()
     private val collisions = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA)
     private val controls = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
-    private var felt = -1
+    private var struck = false
 
-    /** Call on every frame while time moves. [pulses] counts the collisions so far. */
-    fun follow(pulses: Int, strength: Float) {
-        val hit = felt in 0 until pulses
-        felt = pulses
-        if (!hit) return
+    fun hit(strength: Float) {
+        struck = true
         val (timings, amplitudes) = blowSteps(strength)
         vibrator.vibrate(
             if (graded) VibrationEffect.createWaveform(timings, amplitudes, -1)
@@ -50,8 +47,8 @@ internal class Haptics(context: Context) {
 
     /** Time stopped or the app went away. */
     fun rest() {
-        if (felt >= 0) vibrator.cancel()
-        felt = -1
+        if (struck) vibrator.cancel()
+        struck = false
     }
 
     fun tick() = vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK), controls)

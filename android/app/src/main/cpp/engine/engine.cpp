@@ -1609,8 +1609,7 @@ void Engine::feelBlasts() {
 }
 
 void Engine::feel(double strength) {
-    ++clockNow_.pulses;
-    clockNow_.pulseStrength = std::max(strength, 0.05);
+    clockNow_.strength[clockNow_.hits++ % clockNow_.strength.size()] = std::max(strength, 0.05);
 }
 
 // What this device really does during a run: every ten seconds at first, every ten minutes in the end.

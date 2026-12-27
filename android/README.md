@@ -66,8 +66,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   vibration.
 - **Sound and vibration:** the app makes the sound itself from what the solver measures, nothing of it is recorded. A hit
   is a deep blow, the stronger the lower, and the shock fronts behind it roar for as long as they are strong. All of it
-  keeps the pace of the picture, in a replay too, and stops with it. Every hit is felt once, the stronger the longer, from
-  a quarter of a second to a little over one.
+  keeps the pace of the picture, in a replay too, and stops when time does. Every hit is felt once, the stronger the
+  longer, from a quarter of a second to a little over one.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
   that into a glowing volume. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way
@@ -132,7 +132,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Checked | Result |
 | --- | --- |
 | 100 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
-| 81 Kotlin tests: state decoding, gestures, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 86 Kotlin tests: state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |

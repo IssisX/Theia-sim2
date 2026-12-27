@@ -47,9 +47,9 @@ struct Telemetry {
 // The part of the telemetry that is worth reading on every display frame.
 struct FrameClock {
     double hours = 0, endHours = 0;
-    uint32_t pulses = 0;       // increments with every hit that should be felt and heard
-    double pulseStrength = 0;  // 1 = a usual impact
-    double force = 0;          // of the shock fronts at the shown moment, in the same measure. 0 while time stands still
+    double force = 0;    // of the shock fronts at the shown moment, 1 = a usual impact. 0 while time stands still
+    uint32_t hits = 0;   // how many there were that should be felt and heard. One picture can pass several
+    std::array<double, 4> strength{};  // of the last ones, the k-th at k % 4, in the same measure
 };
 
 // What the run has come to, whatever moment is on screen.

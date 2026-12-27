@@ -56,6 +56,28 @@ class ThunderTest {
         assertTrue(sound.all { part -> part.all { abs(it) <= 1 } })
     }
 
+    @Test fun `two hits at the same time are both heard`() {
+        fun play(vararg strengths: Float) = Thunder(RATE).run {
+            strengths.forEach(::hit)
+            loudness(play(0.5))
+        }
+        val both = play(0.4f, 0.5f)
+        assertTrue(both > 1.1 * play(0.5f))
+        assertEquals(both, play(0.5f, 0.4f), 0.02 * both)
+    }
+
+    @Test fun `a hit that nobody heard does not come later`() {
+        val thunder = Thunder(RATE)
+        thunder.hit(1f)
+        thunder.drop()
+        assertEquals(0.0, loudness(thunder.play(0.5)), 0.0)
+        thunder.hit(1f)
+        thunder.play(0.1, on = false)
+        assertEquals(0.0, loudness(thunder.play(0.5)), 0.0)
+        thunder.hit(1f)
+        assertTrue(loudness(thunder.play(0.5)) > 0.2)
+    }
+
     @Test fun `the roar follows the shock fronts and is quieter once it goes on and on`() {
         val thunder = Thunder(RATE)
         thunder.play(0.2)

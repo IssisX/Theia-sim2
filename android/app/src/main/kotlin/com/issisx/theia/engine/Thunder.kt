@@ -1,6 +1,7 @@
 package com.issisx.theia.engine
 
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicIntegerArray
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -19,10 +20,22 @@ internal class Thunder(rate: Int) {
     @Volatile var force = 0f
 
     private val dt = 1f / rate
-    private val struck = AtomicInteger()  // bits of the strength of a hit that the sound has not taken yet
+    private val strengths = AtomicIntegerArray(8)  // of the last hits, as bits
+    private val hits = AtomicInteger()
+    @Volatile private var dropped = 0
+    private var begun = 0  // of the hits, by the thread that plays
 
-    /** From any thread: something hit something, 1 = a usual impact. */
-    fun hit(strength: Float) = struck.set(strength.coerceIn(0f, 1.2f).toRawBits())
+    /** Something hit something, 1 = a usual impact. Always from the same thread, which need not be the one that plays. */
+    fun hit(strength: Float) {
+        val n = hits.get()
+        strengths.set(n % strengths.length(), strength.toRawBits())
+        hits.set(n + 1)
+    }
+
+    /** Hits that nobody has heard yet no longer count. */
+    fun drop() {
+        dropped = hits.get()
+    }
 
     private class Blow {
         var strength = 0f
@@ -76,8 +89,9 @@ internal class Thunder(rate: Int) {
      * be heard fades at once. False when there is nothing to hear.
      */
     fun render(out: FloatArray, frames: Int, on: Boolean): Boolean {
-        val hit = Float.fromBits(struck.getAndSet(0))
-        if (hit > 0) begin(hit)
+        val n = hits.get()
+        begun = maxOf(begun, if (on) dropped else n, n - blows.size)
+        while (begun < n) begin(Float.fromBits(strengths.get(begun++ % strengths.length())).coerceIn(0f, 1.2f))
         val span = frames * dt
         val now = if (on) force else 0f
         if (on && fresh) {  // begins in the middle of a run: what goes on there is nothing new

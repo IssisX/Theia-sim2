@@ -134,15 +134,15 @@ TEST("engine/replay, scrubbing and branching") {
     CHECK_NEAR(e.frameClock().hours, 0.4, 1e-6);
 
     // Forward at double speed: 0.4 simulated hours a second, and the impact is felt in passing.
-    const uint32_t pulses = e.frameClock().pulses;
+    const uint32_t hits = e.frameClock().hits;
     e.post([](Engine& g) { g.replay(2.0f); });
     r.frames(1);
     double from = e.frameClock().hours;
     r.frames(10);
     CHECK_NEAR(e.frameClock().hours - from, 10 * r.frameTime * 0.4, 1e-6);
-    CHECK(e.frameClock().pulses == pulses);
+    CHECK(e.frameClock().hits == hits);
     CHECK(r.until([&] { return e.frameClock().hours > impactHours + 0.02; }, 200));
-    CHECK(e.frameClock().pulses == pulses + 1);
+    CHECK(e.frameClock().hits == hits + 1);
 
     e.post([](Engine& g) { g.replay(-0.5f); });
     r.frames(1);
@@ -306,15 +306,15 @@ TEST("engine/every hit is felt and heard once, live and in a replay, and the fro
     const double hit = units::hours(run.blasts[0].time);
     double felt = -1, before = 0, after = 0;
     for (const FrameClock& c : shown) {
-        if (felt < 0 && c.pulses > 0) felt = c.hours;
+        if (felt < 0 && c.hits > 0) felt = c.hours;
         double& most = c.hours < hit - 0.02 ? before : after;
         most = std::max(most, c.force);
     }
-    std::printf("    felt at %.3f h with %.2f, the blast is at %.3f h. Force %.3f before it, %.2f after\n", felt, live.pulseStrength, hit,
+    std::printf("    felt at %.3f h with %.2f, the blast is at %.3f h. Force %.3f before it, %.2f after\n", felt, live.strength[0], hit,
                 before, after);
-    CHECK(live.pulses == 1);
+    CHECK(live.hits == 1);
     CHECK_NEAR(felt, hit, 0.05);
-    CHECK(live.pulseStrength > 0.45 && before < 0.1 && after > 0.5);
+    CHECK(live.strength[0] > 0.45 && before < 0.1 && after > 0.5);
 
     // A piece that came down softly before that, too softly for a front.
     ImpactEvent soft = run.bookmarks[0];
@@ -330,10 +330,9 @@ TEST("engine/every hit is felt and heard once, live and in a replay, and the fro
         });
         std::vector<double> strengths;
         double most = 0;
-        for (uint32_t seen = e.frameClock().pulses; r.step() || true;) {
+        for (uint32_t seen = e.frameClock().hits; r.step() || true;) {
             const FrameClock c = e.frameClock();
-            if (c.pulses != seen) strengths.push_back(c.pulseStrength);
-            seen = c.pulses;
+            for (; seen != c.hits; ++seen) strengths.push_back(c.strength[seen % c.strength.size()]);
             most = std::max(most, c.force);
             if (speed > 0 ? c.hours >= c.endHours : c.hours <= 0) break;
         }
@@ -346,6 +345,27 @@ TEST("engine/every hit is felt and heard once, live and in a replay, and the fro
         CHECK_NEAR(strengths[0], 0.3, 1e-6);
         CHECK(strengths[1] > 0.45 && most > 0.5);
     }
+
+    // Two that are so close that one picture passes both.
+    Blast second = run.blasts[0];
+    second.time += 0.05;
+    second.power *= 0.25;
+    run.blasts.push_back(second);
+    for (Snapshot& s : run.moments)
+        if (s.time > second.time) s.watch.count = 2, s.watch.last = second;
+    run.bookmarks.erase(run.bookmarks.begin());
+    open(r, run);
+    const FrameClock earlier = e.frameClock();
+    e.post([=](Engine& g) {
+        g.scrubTo(hit);
+        g.replay(4.0f);
+    });
+    r.step();
+    const FrameClock c = e.frameClock();
+    std::printf("    one picture later: %u hits, %.2f and %.2f\n", c.hits - earlier.hits, c.strength[earlier.hits % 4],
+                c.strength[(earlier.hits + 1) % 4]);
+    CHECK(c.hits == earlier.hits + 2);
+    CHECK_NEAR(c.strength[(earlier.hits + 1) % 4], 0.5 * c.strength[earlier.hits % 4], 1e-6);
     r.done();
 }
 

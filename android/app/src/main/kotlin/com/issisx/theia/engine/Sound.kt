@@ -4,7 +4,9 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Process
+import android.os.SystemClock
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /**
  * Plays what [Thunder] makes of the run on screen, over whatever other apps play, at the volume of media. If the phone
@@ -12,27 +14,36 @@ import kotlin.concurrent.thread
  */
 internal class Sound {
     private val thunder = Thunder(RATE)
-    private var heard = -1
+    private var hours = -1.0
+    private var movedAt = 0L
 
     @Volatile private var moving = false
     private var player: Thread? = null  // guarded by this
 
-    /** Call on every frame while time moves. [hits] counts the collisions so far, [force] is that of the shock fronts. */
-    fun follow(hits: Int, strength: Float, force: Float) {
+    /**
+     * Call on every frame of a run or a replay with the shown moment and the force of the shock fronts. When time stands
+     * still in the middle of it, as on a phone that is too hot to go on, there is nothing to hear.
+     */
+    fun follow(hours: Double, force: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (abs(hours - this.hours) > MOVES) {
+            this.hours = hours
+            movedAt = now
+        }
         thunder.force = force
-        if (heard in 0 until hits) thunder.hit(strength)
-        heard = hits
-        if (moving) return
-        synchronized(this) {
+        if (now - movedAt > STILL) rest()
+        else if (!moving) synchronized(this) {
             moving = true
             if (player == null) player = thread(name = "theia-sound") { play() }
         }
     }
 
+    fun hit(strength: Float) = thunder.hit(strength)
+
     /** Time stopped or the app went away. What is still to be heard fades in a tenth of a second. */
     fun rest() {
         moving = false
-        heard = -1
+        thunder.drop()
     }
 
     private fun play() {
@@ -80,5 +91,7 @@ internal class Sound {
     private companion object {
         const val RATE = 48_000
         const val BLOCK = RATE / 100
+        const val STILL = 300L  // milliseconds without a new moment. A picture can take a while
+        const val MOVES = 1e-6  // hours. Held by the heat, the clock still creeps up to the last moment there is
     }
 }
