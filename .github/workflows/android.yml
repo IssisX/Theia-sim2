@@ -54,7 +54,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev glslc spirv-tools ninja-build
-      - name: Build with shaders as inexact as Vulkan allows
+      - name: Build with shaders that are off by what Vulkan allows
         run: |
           (cmake -S android/native-tests -B build/native -G Ninja -DGLSLC="$PWD/android/native-tests/loose_glslc.py" && cmake --build build/native) 2>&1 | tee native.log
       - name: Test
