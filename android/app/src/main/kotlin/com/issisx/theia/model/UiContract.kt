@@ -4,6 +4,8 @@ package com.issisx.theia.model
 data class SimUiState(
     val telemetry: Telemetry = Telemetry(),
     val params: ImpactParams = ImpactParams(),
+    /** The last settings that are none of the ready-made crashes, to go back to. */
+    val own: ImpactParams? = null,
     val preview: ApproachPreview = ApproachPreview(),
     /** Earth first, then by mass. */
     val bodies: List<Body> = emptyList(),

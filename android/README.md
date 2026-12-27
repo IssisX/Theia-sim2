@@ -75,13 +75,18 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
   that into a glowing volume. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way
   to draw.
-- **The controls** are one column at the left of the open screen, ranked by size: the angle of the hit or the clock of the
-  run far larger than all else, then speed and time line, then a line for every other setting, and the button to press
-  next at the foot. A tap on a line opens its slider right there. Look, Data and Runs open in the same place, and nothing
-  else covers the picture. While something plays and nobody touches them, the controls fold down to clock and pause.
+- **The controls** are one column at the left of the open screen, ranked by what matters: before the start the ready-made
+  crashes with what each leaves behind, then angle and speed, then a line for every other setting; in a run the clock far
+  larger than all else, then time line and speed; and the button to press next at the foot. Whatever can be tapped lies on
+  a lighter field, and what is only there to be read does not. A tap on a line opens its slider right there. Crash, Look,
+  Data and Runs open in the same place, and nothing else covers the picture. While something plays and nobody touches them, the controls fold down to clock and pause.
   On the cover screen the same page lies below the picture. Dragging a slider sets it; in the setup a tap on its left or
   right half moves it one step. A page that goes on below what fits has a button "More" at its foot. Speeds are in miles
   per hour.
+- **Ready-made crashes** differ in how they end: a Moon, two worlds that part, nothing left in orbit. As soon as a slider
+  moves, "My own" holds what it was moved to, also after a restart, so trying another crash costs nothing. The sliders
+  for angle and speed carry a mark where a Moon's mass or more stays in orbit. It moves with Theia's mass and comes from
+  122 crashes of 10,000 particles over 14 hours; where no Moon is to be expected, the page says why.
 - **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
   the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
 - **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
@@ -123,7 +128,7 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   the app is closed, when you leave it paused, when the phone restarts and when the GPU driver stops responding. While a
   run goes on, the app also makes a smaller copy, 256 MB at most: every minute at first, every ten minutes in the end.
   So a crash or a dead battery costs a tenth of the time the run has been going, and frames to look back on. Whatever
-  would cost an unsaved run asks for a second tap: "New setup", "Branch", another particle count and opening another run.
+  would cost an unsaved run asks for a second tap: "New crash", "Branch from here", another particle count and opening another run.
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.
@@ -138,7 +143,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Checked | Result |
 | --- | --- |
 | 104 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
-| 90 Kotlin tests: state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 97 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |

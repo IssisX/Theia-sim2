@@ -1,6 +1,7 @@
 #include "engine/scene.h"
 
 #include <cstdio>
+#include <optional>
 
 #include "core/units.h"
 
@@ -106,10 +107,15 @@ public:
                });
     }
 
+    // The place a centered text takes.
+    Box boxOf(const Vec3f& at, const std::string& s, float size) const {
+        const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
+        return {at.x - w, at.y - h, at.x + w, at.y + h};
+    }
     // Centers the text on the first wish that is free, otherwise on the first one, pushed inside.
     void put(std::initializer_list<Vec3f> wishes, const std::string& s, float size, const Color& c) {
+        auto box = [&](const Vec3f& p) { return boxOf(p, s, size); };
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
-        auto box = [&](const Vec3f& p) { return Box{p.x - w, p.y - h, p.x + w, p.y + h}; };
         Vec3f at = *wishes.begin();
         if (!sees(at.x, at.y, w, h)) return;
         for (const Vec3f& p : wishes)
@@ -121,6 +127,25 @@ public:
         take(box(at));
         d_.text(at.x, at.y, s, size, c, Align::Center);
     }
+    // A text about a ring, anywhere along it: at the first of 16 places around that is free, or not at all. `memory` keeps it
+    // where it was for as long as nothing gets in its way.
+    template <class Place>
+    void putAround(const Place& place, const std::string& s, float size, const Color& c, uint8_t* memory) {
+        auto free = [&](int k, bool bodiesToo) {
+            const std::optional<Vec3f> p = place(float(k & 1 ? -(k + 1) / 2 : k / 2) * float(kPi / 8));
+            if (!p) return false;
+            const Box b = boxOf(*p, s, size);
+            if (!(bodiesToo ? clear(b) : fits(b))) return false;
+            take(b);
+            d_.text(p->x, p->y, s, size, c, Align::Center);
+            if (memory) *memory = uint8_t(k);
+            return true;
+        };
+        if (memory && free(*memory & 15, true)) return;
+        for (bool bodiesToo : {true, false})
+            for (int k = 0; k < 16; ++k)
+                if (free(k, bodiesToo)) return;
+    }
 
 private:
     DrawList& d_;
@@ -129,7 +154,8 @@ private:
 };
 
 // Name tag tied to the body's limb by a short leader. It stays where it was in the previous frame
-// for as long as it covers nothing there, so tags do not hop around while bodies pass each other.
+// for as long as it covers nothing there, so tags do not hop around while bodies pass each other. Where there is no room
+// at all a small body goes without.
 void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory) {
     float x, y, depth;
     const CameraMatrices& cam = d.camera();
@@ -148,7 +174,7 @@ void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tra
     const float limb = tracked ? r + d.dp(9) : r * 0.7071f;
     struct Place { float side, ax, ay, ex, ey; };
     auto place = [&](int k) {
-        const float side = k & 1 ? -outward : outward, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(k & 4 ? 30 : 12);
+        const float side = k & 1 ? -outward : outward, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(float(12 + 18 * (k >> 2)));
         const float ax = x + side * limb, ay = y + up * limb;
         return Place{side, ax, ay, ax + side * reach, ay + up * reach};
     };
@@ -166,13 +192,15 @@ void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tra
     auto cost = [&](int k) {
         return tags.clear(boxOf(place(k))) ? 0 : tags.clear(boxOf(pushed(k))) ? 1 : tags.fits(boxOf(place(k))) ? 2 : 3;
     };
-    int pick = memory ? *memory & 7 : 0;
-    if (int best = cost(pick); best > 1)
-        for (int k = 0; k < 8; ++k)
+    int pick = memory ? *memory & 15 : 0, best = cost(pick);
+    if (best > 1)
+        for (int k = 0; k < 16; ++k)
             if (const int c = cost(k); c < best) {
                 best = c;
                 pick = k;
             }
+    // Two names on each other tell less than one.
+    if (best > 2 && !tracked && !earth) return;
     if (memory) *memory = uint8_t(pick);
     const Place p = pushed(pick);
     tags.take(boxOf(p));
@@ -191,7 +219,8 @@ void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tra
     }
 }
 
-void gridNumbers(DrawList& d) {
+// Only where nothing else is written: what a planet is called matters more, and every tenth number is enough.
+void gridNumbers(DrawList& d, Tags& tags) {
     const Color c = rgb(0x8FA6B2, 0.9f);
     const CameraMatrices& cam = d.camera();
     float x0, y0, x1, y1, depth;
@@ -205,6 +234,9 @@ void gridNumbers(DrawList& d) {
             const float fade = std::clamp((gap / d.dp(1) - 5.0f) / 8.0f, 0.0f, 1.0f);
             if (fade <= 0.0f || (k % 2 && std::abs(k) != 5 && gap < d.dp(10))) continue;
             const std::string s = format("%s%d%s", v < 0 ? "^" : "+", std::abs(int(v)), std::abs(k) == 5 ? " R\x7F" : "");
+            const Box box = tags.boxOf({x0, y0 + d.dp(9), 0}, s, 9.0f);
+            if (!tags.fits(box)) continue;
+            tags.take(box);
             d.text(x0, y0 + d.dp(9), s, 9.0f, c.withAlpha(fade), Align::Center, 0.6f);
         }
     }
@@ -464,17 +496,9 @@ Scene sceneFromRecording(const Recorder& recorder, double time) {
     return s;
 }
 
-void paintScene(DrawList& d, const ScenePaint& p) {
+// The names of the bodies and of the rings around Earth.
+static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Scene& s = p.scene;
-    if (p.overlays & OVERLAY_GRID) gridNumbers(d);
-    if ((p.overlays & OVERLAY_TRAILS) && p.history) {
-        trails(d, p);
-        if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
-    }
-    Tags tags(d);
-    if (p.staging) approach(d, tags, p);
-    if (!(p.overlays & OVERLAY_LABELS) || !s.hasEarth()) return;
-
     // Tags lean away from Earth; Earth's own sits on the left, where the next blow does not come from.
     float x, y, depth, earthX = 0;
     d.camera().project(s.earth().pos, earthX, y, depth);
@@ -487,25 +511,45 @@ void paintScene(DrawList& d, const ScenePaint& p) {
         const float along = dot(eye, way), limit = 0.97f * s.planetRadius;
         return b.kind == ClumpKind::Earth || (along < 0 && dot(eye, eye) - along * along < limit * limit);
     };
+    auto memory = [&](size_t slot) { return p.labelMemory ? &(*p.labelMemory)[slot] : nullptr; };
+    const size_t slots = p.labelMemory ? p.labelMemory->size() - 2 : 1;  // the last two are for the rings
     size_t shown = 0;
     for (const SceneBody& b : s.bodies)
         if (!hidden(b) && shown++ < 8)
             label(d, tags, b, b.kind == ClumpKind::Earth ? earthX + 1.0f : earthX, p.trackId == b.id && b.id > 1,
-                  p.labelMemory ? &(*p.labelMemory)[b.id % p.labelMemory->size()] : nullptr);
+                  memory(b.id % slots));
     const Vec3f c = s.earth().pos;
+    // Beside the ring at some angle, on the side away from its center.
+    float cx, cy;
+    if (!d.camera().project(c, cx, cy, depth)) return;
+    auto beside = [&](const Vec3f& at) -> std::optional<Vec3f> {
+        if (!d.camera().project(at, x, y, depth)) return {};
+        return Vec3f{x, y + d.dp(y >= cy ? 13 : -13), 0};
+    };
     if ((p.overlays & OVERLAY_ROCHE) && s.roche > 0) {
         // Near the point of the ring that faces the camera, where nothing hides it.
         const Vec3f out = d.camera().eye - c;
         const float facing = std::atan2(out.y, out.x);
-        auto below = [&](float turn) {
-            d.camera().project(c + Vec3f{std::cos(facing + turn), std::sin(facing + turn), 0} * s.roche, x, y, depth);
-            return Vec3f{x, y + d.dp(14), 0};
-        };
-        tags.put({below(0), below(-0.6f), below(0.6f), below(-1.2f), below(1.2f)}, format("ROCHE %.2f R\x7F", double(s.roche)),
-                 9.5f, kAmber);
+        tags.putAround([&](float turn) { return beside(c + Vec3f{std::cos(facing + turn), std::sin(facing + turn), 0} * s.roche); },
+                       format("ROCHE %.2f R\x7F", double(s.roche)), 9.5f, kAmber, memory(slots));
     }
-    if ((p.overlays & OVERLAY_ESCAPE) && p.escapeRadius > 0 && d.camera().project(c + d.camera().up * p.escapeRadius, x, y, depth))
-        tags.put({{x, y + d.dp(14), 0}, {x, y - d.dp(12), 0}}, "ESCAPE " + speedText(kEscapeSpeed), 9.5f, kBlue);
+    if ((p.overlays & OVERLAY_ESCAPE) && p.escapeRadius > 0) {
+        const Vec3f right = d.camera().right, up = d.camera().up;
+        tags.putAround([&](float turn) { return beside(c + (up * std::cos(turn) + right * std::sin(turn)) * p.escapeRadius); },
+                       "ESCAPE " + speedText(kEscapeSpeed), 9.5f, kBlue, memory(slots + 1));
+    }
+}
+
+void paintScene(DrawList& d, const ScenePaint& p) {
+    const Scene& s = p.scene;
+    if ((p.overlays & OVERLAY_TRAILS) && p.history) {
+        trails(d, p);
+        if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
+    }
+    Tags tags(d);
+    if (p.staging) approach(d, tags, p);
+    if ((p.overlays & OVERLAY_LABELS) && s.hasEarth()) names(d, tags, p);
+    if (p.overlays & OVERLAY_GRID) gridNumbers(d, tags);
 }
 
 }  // namespace theia

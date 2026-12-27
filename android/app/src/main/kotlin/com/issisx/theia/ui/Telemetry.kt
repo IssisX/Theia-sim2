@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -94,11 +95,10 @@ private fun kindName(kind: BodyKind): String = when (kind) {
 private fun BodyList(screen: Screen) {
     val bodies = screen.state.bodies
     val trackedId = screen.state.trackedId
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Heading("Bodies, in Moons", trailing = "Tap to follow")
         OpeningList(
             bodies, 1, bodies.firstOrNull { it.id == trackedId },
-            gap = 0.dp,
             cell = { body, modifier ->
                 val tracked = body.id == trackedId
                 BodyRow(body, tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
@@ -111,7 +111,7 @@ private fun BodyList(screen: Screen) {
 /** Every hit of the recording. The time line only names those it has room for. */
 @Composable
 private fun HitList(screen: Screen) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Heading("Hits, in hours", trailing = "Tap to see one")
         for (mark in screen.state.bookmarks) {
             Line(mark.title, formatHours(mark.hours), opens = false) { screen.actions.scrubTo(mark.hours) }
@@ -127,9 +127,10 @@ private fun BodyRow(body: Body, tracked: Boolean, modifier: Modifier, onClick: (
         modifier
             .height(LineHeight)
             .clip(Corner)
-            .background(if (pressed) Ink.raised else Color.Transparent)
+            .background(if (tracked) Ink.picked else Ink.field(pressed))
             .semantics { selected = tracked }
-            .press(interaction, onClick = onClick),
+            .press(interaction, onClick = onClick)
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Canvas(Modifier.size(8.dp)) { drawCircle(kindColor(body.kind)) }

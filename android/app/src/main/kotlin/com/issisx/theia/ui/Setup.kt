@@ -2,12 +2,16 @@ package com.issisx.theia.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -36,8 +41,10 @@ import com.issisx.theia.model.AimPlane
 import com.issisx.theia.model.AimTool
 import com.issisx.theia.model.ApproachPreview
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.MoonZone
 import com.issisx.theia.model.PRESETS
-import com.issisx.theia.model.Preset
+import com.issisx.theia.model.moonZone
+import com.issisx.theia.model.noMoonBecause
 import kotlin.random.Random
 
 /** A number of the start: a slider, and one exact step per tap on either half of it. */
@@ -87,31 +94,66 @@ internal fun settings(screen: Screen): List<Setting> {
     )
 }
 
-/** How Theia hits: the one thing the start is about. */
+/** How Theia hits: where a moon forms is marked on both sliders. */
 @Composable
 internal fun Hit(screen: Screen) {
     val params = screen.state.params
     val p = screen.state.preview
     val (angle, speed) = settings(screen)
-    Column {
-        val preset = PRESETS.firstOrNull { matches(it, params) }?.name
-        Line("Start from", preset ?: if (params.custom != null) "Aimed by hand" else "My own", open = screen.memory.item == Item.PRESETS) {
-            screen.memory.toggle(Item.PRESETS)
+    val zone = moonZone(params)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.padding(top = if (screen.low) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Title("Change it", Modifier.weight(1f))
+            Button("Aim by hand", { screen.actions.setAiming(true) }, height = 28.dp)
         }
-        if (screen.memory.item == Item.PRESETS) Starts(screen, if (screen.low) 3 else 1)
+        Dial(screen, "Angle", if (p.hits) angle.text else "Misses", "", if (p.hits) Ink.text else Ink.red) {
+            Parameter(angle, it, bare = true, height = if (screen.low) 30.dp else 34.dp, knob = 9.dp, zone = zone?.angles)
+        }
+        val hitting = meets(p)
+        Dial(screen, "Speed", if (hitting) mph(p.impactSpeedKms * MPH_PER_KMS) else speed.text, if (hitting) "mph" else "") {
+            Parameter(speed, it, bare = true, height = if (screen.low) 30.dp else 34.dp, knob = 9.dp, zone = zone?.speeds)
+        }
+        MoonMark(params, zone, p.hits && zone?.holds(angle.value, speed.value) == true)
     }
-    Big(
-        screen, "Angle", if (p.hits) angle.text else "Misses",
-        // The word is longer than any angle.
-        size = if (p.hits) First else if (screen.low) Third else 46.dp,
-        color = if (p.hits) Ink.amber else Ink.red,
-        note = if (p.hits) null else "by ${fixed(p.missDistance, 1)} R⊕",
-    ) { Parameter(angle, it, bare = true, height = 38.dp, knob = 9.dp) }
-    val hitting = meets(p)
-    Big(
-        screen, if (hitting) "Speed, mph" else "Speed", if (hitting) mph(p.impactSpeedKms * MPH_PER_KMS) else speed.text, Second,
-        note = if (hitting) "${speed.text} escape speed" else "of escape speed",
-    ) { Parameter(speed, it, bare = true, height = 34.dp, knob = 7.dp) }
+}
+
+/** What the marks on the two sliders are for, and whether both knobs are in them. */
+@Composable
+private fun MoonMark(params: ImpactParams, zone: MoonZone?, inside: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (zone != null) {
+            Box(Modifier.size(18.dp, 10.dp).background(Ink.moon.copy(alpha = if (inside) 0.8f else 0.22f), CircleShape).border(1.dp, Ink.moon, CircleShape))
+        }
+        val text = when {
+            zone == null -> noMoonBecause(params).orEmpty()
+            inside -> "Both knobs are in: likely a Moon"
+            else -> "Both knobs in here make a Moon"
+        }
+        Txt(text, size = 11.sp, color = if (inside) Ink.moon else Ink.soft, maxLines = 1, shadow = true)
+    }
+}
+
+/** A value beside its name, and its slider under them, or beside them where height is short. */
+@Composable
+private fun Dial(screen: Screen, label: String, value: String, unit: String, color: Color = Ink.text, control: @Composable (Modifier) -> Unit) {
+    val words: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Txt(label, Modifier.weight(1f).padding(bottom = 3.dp), size = 13.sp, color = Ink.soft, maxLines = 1, shadow = true)
+            Txt(value, size = if (screen.low) 20.sp else 22.sp, color = color, weight = FontWeight.SemiBold, maxLines = 1, shadow = true)
+            if (unit.isNotEmpty()) Txt(unit, Modifier.padding(bottom = 3.dp), size = 12.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        }
+    }
+    if (screen.low) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            words(Modifier.width(152.dp.forWords))
+            control(Modifier.weight(1f))
+        }
+    } else {
+        Column {
+            words(Modifier.fillMaxWidth())
+            control(Modifier.fillMaxWidth())
+        }
+    }
 }
 
 /** Everything else about the start, a line each. */
@@ -139,7 +181,8 @@ internal fun RunSetup(screen: Screen) {
 }
 
 /** The start of the run on screen in a few signs. */
-internal fun crashText(screen: Screen): String = settings(screen).let { "${it[0].text}, ${it[1].text}" }
+internal fun crashText(screen: Screen): String =
+    PRESETS.find { it.fits(screen.state.params) && !screen.low }?.name ?: settings(screen).let { "${it[0].text}, ${it[1].text}" }
 
 /** Whether Theia hits. At first the planets are not there yet. */
 internal fun meets(preview: ApproachPreview) = preview.hits && preview.impactSpeedKms != 0f
@@ -148,36 +191,9 @@ internal fun meets(preview: ApproachPreview) = preview.hits && preview.impactSpe
 internal fun meetingText(preview: ApproachPreview) =
     "Off center ${fixed(preview.impactParameter, 2)}, spin ${fixed(preview.angularMomentum, 2)}× today's"
 
-internal fun matches(preset: Preset, p: ImpactParams): Boolean {
-    val q = preset.params
-    return p.custom == null && p.angleDeg == q.angleDeg && p.velocity == q.velocity &&
-        p.massRatio == q.massRatio && p.coreFraction == q.coreFraction && p.coolingBoost == q.coolingBoost &&
-        p.earthSpin == q.earthSpin && p.theiaSpin == q.theiaSpin
-}
-
-/** Ready-made courses, and the slingshot for one's own. */
 @Composable
-internal fun Starts(screen: Screen, columns: Int, modifier: Modifier = Modifier) {
-    val state = screen.state
-    val params = state.params
-    Segments(columns, modifier.fillMaxWidth()) {
-        for (preset in PRESETS) {
-            Segment(
-                preset.name, matches(preset, params),
-                // The seed and particle count are the user's own, not part of a scenario.
-                { screen.actions.setParams(preset.params.copy(seed = params.seed, particles = params.particles)) },
-                role = Role.Button,
-            )
-        }
-        Segment("Aim by hand", state.aiming || params.custom != null, {
-            screen.actions.setAiming(!state.aiming)
-            screen.memory.item = null
-        }, role = Role.Button)
-    }
-}
-
-@Composable
-internal fun Parameter(setting: Setting, modifier: Modifier = Modifier, bare: Boolean = false, height: Dp = Cell, knob: Dp = 5.dp) = setting.run {
+internal fun Parameter(setting: Setting, modifier: Modifier = Modifier, bare: Boolean = false, height: Dp = Cell, knob: Dp = 5.dp,
+    zone: ClosedFloatingPointRange<Float>? = null) = setting.run {
     ValueBar(
         label, text, name, scale.fraction(value),
         onChange = {
@@ -190,6 +206,7 @@ internal fun Parameter(setting: Setting, modifier: Modifier = Modifier, bare: Bo
         height = height,
         bare = bare,
         knob = knob,
+        zone = zone?.let { scale.fraction(it.start)..scale.fraction(it.endInclusive) },
         canStep = { scale.canStep(value, it) },
         onStep = { set(scale.step(value, it)) },
     )

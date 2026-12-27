@@ -112,7 +112,7 @@ internal fun Button(
     val pressed by interaction.collectIsPressedAsState()
     val fill = when (kind) {
         ButtonKind.PRIMARY -> if (pressed) Ink.amberPressed else Ink.amber
-        ButtonKind.QUIET -> if (pressed) Ink.raised else Color.Transparent
+        ButtonKind.QUIET -> Ink.field(pressed)
         else -> if (pressed) Ink.raised else Ink.panel
     }
     val content = when {
@@ -222,7 +222,7 @@ internal fun IconButton(
     }
 }
 
-/** Choices of which one is in force: plain words, of which the present one stands out in white on a field. */
+/** Choices of which one is in force: each on a field of its own, or nobody sees that it can be pressed. */
 @Composable
 internal fun Segments(columns: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
     FitGrid(columns, modifier, gap = 2.dp, content = content)
@@ -243,7 +243,7 @@ internal fun Segment(
         modifier
             .height(30.dp)
             .clip(Corner)
-            .background(if (selected) Ink.picked else if (pressed) Ink.line else Color.Transparent)
+            .background(if (selected) Ink.picked else Ink.field(pressed))
             .semantics { this.selected = selected }
             .press(interaction, role = role, onClick = onClick)
             .padding(horizontal = 8.dp),
@@ -266,10 +266,10 @@ internal fun Tick(label: String, on: Boolean, onClick: () -> Unit, modifier: Mod
         modifier
             .height(30.dp)
             .clip(Corner)
-            .background(if (pressed) Ink.raised else Color.Transparent)
+            .background(Ink.field(pressed))
             .semantics { selected = on }
             .press(interaction, role = Role.Checkbox, onClick = onClick)
-            .padding(end = 2.dp),
+            .padding(start = 7.dp, end = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -371,6 +371,8 @@ internal fun ValueBar(
     height: Dp = Cell,
     bare: Boolean = false,
     knob: Dp = 5.dp,
+    /** A stretch of the track that stands out. Then only that and the knob are bright, not all up to the knob. */
+    zone: ClosedFloatingPointRange<Float>? = null,
     canStep: (Int) -> Boolean = { true },
     onStep: ((Int) -> Unit)? = null,
 ) {
@@ -449,7 +451,15 @@ internal fun ValueBar(
             val thick = knob.toPx() * 0.4f
             val color = if (muted) Ink.soft else Ink.amber
             drawLine(Ink.edge, Offset(pad, y), Offset(size.width - pad, y), thick, StrokeCap.Round)
-            drawLine(color, Offset(pad, y), Offset(x, y), thick, StrokeCap.Round)
+            if (zone == null) drawLine(color, Offset(pad, y), Offset(x, y), thick, StrokeCap.Round)
+            else {
+                val (from, to) = listOf(zone.start, zone.endInclusive).map { pad + (size.width - 2 * pad) * it.coerceIn(0f, 1f) }
+                val high = knob.toPx() * 2 + 6.dp.toPx()
+                val at = Offset(from - knob.toPx(), y - high / 2)
+                val slot = Size(to - from + 2 * knob.toPx(), high)
+                drawRoundRect(Ink.moon.copy(alpha = 0.22f), at, slot, CornerRadius(high / 2))
+                drawRoundRect(Ink.moon, at, slot, CornerRadius(high / 2), style = Stroke(1.5.dp.toPx()))
+            }
             for (i in 0 until stops) {
                 val at = pad + (size.width - 2 * pad) * i / (stops - 1)
                 drawCircle(if (at <= x) color else Ink.edge, 2.5.dp.toPx(), Offset(at, y))
@@ -477,11 +487,11 @@ internal fun <T> OpeningList(
     }
 }
 
-/** A small heading above a group of controls. */
+/** The name of a group, and beside it what a tap in there does. */
 @Composable
 internal fun Heading(text: String, modifier: Modifier = Modifier, trailing: String? = null) {
     Row(modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt(text, size = 12.sp, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Title(text, Modifier.weight(1f))
         if (trailing != null) Txt(trailing, size = 11.sp, color = Ink.soft, maxLines = 1)
     }
 }
