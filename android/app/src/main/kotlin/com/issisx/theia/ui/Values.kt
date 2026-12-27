@@ -17,12 +17,15 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -30,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,12 +99,13 @@ internal fun Line(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val acts = onClick != null && !opens
     Row(
         modifier
             .fillMaxWidth()
             .height(LineHeight)
             .clip(Corner)
-            .background(if (pressed) Ink.raised else Color.Transparent)
+            .background(if (acts) Ink.field(pressed) else if (pressed) Ink.raised else Color.Transparent)
             .then(
                 if (onClick == null) Modifier
                 else Modifier.semantics(mergeDescendants = true) {
@@ -108,7 +113,8 @@ internal fun Line(
                     contentDescription = if (opens) label else "$label $value"
                     if (opens) stateDescription = value + if (open) ", open" else ", closed"
                 }.press(interaction, onClick = onClick),
-            ),
+            )
+            .padding(horizontal = if (acts) 8.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -144,14 +150,14 @@ internal fun Lines(screen: Screen, lines: List<Opening>) {
         lines, if (screen.low) columnsForWords(2) else 1, lines.firstOrNull { it.item == memory.item },
         cell = { line, modifier -> Line(line.label, line.value, modifier, open = memory.item == line.item) { memory.toggle(line.item) } },
         more = { line ->
-            // What opens at the lower end would be out of sight.
+            // What opens at the lower end, or grows there later, would be out of sight.
             val sight = remember { BringIntoViewRequester() }
-            LaunchedEffect(line.item) {
-                // It has no place before the first layout.
-                withFrameNanos {}
-                sight.bringIntoView()
+            var shown by remember { mutableStateOf(IntSize.Zero) }
+            val under = with(LocalDensity.current) { FadeHeight.toPx() }
+            LaunchedEffect(shown) {
+                if (shown != IntSize.Zero) sight.bringIntoView(Rect(0f, 0f, shown.width.toFloat(), shown.height + under))
             }
-            Box(Modifier.padding(bottom = 6.dp).bringIntoViewRequester(sight)) { line.more() }
+            Box(Modifier.padding(bottom = 6.dp).onSizeChanged { shown = it }.bringIntoViewRequester(sight)) { line.more() }
         },
     )
 }

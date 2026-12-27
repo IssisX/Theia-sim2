@@ -57,7 +57,9 @@ private fun savedAt(millis: Long): String = SimpleDateFormat("d MMM HH:mm", Loca
 internal fun RunsPage(screen: Screen) {
     if (screen.state.telemetry.mode != RunMode.STAGED) SaveButton(screen, Modifier.fillMaxWidth())
     RunList(screen)
-    Button("Night lab", { screen.memory.lab = true }, Modifier.fillMaxWidth(), icon = Glyph.MOON)
+    Choice("Night lab", "Crash after crash, by itself", false, Modifier.fillMaxWidth().padding(top = 4.dp), { screen.memory.lab = true }) {
+        Icon(Glyph.MOON, Ink.amber, 18.dp, Modifier.padding(horizontal = 6.dp))
+    }
 }
 
 private fun shownRuns(screen: Screen) =
@@ -81,7 +83,7 @@ private fun RunList(screen: Screen) {
     }
     if (picked.size == 2) Button("Compare the two", { memory.comparing = true }, Modifier.fillMaxWidth(), ButtonKind.PRIMARY)
     else if (shown.isEmpty()) Txt("No saved runs yet.", Modifier.padding(4.dp), size = 12.sp, color = Ink.soft)
-    else Heading("Saved runs", trailing = if (picked.size == 1) "Pick one more to compare" else "Tap one for more")
+    else Heading("Saved runs", trailing = if (picked.size == 1) "Pick one more" else "Tap one for more")
     val runs = shown.sortedByDescending { it.savedAtMillis }
     OpeningList(
         runs, 1, runs.firstOrNull { it.id == memory.openRun },
@@ -146,12 +148,13 @@ private fun RunRow(run: Experiment, picked: Boolean, screen: Screen, modifier: M
         modifier
             .height(RunHeight)
             .clip(Corner)
-            .background(if (pressed) Ink.raised else Color.Transparent)
+            .background(Ink.field(pressed))
             .semantics {
                 selected = picked
                 stateDescription = if (open) "Open" else "Closed"
             }
-            .press(interaction) { memory.openRun = if (open) null else run.id },
+            .press(interaction) { memory.openRun = if (open) null else run.id }
+            .padding(start = 8.dp, end = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

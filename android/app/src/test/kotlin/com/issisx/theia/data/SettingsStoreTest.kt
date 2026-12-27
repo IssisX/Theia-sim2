@@ -27,6 +27,7 @@ class SettingsStoreTest {
             seed = -9, particles = 20_000, custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f),
             earthSpin = 7.5f, theiaSpin = -3f,
         ),
+        own = ImpactParams(angleDeg = 5f, velocity = 1.82f, massRatio = 0.17f, coreFraction = 0.7f, particles = 150_000, theiaSpin = 9f),
     )
 
     @Test fun `nothing stored gives the defaults`() {

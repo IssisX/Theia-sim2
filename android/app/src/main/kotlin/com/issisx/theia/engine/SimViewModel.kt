@@ -34,6 +34,7 @@ import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.Telemetry
 import com.issisx.theia.model.ViewMode
 import com.issisx.theia.model.holdsBack
+import com.issisx.theia.model.withCrash
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -124,8 +125,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch {
             val saved = store.settings.first()
             ui.update {
-                it.copy(
-                    params = saved.lastParams, viewMode = saved.viewMode, overlays = saved.overlays,
+                it.copy(own = saved.own).withCrash(saved.lastParams).copy(
+                    viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
                     shockInside = saved.shockInside, sound = saved.sound, haptics = saved.haptics,
                 )
@@ -255,8 +256,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             hits.forget()
             haptics.rest()
             sound.rest()
-            val own = lab?.own ?: ui.value.params
-            save { it.copy(lastParams = own) }
+            val params = lab?.own ?: ui.value.params
+            save { it.copy(lastParams = params, own = ui.value.own) }
         }
     }
 
@@ -362,9 +363,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (unconfirmed == s.params || SystemClock.uptimeMillis() > confirmBy) unconfirmed = null
         ui.update {
             val aimed = unconfirmed == null && s.params != it.params  // changed by the slingshot
-            it.copy(
+            (if (!aimed) it else if (lab != null) it.copy(params = s.params) else it.withCrash(s.params)).copy(
                 telemetry = s.telemetry,
-                params = if (aimed) s.params else it.params,
                 currentExperimentId = if (aimed) null else it.currentExperimentId,
                 preview = s.preview,
                 bodies = s.bodies,
@@ -470,7 +470,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     override fun setParams(params: ImpactParams) = change {
         particlesBefore = null
-        set(params)
+        ui.update { it.withCrash(params) }
+        push(params)
     }
 
     private fun set(params: ImpactParams) {
@@ -484,7 +485,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             if (ui.value.aiming) setAiming(false)
             expect(true)
             send(Command.START)
-            save { it.copy(lastParams = ui.value.params) }
+            save { it.copy(lastParams = ui.value.params, own = ui.value.own) }
         }
     }
 

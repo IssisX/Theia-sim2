@@ -132,7 +132,7 @@ internal fun HomePage(screen: Screen) {
 /** What matters most of it. */
 @Composable
 internal fun HomeTop(screen: Screen) {
-    if (screen.state.telemetry.mode == RunMode.STAGED) Hit(screen) else Progress(screen)
+    if (screen.state.telemetry.mode == RunMode.STAGED) Crashes(screen) else Progress(screen)
 }
 
 /** All the rest of it, small. */
@@ -145,6 +145,7 @@ internal fun HomeLines(screen: Screen) {
     } else if (state.aiming) {
         AimPage(screen)
     } else {
+        Hit(screen)
         Lines(screen, setupLines(screen) + particleLine(screen) + Opening(Item.PACE, "Sim speed", paceText(state.telemetry.speed)) { LivePace(screen, Modifier) })
         if (meets(state.preview)) Txt(meetingText(state.preview), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }

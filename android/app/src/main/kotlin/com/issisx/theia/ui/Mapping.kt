@@ -47,7 +47,8 @@ internal class Scale(
 }
 
 internal val ANGLE_SCALE = Scale(ImpactParams.ANGLE) { 1f }
-internal val VELOCITY_SCALE = Scale(ImpactParams.VELOCITY) { 0.01f }
+/** Squared: between 1 and 1.2 times escape speed a hundredth matters more than at 3 times. */
+internal val VELOCITY_SCALE = Scale(ImpactParams.VELOCITY, curve = 2f) { 0.01f }
 internal val MASS_SCALE = Scale(ImpactParams.MASS_RATIO) { 0.01f }
 internal val CORE_SCALE = Scale(ImpactParams.CORE_FRACTION) { 0.01f }
 internal val SPIN_SCALE = Scale(ImpactParams.SPIN) { 0.5f }

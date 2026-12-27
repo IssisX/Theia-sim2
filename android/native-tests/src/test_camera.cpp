@@ -163,6 +163,51 @@ TEST("camera/name tags do not cover the planets") {
     CHECK_NEAR(covered, 0, 0.5);
 }
 
+TEST("camera/no text lies on another one") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    ScenarioBuilder builder;
+    Scene scene = sceneFromStaging(builder.stage(ImpactParams{}));
+    const Vec3f earth = scene.earth().pos;
+    std::array<uint8_t, 64> memory{};
+    int onto = 0, written = 0, most = 0;
+    for (const Panels& p : {kLayouts[0], kLayouts[1]})
+        for (double radius : {4.0, 12.0, 40.0})
+            for (int step = 0; step < 90; ++step) {
+                // Theia between the ring and Earth, and clumps on the ring itself.
+                scene.bodies.resize(2);
+                for (int i = 0; i < 3; ++i) {
+                    SceneBody b = scene.bodies[1];
+                    b.id = 3 + i;
+                    b.kind = ClumpKind::Clump;
+                    b.ordinal = 7 + i;
+                    b.radius = 0.2f;
+                    const float a = float(step) * 0.07f * float(i + 1) + float(i);
+                    b.pos = earth + Vec3f{std::cos(a), std::sin(a), 0} * (2.6f + 0.5f * float(i));
+                    scene.bodies.push_back(b);
+                }
+                DrawList d;
+                d.begin(lines.data(), glyphs.data(), cameraFor(p, radius).matrices(), 2.625f);
+                ScenePaint paint{scene};
+                paint.overlays = OVERLAY_LABELS | OVERLAY_ROCHE | OVERLAY_ESCAPE | OVERLAY_GRID;
+                paint.escapeRadius = 1.6f;
+                paint.labelMemory = &memory;
+                paintScene(d, paint);
+                written = int(d.glyphCount());
+                most = std::max(most, written);
+                for (int i = 0; i < written; ++i)
+                    for (int k = i + 1; k < written; ++k) {
+                        const auto &a = glyphs[i].rect, &b = glyphs[k].rect;
+                        const float across = std::min(a.x + a.z, b.x + b.z) - std::max(a.x, b.x);
+                        const float down = std::min(a.y + a.w, b.y + b.w) - std::max(a.y, b.y);
+                        onto += across > 0.6f * std::min(a.z, b.z) && down > 0.3f * std::min(a.w, b.w);
+                    }
+            }
+    std::printf("    %d letters on others, at most %d in a picture\n", onto, most);
+    CHECK(most > 80);
+    CHECK_NEAR(onto, 0, 0);
+}
+
 TEST("camera/name tags do not lie on the way of the blow") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
     std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);

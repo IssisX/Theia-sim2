@@ -74,11 +74,14 @@ internal fun Scrolling(scroll: ScrollState, modifier: Modifier = Modifier, gap: 
     }
 }
 
+/** The end of a page that goes on, where nothing can be read well. */
+internal val FadeHeight = 44.dp
+
 private val FadesOut = Modifier
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
-        val end = 44.dp.toPx()
+        val end = FadeHeight.toPx()
         drawRect(
             Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - end, endY = size.height),
             topLeft = Offset(0f, size.height - end), size = Size(size.width, end), blendMode = BlendMode.DstIn,
@@ -131,8 +134,8 @@ private fun PageTitle(screen: Screen) {
  */
 @Composable
 internal fun Nav(screen: Screen, modifier: Modifier = Modifier, onCorner: (IntOffset) -> Unit = {}) {
-    Column(modifier, horizontalAlignment = Alignment.End) {
-        for (page in listOf(Page.LOOK, Page.DATA, Page.RUNS)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.End) {
+        for (page in Page.values()) {
             NavItem(
                 screen, page,
                 Modifier.onGloballyPositioned {
@@ -165,12 +168,12 @@ private fun NavItem(screen: Screen, page: Page, modifier: Modifier) {
             .width(NavWidth.forWords)
             .height(48.dp)
             .clip(Corner)
-            .background(if (pressed) Ink.raised else Color.Transparent)
+            .background(if (open) Ink.picked else if (pressed) Ink.line else Ink.raised.copy(alpha = 0.8f))
             .semantics(mergeDescendants = true) {
                 selected = open
-                if (open) contentDescription = "Close ${page.title}"
+                if (open && page != Page.HOME) contentDescription = "Close ${page.title}"
             }
-            .press(interaction, role = Role.Tab) { screen.memory.open(page) },
+            .press(interaction, role = Role.Tab) { if (!open || page != Page.HOME) screen.memory.open(page) },
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

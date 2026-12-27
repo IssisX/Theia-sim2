@@ -33,9 +33,14 @@ internal object Ink {
     /** Solid for the one thing to press next, a line or a tick for what is set. */
     val amber = Color(0xFFF4B63F)
     val amberPressed = Color(0xFFD99F2C)
+    /** Where a moon forms. */
+    val moon = Color(0xFFC9D6DE)
     val cyan = Color(0xFF67D6F5)
     val blue = Color(0xFF6FA6FF)
     val red = Color(0xFFF2694B)
+
+    /** Behind everything that a tap does something to: what lies on no field is only there to be read. */
+    fun field(pressed: Boolean) = if (pressed) line else raised
 }
 
 internal val LocalFonts = staticCompositionLocalOf { TheiaFonts(FontFamily.SansSerif, FontFamily.Monospace) }

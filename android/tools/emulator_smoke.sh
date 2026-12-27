@@ -209,7 +209,12 @@ ended() {
 # Opens the line of the seed. Up to build 84, which an update may start from, the settings were behind a menu.
 show_seed() {
     look || true
-    if [ -n "$(center Menu)" ]; then press Menu; elif [ -z "$(center "Random seed")" ]; then press Seed "Random seed"; fi
+    if [ -n "$(center Menu)" ]; then
+        press Menu
+    elif [ -z "$(center "Random seed")" ]; then
+        if [ -z "$(center Seed)" ]; then press More Seed; fi
+        press Seed "Random seed"
+    fi
 }
 
 # Leaves the page of the saved runs.

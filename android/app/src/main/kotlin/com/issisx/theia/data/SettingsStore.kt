@@ -36,6 +36,8 @@ data class AppSettings(
     /** Particle count measured for this device; 0 = not measured yet. */
     val autoParticles: Int = 0,
     val lastParams: ImpactParams = ImpactParams(),
+    /** The last settings that were none of the ready-made crashes. */
+    val own: ImpactParams? = null,
 )
 
 private val Context.settingsData by preferencesDataStore(
@@ -67,17 +69,24 @@ private object Keys {
     val haptics = booleanPreferencesKey("haptics")
     val autoParticles = intPreferencesKey("auto_particles")
     val autoParticlesMeasured = stringPreferencesKey("auto_particles_device")
-    val angle = floatPreferencesKey("angle_deg")
-    val velocity = floatPreferencesKey("velocity")
-    val massRatio = floatPreferencesKey("mass_ratio")
-    val coreFraction = floatPreferencesKey("core_fraction")
-    val cooling = floatPreferencesKey("cooling_boost")
-    val seed = longPreferencesKey("seed")
-    val particles = intPreferencesKey("particles")
-    val earthSpin = floatPreferencesKey("earth_spin")
-    val theiaSpin = floatPreferencesKey("theia_spin")
-    val custom = listOf("x", "y", "z", "vx", "vy", "vz").map { floatPreferencesKey("custom_$it") }
 }
+
+/** Where the settings of a crash are kept. */
+private class ParamKeys(prefix: String) {
+    val angle = floatPreferencesKey("${prefix}angle_deg")
+    val velocity = floatPreferencesKey("${prefix}velocity")
+    val massRatio = floatPreferencesKey("${prefix}mass_ratio")
+    val coreFraction = floatPreferencesKey("${prefix}core_fraction")
+    val cooling = floatPreferencesKey("${prefix}cooling_boost")
+    val seed = longPreferencesKey("${prefix}seed")
+    val particles = intPreferencesKey("${prefix}particles")
+    val earthSpin = floatPreferencesKey("${prefix}earth_spin")
+    val theiaSpin = floatPreferencesKey("${prefix}theia_spin")
+    val custom = listOf("x", "y", "z", "vx", "vy", "vz").map { floatPreferencesKey("${prefix}custom_$it") }
+}
+
+private val last = ParamKeys("")
+private val own = ParamKeys("own_")
 
 /**
  * `here` names this phone and this installation of the app. The measured particle count is only good
@@ -86,8 +95,6 @@ private object Keys {
  */
 internal fun Preferences.toSettings(here: String): AppSettings {
     val fallback = AppSettings()
-    val params = fallback.lastParams
-    val launch = Keys.custom.mapNotNull { this[it] }
     return AppSettings(
         viewMode = ViewMode.entries.find { it.name == this[Keys.viewMode] } ?: fallback.viewMode,
         overlays = this[Keys.overlays]?.let(::overlaysNamed) ?: fallback.overlays,
@@ -99,22 +106,29 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         haptics = this[Keys.haptics] ?: fallback.haptics,
         autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesMeasured] == here }
             ?: fallback.autoParticles,
-        lastParams = ImpactParams(
-            angleDeg = this[Keys.angle] ?: params.angleDeg,
-            velocity = this[Keys.velocity] ?: params.velocity,
-            massRatio = this[Keys.massRatio] ?: params.massRatio,
-            coreFraction = this[Keys.coreFraction] ?: params.coreFraction,
-            coolingBoost = this[Keys.cooling] ?: params.coolingBoost,
-            seed = this[Keys.seed] ?: params.seed,
-            particles = ImpactParams.nearestChoice(this[Keys.particles] ?: params.particles),
-            custom = if (launch.size == Keys.custom.size) {
-                CustomLaunch(launch[0], launch[1], launch[2], launch[3], launch[4], launch[5])
-            } else {
-                null
-            },
-            earthSpin = this[Keys.earthSpin] ?: params.earthSpin,
-            theiaSpin = this[Keys.theiaSpin] ?: params.theiaSpin,
-        ),
+        lastParams = params(last),
+        own = if (own.angle in this) params(own) else null,
+    )
+}
+
+private fun Preferences.params(keys: ParamKeys): ImpactParams {
+    val fallback = ImpactParams()
+    val launch = keys.custom.mapNotNull { this[it] }
+    return ImpactParams(
+        angleDeg = this[keys.angle] ?: fallback.angleDeg,
+        velocity = this[keys.velocity] ?: fallback.velocity,
+        massRatio = this[keys.massRatio] ?: fallback.massRatio,
+        coreFraction = this[keys.coreFraction] ?: fallback.coreFraction,
+        coolingBoost = this[keys.cooling] ?: fallback.coolingBoost,
+        seed = this[keys.seed] ?: fallback.seed,
+        particles = ImpactParams.nearestChoice(this[keys.particles] ?: fallback.particles),
+        custom = if (launch.size == keys.custom.size) {
+            CustomLaunch(launch[0], launch[1], launch[2], launch[3], launch[4], launch[5])
+        } else {
+            null
+        },
+        earthSpin = this[keys.earthSpin] ?: fallback.earthSpin,
+        theiaSpin = this[keys.theiaSpin] ?: fallback.theiaSpin,
     )
 }
 
@@ -129,18 +143,22 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.haptics] = settings.haptics
     this[Keys.autoParticles] = settings.autoParticles
     this[Keys.autoParticlesMeasured] = here
-    val params = settings.lastParams
-    this[Keys.angle] = params.angleDeg
-    this[Keys.velocity] = params.velocity
-    this[Keys.massRatio] = params.massRatio
-    this[Keys.coreFraction] = params.coreFraction
-    this[Keys.cooling] = params.coolingBoost
-    this[Keys.seed] = params.seed
-    this[Keys.particles] = params.particles
-    this[Keys.earthSpin] = params.earthSpin
-    this[Keys.theiaSpin] = params.theiaSpin
+    write(settings.lastParams, last)
+    settings.own?.let { write(it, own) }
+}
+
+private fun MutablePreferences.write(params: ImpactParams, keys: ParamKeys) {
+    this[keys.angle] = params.angleDeg
+    this[keys.velocity] = params.velocity
+    this[keys.massRatio] = params.massRatio
+    this[keys.coreFraction] = params.coreFraction
+    this[keys.cooling] = params.coolingBoost
+    this[keys.seed] = params.seed
+    this[keys.particles] = params.particles
+    this[keys.earthSpin] = params.earthSpin
+    this[keys.theiaSpin] = params.theiaSpin
     val launch = params.custom?.run { listOf(x, y, z, vx, vy, vz) }
-    Keys.custom.forEachIndexed { i, key -> if (launch != null) this[key] = launch[i] else remove(key) }
+    keys.custom.forEachIndexed { i, key -> if (launch != null) this[key] = launch[i] else remove(key) }
 }
 
 /** Null when names were stored but none is known any more; an empty set is a valid choice. */

@@ -47,43 +47,47 @@ internal val CameraSnap.title: String
 @Composable
 internal fun LookPage(screen: Screen) {
     val state = screen.state
-    Big(screen, "Camera", state.camera?.title ?: "By hand", Second, Ink.amber) { Cameras(screen, if (screen.low) 4 else 3, it) }
-    Column {
-        Heading("Color")
-        Colors(screen, Modifier)
-    }
-    Effects(screen)
-    Column {
+    Group(if (state.camera == null) "Camera, by hand" else "Camera") { Cameras(screen, if (screen.low) 4 else 3, Modifier) }
+    Group("Color") { Colors(screen, Modifier) }
+    Group("Surface") {
         Fuzziness(screen)
-        Extras(screen)
+        Ticks(screen) {
+            Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
+            Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })
+        }
     }
+    Group("When it hits") { Effects(screen) }
+    Group("Drawn on top") { Extras(screen) }
+}
+
+/** What belongs together, under a name that stands out. */
+@Composable
+private fun Group(name: String, content: @Composable () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Title(name)
+    content()
 }
 
 @Composable
-private fun Heading(text: String) = Txt(text, size = 12.sp, color = Ink.soft, weight = FontWeight.Medium, maxLines = 1, shadow = true)
-
-@Composable
-private fun Cameras(screen: Screen, columns: Int, modifier: Modifier) = Segments(columns, modifier.padding(top = 4.dp)) {
+private fun Cameras(screen: Screen, columns: Int, modifier: Modifier) = Segments(columns, modifier.fillMaxWidth()) {
     for (snap in CameraSnap.values()) {
         Segment(snap.title, snap == screen.state.camera, { screen.actions.snapCamera(snap) }, role = Role.Button)
     }
 }
 
 @Composable
-private fun Colors(screen: Screen, modifier: Modifier) = Segments(if (screen.low) 4 else 2, modifier.fillMaxWidth().padding(top = 4.dp)) {
+private fun Colors(screen: Screen, modifier: Modifier) = Segments(if (screen.low) 4 else 2, modifier.fillMaxWidth()) {
     for (mode in ViewMode.values()) Segment(mode.title, mode == screen.state.viewMode, { screen.actions.setViewMode(mode) })
 }
 
 @Composable
 private fun Ticks(screen: Screen, content: @Composable () -> Unit) =
-    FitGrid(if (screen.low) 3 else 2, Modifier.fillMaxWidth(), gap = 0.dp, content = content)
+    FitGrid(if (screen.low) 3 else 2, Modifier.fillMaxWidth(), gap = 2.dp, content = content)
 
 /** What an impact shows and does besides moving matter. */
 @Composable
-private fun Effects(screen: Screen) = Column {
+private fun Effects(screen: Screen) {
     val state = screen.state
     val actions = screen.actions
-    Heading("When it hits")
     Ticks(screen) {
         Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
         Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
@@ -92,12 +96,10 @@ private fun Effects(screen: Screen) = Column {
     }
 }
 
-/** How particles are drawn, and what is drawn besides them. */
+/** What is drawn besides the particles. */
 @Composable
 private fun Extras(screen: Screen) = Ticks(screen) {
     val state = screen.state
-    Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
-    Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })
     for (overlay in Overlay.values()) {
         if (overlay == Overlay.SHOCKS) continue  // is with the other effects
         val on = overlay in state.overlays
