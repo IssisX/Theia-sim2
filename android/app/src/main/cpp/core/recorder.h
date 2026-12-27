@@ -18,6 +18,7 @@ struct Snapshot {
     uint64_t serial = 0;               // unique for the recorder's lifetime
     bool pinned = false;               // bookmarked: survives thinning
     bool analyzed = false;
+    bool fronts = true;                // false: from before shock fronts were noted, holds the heating instead
     bool spilled = false;              // lives in RAM because the storage had no block for it
     std::vector<Clump> clumps;
     Outcome outcome;

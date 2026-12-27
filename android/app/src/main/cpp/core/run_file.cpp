@@ -19,7 +19,8 @@ namespace {
 // Runs saved by one version of the app must open in every later one. Whatever changes below, in the snapshot
 // format or in the meaning of a value takes a new number here, and a way to read the old one.
 // 2: how fast the bodies turn. Before it, none did.
-constexpr uint32_t kVersion = 2;
+// 3: when a shock last went through a particle. Before it, the heating by viscosity stood in that place.
+constexpr uint32_t kVersion = 3;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
 constexpr uint64_t kMostInfo = uint64_t(64) << 20;
@@ -75,6 +76,7 @@ void describe(Values& v, gpu::SimState& s) {
     v.each(s.kinetic, s.internal, s.potential, s.radiated, s.radiatedLo, s.dissipated, s.dissipatedLo);
     v.each(s.angX, s.angY, s.angZ, s.momX, s.momY, s.momZ, s.shockX, s.shockY, s.shockZ, s.shockPower);
     v.each(s.peakTempK, s.peakDensity, s.maxSpeed, s.vaporMass, s.meltMass);
+    if (v.version >= 3) v(s.frontPower);
 }
 
 void describe(Values& v, Outcome& o) {
@@ -94,8 +96,16 @@ void describe(Values& v, SavedRun& r) {
     v.each(r.baseEnergy, r.energyScale, r.angularScale, r.shockScale, r.baseAngular, r.branchedAtHours, r.interval, r.playhead);
     v.size(r.bookmarks, 65536);
     for (ImpactEvent& e : r.bookmarks) v.each(e.type, e.time, e.power, e.massLunar, e.position);
+    if (v.version >= 3) {
+        v.size(r.blasts, 65536);
+        for (Blast& b : r.blasts) v.each(b.time, b.power, b.center);
+    } else {  // what a collision heated most peaked a little after the first touch
+        for (const ImpactEvent& e : r.bookmarks) r.blasts.push_back({e.time - 0.06, 0.6 * e.power, e.position});
+    }
     for (Snapshot& s : r.moments) {
         v.each(s.time, s.pinned);
+        if (v.version >= 3) v(s.fronts);
+        else s.fronts = false;
         describe(v, s.state);
         describe(v, s.outcome);
         v.size(s.clumps, kMaxClumps);

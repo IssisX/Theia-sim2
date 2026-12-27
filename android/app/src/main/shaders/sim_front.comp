@@ -1,0 +1,33 @@
+#version 460
+// Finds the shock fronts, once a cycle. The solver smears a front over a few particles. But the moment at which each of
+// them was squeezed hardest is known much better than that, and changes evenly from one to the next. So every
+// particle notes it, and the picture can draw a front that is sharp and moves evenly, however far apart the recorded
+// moments are.
+#include "sim_common.glsl"
+#include "front.glsl"
+#include "sim_squeeze.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 0) restrict buffer FrontBlock { vec4 front[]; };  // in id order: time since the
+// middle of the last front, energy it gave as far as that is not forgotten yet, power at the last look
+
+const float MEMORY = 0.08;  // code time. A front passes in less, and the next one seldom comes that soon
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= cfg.n) return;
+    float dt = st.lastCycle, power = frontPower(i);
+    if (dt <= 0.0) {  // the first cycle: a run that goes on brings along what was noted before
+        uint was = meta[i].y >> 16;
+        float age = frontAge(was);
+        front[meta[i].x] = was == 0u ? vec4(0.0) : vec4(age, frontEnergy(was) * exp(-age / MEMORY), power, 0.0);
+        return;
+    }
+    vec4 f = front[meta[i].x];
+    float both = f.z + power, more = 0.5 * both * dt;
+    f.y = f.y * exp(-dt / MEMORY) + more;
+    f.x += dt;
+    if (more > 0.0) f.x = mix(f.x, dt * (2.0 * f.z + power) / (3.0 * both), more / f.y);
+    f.z = power;
+    front[meta[i].x] = f;
+    meta[i].y = (meta[i].y & 0xFFFFu) | packFront(f.x, f.y * exp(min(f.x / MEMORY, 20.0))) << 16;
+}

@@ -17,7 +17,7 @@ void main() {
     snapData[o + 1u] = p.y;
     snapData[o + 2u] = packHalf2x16(v.xy);
     snapData[o + 3u] = packHalf2x16(v.zw);
-    snapData[o + 4u] = packHalf2x16(vec2(thermo[i].x, aux[i].w));
+    snapData[o + 4u] = packHalf2x16(vec2(thermo[i].x, 0.0)) | (meta[i].y & 0xFFFF0000u);
     vec2 oct = octEncode(surf[i].xyz);
     snapData[o + 5u] = packUnorm4x8(vec4(oct * 0.5 + 0.5, clamp(surface, 0.0, 1.0), 0.0));
 }

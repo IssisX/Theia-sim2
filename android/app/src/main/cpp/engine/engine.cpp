@@ -33,7 +33,9 @@ constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
 constexpr double kEscapeKms = 5.0;        // the escape shell marks where this speed is just enough
-constexpr double kShockLife = 3.2;        // code time a shock shell stays visible
+constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
+constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
+constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
 constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
 
@@ -273,7 +275,6 @@ bool Engine::frame(double now, int64_t showAt) {
     if (wasHidden_) {  // the world has moved on: no sliding there from where it was left
         wasHidden_ = false;
         cameraReady_ = false;
-        newsFade_ = 1;
     }
 
     Governor::Input gov;
@@ -468,8 +469,7 @@ bool Engine::animating() const {
                          (mode_ == RunMode::Staged && settleLeft_ > 0);
     return (working && !held()) || playing_ || grabbing_ || reconfigure_ || !camera_.settled() ||
            !analyzer_.idle() || gridFade_ != float((overlays_ & OVERLAY_GRID) != 0) ||
-           rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0) ||
-           newsFade_ < 1;
+           rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0);
 }
 
 void Engine::drain() {
@@ -534,6 +534,8 @@ void Engine::collect(Slot& s) {
         angularScale_ = std::max(angularScale_, length(baseAngular_));
     }
     takeSnapshots(st);
+    if (const double finished = clockOf(st) - st.cycleTime; mode_ == RunMode::Running && finished > blastWatch_.time())
+        blastWatch_.feed(finished, st.frontPower, {st.shockX, st.shockY, st.shockZ}, shockScale_, blasts_);
     if (mode_ == RunMode::Running) {
         const double level = shockLevel(st.shockPower);
         if (pulseArmed_ && level > 0.35) {
@@ -564,7 +566,6 @@ void Engine::takeAnalysis() {
     while (analyzer_.poll(r)) {
         if (r.event) {
             bookmarks_.push_back(*r.event);
-            newsFade_ = 0;
             THEIA_LOGI("%s at %.2f h, %.2f lunar masses", r.event->type == ImpactEvent::Type::PeakImpact ? "Impact" : "Collision",
                        units::hours(r.event->time), r.event->massLunar);
             recorder_.pinNearest(r.event->time);
@@ -685,6 +686,8 @@ void Engine::beginRun() {
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
     analyzer_.reset(materials_, sim_->config().particleMass);
     bookmarks_.clear();
+    blasts_.clear();
+    blastWatch_.reset();
     clumps_.clear();
     membership_.clear();
     ++membershipVersion_;
@@ -877,6 +880,8 @@ void Engine::reset() {
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
     analyzer_.reset(materials_, sim_->config().particleMass);
     bookmarks_.clear();
+    blasts_.clear();
+    blastWatch_.reset();
     clumps_.clear();
     membership_.clear();
     ++membershipVersion_;
@@ -942,6 +947,7 @@ void Engine::branchHere() {
     const double from = recorder_.endTime();
     THEIA_LOGI("Branched at %.2f h", units::hours(from));
     std::erase_if(bookmarks_, [&](const ImpactEvent& e) { return e.time > from; });
+    std::erase_if(blasts_, [&](const Blast& b) { return b.time > from; });
     continueFrom(recorder_.back());
     branchedAt_ = units::hours(from);
     mode_ = RunMode::Running;
@@ -955,14 +961,15 @@ void Engine::continueFrom(const Snapshot& at) {
     decodeSnapshot({at.words.get(), n * SNAPSHOT_WORDS}, f);
     restoreState_.posMass.resize(n);
     restoreState_.velU.resize(n);
+    restoreState_.material.resize(n);
     membership_.resize(n);
     for (size_t i = 0; i < n; ++i) {
         restoreState_.posMass[i] = {f.pos[i].x, f.pos[i].y, f.pos[i].z, sim_->config().particleMass};
         restoreState_.velU[i] = {f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
+        restoreState_.material[i] = materials_[i] | (at.fronts ? at.words[i * SNAPSHOT_WORDS + 4] & 0xFFFF0000u : 0u);
         membership_[i] = uint8_t(at.words[i * SNAPSHOT_WORDS + 5] >> 24);
     }
     restoreState_.rho = std::move(f.rho);
-    restoreState_.material = materials_;
     restoreAt_ = at.state;
     work_ = Work::Restore;
 
@@ -975,6 +982,7 @@ void Engine::continueFrom(const Snapshot& at) {
     cyclesDone_ = 0;
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
+    blastWatch_.reset(at.time, at.fronts ? at.state.frontPower : 1e30);  // runs from before that do not tell
     pacer_.reset();
     pulseArmed_ = true;
     windowStart_ = -1;  // the clock has jumped, which is no pace
@@ -1028,6 +1036,7 @@ SavedRun Engine::capture(bool present) {
     run.interval = recorder_.interval();
     if (mode_ == RunMode::Replay) run.playhead = playhead_;
     run.bookmarks = bookmarks_;
+    run.blasts = blasts_;
     run.materials = materials_;
     for (size_t i = 0; i < recorder_.size(); ++i) run.moments.push_back(recorder_[i]);
     publish();
@@ -1051,6 +1060,7 @@ void Engine::open(SavedRun run) {
     recorder_.reset(n, options_.recorder, run.interval);
     recorder_.adopt(std::move(run.moments));
     bookmarks_ = std::move(run.bookmarks);
+    blasts_ = std::move(run.blasts);
     baseEnergy_ = run.baseEnergy;
     energyScale_ = run.energyScale;
     angularScale_ = run.angularScale;
@@ -1065,7 +1075,6 @@ void Engine::open(SavedRun run) {
     if (snap_ != CameraSnap::Top && snap_ != CameraSnap::Edge && snap_ != CameraSnap::Tilt) snap(CameraSnap::Auto);
     sky_ = {};
     cameraReady_ = false;  // another world: no sliding there from the old one
-    newsFade_ = 1;
     THEIA_LOGI("Opened a run of %u particles at %.2f h", n, units::hours(recorder_.endTime()));
     publish();
 }
@@ -1114,7 +1123,6 @@ void Engine::updateScene(double dt) {
     fade(gridFade_, OVERLAY_GRID);
     fade(rocheFade_, OVERLAY_ROCHE);
     fade(escapeFade_, OVERLAY_ESCAPE);
-    newsFade_ = std::min(newsFade_ + float(dt) * 2.5f, 1.0f);
 }
 
 // What the viewer on the ground looks up to, from Earth's center: Theia until it hits, then the place where it does,
@@ -1294,6 +1302,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         const Recorder::Bracket k = recorder_.bracket(playhead_);
         u.replay.x = float(k.fraction);
         u.replay.y = float(k.duration);
+        u.mode.y |= (recorder_[k.a].fronts ? 0u : SHOWN_OLD_A) | (recorder_[k.b].fronts ? 0u : SHOWN_OLD_B);
         easingRun_ = 0;
     } else {
         // New results blend in over one cycle, unless the previous frame showed something else.
@@ -1308,20 +1317,38 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), std::sin(melt * float(kPi) * 0.5f),
                  std::min(softness_ * 2.0f, 1.0f), shine};
 
+    // Nothing before the first blast is a front.
+    const bool hit = mode_ != RunMode::Staged && !blasts_.empty() && blasts_.front().time < shownTime();
+    const bool shocks = hit && overlays_ & OVERLAY_SHOCKS;
+    double dazzle = 0;
+    for (const Blast& b : blasts_)
+        if (const double age = shownTime() - b.time; age > 0)
+            dazzle += blastStrength(b) * std::min(age / 0.03, 1.0) * std::exp(-age / kDazzled);
+    u.shock = {shocks ? 1.0f : 0.0f, hit && shockInside_ ? 0.9f : shocks ? 9.0f : 0.0f, 0.02f,
+               shocks ? float(1.0 / (1.0 + 1.5 * dazzle)) : 1.0f};
+    const float ground = float(camera_.flight());
+    if (u.quality.y < 1 && (ground > 0 || shocks))
+        u.lamps = {shocks ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     int shell = 0;
     if (escapeFade_ > 0) {
         u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};
         u.shellColor[shell++] = {0.07f * escapeFade_, 0.12f * escapeFade_, 0.24f * escapeFade_, 5.0f};
     }
-    if (overlays_ & OVERLAY_SHOCKS)
-        for (auto e = bookmarks_.rbegin(); e != bookmarks_.rend() && shell < MAX_SHELLS; ++e) {
-            const double age = shownTime() - e->time;
-            if (age < 0 || age > kShockLife) continue;
-            float f = float(std::min(1.0, age * 8.0) * std::pow(1.0 - age / kShockLife, 1.6) * eventStrength(*e));
-            if (e == bookmarks_.rbegin()) f *= newsFade_;
-            u.shell[shell] = {e->position.x, e->position.y, e->position.z, float(0.3 + 1.05 * age)};
-            u.shellColor[shell++] = {1.10f * f, 0.60f * f, 0.24f * f, 3.0f};
-        }
+    for (auto b = blasts_.rbegin(); shocks && b != blasts_.rend() && shell < MAX_SHELLS; ++b) {
+        const double age = shownTime() - b->time;
+        if (age <= 0) continue;
+        if (age > kBlastLife) break;
+        const double strength = blastStrength(*b);
+        const float jet = float(1.4 * strength * std::min(age / 0.04, 1.0) * std::exp(-age / 0.38) * (1.0 - age / kBlastLife));
+        u.shell[shell] = {b->center.x, b->center.y, b->center.z, float(kBlastBegins + kBlastSpeed * age)};
+        (&u.flash[shell / 4].x)[shell % 4] = float(3.0 * strength * std::min(age / 0.02, 1.0) * std::exp(-age / 0.10));
+        // The two bodies touch in a plane that faces Earth's center.
+        const Vec3f up = normalize(b->center - scene_.earth().pos);
+        const float s = 1.0f / (std::abs(up.x) + std::abs(up.y) + std::abs(up.z));
+        Vec3f o = up * s;
+        if (o.z < 0) o = {std::copysign(1 - std::abs(o.y), o.x), std::copysign(1 - std::abs(o.x), o.y), 0};
+        u.shellColor[shell++] = {jet, o.x, o.y, -1.0f};
+    }
     const Palette& pal = palette();
     std::copy(pal.material.begin(), pal.material.end(), u.materialColor);
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
@@ -1358,6 +1385,7 @@ void Engine::setOverlays(uint32_t mask) { overlays_ = mask; }
 void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f, 1.0f); }
 void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
 void Engine::setCutOpen(bool on) { cutOpen_ = on; }
+void Engine::setShockInside(bool on) { shockInside_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }
@@ -1541,6 +1569,8 @@ double Engine::eventStrength(const ImpactEvent& e) const {
     for (const ImpactEvent& b : bookmarks_) most = std::max(most, b.power);
     return most > 0 ? std::sqrt(e.power / most) : 0.0;
 }
+
+double Engine::blastStrength(const Blast& b) const { return std::min(std::sqrt(b.power / (0.6 * shockScale_)), 1.2); }
 
 void Engine::feel(double strength) {
     ++clockNow_.pulses;

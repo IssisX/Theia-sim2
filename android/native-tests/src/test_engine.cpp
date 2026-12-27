@@ -949,6 +949,7 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
     e.post([](Engine& g) {
         g.scrubTo(0.95);
         g.setOverlays(0);
+        g.setShockInside(false);
     });
     r.frames(400);  // the last thousandths of the camera's way there
     auto shows = [&](bool liquid, bool cut) {
@@ -980,6 +981,50 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
             CHECK(covered(cut) < covered(plain));
             CHECK(covered(cut) > 0.3 * covered(plain));
             CHECK(closes(covered(both) / covered(cut)));
+        }
+    r.done();
+}
+
+TEST("engine/shock waves and the shock inside are drawn each by itself, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) {
+        g.scrubTo(0.78);  // the front is on its way through Earth
+        g.setOverlays(0);
+        g.setShockInside(false);
+    });
+    r.frames(400);
+    auto shows = [&](bool waves, bool inside) {
+        e.post([=](Engine& g) {
+            g.setOverlays(waves ? OVERLAY_SHOCKS : 0u);
+            g.setShockInside(inside);
+        });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    auto brighter = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {  // pixels of `a`
+        size_t n = 0;
+        for (size_t i = 0; i < a.size(); i += 4) n += a[i] + a[i + 1] + a[i + 2] > b[i] + b[i + 1] + b[i + 2] + 40;
+        return n;
+    };
+    for (float softness : {0.0f, 0.5f, 1.0f})
+        for (bool cut : {false, true}) {
+            e.post([=](Engine& g) {
+                g.setSoftness(softness);
+                g.setCutOpen(cut);
+            });
+            const auto plain = shows(false, false), waves = shows(true, false), inside = shows(false, true), both = shows(true, true);
+            const size_t some = plain.size() / 4 / 400;
+            CHECK(brighter(waves, plain) > some);
+            CHECK(brighter(inside, plain) > some);
+            CHECK(brighter(both, waves) > some);   // the way through the rock is only there when it is asked for
+            CHECK(brighter(both, inside) > some);  // and flash, vapor and lit surfaces only with the waves
+            CHECK(shows(false, false) == plain);
         }
     r.done();
 }

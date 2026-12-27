@@ -1,25 +1,46 @@
 #version 460
 // Turns the grid of light that publish_common.glsl summed up into a short list of lamps, the brightest first.
 #include "particle.glsl"
+#include "blast.glsl"
 layout(local_size_x = 64) in;
 layout(std430, set = 0, binding = 7) buffer LampBlock { int lamp[]; };
 
 uint cellAt(uint c) { return LAMP_HEAD + MAX_LAMPS * LAMP_WORDS + c * LAMP_CELL_WORDS; }
+
+const uint JET_LAMPS = 12u;
+const float JET_LIGHT = 36.0;
 
 void main() {
     uint c = gl_GlobalInvocationID.x;
     const uint CELLS = uint(LAMP_CELLS * LAMP_CELLS * LAMP_CELLS);
     if (c >= CELLS) return;
     uint o = cellAt(c);
+    uint first = 0u;  // the jets of the blasts come before all others: a ring of lamps each, sweeping outward
+    for (int b = 0; b < MAX_SHELLS; ++b) {
+        if (!blastAt(b)) continue;
+        if (c < JET_LAMPS) {
+            vec3 axis = blastAxis(b), side = normalize(cross(axis, abs(axis.z) < 0.7 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+            float turn = 6.2832 * float(c) / float(JET_LAMPS);
+            vec3 at = fr.shell[b].xyz + fr.shell[b].w * 0.92 * (cos(turn) * side + sin(turn) * cross(axis, side));
+            vec3 color = vec3(1.0, 0.80, 0.56) * (JET_LIGHT / float(JET_LAMPS) * fr.shellColor[b].x * fr.shellColor[b].x);
+            uint q = LAMP_HEAD + (first + c) * LAMP_WORDS;
+            for (uint j = 0u; j < 3u; ++j) {
+                lamp[q + j] = floatBitsToInt(at[j]);
+                lamp[q + 4u + j] = floatBitsToInt(color[j]);
+            }
+        }
+        first += JET_LAMPS;
+    }
+    if (c == 0u) atomicAdd(lamp[0], int(first));
     int weight = lamp[o + 6u];  // its light in all colors
     if (weight < int(1e-4 * LAMP_UNIT)) return;
     // Its place among all of them, the same in every run, or lamps would flicker once there are too many.
-    uint k = 0u;
+    uint k = first;
     for (uint i = 0u; i < CELLS; ++i) {
         int other = lamp[cellAt(i) + 6u];
         k += uint(other > weight || (other == weight && i < c));
     }
-    if (k >= MAX_LAMPS) return;
+    if (k >= min(uint(fr.lamps.y), MAX_LAMPS)) return;
     atomicAdd(lamp[0], 1);
     vec3 color = vec3(lamp[o], lamp[o + 1u], lamp[o + 2u]) / LAMP_UNIT;
     vec3 lean = vec3(lamp[o + 3u], lamp[o + 4u], lamp[o + 5u]) / float(weight);

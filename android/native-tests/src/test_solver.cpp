@@ -155,6 +155,73 @@ TEST("solver/conservation and brute force through a 45 degree impact") {
     CHECK_VALIDATION();
 }
 
+TEST("solver/particles note the shock front when it comes through, one after the other") {
+    test::Sim s(test::Sim::defaults(16384));
+    s.start(15);
+    auto noted = [](uint32_t bits, double now, double& arrival, double& energy) {  // see front.glsl
+        const uint32_t f = bits >> 16;
+        arrival = now - double(f & 255u) / FRONT_UNITS;
+        energy = double(f >> 8) / 12.5 - 20;  // logarithm to the base 2
+        return f != 0;
+    };
+    const double contact = s.staging.approach.contactTime;
+    while (test::simTime(s.state()) < contact - 0.5) s.cycles(2);
+    const double before = s.state().frontPower;
+    double arrival, energy, peak = 0;
+    int early = 0;
+    for (const test::Meta& m : s.particles().meta) early += noted(m.bits, 0, arrival, energy) && energy > -11;
+    std::printf("    noted before the contact: %d\n", early);
+    for (gpu::SimState st = s.state(); test::simTime(st) < contact + 0.5; st = s.state()) {
+        s.cycles(2);
+        peak = std::max(peak, double(st.frontPower));
+    }
+    std::printf("    power in fronts: %.2e before the contact, %.2e at its peak\n", before, peak);
+    CHECK(early < 20);
+    CHECK_LT(before, 0.01 * peak);
+
+    // Deep in Earth it comes through later and later, away from where Theia hit, and neighbors agree on when.
+    const test::Particles p = s.particles();
+    const double now = test::simTime(s.state());
+    auto place = [&](size_t i) { return Vec3d{p.pos[i].x, p.pos[i].y, p.pos[i].z}; };
+    Vec3d center{}, first{};
+    double iron = 0, firsts = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
+    for (size_t i = 0; i < p.meta.size(); ++i)
+        if ((p.meta[i].bits & 3u) == 1u) center += place(i), ++iron;
+    center = center / iron;
+    std::vector<Vec3d> at;
+    std::vector<double> when, apart;
+    for (size_t i = 0; i < p.meta.size(); ++i)
+        if (!(p.meta[i].bits & 2u) && length(place(i) - center) < 0.6 && noted(p.meta[i].bits, now, arrival, energy) && energy > -10) {
+            at.push_back(place(i));
+            when.push_back(arrival);
+        }
+    const double n = double(at.size());
+    CHECK(n > 500);
+    if (n < 500) return;
+    std::vector<double> sorted = when;
+    std::sort(sorted.begin(), sorted.end());
+    for (size_t i = 0; i < at.size(); ++i)
+        if (when[i] <= sorted[at.size() / 20]) first += at[i], ++firsts;
+    first = first / firsts;
+    for (size_t i = 0; i < at.size(); ++i) {
+        const double d = length(at[i] - first), t = when[i];
+        sx += d; sy += t; sxx += d * d; sxy += d * t; syy += t * t;
+        size_t near = i ? 0 : 1;
+        for (size_t k = 0; k < at.size(); ++k)
+            if (k != i && length(at[k] - at[i]) < length(at[near] - at[i])) near = k;
+        apart.push_back(std::abs(when[near] - t));
+    }
+    std::nth_element(apart.begin(), apart.begin() + ptrdiff_t(apart.size() / 2), apart.end());
+    const double speed = (n * sxx - sx * sx) / (n * sxy - sx * sy);
+    const double together = (n * sxy - sx * sy) / std::sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
+    std::printf("    %.0f particles: speed of the front %.2f, correlation of way and time %.3f, neighbors %.4f apart\n", n, speed, together,
+                apart[apart.size() / 2]);
+    CHECK(together > 0.85);
+    CHECK(speed > 1.0 && speed < 3.0);
+    CHECK_LT(apart[apart.size() / 2], 0.03);
+    CHECK_VALIDATION();
+}
+
 TEST("solver/same seed gives the same bits") {
     test::Particles runs[2];
     for (test::Particles& r : runs) {

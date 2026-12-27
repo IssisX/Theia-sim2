@@ -44,7 +44,7 @@ void main() {
         vec4 pp = scratch[o + 2u], ss = scratch[o + 3u], xx = scratch[o + 4u];
         p = vec4(p.xyz + pp.xyz, max(p.w, pp.w));
         s = vec4(s.xyz + ss.xyz, max(s.w, ss.w));
-        x = vec4(max(x.x, xx.x), x.yz + xx.yz, 0.0);
+        x = vec4(max(x.x, xx.x), x.yzw + xx.yzw);
     }
     st.kinetic = e.x;
     st.internal = e.y;
@@ -54,7 +54,8 @@ void main() {
     st.shockPower = l.w;
     st.momX = p.x; st.momY = p.y; st.momZ = p.z;
     st.peakTempK = p.w;
-    if (l.w > 0.0) { st.shockX = s.x / l.w; st.shockY = s.y / l.w; st.shockZ = s.z / l.w; }
+    st.frontPower = x.w;
+    if (x.w > 0.0) { st.shockX = s.x / x.w; st.shockY = s.y / x.w; st.shockZ = s.z / x.w; }
     st.peakDensity = s.w;
     st.maxSpeed = x.x;
     st.vaporMass = x.y;

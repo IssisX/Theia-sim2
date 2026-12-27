@@ -1,15 +1,17 @@
 // Writes renderer particles and their depth keys from either source.
 #include "particle.glsl"
 layout(std430, set = 0, binding = 8) readonly buffer RampBlock { vec4 ramp[]; };
+#include "front.glsl"
 #include "look.glsl"
+#include "shock.glsl"
 layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer KeyBlock { uint depthKey[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer IndexBlock { uint depthIndex[]; };
 
-// Draw lists of the hard balls: [0, n) rock, [n, 2n) iron when the core is a layer of its own, [2n, 3n) what may throw
-// a shadow.
+// Draw lists: [0, n) hard balls of rock, [n, 2n) of iron when the core is a layer of its own, [2n, 3n) what may throw
+// a shadow, [3n, 5n) what shines in a shock, with how it moves.
 layout(std430, set = 0, binding = 4) writeonly buffer VisibleBlock { uint visible[]; };
-layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // three indexed indirect commands
+layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // an indexed indirect command each
 layout(std430, set = 0, binding = 6) buffer GroundBlock { int groundBin[]; };
 layout(std430, set = 0, binding = 7) buffer LampBlock { int lamp[]; };
 
@@ -64,8 +66,12 @@ void shine(vec3 d, Look l, float shown) {
     vec3 at = d / LAMP_CELL + 0.5 * float(LAMP_CELLS);
     if (any(lessThan(at, vec3(0.0))) || any(greaterThanEqual(at, vec3(float(LAMP_CELLS))))) return;
     float r = ballRadius(l.rho, l.iron);
-    vec3 c = thermalGlow(l).rgb * shockGain(l);
+    vec3 c = grounded() ? thermalGlow(l).rgb : vec3(0.0);  // from afar only a shock outshines the sun
     c /= 1.0 + 0.25 * max(c.r, max(c.g, c.b));  // as the balls are drawn
+    if (fr.shock.x > 0.0) {
+        vec3 s = shockGlow(l);
+        c += s * (3.0 / (1.0 + 0.25 * max(s.r, max(s.g, s.b))));
+    }
     c *= shown * r * r;
     float w = (c.r + c.g + c.b) * LAMP_UNIT;
     if (w < 1.0) return;
@@ -79,6 +85,17 @@ void shine(vec3 d, Look l, float shown) {
     atomicAdd(lamp[o + 6u], int(w));
 }
 
+// Queues what is in a shock front, wherever in a body it is, and how it moves against Earth.
+void listFront(uint i, vec3 rel, float z, vec3 dv, float loose, uint shown) {
+    if (z < fr.range.x || frontLight(shown, loose) < 0.004 || (cutOpen() && aboveCut(rel + fr.camPos.xyz) > 0.0)) return;
+    vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;
+    vec2 at = vec2(dot(rel, fr.camRight.xyz), -dot(rel, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * z;
+    if (any(greaterThan(abs(at), half_ * z + 0.2))) return;
+    uint k = 3u * fr.mode.z + atomicAdd(drawArgs[15], 6u) / 3u;
+    visible[k] = i;
+    visible[k + 1u] = packMotion(dv);
+}
+
 // Queues a particle for the sun's view unless others hide it there.
 void listShadow(uint i, vec3 d, float rho, float surface, vec3 normal, bool iron) {
     if (abs(dot(d, fr.sunRight.xyz)) > SHADOW_HALF || abs(dot(d, fr.sunUp.xyz)) > SHADOW_HALF) return;
@@ -87,44 +104,50 @@ void listShadow(uint i, vec3 d, float rho, float surface, vec3 normal, bool iron
     visible[2u * fr.mode.z + atomicAdd(drawArgs[10], 6u) / 6u] = i;
 }
 
-// `fresh`: share of the new values to show, the rest stays what the previous frame showed.
-void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, float heating, uint mat, uint phase, uint clump,
+// Fronts are noted a little before all of them has gone through. So the picture shows them this much later.
+const float FRONT_LAG = 0.05;
+
+// `front`: time since the last shock, and its energy. `fresh`: share of the new values to show, the rest stays what the
+// previous frame showed.
+void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front, uint mat, uint phase, uint clump,
              vec3 normal, float surface, float fresh) {
     // Flag matter that is leaving Earth for good.
     vec3 d = p - fr.planet.xyz;
     vec3 dv = v - fr.planetVel.xyz;
     float r = length(d);
     bool escaping = r > 1.3 * fr.planet.w && 0.5 * dot(dv, dv) > fr.planetVel.w / max(r, 1e-3);
-    vec2 a = vec2(tempK * 1e-3, length(v)), b = vec2(rho, heating);
+    vec2 a = vec2(tempK * 1e-3, length(v));
     float rim = clamp(surface, 0.0, 1.0) * 255.0;
     if (fresh < 1.0) {
         RenderParticle old = outp[i];
         h = mix(old.posH.w, h, fresh);
         a = mix(unpackHalf2x16(old.attr.x), a, fresh);
-        b = mix(unpackHalf2x16(old.attr.y), b, fresh);
+        rho = mix(lowerHalf(old.attr.y), rho, fresh);
         float was = float((old.attr.z >> 16) & 255u);
         rim = rim > was ? ceil(mix(was, rim, fresh)) : floor(mix(was, rim, fresh));  // never stops short of it
         normal = mix(octDecodeN(unpackSnorm2x16(old.attr.w)), normal / max(length(normal), 1e-6), fresh);
     }
+    uint shown = packShown(front.x - FRONT_LAG, front.y);
     outp[i].posH = vec4(p, h);
-    outp[i].attr = uvec4(packHalf2x16(a), packHalf2x16(b),
+    outp[i].attr = uvec4(packHalf2x16(a), packHalf2x16(vec2(rho, 0.0)) | shown << 16,
                          mat | (phase << 4) | (clump << 8) | (escaping ? 1u << 13 : 0u) | (uint(rim) << 16) |
                              (hashId(i) & 0xFF000000u),
                          packSnorm2x16(octEncodeN(normal)));
     vec3 rel = p - fr.camPos.xyz;
     float z = dot(rel, fr.camForward.xyz);
-    if (fr.quality.y < 1.0) listBall(i, rel, z, b.x, rim / 255.0, normal, (mat & 1u) != 0u);
+    if (fr.quality.y < 1.0) listBall(i, rel, z, rho, rim / 255.0, normal, (mat & 1u) != 0u);
+    if (fr.shock.y > 0.0) listFront(i, rel, z, dv, 1.0 - condensedShare(rho), shown);
     if (fr.quality.y > 0.0) {
         float k = clamp(log(max(z, fr.range.x) / fr.range.x) * fr.range.z, 0.0, 1.0);
         depthKey[i] = uint((1.0 - k) * 262143.0);  // ascending sort = back to front
         depthIndex[i] = i;
     }
-    if (fr.ground.w > 0.0) probeGround(d, dv, b.x);
-    if (grounded() && fr.quality.y < 1.0) {
+    if (fr.ground.w > 0.0) probeGround(d, dv, rho);
+    if (fr.lamps.x > 0.0 && (grounded() || shown != 0u)) {
         Look l = unpackLook(outp[i]);
         // In a body only the skin shines outward. A single drop shows its whole face.
-        float shown = mix(1.0, fr.groundLook.w * smoothstep(0.12, 0.32, l.surface), condensedShare(l.rho));
+        float shown = mix(1.0, 0.3 * smoothstep(0.12, 0.32, l.surface), condensedShare(l.rho));
         if (shown > 0.0) shine(d, l, shown);
-        listShadow(i, d, b.x, l.surface, normal, l.iron);
+        if (grounded()) listShadow(i, d, rho, l.surface, normal, l.iron);
     }
 }

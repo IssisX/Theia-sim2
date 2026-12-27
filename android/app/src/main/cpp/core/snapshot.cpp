@@ -29,7 +29,6 @@ void decodeSnapshot(std::span<const uint32_t> words, ParticleFrame& out) {
         out.vel[i] = {halfToFloat(w[2] & 0xFFFFu), halfToFloat(w[2] >> 16), halfToFloat(w[3] & 0xFFFFu)};
         out.u[i] = halfToFloat(w[3] >> 16);
         out.rho[i] = halfToFloat(w[4] & 0xFFFFu);
-        out.heating[i] = halfToFloat(w[4] >> 16);
     }
 }
 

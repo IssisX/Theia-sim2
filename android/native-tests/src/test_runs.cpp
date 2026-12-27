@@ -1,6 +1,7 @@
 // Saved runs on storage: what goes into the file comes out again, and a broken file is refused.
 #include <sys/resource.h>
 
+#include <algorithm>
 #include <csignal>
 #include <filesystem>
 #include <fstream>
@@ -44,11 +45,13 @@ SavedRun example(size_t moments) {
     r.playhead = 1.7;
     r.bookmarks = {{ImpactEvent::Type::PeakImpact, 0.5, v(), v(), {v(), v(), v()}},
                    {ImpactEvent::Type::Recollision, 1.5, v(), v(), {v(), v(), v()}}};
+    r.blasts = {{v(), v(), {v(), v(), v()}}, {v(), v(), {v(), v(), v()}}, {v(), v(), {v(), v(), v()}}};
     for (uint32_t i = 0; i < kParticles; ++i) r.materials.push_back(i % 4);
     for (size_t i = 0; i < moments; ++i) {
         Snapshot s;
         s.time = 0.1 * double(i) + 1e-9;
         s.pinned = i == 3;
+        s.fronts = i != 1;
         s.analyzed = true;
         s.words.reset(new uint32_t[kWords]);
         for (size_t k = 0; k < kWords; ++k) s.words[k] = uint32_t(k * 2654435761u + i);
@@ -114,9 +117,14 @@ TEST("runs/a file gives back every value and every particle, even after it was d
         const ImpactEvent &e = a.bookmarks[i], &f = b.bookmarks[i];
         CHECK(e.type == f.type && e.time == f.time && e.power == f.power && e.massLunar == f.massLunar && same(e.position, f.position));
     }
+    CHECK(b.blasts.size() == 3);
+    for (size_t i = 0; i < b.blasts.size(); ++i) {
+        const Blast &e = a.blasts[i], &f = b.blasts[i];
+        CHECK(e.time == f.time && e.power == f.power && same(e.center, f.center));
+    }
     for (size_t i = 0; i < b.moments.size(); ++i) {
         const Snapshot &s = a.moments[i], &t = b.moments[i];
-        CHECK(s.time == t.time && s.pinned == t.pinned && t.analyzed && !t.spilled && sameWords(s, t));
+        CHECK(s.time == t.time && s.pinned == t.pinned && s.fronts == t.fronts && t.analyzed && !t.spilled && sameWords(s, t));
         CHECK(std::memcmp(&s.outcome, &t.outcome, sizeof s.outcome) == 0);
         CHECK(s.clumps.size() == t.clumps.size());
         for (size_t c = 0; c < t.clumps.size(); ++c) CHECK(same(s.clumps[c], t.clumps[c]));
@@ -195,39 +203,66 @@ TEST("runs/a full phone is told apart from a broken one, and nothing is left beh
     CHECK(fs::is_empty(folder.path));
 }
 
-TEST("runs/a file from before planets could turn still opens") {
+// The file as an older version of the app has written the run: without the values that came later.
+std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
+    constexpr size_t kHeader = 56;
+    auto at = [&](size_t offset, auto& v, bool put) {
+        if (put) std::memcpy(file.data() + offset, &v, sizeof v);
+        else std::memcpy(&v, file.data() + offset, sizeof v);
+    };
+    uint64_t count, firstBlock;
+    at(24, count, false);
+    at(32, firstBlock, false);
+    std::vector<double> values(count);
+    std::memcpy(values.data(), file.data() + kHeader, count * sizeof(double));
+    auto drop = [&](double first, int before, size_t howMany) {  // every value is there only once
+        const auto it = std::find(values.begin(), values.end(), first);
+        CHECK(it != values.end());
+        if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
+    };
+    drop(a.blasts[0].time, 1, 1 + 5 * a.blasts.size());
+    for (const Snapshot& s : a.moments) {
+        drop(s.state.frontPower, 0, 1);
+        drop(s.state.timeHi, 1, 1);  // whether fronts were noted
+    }
+    if (version < 2) drop(a.params.targetSpin, 0, 2);
+    file.replace(kHeader, count * sizeof(double) + kParticles,
+                 std::string(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(double)) +
+                     file.substr(kHeader + count * sizeof(double), kParticles) +
+                     std::string((count - values.size()) * sizeof(double), '\0'));
+    count = values.size();
+    const size_t bytes = count * sizeof(double) + kParticles;
+    CHECK(kHeader + bytes <= firstBlock);
+    uint64_t sum = checksum(file.data() + kHeader, bytes);
+    at(8, version, true);
+    at(24, count, true);
+    at(48, sum, true);
+    return file;
+}
+
+TEST("runs/files of every older version still open") {
     const Folder folder;
     std::atomic<float> progress;
     const SavedRun a = example(3);
     CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
     std::ifstream in(folder.file(), std::ios::binary);
-    std::string file((std::istreambuf_iterator<char>(in)), {});
-    // Version 1 is the same without the two rates, which come after the 16 other values of the setup.
-    constexpr size_t kHeader = 56, kRates = kHeader + 16 * sizeof(double), kGone = 2 * sizeof(double);
-    auto at = [&](size_t offset, auto& v, bool put) {
-        if (put) std::memcpy(file.data() + offset, &v, sizeof v);
-        else std::memcpy(&v, file.data() + offset, sizeof v);
-    };
-    uint32_t version = 1;
-    uint64_t values, firstBlock;
-    at(24, values, false);
-    at(32, firstBlock, false);
-    const size_t end = kHeader + values * sizeof(double) + kParticles;
-    CHECK(end < firstBlock);
-    file.insert(end, kGone, '\0');
-    file.erase(kRates, kGone);
-    values -= 2;
-    uint64_t sum = checksum(file.data() + kHeader, end - kGone - kHeader);
-    at(8, version, true);
-    at(24, values, true);
-    at(48, sum, true);
-    std::ofstream(folder.file("old"), std::ios::binary) << file;
-
-    SavedRun b;
-    CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
-    CHECK(b.params.targetSpin == 0 && b.params.impactorSpin == 0);
-    CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
-    CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
+    const std::string file((std::istreambuf_iterator<char>(in)), {});
+    for (const uint32_t version : {1u, 2u}) {
+        std::ofstream(folder.file("old"), std::ios::binary) << olderFile(file, version, a);
+        SavedRun b;
+        CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
+        // 1: from before planets could turn.
+        CHECK(b.params.targetSpin == (version < 2 ? 0 : a.params.targetSpin));
+        CHECK(b.params.impactorSpin == (version < 2 ? 0 : a.params.impactorSpin));
+        CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
+        CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
+        CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
+        // 2: from before shock fronts were noted. A blast for every hit that was marked.
+        for (const Snapshot& s : b.moments) CHECK(!s.fronts && s.state.frontPower == 0);
+        CHECK(b.blasts.size() == 2);
+        for (size_t i = 0; i < b.blasts.size(); ++i)
+            CHECK(std::abs(b.blasts[i].time - a.bookmarks[i].time) < 0.1 && same(b.blasts[i].center, a.bookmarks[i].position));
+    }
 }
 
 TEST("runs/damaged and foreign files are refused") {

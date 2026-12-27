@@ -6,16 +6,17 @@ vec4 sampleRamp(int row, float x) {
 }
 
 struct Look {
-    float tempK, rho, heating, surface;
+    float tempK, rho, surface;
+    uint shock;  // see packShown()
     uint material, clump;
     bool iron, escaping;
 };
 Look unpackLook(RenderParticle p) {
-    vec2 a = unpackHalf2x16(p.attr.x), b = unpackHalf2x16(p.attr.y);
+    vec2 a = unpackHalf2x16(p.attr.x);
     Look l;
     l.tempK = a.x * 1000.0;
-    l.rho = b.x;
-    l.heating = b.y;
+    l.rho = lowerHalf(p.attr.y);
+    l.shock = p.attr.y >> 16;
     l.surface = float((p.attr.z >> 16) & 255u) / 255.0;
     l.material = p.attr.z & 3u;
     l.clump = (p.attr.z >> 8) & 31u;
@@ -29,5 +30,3 @@ vec4 thermalGlow(Look l) {
     vec4 bb = sampleRamp(l.iron ? RAMP_IRON : RAMP_BLACKBODY, l.tempK / RAMP_MAX_KELVIN);
     return vec4(bb.rgb * bb.w, bb.w);
 }
-// Freshly shocked matter outshines its surroundings while the front passes.
-float shockGain(Look l) { return 1.0 + 1.5 * clamp(l.heating * 0.35, 0.0, 1.5); }
