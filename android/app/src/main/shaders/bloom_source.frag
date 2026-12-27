@@ -16,7 +16,7 @@ vec3 fetch(vec2 uv) {
         c *= l * l / (l * l + 1.21) / (1.0 + 0.35 * max(l - 4.0, 0.0)) * fr.quality.z;
     }
     if (fr.shock.y > 0.0) c += 3.0 * textureLod(frontTex, uv, 0.0).rgb;
-    return c;
+    return whole(c);
 }
 void main() {
     vec2 d = vec2(dFdx(vUv.x), dFdy(vUv.y)) * 0.25;

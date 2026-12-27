@@ -23,6 +23,6 @@ void main() {
         if (opacity > 1e-3) cover += max(vLight.w - textureLod(depthTex, vAt.zw, 0.0).r / opacity, 0.0) * opacity * soft;
     }
     float w = t * t * t * exp(-fr.shock.y * cover);
-    if (vStreak.y > 0.0) w *= pow(1.0 - back / vStreak.y, 1.5);
+    if (vStreak.y > 0.0) w *= pow(max(1.0 - back / vStreak.y, 0.0), 1.5);  // x / x may be more than 1 on a phone
     outColor = vec4(vLight.rgb, vStreak.x) * w;
 }
