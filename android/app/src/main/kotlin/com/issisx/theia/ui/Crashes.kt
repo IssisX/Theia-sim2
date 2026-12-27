@@ -44,7 +44,10 @@ internal fun Crashes(screen: Screen) {
         screen.actions.setParams(it.copy(seed = params.seed, particles = params.particles))
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Title("Pick a crash")
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Title("Pick a crash")
+            Txt("and what a test left", Modifier.padding(bottom = 1.dp), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        }
         ChoiceGrid(PRESETS + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
             if (preset != null) {
                 Choice(preset.name, preset.outcome, preset.fits(params), modifier, { take(preset.params) }) { HitPicture(preset.params, screen.low) }
@@ -56,11 +59,12 @@ internal fun Crashes(screen: Screen) {
     }
 }
 
-private fun ownText(own: ImpactParams?): String = when {
+/** Says where the crash lies, not what will come of it. */
+internal fun ownText(own: ImpactParams?): String = when {
     own == null -> "Move a slider"
     own.custom != null -> "Aimed by hand"
-    moonZone(own)?.holds(own.angleDeg, own.velocity) == true -> "Likely a Moon"
-    else -> "Likely no Moon"
+    moonZone(own)?.holds(own.angleDeg, own.velocity) == true -> "In the Moon range"
+    else -> "Outside the Moon range"
 }
 
 @Composable

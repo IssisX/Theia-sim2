@@ -83,10 +83,12 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   On the cover screen the same page lies below the picture. Dragging a slider sets it; in the setup a tap on its left or
   right half moves it one step. A page that goes on below what fits has a button "More" at its foot. Speeds are in miles
   per hour.
-- **Ready-made crashes** differ in how they end: a Moon, two worlds that part, nothing left in orbit. As soon as a slider
+- **Ready-made crashes** differ in how they end: a Moon, two worlds that part, nothing left in orbit. Under each stands what
+  one test of it left. As soon as a slider
   moves, "My own" holds what it was moved to, also after a restart, so trying another crash costs nothing. The sliders
-  for angle and speed carry a mark where a Moon's mass or more stays in orbit. It moves with Theia's mass and comes from
-  122 crashes of 10,000 particles over 14 hours; where no Moon is to be expected, the page says why.
+  for angle and speed carry a mark, the Moon range: with both knobs in it, every crash tried left a Moon's mass or more in
+  orbit. It moves with Theia's mass and comes from 122 crashes of 10,000 particles over 14 hours. It is no forecast:
+  other seeds and more particles can end differently, and outside of it some crashes leave a Moon's mass too.
 - **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
   the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
 - **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
@@ -143,7 +145,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Checked | Result |
 | --- | --- |
 | 104 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
-| 97 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 98 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |

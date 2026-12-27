@@ -6,7 +6,7 @@ data class Preset(val name: String, val outcome: String, val params: ImpactParam
     fun fits(other: ImpactParams): Boolean = params == other.copy(seed = params.seed, particles = params.particles)
 }
 
-/** What comes of them is measured: 10,000 particles for 14 hours. */
+/** What comes of them is what one test of each came to, with 10,000 particles after 14 hours. */
 val PRESETS = listOf(
     Preset("Makes a Moon", "1.7 Moons in orbit", ImpactParams()),
     Preset("Hit and run", "Theia gets away", ImpactParams(angleDeg = 60f, velocity = 1.35f, massRatio = 0.18f)),
@@ -19,7 +19,7 @@ val PRESETS = listOf(
 fun SimUiState.withCrash(params: ImpactParams): SimUiState =
     copy(params = params, own = if (PRESETS.any { it.fits(params) }) own else params)
 
-/** The angles and the speeds, over escape speed, that together leave enough in orbit for a moon. */
+/** The Moon range: angles and speeds, over escape speed, that together left a Moon's mass in orbit when they were tried. */
 class MoonZone(val angles: ClosedFloatingPointRange<Float>, val speeds: ClosedFloatingPointRange<Float>) {
     fun holds(angleDeg: Float, velocity: Float) = angleDeg in angles && velocity in speeds
 }
@@ -38,22 +38,25 @@ private val MEASURED = listOf(
     Measured(0.45f, 34f, 45f, 0.97f, 1.04f),
 )
 
-/** From this mass on, neither spin nor iron kept a Moon from forming. */
+/** From this mass on the crashes that were tried left a Moon's mass with any spin and any share of iron. */
 private const val HEAVY = 0.25f
 
-/** What keeps a Moon from forming whatever the angle and the speed, in a few words, or null if nothing does. */
-fun noMoonBecause(params: ImpactParams): String? = when {
-    params.massRatio < MEASURED.first().mass -> "Theia is too light for a Moon"
+/**
+ * Why there is no Moon range for [params], or null if there is one. The crashes that were tried like this left less than
+ * a Moon's mass; other angles and speeds were tried for the light Theia only, so it is no forecast.
+ */
+fun noRangeBecause(params: ImpactParams): String? = when {
+    params.massRatio < MEASURED.first().mass -> "No Moon range at this mass"
     params.massRatio >= HEAVY -> null
-    params.earthSpin <= -3f -> "Earth spins against it: no Moon"
-    params.theiaSpin >= 7f -> "Theia spins too fast for a Moon"
-    params.coreFraction >= 0.65f -> "Too much iron for a Moon"
+    params.earthSpin <= -3f -> "No Moon range at this spin"
+    params.theiaSpin >= 7f -> "No Moon range at this spin"
+    params.coreFraction >= 0.65f -> "No Moon range at this iron share"
     else -> null
 }
 
-/** Where a Moon can be expected with a Theia as heavy as in [params], or null if there is no such place. */
+/** The Moon range for a Theia as heavy as in [params], or null if there is none. Outside of it nothing is claimed. */
 fun moonZone(params: ImpactParams): MoonZone? {
-    if (noMoonBecause(params) != null) return null
+    if (noRangeBecause(params) != null) return null
     val mass = params.massRatio.coerceAtMost(MEASURED.last().mass)
     val next = MEASURED.indexOfFirst { it.mass >= mass }
     val b = MEASURED[next]

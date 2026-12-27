@@ -1,5 +1,6 @@
 package com.issisx.theia.model
 
+import com.issisx.theia.ui.ownText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -63,6 +64,12 @@ class CrashesTest {
         assertTrue("$inside", inside >= 10)
     }
 
+    @Test fun `outside the marks nothing is promised, because some crashes there leave a Moon's mass too`() {
+        val graze = ImpactParams(angleDeg = 52f, velocity = 1f, massRatio = 0.13f)
+        assertTrue("52 1 2.46" in measured.getValue(graze.massRatio))
+        assertEquals("Outside the Moon range", ownText(graze))
+    }
+
     /** The same for spins and iron, all at 43 degrees and 1.02 times escape speed. */
     private val spunOrIron = listOf(
         ImpactParams(massRatio = 0.13f, coreFraction = 0.1f) to 1.51f,
@@ -88,9 +95,9 @@ class CrashesTest {
         ImpactParams(massRatio = 0.25f, theiaSpin = 9f) to 1.35f,
     )
 
-    @Test fun `a spin or an iron core that kept the Moon away is named, no other is`() {
+    @Test fun `there is no Moon range for a spin or an iron core that left less than a Moon's mass`() {
         for ((params, orbit) in spunOrIron) {
-            assertEquals("$params", orbit < 1f, noMoonBecause(params) != null)
+            assertEquals("$params", orbit < 1f, noRangeBecause(params) != null)
             assertEquals("$params", orbit >= 1f, moonZone(params)?.holds(43f, 1.02f) == true)
         }
     }

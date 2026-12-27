@@ -44,7 +44,7 @@ import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.MoonZone
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.moonZone
-import com.issisx.theia.model.noMoonBecause
+import com.issisx.theia.model.noRangeBecause
 import kotlin.random.Random
 
 /** A number of the start: a slider, and one exact step per tap on either half of it. */
@@ -125,9 +125,9 @@ private fun MoonMark(params: ImpactParams, zone: MoonZone?, inside: Boolean) {
             Box(Modifier.size(18.dp, 10.dp).background(Ink.moon.copy(alpha = if (inside) 0.8f else 0.22f), CircleShape).border(1.dp, Ink.moon, CircleShape))
         }
         val text = when {
-            zone == null -> noMoonBecause(params).orEmpty()
-            inside -> "Both knobs are in: likely a Moon"
-            else -> "Both knobs in here make a Moon"
+            zone == null -> noRangeBecause(params).orEmpty()
+            inside -> "Both in the Moon range"
+            else -> "Moon range: both knobs in here"
         }
         Txt(text, size = 11.sp, color = if (inside) Ink.moon else Ink.soft, maxLines = 1, shadow = true)
     }
