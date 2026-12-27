@@ -52,6 +52,27 @@ TEST("recorder/thinning keeps first, last and pinned within the budget") {
     CHECK(pinned == 2);
 }
 
+TEST("recorder/the moments of a hit stay as close as they were, but never take all the room") {
+    Recorder r;
+    r.reset(kParticles, {96 * kBlock}, 1);
+    for (int i = 0; i < 1000; ++i) {
+        append(r, i);
+        if (i >= 20 && i < 30) r.pinSince(18);
+    }
+    CHECK(r.bytes() <= 96 * kBlock);
+    for (double t = 18; t < 30; ++t) CHECK(r[r.indexAt(t)].time == t);
+    r.reset(kParticles, {96 * kBlock}, 1);
+    for (int i = 0; i < 1000; ++i) {
+        append(r, i);
+        r.pinSince(0);
+        CHECK(r.bytes() <= 96 * kBlock);
+    }
+    size_t pinned = 0;
+    for (size_t i = 0; i < r.size(); ++i) pinned += r[i].pinned;
+    CHECK(pinned == 32 && r.endTime() == 999);
+    for (size_t i = 1; i < r.size(); ++i) CHECK(r[i].time - r[i - 1].time <= 2 * r.interval());
+}
+
 TEST("recorder/bracket, indexAt, find and truncate") {
     Recorder r;
     r.reset(kParticles, {64 * kBlock}, 1.0);

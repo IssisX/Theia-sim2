@@ -155,6 +155,114 @@ TEST("solver/conservation and brute force through a 45 degree impact") {
     CHECK_VALIDATION();
 }
 
+TEST("solver/particles note the shock front when it comes through, one after the other") {
+    test::Sim s(test::Sim::defaults(16384));
+    s.start(15);
+    const double contact = s.staging.approach.contactTime;
+    while (test::simTime(s.state()) < contact - 0.5) s.cycles(2);
+    const double before = s.state().frontPower;
+    double peak = 0;
+    int early = 0;
+    for (const test::Meta& m : s.particles().meta) early += test::notedFront(m.bits).any && test::notedFront(m.bits).energy > -11;
+    std::printf("    noted before the contact: %d\n", early);
+    for (gpu::SimState st = s.state(); test::simTime(st) < contact + 0.5; st = s.state()) {
+        s.cycles(2);
+        peak = std::max(peak, double(st.frontPower));
+    }
+    std::printf("    power in fronts: %.2e before the contact, %.2e at its peak\n", before, peak);
+    CHECK(early < 20);
+    CHECK_LT(before, 0.01 * peak);
+
+    // Deep in Earth it comes through later and later, away from where Theia hit, and neighbors agree on when.
+    const test::Particles p = s.particles();
+    const double now = test::simTime(s.state());
+    auto place = [&](size_t i) { return Vec3d{p.pos[i].x, p.pos[i].y, p.pos[i].z}; };
+    Vec3d center{}, first{};
+    double iron = 0, firsts = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
+    for (size_t i = 0; i < p.meta.size(); ++i)
+        if ((p.meta[i].bits & 3u) == 1u) center += place(i), ++iron;
+    center = center / iron;
+    std::vector<Vec3d> at;
+    std::vector<double> when, apart;
+    for (size_t i = 0; i < p.meta.size(); ++i)
+        if (const test::NotedFront f = test::notedFront(p.meta[i].bits);
+            !(p.meta[i].bits & 2u) && length(place(i) - center) < 0.6 && f.any && f.energy > -10) {
+            at.push_back(place(i));
+            when.push_back(now - f.age);
+        }
+    const double n = double(at.size());
+    CHECK(n > 500);
+    if (n < 500) return;
+    std::vector<double> sorted = when;
+    std::sort(sorted.begin(), sorted.end());
+    for (size_t i = 0; i < at.size(); ++i)
+        if (when[i] <= sorted[at.size() / 20]) first += at[i], ++firsts;
+    first = first / firsts;
+    for (size_t i = 0; i < at.size(); ++i) {
+        const double d = length(at[i] - first), t = when[i];
+        sx += d; sy += t; sxx += d * d; sxy += d * t; syy += t * t;
+        size_t near = i ? 0 : 1;
+        for (size_t k = 0; k < at.size(); ++k)
+            if (k != i && length(at[k] - at[i]) < length(at[near] - at[i])) near = k;
+        apart.push_back(std::abs(when[near] - t));
+    }
+    std::nth_element(apart.begin(), apart.begin() + ptrdiff_t(apart.size() / 2), apart.end());
+    const double speed = (n * sxx - sx * sx) / (n * sxy - sx * sy);
+    const double together = (n * sxy - sx * sy) / std::sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
+    std::printf("    %.0f particles: speed of the front %.2f, correlation of way and time %.3f, neighbors %.4f apart\n", n, speed, together,
+                apart[apart.size() / 2]);
+    CHECK(together > 0.85);
+    CHECK(speed > 1.0 && speed < 3.0);
+    CHECK_LT(apart[apart.size() / 2], 0.03);
+
+    // Two units of time later hardly anyone has forgotten it, unless another one came through.
+    std::vector<uint8_t> struck(p.meta.size());
+    for (const test::Meta& m : p.meta) struck[m.id] = test::notedFront(m.bits).any;
+    while (test::simTime(s.state()) < now + 2) s.cycles(2);
+    double all = 0, still = 0;
+    for (const test::Meta& m : s.particles().meta)
+        if (struck[m.id]) all += 1, still += test::notedFront(m.bits).any;
+    std::printf("    %.1f %% of %.0f still note a front after two more units of time\n", 100 * still / all, all);
+    CHECK(still > 0.999 * all);
+    CHECK_VALIDATION();
+}
+
+TEST("solver/the places of the heating and of the shock fronts are told apart") {
+    test::Sim s(test::Sim::defaults(8192));
+    s.start(6);
+    const double contact = s.staging.approach.contactTime;
+    double farthest = 0;
+    for (const double after : {0.1, 0.3, 0.8}) {
+        while (test::simTime(s.state()) < contact + after) s.cycles(1);
+        const gpu::SimState st = s.state();
+        const test::Particles p = s.particles();
+        Vec3d heated{}, squeezed{};
+        double heat = 0, front = 0;
+        for (size_t i = 0; i < p.pos.size(); ++i) {
+            const Vec3d x{p.pos[i].x, p.pos[i].y, p.pos[i].z};
+            const double m = p.pos[i].w, rho = p.thermo[i].x, h = std::max(double(p.aux[i].w), 0.0) * m;
+            // As in sim_squeeze.glsl.
+            const double squeeze = std::max(-double(p.aux[i].z), 0.0), pressure = std::max(double(p.thermo[i].y), 0.0) * rho * rho;
+            const double t = std::clamp((pressure - 0.005) / 0.010, 0.0, 1.0);
+            const double f = m * squeeze * std::min(p.pred[i].w * std::abs(double(p.thermo[i].z)) * squeeze, pressure / rho) * t * t * (3 - 2 * t);
+            heated += x * h;
+            squeezed += x * f;
+            heat += h;
+            front += f;
+        }
+        heated = heated / heat;
+        squeezed = squeezed / front;
+        CHECK_NEAR(st.shockPower, heat, 1e-3 * heat);
+        CHECK_NEAR(st.frontPower, front, 1e-3 * front);
+        CHECK_LT(length(Vec3d{st.shockX, st.shockY, st.shockZ} - heated), 1e-3);
+        CHECK_LT(length(Vec3d{st.frontX, st.frontY, st.frontZ} - squeezed), 1e-3);
+        farthest = std::max(farthest, length(heated - squeezed));
+    }
+    std::printf("    up to %.2f Earth radii apart\n", farthest);
+    CHECK(farthest > 0.05);
+    CHECK_VALIDATION();
+}
+
 TEST("solver/same seed gives the same bits") {
     test::Particles runs[2];
     for (test::Particles& r : runs) {

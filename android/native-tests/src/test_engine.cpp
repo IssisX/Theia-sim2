@@ -210,6 +210,14 @@ double meanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
     return a.size() == b.size() ? sum / double(a.size()) : 255;
 }
 
+// The same moment in the same look, drawn twice. Two balls can lie at exactly the same depth in a dot, and which one
+// shows there is up to the order the GPU lists them in, which is never the same. With its glow that is a hundred dots.
+bool samePicture(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    size_t different = 0;
+    for (size_t i = 0; i < a.size(); i += 4) different += std::memcmp(&a[i], &b[i], 4) != 0;
+    return a.size() == b.size() && different < a.size() / 4 / 100;
+}
+
 // Out of the engine, through a file that is gone before the run is used, as if the app had been closed in between.
 SavedRun throughFile(Rig& r) {
     SavedRun run;
@@ -230,6 +238,54 @@ void open(Rig& r, const SavedRun& run) {
 }
 
 }  // namespace
+
+TEST("engine/going on from the middle of a hit takes back what came later and counts it once") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    auto blasts = [&] {
+        std::vector<Blast> b;
+        e.post([&](Engine& g) { b = g.capture(false).blasts; });
+        r.step();
+        return b;
+    };
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    const std::vector<Blast> first = blasts();
+    CHECK(first.size() == 1);
+    if (first.size() != 1) return;
+    std::printf("    a blast from %.3f h, strongest at %.3f h\n", units::hours(first[0].time), units::hours(first[0].peak));
+    size_t rising = 0;
+    for (size_t i = 0; i < e.recorder().size(); ++i) {
+        const Snapshot& s = e.recorder()[i];
+        rising += s.time > first[0].time && s.time < first[0].peak;
+        CHECK(s.pinned == (s.time >= first[0].time - 0.15 && s.time < first[0].time + 1.0));
+    }
+    // On its way up, at its peak, and well before it began. The first time the run comes from a file.
+    open(r, throughFile(r));
+    for (const double at : {0.5 * (first[0].time + first[0].peak), first[0].peak, first[0].time - 0.3}) {
+        e.post([=](Engine& g) { g.scrubTo(units::hours(at)); });
+        r.frames(2);
+        e.post([](Engine& g) { g.branchHere(); });
+        std::vector<Blast> now = blasts();
+        const double from = e.recorder().endTime();
+        CHECK(now.size() == (at > first[0].time));
+        for (const Blast& b : now) CHECK(b.time < from && b.peak <= from);
+        CHECK(r.runTo(1.0));
+        now = blasts();
+        CHECK(now.size() == 1);
+        if (now.empty()) return;
+        std::printf("    on from %.3f h: %zu, from %.3f h, strongest at %.3f h, %.3f of the first power\n", units::hours(from), now.size(),
+                    units::hours(now[0].time), units::hours(now[0].peak), now[0].power / first[0].power);
+        CHECK_NEAR(now[0].time, first[0].time, 0.03);
+        CHECK_NEAR(now[0].power, first[0].power, 0.2 * first[0].power);
+        for (size_t i = 0; i < e.recorder().size(); ++i) CHECK(now[0].power >= e.recorder()[i].state.frontPower);
+    }
+    std::printf("    %zu moments on the way up\n", rising);
+    CHECK(rising > 0);
+    r.done();
+}
 
 TEST("engine/a saved run opens as it was left, whatever the app was doing, and goes on") {
     Rig a;
@@ -595,7 +651,7 @@ TEST("engine/standing on Earth shows Theia over the horizon, rides with the rock
     rested();
     CHECK(theia(x, y));
     e.post([](Engine& g) { g.snap(CameraSnap::Tilt); });
-    CHECK(rested() == orbit);
+    CHECK(samePicture(rested(), orbit));
     r.done();
 }
 
@@ -949,6 +1005,7 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
     e.post([](Engine& g) {
         g.scrubTo(0.95);
         g.setOverlays(0);
+        g.setShockInside(false);
     });
     r.frames(400);  // the last thousandths of the camera's way there
     auto shows = [&](bool liquid, bool cut) {
@@ -972,14 +1029,83 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
                 g.setSoftness(softness);
             });
             const auto plain = shows(false, false), liquid = shows(true, false), cut = shows(false, true), both = shows(true, true);
-            CHECK(shows(false, false) == plain);
-            CHECK((liquid == plain) == (softness == 1.0f));  // where only glow is left, there are no balls to close
-            CHECK((both == cut) == (softness == 1.0f));
+            CHECK(samePicture(shows(false, false), plain));
+            CHECK(samePicture(liquid, plain) == (softness == 1.0f));  // where only glow is left, there are no balls to close
+            CHECK(samePicture(both, cut) == (softness == 1.0f));
             // The skin closes the gaps between the balls and stays where they are.
             CHECK(closes(covered(liquid) / covered(plain)));
             CHECK(covered(cut) < covered(plain));
             CHECK(covered(cut) > 0.3 * covered(plain));
             CHECK(closes(covered(both) / covered(cut)));
         }
+    r.done();
+}
+
+TEST("engine/shock waves and the shock inside are drawn each by itself, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) {
+        g.scrubTo(0.78);  // the front is on its way through Earth
+        g.setOverlays(0);
+        g.setShockInside(false);
+    });
+    r.frames(400);
+    auto shows = [&](bool waves, bool inside) {
+        e.post([=](Engine& g) {
+            g.setOverlays(waves ? OVERLAY_SHOCKS : 0u);
+            g.setShockInside(inside);
+        });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    auto brighter = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {  // pixels of `a`
+        size_t n = 0;
+        for (size_t i = 0; i < a.size(); i += 4) n += a[i] + a[i + 1] + a[i + 2] > b[i] + b[i + 1] + b[i + 2] + 40;
+        return n;
+    };
+    for (float softness : {0.0f, 0.5f, 1.0f})
+        for (bool cut : {false, true}) {
+            e.post([=](Engine& g) {
+                g.setSoftness(softness);
+                g.setCutOpen(cut);
+            });
+            const auto plain = shows(false, false), waves = shows(true, false), inside = shows(false, true), both = shows(true, true);
+            const size_t some = plain.size() / 4 / 400;
+            CHECK(brighter(waves, plain) > some);
+            CHECK(brighter(inside, plain) > some);
+            CHECK(brighter(both, waves) > some);   // the way through the rock is only there when it is asked for
+            CHECK(brighter(both, inside) > some);  // and flash, vapor and lit surfaces only with the waves
+            CHECK(samePicture(shows(false, false), plain));
+        }
+
+    // Whoever comes from a file may hit Earth in its very center, which has no direction from there.
+    SavedRun run = throughFile(r);
+    CHECK(run.blasts.size() == 1);
+    if (run.blasts.empty()) return;
+    const Snapshot& at = run.moments[e.recorder().indexAt(units::fromHours(0.78))];
+    for (const Clump& c : at.clumps)
+        if (c.kind == ClumpKind::Earth) run.blasts[0].center = toFloat(c.pos);
+    run.blasts[0].time = at.time - 0.8;  // long enough ago for the vapor to reach beyond the surface
+    run.playhead = at.time;
+    open(r, run);
+    e.post([](Engine& g) {
+        g.setSoftness(0);
+        g.setCutOpen(false);
+    });
+    r.frames(400);
+    const auto plain = shows(false, false), waves = shows(true, false);
+    size_t lit = 0, missing = 0;
+    for (size_t i = 0; i < plain.size(); i += 4) {
+        const bool was = plain[i] + plain[i + 1] + plain[i + 2] > 60, is = waves[i] + waves[i + 1] + waves[i + 2] > 30;
+        lit += was;
+        missing += was && !is;
+    }
+    std::printf("    a blast in the center of Earth: %zu of %zu bright dots went dark\n", missing, lit);
+    CHECK(lit > plain.size() / 4 / 20 && missing * 100 < lit);
     r.done();
 }

@@ -36,15 +36,16 @@ void main() {
         nextStep(false);
         return;
     }
-    vec4 e = vec4(0.0), l = vec4(0.0), p = vec4(0.0), s = vec4(0.0), x = vec4(0.0);
+    vec4 e = vec4(0.0), l = vec4(0.0), p = vec4(0.0), s = vec4(0.0), x = vec4(0.0), w = vec4(0.0);
     for (uint k = 0u; k < pc.a; ++k) {
-        uint o = pc.b + k * 5u;
+        uint o = pc.b + k * 6u;
         e += scratch[o];
         l += scratch[o + 1u];
         vec4 pp = scratch[o + 2u], ss = scratch[o + 3u], xx = scratch[o + 4u];
         p = vec4(p.xyz + pp.xyz, max(p.w, pp.w));
         s = vec4(s.xyz + ss.xyz, max(s.w, ss.w));
-        x = vec4(max(x.x, xx.x), x.yz + xx.yz, 0.0);
+        x = vec4(max(x.x, xx.x), x.yzw + xx.yzw);
+        w += scratch[o + 5u];
     }
     st.kinetic = e.x;
     st.internal = e.y;
@@ -55,6 +56,8 @@ void main() {
     st.momX = p.x; st.momY = p.y; st.momZ = p.z;
     st.peakTempK = p.w;
     if (l.w > 0.0) { st.shockX = s.x / l.w; st.shockY = s.y / l.w; st.shockZ = s.z / l.w; }
+    st.frontPower = w.w;
+    if (w.w > 0.0) { st.frontX = w.x / w.w; st.frontY = w.y / w.w; st.frontZ = w.z / w.w; }
     st.peakDensity = s.w;
     st.maxSpeed = x.x;
     st.vaporMass = x.y;

@@ -39,7 +39,6 @@ struct World {
             frame.vel.push_back(toFloat(b.vel));
             frame.rho.push_back(set.mat[m & 1u].rho0);
             frame.u.push_back(0.02f);
-            frame.heating.push_back(0);
         }
     }
 };

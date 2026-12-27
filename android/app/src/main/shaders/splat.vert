@@ -3,6 +3,8 @@
 // kernel column density into opacity, so the sorted blend integrates emission and absorption
 // through the body like a ray-marched volume.
 #include "particle_color.glsl"
+#include "front.glsl"
+#include "shock.glsl"
 layout(std430, set = 0, binding = 2) readonly buffer OrderBlock { uint order[]; };
 
 layout(location = 0) out vec2 vUv;
@@ -51,7 +53,7 @@ void main() {
         }
         albedo = vec3(0.0015);
         kappa = l.iron ? 42.0 : mix(24.0, 6.5, condensed);
-        emission *= shockGain(l);
+        if (fr.shock.x > 0.0) emission += shockGlow(l);
     } else {
         // Layers and phases are drawn see-through; the gain gives back the brightness that costs.
         emission = dataColor(p, l) * (mode == VIEW_VELOCITY ? 1.0 : l.iron ? 1.6 : 1.45);

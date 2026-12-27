@@ -2,6 +2,8 @@
 // Each listed particle becomes a camera-facing square around an opaque sphere. The square sits at
 // the sphere's nearest point, so hidden balls fail the depth test before they are shaded.
 #include "particle_color.glsl"
+#include "front.glsl"
+#include "shock.glsl"
 layout(std430, set = 0, binding = 4) readonly buffer VisibleBlock { uint visible[]; };
 layout(std430, set = 0, binding = 5) readonly buffer LampBlock { int lamp[]; };
 
@@ -22,7 +24,7 @@ vec3 lampsAt(vec3 p, vec3 n, float share) {
         float facing = mix(0.35, max(dot(n, to) * inversesqrt(max(d2, 1e-6)) - 0.08, 0.0), share);
         sum += intBitsToFloat(ivec3(lamp[q + 4u], lamp[q + 5u], lamp[q + 6u])) * (facing / (d2 + 0.25 * LAMP_CELL * LAMP_CELL));
     }
-    return sum * fr.groundLook.y;
+    return sum * fr.lamps.x;
 }
 
 void main() {
@@ -39,7 +41,8 @@ void main() {
 
     vec3 glow, crust = vec3(0.0);
     if (fr.mode.x == VIEW_THERMAL) {
-        glow = thermalGlow(l).rgb * shockGain(l);
+        glow = thermalGlow(l).rgb;
+        if (fr.shock.x > 0.0) glow += shockGlow(l);
         glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));  // white-hot balls keep their shape
         crust = l.iron ? vec3(0.050, 0.075, 0.090) : vec3(0.105, 0.074, 0.058);
     } else {
@@ -48,7 +51,7 @@ void main() {
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
     float body = condensedShare(l.rho) * smoothstep(0.12, 0.32, l.surface);  // deeper down the normal is noise
     // Each triangle takes these from its first corner.
-    if (grounded() && fr.mode.x == VIEW_THERMAL && (gl_VertexIndex & 1) == 0) glow += crust * lampsAt(p.posH.xyz, n, body);
+    if (fr.lamps.x > 0.0 && fr.mode.x == VIEW_THERMAL && (gl_VertexIndex & 1) == 0) glow += crust * lampsAt(p.posH.xyz, n, body);
     vGlow = vec4(markColor(glow, l) * dim, z);
     vCrust = vec4(crust * dim, r);
 

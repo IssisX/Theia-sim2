@@ -12,13 +12,12 @@ namespace theia {
 // Decoded particle data in particle-id order.
 struct ParticleFrame {
     std::vector<Vec3f> pos, vel;
-    std::vector<float> rho, u, heating;
+    std::vector<float> rho, u;
     void resize(size_t n) {
         pos.resize(n);
         vel.resize(n);
         rho.resize(n);
         u.resize(n);
-        heating.resize(n);
     }
     size_t size() const { return pos.size(); }
 };

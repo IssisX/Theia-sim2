@@ -49,7 +49,7 @@ TEST("snapshot/decoded data matches the live buffers") {
     decodeSnapshot(snap.words, f);
     CHECK(f.size() == p.pos.size());
     double worstPos = 0;
-    int badVel = 0, badState = 0;
+    int badVel = 0, badState = 0, noted = 0;
     for (size_t k = 0; k < p.pos.size(); ++k) {
         const size_t i = p.meta[k].id;
         const float live[3] = {p.pos[k].x, p.pos[k].y, p.pos[k].z};
@@ -58,13 +58,16 @@ TEST("snapshot/decoded data matches the live buffers") {
             worstPos = std::max(worstPos, std::abs(double(got[c]) - live[c]) / std::sqrt(4.0 + double(live[c]) * live[c]));
         badVel += !halfClose(f.vel[i].x, p.vel[k].x) + !halfClose(f.vel[i].y, p.vel[k].y) +
                   !halfClose(f.vel[i].z, p.vel[k].z);
-        badState += !halfClose(f.u[i], p.vel[k].w) + !halfClose(f.rho[i], p.thermo[k].x) +
-                    !halfClose(f.heating[i], p.aux[k].w);
+        badState += !halfClose(f.u[i], p.vel[k].w) + !halfClose(f.rho[i], p.thermo[k].x);
+        const uint32_t front = snap.words[i * SNAPSHOT_WORDS + 4] >> 16;
+        badState += front != p.meta[k].bits >> 16;
+        noted += front != 0;
     }
     std::printf("    worst position error %.2e (scaled)\n", worstPos);
     CHECK_LT(worstPos, 1e-5);
     CHECK(badVel == 0);
     CHECK(badState == 0);
+    CHECK(noted > 100);  // the shock of the impact is under way
 
     std::vector<uint8_t> membership(f.size());
     for (size_t i = 0; i < membership.size(); ++i) membership[i] = uint8_t(i % 17);
@@ -111,7 +114,10 @@ TEST("snapshot/restore keeps total energy and stays stable") {
         state.posMass[i] = {f.pos[i].x, f.pos[i].y, f.pos[i].z, s.sim.config().particleMass};
         state.velU[i] = {f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
     }
-    for (size_t k = 0; k < n; ++k) state.material[p.meta[k].id] = p.meta[k].bits & 3u;
+    for (size_t k = 0; k < n; ++k) {
+        const uint32_t id = p.meta[k].id;
+        state.material[id] = (p.meta[k].bits & 3u) | (snap.words[id * SNAPSHOT_WORDS + 4] & 0xFFFF0000u);
+    }
 
     test::Sim r(test::Sim::defaults(4096), 0.05);
     test::gpu().device.immediate([&](VkCommandBuffer cmd) {
@@ -124,6 +130,17 @@ TEST("snapshot/restore keeps total energy and stays stable") {
     CHECK_NEAR(test::simTime(a), test::simTime(snap.state), 1e-6);
     CHECK(a.step == snap.state.step);
     CHECK_LT(error, 1e-3);
+    auto forgotten = [&](double after) {  // shock fronts that went through before the snapshot
+        const test::Particles q = r.particles();
+        int wrong = 0;
+        for (size_t k = 0; k < n; ++k) {
+            const uint32_t was = state.material[q.meta[k].id] >> 16, is = q.meta[k].bits >> 16;
+            if (after == 0) wrong += is != was;
+            else if (was) wrong += is == 0;
+        }
+        return wrong;
+    };
+    CHECK(forgotten(0) == 0);
     double worst = 0;
     for (int i = 0; i < 25; ++i) {
         r.cycles(1);
@@ -132,5 +149,6 @@ TEST("snapshot/restore keeps total energy and stays stable") {
     std::printf("    restore energy error %.4f%%, worst over 100 more steps %.4f%%\n", 100 * error, 100 * worst);
     CHECK_LT(worst, 2e-3);
     CHECK(test::simTime(r.state()) > test::simTime(snap.state));
+    CHECK(forgotten(test::simTime(r.state()) - test::simTime(snap.state)) == 0);
     CHECK_VALIDATION();
 }

@@ -3,6 +3,9 @@
 #define THEIA_PARTICLE_GLSL
 #include "render_common.glsl"
 
+// The float in the lower half of a word whose upper half holds something else.
+float lowerHalf(uint w) { return unpackHalf2x16(w & 0xFFFFu).x; }
+
 vec2 octEncodeN(vec3 n) {
     float s = abs(n.x) + abs(n.y) + abs(n.z);
     if (s < 1e-9) return vec2(0.0);

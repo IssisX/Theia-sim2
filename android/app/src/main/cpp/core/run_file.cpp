@@ -19,8 +19,11 @@ namespace {
 // Runs saved by one version of the app must open in every later one. Whatever changes below, in the snapshot
 // format or in the meaning of a value takes a new number here, and a way to read the old one.
 // 2: how fast the bodies turn. Before it, none did.
-constexpr uint32_t kVersion = 2;
+// 3: when a shock last went through a particle. Before it, the heating by viscosity stood in that place.
+// 4: that shock with a longer memory, where the fronts are, and where the watch for blasts stood at each moment.
+constexpr uint32_t kVersion = 4;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
+constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
 constexpr uint64_t kMostInfo = uint64_t(64) << 20;
 constexpr size_t kSyncEvery = size_t(64) << 20;
@@ -75,6 +78,8 @@ void describe(Values& v, gpu::SimState& s) {
     v.each(s.kinetic, s.internal, s.potential, s.radiated, s.radiatedLo, s.dissipated, s.dissipatedLo);
     v.each(s.angX, s.angY, s.angZ, s.momX, s.momY, s.momZ, s.shockX, s.shockY, s.shockZ, s.shockPower);
     v.each(s.peakTempK, s.peakDensity, s.maxSpeed, s.vaporMass, s.meltMass);
+    if (v.version >= 3) v(s.frontPower);
+    if (v.version >= 4) v.each(s.frontX, s.frontY, s.frontZ);
 }
 
 void describe(Values& v, Outcome& o) {
@@ -88,19 +93,39 @@ void describe(Values& v, Clump& c) {
     v.each(o.semiMajor, o.eccentricity, o.inclinationDeg, o.periapsis, o.apoapsis, o.period, o.energy, o.bound);
 }
 
+void describe(Values& v, Blast& b) {
+    v.each(b.time, b.power, b.center);
+    if (v.version >= 4) v(b.peak);
+    else b.peak = b.time + kPeaksLater;
+}
+
 // Everything but the materials and the particles. When reading, the moments must have their number.
 void describe(Values& v, SavedRun& r) {
     describe(v, r.params);
     v.each(r.baseEnergy, r.energyScale, r.angularScale, r.shockScale, r.baseAngular, r.branchedAtHours, r.interval, r.playhead);
     v.size(r.bookmarks, 65536);
     for (ImpactEvent& e : r.bookmarks) v.each(e.type, e.time, e.power, e.massLunar, e.position);
+    if (v.version >= 3) {
+        v.size(r.blasts, 65536);
+        for (Blast& b : r.blasts) describe(v, b);
+    } else {
+        for (const ImpactEvent& e : r.bookmarks) r.blasts.push_back({e.time - kPeaksLater, 0.6 * e.power, e.position, e.time});
+    }
     for (Snapshot& s : r.moments) {
         v.each(s.time, s.pinned);
+        if (v.version >= 3) v(s.fronts);
+        else s.fronts = Fronts::None;
         describe(v, s.state);
         describe(v, s.outcome);
         v.size(s.clumps, kMaxClumps);
         for (Clump& c : s.clumps) describe(v, c);
         s.analyzed = true;
+        if (v.version >= 4) {
+            v.each(s.watch.time, s.watch.least, s.watch.rising, s.watch.count);
+            describe(v, s.watch.last);
+        } else {
+            s.watch = BlastWatch::guess(s.time, s.fronts == Fronts::None ? 1e30 : s.state.frontPower, r.blasts);
+        }
     }
 }
 

@@ -143,6 +143,7 @@ public:
     void setSoftness(float softness);  // 0 = hard solid balls .. 1 = soft glow
     void setLiquidSkin(bool on);       // the balls close into one liquid surface
     void setCutOpen(bool on);          // the half above the plane of the orbits is left out
+    void setShockInside(bool on);      // shock fronts shine through the rock
     void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
     void setNames(float left, float bottom);
     // Android can change the size of a dp and leave the surface as it is.
@@ -195,6 +196,7 @@ private:
     void runCommands();
     void collect(Slot& s);
     void takeSnapshots(const gpu::SimState& s);
+    void watchBlasts(const gpu::SimState& s);
     void takeAnalysis();
     void drain();  // collects every submitted frame; the device is idle afterwards
     void applyStaging();
@@ -239,6 +241,7 @@ private:
     double energyDrift(const gpu::SimState& s) const;
     double angularDrift(const gpu::SimState& s) const;
     double shockLevel(double power) const;
+    double blastStrength(const Blast& b) const;  // 1 = a usual impact
     double eventStrength(const ImpactEvent& e) const;
     float escapeRadius() const;
     bool aimPoint(float x, float y, Vec3f& out) const;
@@ -313,6 +316,8 @@ private:
     std::vector<uint8_t> membership_;
     uint64_t membershipVersion_ = 1;
     std::vector<ImpactEvent> bookmarks_;
+    std::vector<Blast> blasts_;
+    BlastWatch blastWatch_;
     double playhead_ = 0;
     float replaySpeed_ = 1;
     bool playing_ = false;
@@ -331,13 +336,12 @@ private:
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
-    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false;
+    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true;
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known
     uint32_t landing_ = 0;   // counts them, and worlds. What a picture saw before is no news for a later one
     double groundTime_ = 0;  // shown when the eye last rode with the ground
     float gridFade_ = 0, rocheFade_ = 0, escapeFade_ = 0;
-    float newsFade_ = 1;  // an event is known shortly after its peak: its shell must not pop up
     std::array<uint8_t, 64> labelMemory_{};
     bool aiming_ = false, grabbing_ = false, dragged_ = false;
     AimTool aimTool_ = AimTool::Pull;

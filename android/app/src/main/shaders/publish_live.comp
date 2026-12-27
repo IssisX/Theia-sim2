@@ -25,6 +25,10 @@ void main() {
     vec4 now = path[o + 6u], surface = path[o + 7u];
     uint flags = uint(surface.w);
     uint clump = (clumpOf[i >> 2] >> ((i & 3u) * 8u)) & 0x1Fu;
-    publish(i, p, now.w, v, now.x, now.y, now.z, flags & 3u, (flags >> 8) & 7u, clump, surface.xyz, length(surface.xyz),
+    uint front = uint(now.z);
+    // Time from the shown moment to the latest one.
+    float share = fr.range.w, ahead = max(1.0 - share, 0.0) * path[o + 2u].w + min(2.0 - share, 1.0) * path[o + 4u].w;
+    vec2 shock = front == 0u ? vec2(0.0) : vec2(frontAge(front) - ahead, frontEnergy(front));
+    publish(i, p, now.w, v, now.x, now.y, shock, flags & 3u, (flags >> 8) & 7u, clump, surface.xyz, length(surface.xyz),
             fr.replay.x);
 }

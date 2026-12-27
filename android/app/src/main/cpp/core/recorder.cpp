@@ -44,11 +44,12 @@ bool Recorder::thin() {
     return true;
 }
 
-bool Recorder::append(double time, const gpu::SimState& state, const uint32_t* words) {
+bool Recorder::append(double time, const gpu::SimState& state, const uint32_t* words, const BlastWatch::Mark& watch) {
     bool thinned = items_.size() >= capacity_ && thin();
     Snapshot s;
     s.time = time;
     s.state = state;
+    s.watch = watch;
     s.serial = nextSerial_++;
     s.words = store_->take();
     if (!s.words && !thinned && thin()) {  // others have filled the phone: make do with what there is
@@ -73,6 +74,15 @@ void Recorder::pinNearest(double time) {
     if (items_.empty()) return;
     const Bracket b = bracket(time);
     items_[b.fraction < 0.5 ? b.a : b.b].pinned = true;
+}
+
+void Recorder::pinSince(double from) {
+    size_t pinned = 0;
+    for (const Snapshot& s : items_) pinned += s.pinned;
+    for (size_t i = items_.size(); i-- > 0 && items_[i].time >= from && pinned < capacity_ / 3;) {
+        pinned += !items_[i].pinned;
+        items_[i].pinned = true;
+    }
 }
 
 Snapshot* Recorder::find(uint64_t serial) {

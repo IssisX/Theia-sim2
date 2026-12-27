@@ -116,7 +116,7 @@ jint fill(JNIEnv* env, const Published& p, jdoubleArray out) {
 // Kotlin's Command enum, in the same order.
 enum class Command : int {
     Start, Pause, Resume, Reset, Scrub, Replay, StopReplay, GoLive, Branch, Speed, ViewMode, Overlays, Snap, Track, Aiming,
-    AimTool, AimPlane, Softness, Background, LiquidSkin, CutOpen, Share
+    AimTool, AimPlane, Softness, Background, LiquidSkin, CutOpen, Share, ShockInside
 };
 
 void execute(Engine& e, Command c, double v) {
@@ -143,6 +143,7 @@ void execute(Engine& e, Command c, double v) {
         case Command::LiquidSkin: e.setLiquidSkin(v != 0); break;
         case Command::CutOpen: e.setCutOpen(v != 0); break;
         case Command::Share: e.setShare(float(v)); break;
+        case Command::ShockInside: e.setShockInside(v != 0); break;
     }
 }
 

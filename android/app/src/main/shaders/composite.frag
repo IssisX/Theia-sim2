@@ -3,6 +3,7 @@
 #include "particle.glsl"
 #include "balls.glsl"
 #include "light.glsl"
+#include "blast.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 layout(set = 1, binding = 2) uniform sampler2D bloomTex;
@@ -11,8 +12,11 @@ layout(set = 1, binding = 8) uniform sampler2D rockShapeTex;   // the liquid ski
 layout(set = 1, binding = 9) uniform sampler2D rockGlowTex;
 layout(set = 1, binding = 10) uniform sampler2D ironShapeTex;
 layout(set = 1, binding = 11) uniform sampler2D ironGlowTex;
+layout(set = 1, binding = 12) uniform sampler2D frontTex;
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
+
+vec2 at;  // where the picture is read, a little off this pixel where a shock bends it
 
 // ACES RRT + ODT fit by Stephen Hill (linear sRGB in, linear sRGB out).
 vec3 aces(vec3 c) {
@@ -26,7 +30,7 @@ vec3 aces(vec3 c) {
 // The glowing volume with its surface lit: sunlit crust, a molten sheen, and limb darkening of the glow.
 vec3 litVolume(vec4 scene, vec3 ray, float cosView) {
     vec3 color = scene.rgb;
-    vec4 nb = textureLod(normalTex, vUv, 0.0);
+    vec4 nb = textureLod(normalTex, at, 0.0);
     float solid = length(nb.xyz);
     vec3 n = nb.xyz / max(solid, 0.01);
     vec3 bend = fwidth(n);
@@ -60,14 +64,14 @@ struct Layer {
 // Skin where at least a third of the surroundings is matter, the single balls elsewhere:
 // loose drops stay drops.
 Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D depths, bool iron) {
-    vec4 s = textureLod(shapes, vUv, 0.0);
+    vec4 s = textureLod(shapes, at, 0.0);
     float edge = clamp(0.75 * fwidth(s.w), 0.01, 0.12), skin = smoothstep(0.30 - edge, 0.30 + edge, s.w);
-    float d = textureLod(depths, vUv, 0.0).r;
+    float d = textureLod(depths, at, 0.0).r;
     Layer l = Layer(vec3(0.0), 1e6, 0.0, s.w);
-    if (d > 0.0) l = Layer(textureLod(colors, vUv, 0.0).rgb, fr.range.x / d, 1.0, s.w);
+    if (d > 0.0) l = Layer(textureLod(colors, at, 0.0).rgb, fr.range.x / d, 1.0, s.w);
     if (skin <= 0.0) return l;
 
-    vec3 glow = textureLod(glows, vUv, 0.0).rgb / s.w;
+    vec3 glow = textureLod(glows, at, 0.0).rgb / s.w;
     vec3 n = normalize(vec3(s.yz / s.w / (2.6 * ballRadius(0.0, false)), 1.0));
     vec3 sun = vec3(dot(fr.sun.xyz, fr.camRight.xyz), dot(fr.sun.xyz, fr.camUp.xyz), -dot(fr.sun.xyz, fr.camForward.xyz));
     float lit = max(dot(n, sun), 0.0), even = 0.18;
@@ -102,7 +106,7 @@ vec4 skinLayers() {
         if (iron.z > rock.z) shows *= fr.quality.w * exp(-0.35 * (iron.z - rock.z));
         if (cutOpen()) {
             // Both lie in one face: the larger share decides, and a few balls of iron stay single balls.
-            float front = step(textureLod(rockDepthTex, vUv, 0.0).r, textureLod(ironDepthTex, vUv, 0.0).r - 1e-9);
+            float front = step(textureLod(rockDepthTex, at, 0.0).r, textureLod(ironDepthTex, at, 0.0).r - 1e-9);
             shows = iron.opacity * mix(front, smoothstep(-0.06, 0.06, iron.cover - rock.cover),
                                        smoothstep(0.28, 0.40, iron.cover));
         }
@@ -118,23 +122,39 @@ void main() {
     vec3 ray = viewRay(ndc);
     float cosView = dot(ray, fr.camForward.xyz);
     float soft = fr.quality.y;  // 0 = only balls, 1 = only glow
+    at = vUv;
+    vec3 front = vec3(0.0);
+    if (fr.shock.y > 0.0) {
+        front = textureLod(frontTex, vUv, 0.0).rgb;
+        vec2 e = 4.0 * fr.target.zw;
+        vec2 slope = vec2(textureLod(frontTex, vUv + vec2(e.x, 0.0), 0.0).a - textureLod(frontTex, vUv - vec2(e.x, 0.0), 0.0).a,
+                          textureLod(frontTex, vUv + vec2(0.0, e.y), 0.0).a - textureLod(frontTex, vUv - vec2(0.0, e.y), 0.0).a);
+        at -= slope * (fr.shock.z * inversesqrt(1.0 + dot(slope, slope))) * vec2(1.0 / fr.camRight.w, 1.0);
+        for (int k = 0; k < MAX_SHELLS; ++k)
+            if (fr.shellColor[k].w < 0.0) {
+                float z = max(dot(fr.shell[k].xyz - fr.camPos.xyz, fr.camForward.xyz), 0.1);
+                float size = 0.05 * fr.shell[k].w * fr.camPos.w / z;
+                at -= blastBend(fr.shell[k], ray) * (min(fr.shellColor[k].r, 1.0) * size) * vec2(1.0 / fr.camRight.w, 1.0);
+            }
+    }
 
     vec3 color = vec3(0.0);
     float ballZ = 1e6, volumeZ = 1e6, opacity = 0.0;
     if (soft < 1.0) {
-        vec4 balls = (fr.mode.y & LOOK_LIQUID) != 0u ? skinLayers() : ballLayers(vUv);
+        vec4 balls = (fr.mode.y & LOOK_LIQUID) != 0u ? skinLayers() : ballLayers(at);
         color = balls.rgb;
         if (balls.a > 0.0) ballZ = fr.range.x / balls.a;
     }
     if (soft > 0.0) {
-        vec4 scene = textureLod(sceneTex, vUv, 0.0);
+        vec4 scene = textureLod(sceneTex, at, 0.0);
         opacity = scene.a;
-        if (opacity > 1e-3) volumeZ = textureLod(depthTex, vUv, 0.0).r / opacity;
+        if (opacity > 1e-3) volumeZ = textureLod(depthTex, at, 0.0).r / opacity;
         // From the ground no glow comes through the rock, until the balls are nearly gone.
         float through = grounded() && opacity > 1e-3 ? smoothstep(0.1, 0.3, volumeZ - ballZ) * (1.0 - smoothstep(0.7, 1.0, soft)) : 0.0;
         color = mix(color, litVolume(scene, ray, cosView), soft * (1.0 - through));
     }
-    if (fr.quality.z > 0.0) color += textureLod(bloomTex, vUv, 0.0).rgb * (fr.output_.w * fr.quality.z);
+    color = color * fr.shock.w + front;
+    if (fr.quality.z > 0.0 || fr.shock.y > 0.0) color += textureLod(bloomTex, vUv, 0.0).rgb * fr.output_.w;
     for (int k = 0; k < MAX_SHELLS; ++k) {
         float rim = fr.shellColor[k].w;
         if (rim <= 0.0) continue;

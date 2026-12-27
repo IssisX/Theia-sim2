@@ -17,4 +17,5 @@ void main() {
     v.xy += spin.w * vec2(spin.y - pos[i].y, pos[i].x - spin.x);
     vel[i].xyz = v;
     pred[i].xyz = v;
+    meta[i].y &= 0xFFFFu;  // no shock yet
 }

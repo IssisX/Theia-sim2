@@ -62,6 +62,17 @@ struct Meta {
     uint32_t id, bits;
 };
 
+// The last shock front that a particle notes in the upper half of its bits, see front.glsl.
+struct NotedFront {
+    bool any;
+    double age, energy;  // the energy's logarithm to the base 2
+};
+inline NotedFront notedFront(uint32_t bits) {
+    const uint32_t f = bits >> 16;
+    const double t = double(f & 1023u) / 1023;
+    return {f != 0, t * t * FRONT_REACH, double(f >> 10) / 3.75 - 15.5};
+}
+
 struct Particles {
     std::vector<theia::Vec4f> pos, vel, pred, thermo, aux, grav, acc, surf;
     std::vector<Meta> meta;

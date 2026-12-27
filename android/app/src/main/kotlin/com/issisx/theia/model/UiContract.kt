@@ -19,6 +19,8 @@ data class SimUiState(
     val liquidSkin: Boolean = false,
     /** Everything above the plane of the orbits is left out, which shows the bodies from the inside. */
     val cutOpen: Boolean = false,
+    /** Shock fronts shine through the rock on their way through a planet. */
+    val shockInside: Boolean = true,
     /** Null after the camera was moved by hand. */
     val camera: CameraSnap? = CameraSnap.AUTO,
     val aiming: Boolean = false,
@@ -69,6 +71,7 @@ interface SimActions {
     fun setSoftness(softness: Float)
     fun setLiquidSkin(on: Boolean)
     fun setCutOpen(on: Boolean)
+    fun setShockInside(on: Boolean)
     fun snapCamera(snap: CameraSnap)
     /** Follows one body with the camera; 0 stops following. */
     fun track(bodyId: Int)

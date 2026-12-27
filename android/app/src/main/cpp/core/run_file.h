@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "core/blasts.h"
 #include "core/recorder.h"
 #include "core/scenario.h"
 
@@ -20,6 +21,7 @@ struct SavedRun {
     double interval = 0;              // code time between moments
     double playhead = -1;             // the shown moment of a replay, -1 = the end of the run
     std::vector<ImpactEvent> bookmarks;
+    std::vector<Blast> blasts;
     std::vector<uint32_t> materials;  // per particle
     std::vector<Snapshot> moments;    // in order, all of them analyzed; none = there is no run
 };

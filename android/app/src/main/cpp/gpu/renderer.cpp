@@ -14,7 +14,8 @@ constexpr VkFormat kShadow = VK_FORMAT_D16_UNORM;
 constexpr uint32_t kLampCells = LAMP_CELLS * LAMP_CELLS * LAMP_CELLS;
 constexpr VkFormat kLdr = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr float kSoftScale = 0.5f;  // the glow is blurry by nature and gains nothing from more pixels
-constexpr uint32_t kImages = 12;  // that a pass which reads the picture can see
+constexpr uint32_t kImages = 13;  // that a pass which reads the picture can see
+constexpr uint32_t kLists = 4;  // of balls to draw, see publish_common.glsl
 constexpr uint32_t kTorusVertices = 160 * 14 * 6;
 constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto UNIFORM = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -59,7 +60,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     liveLayout_ = layout({STORAGE, STORAGE}, CS);
     replayLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
     frameLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, IMAGE}, VS | FS);
-    imageLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE}, FS);
+    imageLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE}, FS);
     storageLayout_ = layout({STORAGE}, VS);
     bloomLayout_ = layout({IMAGE}, FS);
     const VkDescriptorSetLayout live[] = {publishLayout_, liveLayout_}, replay[] = {publishLayout_, replayLayout_};
@@ -86,6 +87,8 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     skinAcross_ = device.createGraphics({"fullscreen.vert", "skin_across.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     skinDown_ = device.createGraphics({"fullscreen.vert", "skin_down.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     splat_ = device.createGraphics({"splat.vert", "splat.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied});
+    shock_ = device.createGraphics({"shock.vert", "shock.frag", drawPL_, {kHdr}, Blend::Additive});
+    blast_ = device.createGraphics({"fullscreen.vert", "blast.frag", drawPL_, {kHdr}, Blend::Additive});
     bloomSource_ = device.createGraphics({"fullscreen.vert", "bloom_source.frag", drawPL_, {kHdr}, Blend::None});
     bloomDown_ = device.createGraphics({"fullscreen.vert", "bloom_down.frag", bloomPL_, {kHdr}, Blend::None});
     bloomUp_ = device.createGraphics({"fullscreen.vert", "bloom_up.frag", bloomPL_, {kHdr}, Blend::Additive});
@@ -106,7 +109,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
 
     ramps_ = device.createBuffer(sizeof(Palette::ramps), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
     std::memcpy(ramps_.map, palette().ramps.data(), sizeof(Palette::ramps));
-    drawArgs_ = device.createBuffer(3 * sizeof(VkDrawIndexedIndirectCommand),
+    drawArgs_ = device.createBuffer(kLists * sizeof(VkDrawIndexedIndirectCommand),
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                     vk::Memory::Device);
@@ -156,7 +159,7 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, shadow_, ball_, ballGlowing_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, shadow_, ball_, ballGlowing_, shock_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -185,7 +188,7 @@ void Renderer::bindSim(const GpuSim& sim) {
         particles_ = n;
         constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         particlesOut_ = device_.createBuffer(VkDeviceSize(n) * sizeof(gpu::RenderParticle), kStorage, vk::Memory::Device);
-        visible_ = device_.createBuffer(VkDeviceSize(n) * 12, kStorage, vk::Memory::Device);
+        visible_ = device_.createBuffer(VkDeviceSize(n) * 4 * (kLists + 1), kStorage, vk::Memory::Device);
         materials_ = device_.createBuffer(n + 4, kStorage, vk::Memory::Upload);
         indices_ = device_.createBuffer(VkDeviceSize(n) * 24, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
         auto* idx = indices_.as<uint32_t>();
@@ -237,6 +240,7 @@ void Renderer::releaseTargets() {
     device_.destroy(scene_);
     device_.destroy(depth_);
     device_.destroy(normal_);
+    device_.destroy(front_);
     for (vk::Image& b : bloom_) device_.destroy(b);
     for (vk::Image& b : ballColor_) device_.destroy(b);
     for (vk::Image& b : ballDepth_) device_.destroy(b);
@@ -259,6 +263,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, bool liquid) {
     scene_ = device_.createImage(w, h, kHdr, kUse);
     depth_ = device_.createImage(w, h, kDepth, kUse);
     normal_ = device_.createImage(w, h, kHdr, kUse);
+    front_ = device_.createImage((w + 1) / 2, (h + 1) / 2, kHdr, kUse);
     for (int i = 0; i < kBloomLevels; ++i) bloom_[i] = device_.createImage(w >> (i + 1), h >> (i + 1), kHdr, kUse);
 
     for (int i = 0; i < 2; ++i) {
@@ -279,7 +284,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, bool liquid) {
             vk::transition(cmd, im.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            VK_PIPELINE_STAGE_2_NONE, 0, FRAGMENT, VK_ACCESS_2_SHADER_READ_BIT, aspect);
         };
-        for (const vk::Image* im : {&scene_, &depth_, &normal_, &ballColor_[0], &ballColor_[1], &ldr_})
+        for (const vk::Image* im : {&scene_, &depth_, &normal_, &front_, &ballColor_[0], &ballColor_[1], &ldr_})
             ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : bloom_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : ballDepth_) ready(im, DEPTH);
@@ -292,12 +297,12 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, bool liquid) {
     targetPool_ = device_.createPool(kBloomLevels + 7, 0, 0, kBloomLevels + 2 + 5 * kImages);
     auto bindImages = [&](const vk::Image& third) {
         const VkDescriptorSet set = device_.allocateSet(targetPool_, imageLayout_);
-        // Without a skin nothing looks at the last four, but something has to be there.
+        // Without a skin nothing looks at its four, but something has to be there.
         const vk::Image *none = &scene_, *shape = liquid ? skinShape_ : nullptr, *glow = liquid ? skinGlow_ : nullptr;
         const vk::Image* images[kImages] = {&scene_, &depth_, &third, &normal_,
                                             &ballColor_[0], &ballDepth_[0], &ballColor_[1], &ballDepth_[1],
                                             shape ? &shape[0] : none, glow ? &glow[0] : none,
-                                            shape ? &shape[1] : none, glow ? &glow[1] : none};
+                                            shape ? &shape[1] : none, glow ? &glow[1] : none, &front_};
         vk::Binding b[kImages];
         for (uint32_t i = 0; i < kImages; ++i) {
             b[i] = {i, IMAGE};
@@ -344,14 +349,14 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     const VkDescriptorSet sets[] = {s.publish, live ? s.live : s.replay};
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
     const gpu::Vec4f quality = u->quality;
-    const bool probing = u->ground.w > 0, lit = u->groundLook.y > 0 && quality.y < 1;
+    const bool listing = quality.y < 1 || u->shock.y > 0, probing = u->ground.w > 0, lit = u->lamps.x > 0;
     constexpr VkPipelineStageFlags2 kInUse = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
                                              VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
     constexpr VkAccessFlags2 kWrites = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    if (quality.y < 1 || probing) vk::barrier(cmd, kInUse, kWrites, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    if (quality.y < 1) {  // empty draw lists for the balls
-        const VkDrawIndexedIndirectCommand none[3] = {{0, 1, 0, 0, 0}, {0, 1, 0, int32_t(particles_ * 4), 0},
-                                                      {0, 1, 0, int32_t(particles_ * 8), 0}};
+    if (listing || probing) vk::barrier(cmd, kInUse, kWrites, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    if (listing) {  // empty draw lists
+        VkDrawIndexedIndirectCommand none[kLists];
+        for (uint32_t k = 0; k < kLists; ++k) none[k] = {0, 1, 0, int32_t(particles_ * 4 * k), 0};
         vkCmdUpdateBuffer(cmd, drawArgs_.handle, 0, sizeof none, none);
     }
     if (probing) vkCmdFillBuffer(cmd, s.ground.handle, 0, VK_WHOLE_SIZE, 0);
@@ -462,12 +467,36 @@ void Renderer::drawSkin(VkCommandBuffer cmd, const Slot& s, int layer) {
     pass(skinDown_, 2, layer);
 }
 
+// What shines in a shock, over the depth of the balls or of the glow.
+void Renderer::drawFront(VkCommandBuffer cmd, const Slot& s, bool particles) {
+    constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    toAttachment(cmd, front_, false);
+    beginPass(cmd, {&front_.view, 1}, front_.width, front_.height, true);
+    const VkDescriptorSet sets[] = {s.frame, overlaySet_};
+    const auto& shells = s.uniforms.as<gpu::FrameUniforms>()->shellColor;
+    const bool blasts = std::any_of(std::begin(shells), std::end(shells), [](const Vec4f& c) { return c.w < 0; });
+    if (particles) {
+        vkCmdBindPipeline(cmd, GFX, shock_);
+        vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 2, sets, 0, nullptr);
+        vkCmdBindIndexBuffer(cmd, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
+        constexpr uint32_t kStride = sizeof(VkDrawIndexedIndirectCommand);
+        vkCmdDrawIndexedIndirect(cmd, drawArgs_.handle, 3 * VkDeviceSize(kStride), 1, kStride);
+    }
+    if (blasts) {
+        vkCmdBindPipeline(cmd, GFX, blast_);
+        vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 2, sets, 0, nullptr);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
+    vkCmdEndRendering(cmd);
+    toSampled(cmd, front_);
+}
+
 void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTargetInfo& target, const Counts& counts) {
     const Slot& s = slots_[slot];
     constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
 
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
-    const bool balls = u->quality.y < 1, volume = u->quality.y > 0, bloom = u->quality.z > 0;
+    const bool balls = u->quality.y < 1, volume = u->quality.y > 0, front = u->shock.y > 0, bloom = u->quality.z > 0 || front;
 
     // 1. Opaque balls: rock (with the iron, unless that shines through it), then the iron core.
     if (balls) {
@@ -500,7 +529,10 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         toSampled(cmd, normal_);
     }
 
-    // 3. Bloom mip chain, down then up.
+    // 3. Shock fronts.
+    if (front) drawFront(cmd, s, counts.particles);
+
+    // 4. Bloom mip chain, down then up.
     auto bloomPass = [&](VkPipeline pipeline, int set, const vk::Image& src, const vk::Image& dst, bool keep, float a, float b) {
         toAttachment(cmd, dst, keep);
         beginPass(cmd, {&dst.view, 1}, dst.width, dst.height, !keep);
@@ -513,7 +545,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         toSampled(cmd, dst);
     };
     if (bloom) {
-        if (balls) {
+        if (balls || front) {
             toAttachment(cmd, bloom_[0], false);
             beginPass(cmd, {&bloom_[0].view, 1}, bloom_[0].width, bloom_[0].height, true);
             const VkDescriptorSet sets[] = {s.frame, overlaySet_};
@@ -523,12 +555,12 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
             vkCmdEndRendering(cmd);
             toSampled(cmd, bloom_[0]);
         }
-        for (int i = balls ? 1 : 0; i < kBloomLevels; ++i)
+        for (int i = balls || front ? 1 : 0; i < kBloomLevels; ++i)
             bloomPass(bloomDown_, i, i == 0 ? scene_ : bloom_[i - 1], bloom_[i], false, 1.1f, i == 0 ? 1.0f : 0.0f);
         for (int i = kBloomLevels - 1; i > 0; --i) bloomPass(bloomUp_, i + 1, bloom_[i], bloom_[i - 1], true, 0.85f, 0.0f);
     }
 
-    // 4. Tone mapping, for the balls into a picture whose edges can be smoothed.
+    // 5. Tone mapping, for the balls into a picture whose edges can be smoothed.
     VkDescriptorSet sets[] = {s.frame, compositeSet_, s.lineSet};
     auto composite = [&](VkPipeline pipeline) {
         vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 3, sets, 0, nullptr);
@@ -543,7 +575,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         toSampled(cmd, ldr_);
     }
 
-    // 5. The picture and display-resolution overlays in one pass.
+    // 6. The picture and display-resolution overlays in one pass.
     vk::transition(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, COLOR_OUT, 0,
                    COLOR_OUT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     beginPass(cmd, {&target.view, 1}, target.width, target.height, true);

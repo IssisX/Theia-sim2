@@ -70,6 +70,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     kick_ = device.createCompute("sim_kick.comp", layout_);
     diag_ = device.createCompute("sim_diag.comp", layout_);
     advance_ = device.createCompute("sim_advance.comp", layout_);
+    front_ = device.createCompute("sim_front.comp", layout_);
     snapshot_ = device.createCompute("sim_snapshot.comp", layout_);
     launch_ = device.createCompute("sim_launch.comp", layout_);
     path_ = device.createCompute("sim_path.comp", layout_);
@@ -78,7 +79,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
 GpuSim::~GpuSim() {
     release();
     for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, gravity_,
-                         hydro_, kick_, diag_, advance_, snapshot_, launch_, path_})
+                         hydro_, kick_, diag_, advance_, front_, snapshot_, launch_, path_})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
     vkDestroyDescriptorSetLayout(device_.handle(), setLayout_, nullptr);
@@ -90,7 +91,7 @@ void GpuSim::release() {
     if (pool_) vkDestroyDescriptorPool(device_.handle(), pool_, nullptr);
     pool_ = VK_NULL_HANDLE;
     for (vk::Buffer* b : {&config_, &state_, &pos_, &vel_, &acc_, &pred_, &thermo_, &aux_, &grav_, &surf_, &meta_,
-                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &snapData_,
+                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &fronts_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &snapData_,
                           &snapHeaders_})
         device_.destroy(*b);
 }
@@ -161,6 +162,7 @@ void GpuSim::configure(const SimSettings& s) {
         ledger_ = particleBuffer(4);
         ledgerTmp_ = particleBuffer(4);
         paths_ = particleBuffer(16 * PATH_VEC4S);
+        fronts_ = particleBuffer(16);
         scratch_ = particleBuffer(16 * kGatherArrays);
         nodes_ = device_.createBuffer(VkDeviceSize(c.nodeCount + 1) * 32, kStorage | kCopy, vk::Memory::Device);
         boxes_ = device_.createBuffer(VkDeviceSize(c.nodeCount) * 32, kStorage, vk::Memory::Device);
@@ -178,7 +180,7 @@ void GpuSim::configure(const SimSettings& s) {
         snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
         sort_ = std::make_unique<RadixSort>(device_, sortPipelines_, n, 30);
 
-        pool_ = device_.createPool(5, kSharedBuffers + 4 * kOwnBuffers, 1, 0);
+        pool_ = device_.createPool(6, kSharedBuffers + 5 * kOwnBuffers, 1, 0);
         set_ = device_.allocateSet(pool_, setLayout_);
         constexpr auto S = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         const vk::Buffer* order = &sort_->outputValues();
@@ -198,6 +200,9 @@ void GpuSim::configure(const SimSettings& s) {
         pathSet_ = device_.allocateSet(pool_, auxLayout_);
         const vk::Binding pb[] = {{0, S, &paths_}, {1, S, &paths_}};
         device_.write(pathSet_, pb);
+        frontSet_ = device_.allocateSet(pool_, auxLayout_);
+        const vk::Binding fb[] = {{0, S, &fronts_}, {1, S, &fronts_}};
+        device_.write(frontSet_, fb);
         snapSet_ = device_.allocateSet(pool_, auxLayout_);
         const vk::Binding sb[] = {{0, S, &snapData_}, {1, S, &snapHeaders_}};
         device_.write(snapSet_, sb);
@@ -551,18 +556,21 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             d.first = 1;
             d.a = partials;
             d.b = 0;
-            d.count = partials * 5;
+            d.count = partials * 6;
             const uint32_t tops = (partials + 63) / 64;
             dispatch(cmd, diag_, tops, d);
             vk::computeBarrier(cmd);
             SimPush adv;
             adv.first = 1;
             adv.a = tops;
-            adv.b = partials * 5;
+            adv.b = partials * 6;
             dispatch(cmd, advance_, 1, adv);
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
                         VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &frontSet_, 0, nullptr);
+            dispatch(cmd, front_, n);
+            vk::computeBarrier(cmd);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapSet_, 0, nullptr);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshot_);
             vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));

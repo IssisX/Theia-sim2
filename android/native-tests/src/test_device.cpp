@@ -73,6 +73,7 @@ TEST("device/with more light than lamps the brightest places get them, in the sa
     vk::Buffer frame = device.createBuffer(sizeof(gpu::FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, vk::Memory::Upload);
     vk::Buffer grid = device.createBuffer(kWords * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Readback);
     *frame.as<gpu::FrameUniforms>() = {};
+    frame.as<gpu::FrameUniforms>()->lamps = {1, float(MAX_LAMPS), 0, 0};
     const vk::Binding bound[] = {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &frame}, {7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &grid}};
     device.write(set, bound);
 

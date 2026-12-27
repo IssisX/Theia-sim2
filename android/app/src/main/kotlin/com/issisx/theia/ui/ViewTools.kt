@@ -49,6 +49,7 @@ internal fun LookPage(screen: Screen) {
     Big(screen, "Camera", state.camera?.title ?: "By hand", Second, Ink.amber) { Cameras(screen, if (screen.low) 4 else 2, it) }
     Big(screen, "Color", state.viewMode.title, Third) { Colors(screen, it) }
     Fuzziness(screen)
+    Effects(screen)
     Extras(screen)
 }
 
@@ -64,17 +65,39 @@ private fun Colors(screen: Screen, modifier: Modifier) = Segments(2, modifier.pa
     for (mode in ViewMode.values()) Segment(mode.title, mode == screen.state.viewMode, { screen.actions.setViewMode(mode) })
 }
 
-/** What is on or off by itself: how particles are drawn, what is drawn besides them, and whether impacts can be felt. */
+private class Switch(val title: String, val on: Boolean, val set: (Boolean) -> Unit)
+
+/** What an impact shows and does besides moving matter, each with a switch of its own. */
+@Composable
+private fun Effects(screen: Screen) {
+    val state = screen.state
+    val actions = screen.actions
+    val switches = listOf(
+        Switch(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays) { actions.setOverlay(Overlay.SHOCKS, it) },
+        Switch("Shock inside", state.shockInside, actions::setShockInside),
+        Switch("Vibration", state.haptics, actions::setHaptics),
+    )
+    val count = switches.count { it.on }
+    val summary = if (count == switches.size) "all on" else if (count == 0) "off" else "$count of ${switches.size}"
+    val line = Opening(Item.EFFECTS, "Effects", summary) {
+        FitGrid(if (screen.low) 3 else 2, Modifier.fillMaxWidth(), gap = 0.dp) {
+            for (switch in switches) Tick(switch.title, switch.on, { switch.set(!switch.on) })
+        }
+    }
+    Lines(screen, listOf(line))
+}
+
+/** How particles are drawn, and what is drawn besides them. */
 @Composable
 private fun Extras(screen: Screen) = FitGrid(if (screen.low) 3 else 2, Modifier.fillMaxWidth(), gap = 0.dp) {
     val state = screen.state
     Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
     Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })
     for (overlay in Overlay.values()) {
+        if (overlay == Overlay.SHOCKS) continue  // is with the other effects
         val on = overlay in state.overlays
         Tick(overlay.title, on, { screen.actions.setOverlay(overlay, !on) })
     }
-    Tick("Vibration", state.haptics, { screen.actions.setHaptics(!state.haptics) })
 }
 
 internal fun softnessText(softness: Float) = when (val percent = (softness * 100).roundToInt()) {

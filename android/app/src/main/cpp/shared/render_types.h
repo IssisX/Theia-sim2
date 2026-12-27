@@ -21,6 +21,12 @@ namespace theia::gpu {
 #define OVERLAY_SHOCKS 32u
 #define LOOK_LIQUID 64u        // the balls are drawn as one closed liquid surface
 #define LOOK_CUT 128u          // everything above the plane of the orbits is left out
+// How the recorded moments before and after the shown one note shock fronts, one of FRONTS_*.
+#define SHOWN_FRONTS_A 8
+#define SHOWN_FRONTS_B 10
+#define FRONTS_NONE 0u         // not at all, the word holds the heating instead
+#define FRONTS_SHORT 1u        // build 94: eight bits each for time and energy
+#define FRONTS_NOTED 2u        // see front.glsl
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
@@ -82,8 +88,13 @@ struct FrameUniforms {
                         // z: what is left of the even light then, w: share of a particle's face in the light it gives off
     VEC4 sunRight;      // the plane that the sun shines at
     VEC4 sunUp;
+    VEC4 shock;         // x: 1 = what is in a shock shines and throws sparks
+                        // y: how fast rock swallows the light of a front, per Earth radius (0 = fronts are not drawn)
+                        // z: how far they bend the picture behind them, w: light left for all that is not in a shock
+    VEC4 lamps;         // hot matter and shocks light what is near them: x: how much (0 = not at all), y: most lamps
     VEC4 shell[MAX_SHELLS];       // center, radius
-    VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused)
+    VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused). Negative: a blast, strength and axis instead of rgb
+    VEC4 flash[2];                // of each blast
     VEC4 materialColor[4];
     VEC4 phaseColor[5];
 };

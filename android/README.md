@@ -54,7 +54,16 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   physics slows down and the screen says so. Android's forecast of heat does not count:
   on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures the phone's GPU
   after every update and picks the most particles that play at normal pace with room to spare.
-- **Vibration** marks impacts as they happen, one buzz for each. The Look page has the switch for it.
+- **Shock waves:** the solver smears a shock over a few particles, but it knows when each of them was squeezed hardest and
+  how hard. Every particle notes that, also in the recording, and the picture draws a thin sheet of light where a front is
+  at the shown moment. So fronts are sharp at any particle count and move evenly in slow motion, forward and backward.
+  They light up what they reach: both planets' faces, and the drops that fly out with a glowing tail. The flash of the
+  first touch and the hot vapor between the drops are thinner than a particle, so these two are drawn. Place, moment,
+  direction and strength come from the power that the solver finds in the fronts. A long run thins out its recording, but
+  not around a hit.
+- **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
+  Best together with "Cut open". The Look page has a line "Effects" with a switch for each of these and for vibration.
+- **Vibration** marks impacts as they happen, one buzz for each.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
   that into a glowing volume. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way
@@ -74,7 +83,7 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   spinning Earth, forward and backward, and is torn away with it. The sun stands still in space there, planets throw
   shadows, and hot rock lights what is around it. Balls of a body lie flat in its surface, so that the ground looks like
   ground. The view turns by itself with what there is to see: Theia, the impact, later the largest piece.
-- **Nothing hidden:** glow only brightens what is there. Loose debris that is too thin to act as a fluid is drawn as
+- **Nothing hidden:** glow only brightens what is there, apart from flash and vapor of an impact, see "Shock waves". Loose debris that is too thin to act as a fluid is drawn as
   the ball of rock or iron each particle stands for.
 - **Replay:** the GPU writes 24 bytes per particle at regular simulated times. The recording is a nameless file in the
   app's cache, at most 4 GB and a quarter of the free storage, so 24 simulated hours of 250,000 particles fit with a
@@ -86,7 +95,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   storage. Load opens that file in place, so it takes no time to copy: the run is back as it was left, paused, ready to
   replay, branch or go on. A file takes at most half of the free storage; if that is not enough it keeps fewer frames,
   evenly spread. A save is always finished, also when the app is swiped away or the run is stopped meanwhile. Runs
-  saved by the first versions of the app hold only settings and results.
+  saved by the first versions of the app hold only settings and results. Those from before shock fronts were noted show
+  the flash of an impact, but the fronts only as a glow.
 - **Last in line:** the app asks the GPU driver to put it behind everything else that draws. Other apps, and the
   app's own controls, which Android draws, need not wait until a portion of physics is through.
 - **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
@@ -117,8 +127,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 89 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
-| 71 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 99 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
+| 74 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -145,8 +155,12 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
+| Shock front through Earth, 16,384 particles | deep inside, the time noted grows with the way from the place of the impact (correlation 0.92), neighbors differ by 19 simulated seconds in the median. Before the impact 8 particles have noted something strong enough to show; nothing is drawn before the first blast. 27 minutes later all that it went through still note one |
+| Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
+| Going on from a moment in the middle of a hit | what came later is forgotten, the hit counts once and with its new strength |
+| What they cost, 250,000 particles, 1856 x 2160, software GPU | 11 to 22 % more time per picture during the hit, 4 to 8 % hours later, not measured on the phone yet |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
-| Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, bit for bit |
+| Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 27 recorded frames identical |

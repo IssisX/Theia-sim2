@@ -67,9 +67,11 @@ using uint = std::uint32_t;
 #define PACK_ROWS 3u               // a leaf's particles for whoever looks at all of them, see sim_pack.glsl
 
 // What the picture knows of a particle. For the last three synchronized moments: position and time
-// since the moment before, velocity. Then density, temperature, shock heating and smoothing length
+// since the moment before, velocity. Then density, temperature, last shock (see front.glsl) and smoothing length
 // at the latest one, and its surface normal and flags.
 #define PATH_VEC4S 8u
+
+#define FRONT_REACH 8.0f           // code time that a shock is remembered
 
 #define RADIX_BITS 6u
 #define RADIX_BINS 64u
@@ -137,18 +139,20 @@ struct SimState {
     float lastCycle;      // time the last complete cycle covered
     float approachEnd;    // until this time steps are at most approachStep long
     float approachStep;
+    float frontPower;     // what shock fronts give to the matter
+    float frontX, frontY, frontZ;  // where they do
 };
 
 // What the renderer consumes, whether it came from the live solver or from the recorder.
 struct RenderParticle {
     VEC4 posH;      // xyz, smoothing length
-    UVEC4 attr;     // x: half(T/1000), half(speed)  y: half(rho), half(heating)  z: material|phase|clump  w: normal
+    UVEC4 attr;     // x: half(T/1000), half(speed)  y: half(rho), last shock  z: material|phase|clump  w: normal
 };
 
 #ifdef __cplusplus
 static_assert(sizeof(Material) == 64);
 static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 80 + 128);
-static_assert(sizeof(SimState) == 168);
+static_assert(sizeof(SimState) == 184);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu
 #endif
