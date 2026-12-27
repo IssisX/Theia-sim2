@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,16 +51,10 @@ internal fun TabletopLayout(screen: Screen, posture: Posture.Tabletop) {
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) { HomeTop(screen) }
+                Scrolling(rememberScrollState(), Modifier.weight(1f), gap = 6.dp) { HomeTop(screen) }
                 PlayRow(screen)
             }
-            Column(
-                Modifier.weight(1.1f).fillMaxHeight().verticalScroll(screen.memory.scrolls[screen.memory.page.ordinal]),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            Scrolling(screen.memory.scrolls[screen.memory.page.ordinal], Modifier.weight(1.1f).fillMaxHeight(), gap = 6.dp) {
                 if (screen.memory.page == Page.HOME) HomeLines(screen) else PageBody(screen)
             }
             Nav(screen)

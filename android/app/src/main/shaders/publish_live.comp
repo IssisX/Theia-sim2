@@ -24,6 +24,10 @@ void main() {
     vec3 v, p = fr.range.w < 1.0 ? between(o, fr.range.w, v) : between(o + 2u, fr.range.w - 1.0, v);
     vec4 now = path[o + 6u], surface = path[o + 7u];
     uint flags = uint(surface.w);
+    vec4 turned = fr.turned[(flags >> 1) & 1u];
+    mat2 turn = mat2(turned.w, turned.z, -turned.z, turned.w);
+    p.xy = turned.xy + turn * (p.xy - turned.xy);
+    surface.xy = turn * surface.xy;
     uint clump = (clumpOf[i >> 2] >> ((i & 3u) * 8u)) & 0x1Fu;
     uint front = uint(now.z);
     // Time from the shown moment to the latest one.

@@ -27,7 +27,7 @@ void main() {
     Look l = unpackLook(p);
     float condensed = condensedShare(l.rho);
     float keep = mix(1.0, fr.quality.x, condensed * (1.0 - smoothstep(0.02, 0.12, l.surface)));
-    if (z < fr.range.x || (cutOpen() && aboveCut(p.posH.xyz) > 0.0) || float(p.attr.z >> 24) >= keep * 256.0) {
+    if (z < fr.range.x || (cutOpen() && aboveCut(p.posH.xyz) > 0.0) || float(hashId(id) >> 24) >= keep * 256.0) {
         gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
         return;
     }
@@ -41,7 +41,7 @@ void main() {
     uint mode = fr.mode.x;
     if (mode == VIEW_THERMAL) {
         vec4 glow = thermalGlow(l);
-        emission = glow.rgb;
+        emission = glow.rgb * crustLight(l).x;
         if (l.iron) {
             // Shade the core as a body of its own so it reads as a sphere through the mantle.
             vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));

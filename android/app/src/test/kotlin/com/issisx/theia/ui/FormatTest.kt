@@ -93,11 +93,21 @@ class FormatTest {
         assertEquals("Slingshot run", defaultRunName(aimed, emptyList()))
     }
 
+    @Test
+    fun speedsAreInMilesPerHour() {
+        assertEquals("21,900 mph", speedText(9.78f))
+        assertEquals("9,780 mph", speedText(4.372f))
+        assertEquals("0 mph", speedText(0f))
+        assertEquals("—", mph(Float.NaN))
+        assertEquals("22,400 mph", ratioText(1f, escapeKms = 10f))
+        assertEquals("1.05×", ratioText(1.05f, escapeKms = 0f))
+    }
+
     private fun numbers(text: String) = numberRanges(text).map { text.substring(it.first, it.last + 1) }
 
     @Test
     fun numbersAreFoundForTheFixedWidthFace() {
-        assertEquals(listOf("1.05", "9.6"), numbers("1.05 × escape (9.6 km/s)"))
+        assertEquals(listOf("1.05", "21,500"), numbers("1.05 × escape (21,500 mph)"))
         assertEquals(listOf("45°", "0", "90"), numbers("Impact angle 45°, 0 is head-on and 90 is grazing"))
         assertEquals(listOf("−0.05", "1.05×"), numbers("−0.05 % at 1.05×"))
         assertEquals(listOf("65,536", "1:02"), numbers("65,536 particles at 1:02."))

@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.CameraSnap
@@ -46,12 +47,20 @@ internal val CameraSnap.title: String
 @Composable
 internal fun LookPage(screen: Screen) {
     val state = screen.state
-    Big(screen, "Camera", state.camera?.title ?: "By hand", Second, Ink.amber) { Cameras(screen, if (screen.low) 4 else 2, it) }
-    Big(screen, "Color", state.viewMode.title, Third) { Colors(screen, it) }
-    Fuzziness(screen)
+    Big(screen, "Camera", state.camera?.title ?: "By hand", Second, Ink.amber) { Cameras(screen, if (screen.low) 4 else 3, it) }
+    Column {
+        Heading("Color")
+        Colors(screen, Modifier)
+    }
     Effects(screen)
-    Extras(screen)
+    Column {
+        Fuzziness(screen)
+        Extras(screen)
+    }
 }
+
+@Composable
+private fun Heading(text: String) = Txt(text, size = 12.sp, color = Ink.soft, weight = FontWeight.Medium, maxLines = 1, shadow = true)
 
 @Composable
 private fun Cameras(screen: Screen, columns: Int, modifier: Modifier) = Segments(columns, modifier.padding(top = 4.dp)) {
@@ -61,36 +70,31 @@ private fun Cameras(screen: Screen, columns: Int, modifier: Modifier) = Segments
 }
 
 @Composable
-private fun Colors(screen: Screen, modifier: Modifier) = Segments(2, modifier.padding(top = 4.dp)) {
+private fun Colors(screen: Screen, modifier: Modifier) = Segments(if (screen.low) 4 else 2, modifier.fillMaxWidth().padding(top = 4.dp)) {
     for (mode in ViewMode.values()) Segment(mode.title, mode == screen.state.viewMode, { screen.actions.setViewMode(mode) })
 }
 
-private class Switch(val title: String, val on: Boolean, val set: (Boolean) -> Unit)
-
-/** What an impact shows and does besides moving matter, each with a switch of its own. */
 @Composable
-private fun Effects(screen: Screen) {
+private fun Ticks(screen: Screen, content: @Composable () -> Unit) =
+    FitGrid(if (screen.low) 3 else 2, Modifier.fillMaxWidth(), gap = 0.dp, content = content)
+
+/** What an impact shows and does besides moving matter. */
+@Composable
+private fun Effects(screen: Screen) = Column {
     val state = screen.state
     val actions = screen.actions
-    val switches = listOf(
-        Switch(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays) { actions.setOverlay(Overlay.SHOCKS, it) },
-        Switch("Shock inside", state.shockInside, actions::setShockInside),
-        Switch("Sound", state.sound, actions::setSound),
-        Switch("Vibration", state.haptics, actions::setHaptics),
-    )
-    val count = switches.count { it.on }
-    val summary = if (count == switches.size) "all on" else if (count == 0) "off" else "$count of ${switches.size}"
-    val line = Opening(Item.EFFECTS, "Effects", summary) {
-        FitGrid(if (screen.low) 3 else 2, Modifier.fillMaxWidth(), gap = 0.dp) {
-            for (switch in switches) Tick(switch.title, switch.on, { switch.set(!switch.on) })
-        }
+    Heading("When it hits")
+    Ticks(screen) {
+        Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
+        Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
+        Tick("Sound", state.sound, { actions.setSound(!state.sound) })
+        Tick("Vibration", state.haptics, { actions.setHaptics(!state.haptics) })
     }
-    Lines(screen, listOf(line))
 }
 
 /** How particles are drawn, and what is drawn besides them. */
 @Composable
-private fun Extras(screen: Screen) = FitGrid(if (screen.low) 3 else 2, Modifier.fillMaxWidth(), gap = 0.dp) {
+private fun Extras(screen: Screen) = Ticks(screen) {
     val state = screen.state
     Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
     Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })

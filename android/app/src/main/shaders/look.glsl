@@ -9,6 +9,7 @@ struct Look {
     float tempK, rho, surface;
     uint shock;  // see packShown()
     uint material, clump;
+    float crust;  // -1 the darkest, 0 plain matter, 1 a seam, see core/crust.h
     bool iron, escaping;
 };
 Look unpackLook(RenderParticle p) {
@@ -20,9 +21,17 @@ Look unpackLook(RenderParticle p) {
     l.surface = float((p.attr.z >> 16) & 255u) / 255.0;
     l.material = p.attr.z & 3u;
     l.clump = (p.attr.z >> 8) & 31u;
+    l.crust = (float(p.attr.z >> 24) - 128.0) / 127.0;
     l.iron = (p.attr.z & 1u) != 0u;
     l.escaping = (p.attr.z & (1u << 13)) != 0u;
     return l;
+}
+
+// Crust against plain rock: how much of its glow gets out (x), and of the sunlight back (y). Slabs keep the heat in,
+// seams let it out, and matter that has melted is plain again.
+vec2 crustLight(Look l) {
+    float c = l.crust * (1.0 - smoothstep(2400.0, 4200.0, l.tempK));
+    return vec2(1.0 + 0.72 * min(c, 0.0) + 2.6 * smoothstep(0.3, 1.0, c), 1.0 + (c < 0.0 ? 0.68 : 0.55) * c);
 }
 
 // Thermal glow; w is the ramp's display intensity on its own.

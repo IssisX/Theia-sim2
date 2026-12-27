@@ -43,6 +43,7 @@ public:
         gpu::LineSegment* lines;
         gpu::Glyph* glyphs;
         uint8_t* clumpOf;       // clump slot per particle id
+        uint8_t* crust;         // see core/crust.h, also per particle id
         uint32_t *snapA, *snapB;
         const vk::Buffer* ground;  // see render_types.h, filled by the GPU while the eye stands on Earth
     };
@@ -83,7 +84,7 @@ private:
     vk::Image atlas_, shadowMap_;
 
     struct Slot {
-        vk::Buffer uniforms, lines, glyphs, ground, clumps, snapA, snapB;
+        vk::Buffer uniforms, lines, glyphs, ground, clumps, crust, snapA, snapB;
         VkDescriptorSet publish = VK_NULL_HANDLE, live = VK_NULL_HANDLE, replay = VK_NULL_HANDLE,
                         frame = VK_NULL_HANDLE, lineSet = VK_NULL_HANDLE, glyphSet = VK_NULL_HANDLE;
     } slots_[kFrameSlots];

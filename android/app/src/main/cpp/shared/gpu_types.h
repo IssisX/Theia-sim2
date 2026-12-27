@@ -146,7 +146,7 @@ struct SimState {
 // What the renderer consumes, whether it came from the live solver or from the recorder.
 struct RenderParticle {
     VEC4 posH;      // xyz, smoothing length
-    UVEC4 attr;     // x: half(T/1000), half(speed)  y: half(rho), last shock  z: material|phase|clump  w: normal
+    UVEC4 attr;     // x: half(T/1000), half(speed)  y: half(rho), last shock  z: material|phase|clump|surface|crust  w: normal
 };
 
 #ifdef __cplusplus

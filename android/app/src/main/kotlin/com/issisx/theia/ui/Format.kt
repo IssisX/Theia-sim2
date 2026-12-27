@@ -25,16 +25,33 @@ internal fun formatHours(hours: Double): String {
     return "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
 }
 
+/** A speed as "37,800 mph", with the three digits that count. */
+internal fun speedText(kms: Float): String = "${mph(kms * MPH_PER_KMS)} mph"
+
+/** The same number without its unit. */
+internal fun mph(value: Float): String {
+    if (!value.isFinite()) return "—"
+    var step = 1
+    while (abs(value) / step >= 1000) step *= 10
+    return formatCount((value / step).roundToInt() * step.toLong())
+}
+
+internal const val MPH_PER_KMS = 2236.936f
+
+/** [ratio] times the speed at which two planets fall together, which is [escapeKms], or 0 while nobody knows it. */
+internal fun ratioText(ratio: Float, escapeKms: Float): String =
+    if (escapeKms > 0) speedText(ratio * escapeKms) else "${fixed(ratio, 2)}×"
+
 /** How far a run has come while nobody was watching: "3.2 h simulated". */
 internal fun awayText(hours: Double): String = "${fixed(hours, 1)} h simulated"
 
 internal fun savingText(progress: Float): String = "Saving ${shareText(progress)}"
 
-/** What the lab is doing, "40° at 1.05×". */
-internal fun labText(lab: LabState): String = when (lab.waiting) {
+/** What the lab is doing, "40° at 21,800 mph". */
+internal fun labText(lab: LabState, escapeKms: Float): String = when (lab.waiting) {
     LabWait.CHARGER -> "Waiting for the charger"
     LabWait.BATTERY -> "Waiting: battery below ${NightLab.RESERVE} %"
-    null -> lab.running?.let { "${angleText(it.angleDeg)} at ${fixed(it.velocity, 2)}×" } ?: "Off"
+    null -> lab.running?.let { "${angleText(it.angleDeg)} at ${ratioText(it.velocity, escapeKms)}" } ?: "Off"
 }
 
 /** The size of a file, "2.4 GB". */

@@ -43,11 +43,12 @@ void main() {
     float gap = mix(1.0, smoothstep(-0.25, 0.85, dot(n, vBody.xyz)), 0.72 * vBody.w);
     float lit = max(dot(n, sun), 0.0) * mix(1.0, smoothstep(-0.25, 0.45, dot(vBody.xyz, sun)), vBody.w);
     gap *= mix(1.0, 0.62 + 0.42 * max(vBody.z, 0.0), vBody.w);  // rounds the body as a whole
-    float even = 0.22;
+    float even = 0.22, open_ = 1.0;
     if (grounded()) {
-        if (lit > 0.0) lit *= sunAt(fr.camPos.xyz + fr.camRight.xyz * at.x + fr.camUp.xyz * at.y - fr.camForward.xyz * at.z);
+        if (lit > 0.0) open_ = sunAt(fr.camPos.xyz + fr.camRight.xyz * at.x + fr.camUp.xyz * at.y - fr.camForward.xyz * at.z);
         even *= fr.groundLook.z;
-        lit *= 1.0 + 0.8 * fr.groundLook.y;  // the eye is used to the dark sky
+        open_ *= 1.0 + 0.8 * fr.groundLook.y;  // the eye is used to the dark sky
+        lit *= open_;
     }
     vec3 c;
     if (fr.mode.x == VIEW_THERMAL) {
@@ -57,5 +58,10 @@ void main() {
         c = vGlow.rgb * (0.34 + 0.72 * lit);
     }
     outColor = vec4(c * gap, 1.0);
-    outGlow = vec4(vGlow.rgb, 1.0);
+    vec3 own = vGlow.rgb;
+    if (fr.mode.x == VIEW_THERMAL && (fr.mode.y & LOOK_LIQUID) != 0u) {
+        float body = mix(0.4, max(dot(vBody.xyz, sun), 0.0), vBody.w) * open_;
+        own += vCrust.rgb * (max(1.0 - CRUST_DARKEST * CRUST_GREEN / max(vCrust.g, 1e-4), 0.0) * (even + 1.5 * body));
+    }
+    outGlow = vec4(own, 1.0);
 }

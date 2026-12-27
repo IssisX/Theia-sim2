@@ -97,6 +97,7 @@ struct FrameUniforms {
     VEC4 flash[2];                // of each blast
     VEC4 materialColor[4];
     VEC4 phaseColor[5];
+    VEC4 turned[2];               // before the start: where each planet's axis stands, sine and cosine of its turn
 };
 
 // Screen-space-thick antialiased segment.

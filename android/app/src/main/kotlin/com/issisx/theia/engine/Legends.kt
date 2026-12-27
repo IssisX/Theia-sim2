@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import com.issisx.theia.model.ViewMode
 import com.issisx.theia.ui.LegendBand
+import com.issisx.theia.ui.MPH_PER_KMS
 
 /** The color scales of the renderer, sampled from the renderer itself. */
 internal object Legends {
@@ -25,7 +26,7 @@ internal object Legends {
             )
         }
         ViewMode.VELOCITY ->
-            listOf(LegendBand("Speed", scale(mode, 12f / RAMP_KMS, iron = false), listOf("0", "4", "8", "12 km/s")))
+            listOf(LegendBand("Speed", scale(mode, 27_000f / MPH_PER_KMS / RAMP_KMS, iron = false), listOf("0", "9,000", "18,000", "27,000 mph")))
         ViewMode.MATERIAL ->
             listOf(LegendBand("Layer", key(mode, 4), listOf("Earth rock", "Earth iron", "Theia rock", "Theia iron")))
         ViewMode.PHASE -> listOf(

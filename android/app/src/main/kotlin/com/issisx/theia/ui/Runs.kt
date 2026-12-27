@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -251,7 +250,7 @@ internal fun CompareScreen(
                     }
                 }
             }
-            Column(Modifier.padding(top = 8.dp).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+            Scrolling(rememberScrollState(), Modifier.padding(top = 8.dp, bottom = 12.dp), gap = 0.dp) {
                 Section("Inputs", inputRows(a, b))
                 Section("Outcomes", outcomeRows(a, b))
             }

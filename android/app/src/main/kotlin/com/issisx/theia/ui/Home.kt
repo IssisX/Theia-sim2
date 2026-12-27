@@ -146,6 +146,7 @@ internal fun HomeLines(screen: Screen) {
         AimPage(screen)
     } else {
         Lines(screen, setupLines(screen) + particleLine(screen) + Opening(Item.PACE, "Sim speed", paceText(state.telemetry.speed)) { LivePace(screen, Modifier) })
+        if (meets(state.preview)) Txt(meetingText(state.preview), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }
 }
 
@@ -184,7 +185,8 @@ private fun Clock(screen: Screen, scrub: Scrub, control: (@Composable (Modifier)
         color = if (replay || scrub.hours != null) Ink.amber else Ink.text,
         note = when {
             scrub.factor < 1f -> "fine ${paceText(scrub.factor)}"
-            !replay -> if (t.mode == RunMode.PAUSED) "paused" else "running"
+            // Without that word a run from yesterday looks like a new setup gone wrong.
+            !replay -> if (t.mode != RunMode.PAUSED) "running" else if (state.reopened) "your last run" else "paused"
             event != null -> event.title
             else -> "of ${formatHours(t.endHours)}"
         },
@@ -220,7 +222,8 @@ private fun particlesInUse(screen: Screen): String =
     particleLabel(screen.state.telemetry.particles.takeIf { it > 0 } ?: screen.state.params.particles)
 
 private fun particleLine(screen: Screen) = Opening(
-    Item.PARTICLES, "Particles", particlesInUse(screen) + if (screen.state.params.particles == 0) " auto" else "",
+    // Two of these lines side by side leave no room for another word; the open line has it too.
+    Item.PARTICLES, "Particles", particlesInUse(screen) + if (screen.state.params.particles == 0 && !screen.low) " auto" else "",
 ) { ParticleControl(screen) }
 
 @Composable
@@ -327,7 +330,7 @@ internal fun FileLine(state: SimUiState) {
     val text = when (filing) {
         is Filing.Saving -> savingText(filing.progress)
         is Filing.Loading -> "Opening"
-        null -> problem ?: if (state.lab.running != null) "Night lab: ${labText(state.lab)}" else return
+        null -> problem ?: if (state.lab.running != null) "Night lab: ${labText(state.lab, state.preview.escapeKms)}" else return
     }
     Txt(text, size = 12.sp, color = if (problem != null && filing == null) Ink.red else Ink.text, align = TextAlign.Start, shadow = true)
 }

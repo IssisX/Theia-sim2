@@ -60,6 +60,10 @@ public:
     const Staging& stage(const ImpactParams& params);
     // Particles in the center-of-mass frame at t = 0, bodies at rest (bulk velocity is applied at launch).
     void particles(std::vector<ParticleInit>& out);
+    // Their crust, see crust.h, on planets that have turned so far, in radians.
+    std::vector<uint8_t> crust(double targetTurned = 0, double impactorTurned = 0) const;
+    // Another number for every other set of particles, whatever else changes about the planets.
+    uint64_t placement() const { return placement_; }
     const Staging& staging() const { return staging_; }
 
 private:
@@ -69,6 +73,7 @@ private:
     float builtRatio_ = -1, builtCore_ = -1, builtMass_ = -1;
     uint64_t builtSeed_ = 0;
     uint32_t builtCount_ = 0;
+    uint64_t placement_ = 0;
 };
 
 }  // namespace theia

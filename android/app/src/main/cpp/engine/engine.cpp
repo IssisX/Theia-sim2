@@ -5,6 +5,7 @@
 #include <cstring>
 #include <utility>
 
+#include "core/crust.h"
 #include "core/log.h"
 #include "core/palette.h"
 #include "core/snapshot.h"
@@ -32,8 +33,8 @@ constexpr uint32_t kTiers[] = {10000, 20000, 50000, 100000, 150000, 200000, 2500
 constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
-constexpr double kEscapeKms = 5.0;        // the escape shell marks where this speed is just enough
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
+constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
 constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
@@ -179,7 +180,7 @@ void Engine::ensureRenderer(VkFormat format) {
         renderer_->bindSim(*sim_);
         if (materials_.size() == sim_->particles()) renderer_->setMaterials(materials_);
     }
-    for (Slot& s : slots_) s.snapA = s.snapB = s.membership = 0;
+    for (Slot& s : slots_) s.snapA = s.snapB = s.membership = s.crust = 0;
 }
 
 bool Engine::attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp) {
@@ -237,7 +238,7 @@ std::vector<uint8_t> Engine::readPixels() {
 // Sizes everything that depends on the output or on the governor's render scale. False when the window gives nothing to
 // draw into: what is left from before has another size.
 bool Engine::prepareTargets() {
-    const float scale = options_.renderScale > 0 ? options_.renderScale : governor_.plan().renderScale;
+    const float scale = options_.renderScale > 0 ? options_.renderScale : still_ ? 1.0f : governor_.plan().renderScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
     if (!reconfigure_ && scale == scale_ && liquid == skinReady_) return true;
     drain();
@@ -285,10 +286,15 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.drawShare = 0.85;
     gov.hardBalls = softness_ < 0.05f;
     gov.simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
-    gov.displayHz = displayHz_;
+    gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
     gov.thermalStatus = thermalStatus_;
     gov.share = share_;
     governor_.update(gov);
+    const bool stirs = animating() || shownTime() != restTime_ || softness_ != restSoftness_;
+    rested_ = stirs ? 0 : rested_ + dt;
+    restTime_ = shownTime();
+    restSoftness_ = softness_;
+    still_ = rested_ > kRest;
     const bool ready = prepareTargets();
     prepareSolver();
     advanceReplay(dt);
@@ -305,7 +311,13 @@ bool Engine::frame(double now, int64_t showAt) {
     // a refresh early or late otherwise. Only new or moved planets have to get there before their picture. They are handed
     // over one by one because a phone's driver holds back all of what comes at once until the window has an image for it.
     if (!gov.simulating) showAt = 0;
+    if (turning()) {  // at the pace they will have in the run
+        const Staging& planets = builder_.staging();
+        if (camera_.flight() <= 0) turned_[0] = std::remainder(turned_[0] + planets.target.spin * kPace * dt, 2 * kPi);
+        turned_[1] = std::remainder(turned_[1] + planets.impactor.spin * kPace * dt, 2 * kPi);
+    }
     s.drawn = true;
+    s.still = still_;
     s.drawnLast = work_ != Work::None || launchNow_;
     const vk::Swapchain::Frame* window = output ? &*output : nullptr;
     vkResetCommandPool(device_.handle(), s.pool, 0);
@@ -332,7 +344,8 @@ bool Engine::frame(double now, int64_t showAt) {
         windowFrames_ = 0;
     }
 
-    if (animating()) touch();
+    const bool sharper = !still_ && scale_ < 1 && options_.renderScale <= 0;  // is still to come
+    if (animating() || sharper) touch();
     else --drawFrames_;
     asleep_ = drawFrames_ <= 0;
     feelBlasts();
@@ -362,6 +375,10 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
         if (membership_.empty()) std::memset(out, 0, sim_->particles());
         else std::memcpy(out, membership_.data(), membership_.size());
         s.membership = membershipVersion_;
+    }
+    if (s.crust != crustVersion_ && !crust_.empty()) {
+        std::memcpy(renderer_->inputs(index).crust, crust_.data(), crust_.size());
+        s.crust = crustVersion_;
     }
     fillUniforms(index, view);
     s.probed = camera_.grounded() ? landing_ : 0;
@@ -468,7 +485,12 @@ void Engine::setBackground(bool on) {
     background_ = on;
 }
 
-bool Engine::animating() const {
+bool Engine::turning() const {
+    const Staging& s = builder_.staging();
+    return mode_ == RunMode::Staged && !held() && (s.impactor.spin != 0 || (s.target.spin != 0 && camera_.flight() <= 0));
+}
+
+bool Engine::moving() const {
     const bool working = mode_ == RunMode::Running || stageDirty_ || drifted_ || work_ != Work::None || launchPending_ ||
                          (mode_ == RunMode::Staged && settleLeft_ > 0);
     return (working && !held()) || playing_ || grabbing_ || reconfigure_ || !camera_.settled() ||
@@ -508,7 +530,9 @@ void Engine::collect(Slot& s) {
             if (count[p] > 0) passNs_[p] += (time[p] / count[p] - passNs_[p]) * (passMeasured_ ? 0.25 : 1.0);
         passMeasured_ |= marks > 0;
         const double solve = ns(t[0], t[marks + 1]) * 1e-6, draw = s.drawn ? ns(t[kPictureStamp], t[kPictureStamp + 1]) * 1e-6 : 0;
-        if (s.drawn) {
+        if (s.drawn && s.still) {
+            // Says nothing about how long a picture takes when they have to come fast.
+        } else if (s.drawn) {
             drawMs_ += (draw - drawMs_) * (drawMs_ > 0 ? 0.15 : 1.0);
             gpuMs_ += (solve + draw - gpuMs_) * (gpuMs_ > 0 ? 0.15 : 1.0);
         } else {
@@ -632,7 +656,7 @@ void Engine::applyParticleCount(uint32_t n) {
     for (Slot& s : slots_) {
         device_.destroy(s.staging);
         s.staging = device_.createBuffer(sim_->stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
-        s.snapA = s.snapB = s.membership = 0;
+        s.snapA = s.snapB = s.membership = s.crust = 0;
     }
     recorder_.reset(n, options_.recorder, kFirstInterval);
     membership_.clear();
@@ -680,14 +704,25 @@ void Engine::prepareSolver() {
         builder_.particles(particles_);
         materials_.resize(particles_.size());
         for (size_t i = 0; i < particles_.size(); ++i) materials_[i] = particles_[i].material;
+        if (crustPlacement_ != builder_.placement()) setCrust(builder_.crust(), builder_.placement());
     }
     if (launchPending_ && work_ == Work::None && !drifted_ && settleLeft_ == 0 && !sim_->cycleInProgress()) beginRun();
+}
+
+void Engine::setCrust(std::vector<uint8_t> crust, uint64_t placement) {
+    crust_ = std::move(crust);
+    crust_.resize(sim_->particles(), kPlain);
+    crustPlacement_ = placement;
+    ++crustVersion_;
 }
 
 void Engine::beginRun() {
     drain();
     const Staging& s = builder_.staging();
     renderer_->setMaterials(materials_);
+    // So far the picture turned and not the planets. Now the matter at each place takes along what was seen there last.
+    if (turned_[0] != 0 || turned_[1] != 0) setCrust(builder_.crust(turned_[0], turned_[1]), 0);
+    turned_[0] = turned_[1] = 0;
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
     analyzer_.reset(materials_, sim_->config().particleMass);
     bookmarks_.clear();
@@ -1064,6 +1099,8 @@ void Engine::open(SavedRun run) {
     sim_->configure(settingsFor(builder_.staging()));
     materials_ = std::move(run.materials);
     if (renderer_) renderer_->setMaterials(materials_);
+    turned_[0] = turned_[1] = 0;
+    setCrust(builder_.crust(), builder_.placement());
     stageDirty_ = rebuild_ = drifted_ = launchPending_ = launchNow_ = false;
     aiming_ = grabbing_ = dragged_ = false;
     settleLeft_ = 0;
@@ -1309,6 +1346,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
     u.range = {near, kFar, 1.0f / std::log(kFar / near), float(pacer_.shown())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
+    for (int k = 0; k < 2; ++k) {
+        const Vec3d& axis = k ? placedImpactor_ : placedTarget_;
+        u.turned[k] = {float(axis.x), float(axis.y), float(std::sin(turned_[k])), float(std::cos(turned_[k]))};
+    }
     if (mode_ == RunMode::Replay) {
         const Recorder::Bracket k = recorder_.bracket(playhead_);
         u.replay.x = float(k.fraction);
@@ -1367,8 +1408,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
 }
 
 float Engine::escapeRadius() const {
-    const double v = kEscapeKms * 1000.0 / units::kVelocityMs;
-    return float(2.0 * scene_.planetMass / (v * v));
+    return float(2.0 * scene_.planetMass / (kEscapeSpeed * kEscapeSpeed));
 }
 
 Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) {
