@@ -119,12 +119,12 @@ internal fun Line(
         if (onClick != null && opens) {
             // On a field of its own, or nobody sees that there is something to press.
             Row(
-                Modifier.height(24.dp).background(if (open) Ink.picked else Ink.raised, Corner).padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Modifier.height(24.dp).background(if (open) Ink.picked else Ink.raised, Corner).padding(horizontal = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 shown()
-                Icon(if (open) Glyph.UP else Glyph.DOWN, Ink.amber, 9.dp)
+                Icon(if (open) Glyph.UP else Glyph.DOWN, Ink.amber, 8.dp)
             }
         } else shown()
     }

@@ -139,7 +139,7 @@ internal fun RunSetup(screen: Screen) {
 }
 
 /** The start of the run on screen in a few signs. */
-internal fun crashText(screen: Screen): String = settings(screen).let { "${it[0].text} at ${it[1].text}" }
+internal fun crashText(screen: Screen): String = settings(screen).let { "${it[0].text}, ${it[1].text}" }
 
 /** Whether Theia hits. At first the planets are not there yet. */
 internal fun meets(preview: ApproachPreview) = preview.hits && preview.impactSpeedKms != 0f
