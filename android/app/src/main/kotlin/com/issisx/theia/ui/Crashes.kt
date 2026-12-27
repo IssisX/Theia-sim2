@@ -63,6 +63,7 @@ internal fun Crashes(screen: Screen) {
             Txt(if (picked != null) "In tests" else "My own", size = 11.sp, color = Ink.amber, maxLines = 1, shadow = true)
             Txt(picked?.outcome ?: ownText(params), size = 11.sp, color = Ink.text, maxLines = 1, shadow = true)
         }
+        if (picked != null) Txt("There after about ${picked.hour} hours on the clock", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }
 }
 
@@ -149,9 +150,8 @@ private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
     if (leaves == Leaves.RING) ring(0.9f, 2f)
     drawCircle(EARTH, body, earth)
     when (leaves) {
-        Leaves.MOON -> { ring(0.35f, 1f); moon(35f, 11.5f, 2.2f) }
-        Leaves.BIG_MOON -> moon(28f, 12.5f, 3.8f)
-        Leaves.TWO_MOONS -> { moon(35f, 12f, 3.2f); moon(-30f, 13f, 2.2f) }
+        Leaves.MOON -> moon(28f, 12.5f, 3.8f)
+        Leaves.MOONS -> for (k in 0..4) moon(72f * k + 25f, 9f + 1.2f * (k * 2 % 3), if (k % 2 == 0) 2.2f else 1.6f)
         // The far half lies behind Earth.
         Leaves.RING -> drawArc(EARTH, 180f, 180f, false, earth - Offset(r, r), Size(2 * r, 2 * r))
         Leaves.THEIA -> {

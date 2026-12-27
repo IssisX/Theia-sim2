@@ -22,7 +22,7 @@ class CrashesTest {
 
     @Test fun `a ready-made crash that leaves no Moon does not lie in the Moon range, and the ones it is made for do`() {
         val inside = PRESETS.filter { moonZone(it.params)?.holds(it.params.angleDeg, it.params.velocity) == true }.map { it.name }
-        assertEquals(listOf("Makes a Moon", "One big moon", "Two moons", "Equal halves"), inside)
+        assertEquals(listOf("One big moon", "Moon swarm", "Equal halves"), inside)
     }
 
     /** Moon masses in orbit 14 hours after a start with 10,000 particles, per mass of Theia: angle, speed, result. */
@@ -64,6 +64,20 @@ class CrashesTest {
         val steep = ImpactParams(angleDeg = 35f, velocity = 1.15f, massRatio = 0.25f)
         assertTrue("35 1.15 2.54" in measured.getValue(steep.massRatio))
         assertEquals("Outside the Moon range", ownText(steep))
+    }
+
+    @Test fun `each slider has a mark that can be reached, whatever the other one is set to`() {
+        for (mass in 10..50) for (angle in 0..85) for (speed in 80..120) {
+            val zone = moonZone(ImpactParams(massRatio = mass / 100f))!!
+            val angles = zone.anglesAt(speed / 100f)
+            val speeds = zone.speedsAt(angle.toFloat())
+            assertTrue("$mass $angle $speed", angles.start < angles.endInclusive && speeds.start < speeds.endInclusive)
+            assertEquals(angle.toFloat() in angles && speed / 100f in speeds, zone.holds(angle.toFloat(), speed / 100f))
+            // With the angle in its mark there is a speed that brings both in, and that is where the other mark lies.
+            if (angle.toFloat() in angles) assertTrue(zone.holds(angle.toFloat(), (speeds.start + speeds.endInclusive) / 2))
+        }
+        assertTrue(!moonZone(ImpactParams(massRatio = 0.11f))!!.holds(47f, 1f))
+        assertTrue(moonZone(ImpactParams(massRatio = 0.25f))!!.holds(55f, 1f))
     }
 
     /** The same for spins and iron, all at 43 degrees and 1.02 times escape speed. */

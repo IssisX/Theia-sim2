@@ -1,28 +1,27 @@
 package com.issisx.theia.model
 
 /** What a crash leaves around Earth, for the small picture in front of its name. */
-enum class Leaves { MOON, BIG_MOON, TWO_MOONS, RING, THEIA, NOTHING, SPRAY, SWARM }
+enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM }
 
-/** A ready-made crash: its name, what comes of it in a few words, and how it begins. */
-data class Preset(val name: String, val leaves: Leaves, val outcome: String, val params: ImpactParams) {
+/** A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, and how it begins. */
+data class Preset(val name: String, val leaves: Leaves, val outcome: String, val hour: Int, val params: ImpactParams) {
     /** Whether [other] is this crash. The seed and the particle count are the user's own, not part of it. */
     fun fits(other: ImpactParams): Boolean = params == other.copy(seed = params.seed, particles = params.particles)
 }
 
 /**
  * Named after what comes out, so that the sliders need not be understood to get there. The words under each say what tests
- * of it came to, with 10,000 particles after 14 hours; those that count moons were repeated with other seeds and with
- * 40,000 particles.
+ * of it came to. Few particles gather in fewer and larger lumps than many, and earlier, so what is said of moons and rings
+ * comes from crashes of 40,000 particles.
  */
 val PRESETS = listOf(
-    Preset("Makes a Moon", Leaves.MOON, "1.7 Moons of rock in orbit", ImpactParams()),
-    Preset("One big moon", Leaves.BIG_MOON, "A lump of 1 to 1.8 Moons", ImpactParams(angleDeg = 46f, velocity = 1.05f, massRatio = 0.18f)),
-    Preset("Two moons", Leaves.TWO_MOONS, "About 1.3 and 0.8 Moons", ImpactParams(angleDeg = 55f, velocity = 1.0f, massRatio = 0.25f)),
-    Preset("Just a ring", Leaves.RING, "1.5 Moons of loose rock", ImpactParams(angleDeg = 30f, velocity = 1.1f, massRatio = 0.45f)),
-    Preset("Theia survives", Leaves.THEIA, "She flies on, a bit smaller", ImpactParams(angleDeg = 60f, velocity = 1.35f, massRatio = 0.18f)),
-    Preset("Swallowed up", Leaves.NOTHING, "Next to nothing in orbit", ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
-    Preset("Small and fast", Leaves.SPRAY, "Rock flies off, no Moon", ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
-    Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f)),
+    Preset("One big moon", Leaves.MOON, "One, heavier than our Moon", 9, ImpactParams()),
+    Preset("Moon swarm", Leaves.MOONS, "Six or more, up to 0.7 Moons", 17, ImpactParams(angleDeg = 55f, velocity = 1.0f, massRatio = 0.25f)),
+    Preset("Just a ring", Leaves.RING, "1.5 Moons of rock, no big lump", 12, ImpactParams(angleDeg = 30f, velocity = 1.1f, massRatio = 0.45f)),
+    Preset("Theia survives", Leaves.THEIA, "She flies on, a bit smaller", 2, ImpactParams(angleDeg = 60f, velocity = 1.35f, massRatio = 0.18f)),
+    Preset("Swallowed up", Leaves.NOTHING, "Next to nothing in orbit", 3, ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
+    Preset("Small and fast", Leaves.SPRAY, "Rock flies off, no Moon", 3, ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
+    Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", 12, ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f)),
 )
 
 /** The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own. */
@@ -30,7 +29,10 @@ fun SimUiState.withCrash(params: ImpactParams): SimUiState =
     copy(params = params, own = if (PRESETS.any { it.fits(params) }) own else params)
 
 /** The Moon range: angles and speeds, over escape speed, that together left a Moon's mass in orbit when they were tried. */
-class MoonZone(private val angles: ClosedFloatingPointRange<Float>, private val speeds: ClosedFloatingPointRange<Float>, private val graze: Float) {
+class MoonZone(private val angles: ClosedFloatingPointRange<Float>, private val speeds: ClosedFloatingPointRange<Float>, graze: Float) {
+    /** A light Theia needs more than escape speed: no speed is left for a graze. */
+    private val graze = if (speeds.start < SLOW) graze else angles.endInclusive
+
     fun anglesAt(velocity: Float) = if (velocity <= SLOW) angles.start..graze else angles
     fun speedsAt(angleDeg: Float) = if (angleDeg > angles.endInclusive && angleDeg <= graze) speeds.start..SLOW else speeds
     fun holds(angleDeg: Float, velocity: Float) = angleDeg in anglesAt(velocity) && velocity in speedsAt(angleDeg)
