@@ -71,7 +71,7 @@ using uint = std::uint32_t;
 // at the latest one, and its surface normal and flags.
 #define PATH_VEC4S 8u
 
-#define FRONT_UNITS 512.0f         // per code time, for the time since a shock went through
+#define FRONT_REACH 8.0f           // code time that a shock is remembered
 
 #define RADIX_BITS 6u
 #define RADIX_BINS 64u
@@ -139,7 +139,8 @@ struct SimState {
     float lastCycle;      // time the last complete cycle covered
     float approachEnd;    // until this time steps are at most approachStep long
     float approachStep;
-    float frontPower;     // what shock fronts give to the matter, shockX to Z is their center
+    float frontPower;     // what shock fronts give to the matter
+    float frontX, frontY, frontZ;  // where they do
 };
 
 // What the renderer consumes, whether it came from the live solver or from the recorder.
@@ -151,7 +152,7 @@ struct RenderParticle {
 #ifdef __cplusplus
 static_assert(sizeof(Material) == 64);
 static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 80 + 128);
-static_assert(sizeof(SimState) == 172);
+static_assert(sizeof(SimState) == 184);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu
 #endif

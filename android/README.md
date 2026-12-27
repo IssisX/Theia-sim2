@@ -59,7 +59,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   at the shown moment. So fronts are sharp at any particle count and move evenly in slow motion, forward and backward.
   They light up what they reach: both planets' faces, and the drops that fly out with a glowing tail. The flash of the
   first touch and the hot vapor between the drops are thinner than a particle, so these two are drawn. Place, moment,
-  direction and strength come from the power that the solver finds in the fronts.
+  direction and strength come from the power that the solver finds in the fronts. A long run thins out its recording, but
+  not around a hit.
 - **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
   Best together with "Cut open". The Look page has a line "Effects" with a switch for each of these and for vibration.
 - **Vibration** marks impacts as they happen, one buzz for each.
@@ -126,7 +127,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 94 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
+| 98 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
 | 74 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -154,11 +155,12 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
-| Shock front through Earth, 16,384 particles | deep inside, the time noted grows with the way from the place of the impact (correlation 0.92), neighbors differ by 19 simulated seconds in the median. Before the impact 4 particles have noted something strong enough to show; nothing is drawn before the first blast |
-| Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, bit for bit |
+| Shock front through Earth, 16,384 particles | deep inside, the time noted grows with the way from the place of the impact (correlation 0.92), neighbors differ by 19 simulated seconds in the median. Before the impact 8 particles have noted something strong enough to show; nothing is drawn before the first blast. 27 minutes later all that it went through still note one |
+| Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
+| Going on from a moment in the middle of a hit | what came later is forgotten, the hit counts once and with its new strength |
 | What they cost, 250,000 particles, 1856 x 2160, software GPU | 11 to 22 % more time per picture during the hit, 4 to 8 % hours later, not measured on the phone yet |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
-| Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, bit for bit |
+| Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 27 recorded frames identical |

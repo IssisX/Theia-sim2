@@ -45,13 +45,13 @@ SavedRun example(size_t moments) {
     r.playhead = 1.7;
     r.bookmarks = {{ImpactEvent::Type::PeakImpact, 0.5, v(), v(), {v(), v(), v()}},
                    {ImpactEvent::Type::Recollision, 1.5, v(), v(), {v(), v(), v()}}};
-    r.blasts = {{v(), v(), {v(), v(), v()}}, {v(), v(), {v(), v(), v()}}, {v(), v(), {v(), v(), v()}}};
+    for (int i = 0; i < 3; ++i) r.blasts.push_back({v(), v(), {v(), v(), v()}, v()});
     for (uint32_t i = 0; i < kParticles; ++i) r.materials.push_back(i % 4);
     for (size_t i = 0; i < moments; ++i) {
         Snapshot s;
         s.time = 0.1 * double(i) + 1e-9;
         s.pinned = i == 3;
-        s.fronts = i != 1;
+        s.fronts = Fronts(i % 3);
         s.analyzed = true;
         s.words.reset(new uint32_t[kWords]);
         for (size_t k = 0; k < kWords; ++k) s.words[k] = uint32_t(k * 2654435761u + i);
@@ -120,7 +120,7 @@ TEST("runs/a file gives back every value and every particle, even after it was d
     CHECK(b.blasts.size() == 3);
     for (size_t i = 0; i < b.blasts.size(); ++i) {
         const Blast &e = a.blasts[i], &f = b.blasts[i];
-        CHECK(e.time == f.time && e.power == f.power && same(e.center, f.center));
+        CHECK(e.time == f.time && e.power == f.power && same(e.center, f.center) && e.peak == f.peak);
     }
     for (size_t i = 0; i < b.moments.size(); ++i) {
         const Snapshot &s = a.moments[i], &t = b.moments[i];
@@ -220,10 +220,14 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
-    drop(a.blasts[0].time, 1, 1 + 5 * a.blasts.size());
-    for (const Snapshot& s : a.moments) {
-        drop(s.state.frontPower, 0, 1);
-        drop(s.state.timeHi, 1, 1);  // whether fronts were noted
+    for (const Snapshot& s : a.moments) drop(s.state.frontX, 0, 3);
+    for (const Blast& b : a.blasts) drop(b.peak, 0, 1);
+    if (version < 3) {
+        drop(a.blasts[0].time, 1, 1 + 5 * a.blasts.size());
+        for (const Snapshot& s : a.moments) {
+            drop(s.state.frontPower, 0, 1);
+            drop(s.state.timeHi, 1, 1);  // how fronts were noted
+        }
     }
     if (version < 2) drop(a.params.targetSpin, 0, 2);
     file.replace(kHeader, count * sizeof(double) + kParticles,
@@ -247,7 +251,7 @@ TEST("runs/files of every older version still open") {
     CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
     std::ifstream in(folder.file(), std::ios::binary);
     const std::string file((std::istreambuf_iterator<char>(in)), {});
-    for (const uint32_t version : {1u, 2u}) {
+    for (const uint32_t version : {1u, 2u, 3u}) {
         std::ofstream(folder.file("old"), std::ios::binary) << olderFile(file, version, a);
         SavedRun b;
         CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
@@ -257,8 +261,18 @@ TEST("runs/files of every older version still open") {
         CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
+        for (const Snapshot& s : b.moments) CHECK(s.state.frontX == 0);
+        for (const Blast& e : b.blasts) CHECK(e.peak > e.time && e.peak < e.time + 0.1);
+        if (version == 3) {  // 3: from before it was known where the fronts are, and when they were strongest
+            CHECK(b.blasts.size() == 3);
+            for (size_t i = 0; i < b.blasts.size(); ++i)
+                CHECK(b.blasts[i].time == a.blasts[i].time && b.blasts[i].power == a.blasts[i].power);
+            for (size_t i = 0; i < 3; ++i)
+                CHECK(b.moments[i].fronts == a.moments[i].fronts && b.moments[i].state.frontPower == a.moments[i].state.frontPower);
+            continue;
+        }
         // 2: from before shock fronts were noted. A blast for every hit that was marked.
-        for (const Snapshot& s : b.moments) CHECK(!s.fronts && s.state.frontPower == 0);
+        for (const Snapshot& s : b.moments) CHECK(s.fronts == Fronts::None && s.state.frontPower == 0);
         CHECK(b.blasts.size() == 2);
         for (size_t i = 0; i < b.blasts.size(); ++i)
             CHECK(std::abs(b.blasts[i].time - a.bookmarks[i].time) < 0.1 && same(b.blasts[i].center, a.bookmarks[i].position));

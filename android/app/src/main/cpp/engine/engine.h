@@ -196,6 +196,7 @@ private:
     void runCommands();
     void collect(Slot& s);
     void takeSnapshots(const gpu::SimState& s);
+    void watchBlasts(const gpu::SimState& s);
     void takeAnalysis();
     void drain();  // collects every submitted frame; the device is idle afterwards
     void applyStaging();

@@ -136,7 +136,7 @@ TEST("snapshot/restore keeps total energy and stays stable") {
         for (size_t k = 0; k < n; ++k) {
             const uint32_t was = state.material[q.meta[k].id] >> 16, is = q.meta[k].bits >> 16;
             if (after == 0) wrong += is != was;
-            else if (was && (was & 255u) + after * FRONT_UNITS < 250) wrong += is == 0;
+            else if (was) wrong += is == 0;
         }
         return wrong;
     };

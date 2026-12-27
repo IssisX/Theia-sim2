@@ -7,18 +7,21 @@
 
 #include "core/analysis.h"
 #include "core/block_store.h"
-#include "shared/gpu_types.h"
+#include "shared/render_types.h"
 
 namespace theia {
+
+// How a recorded moment notes the last shock front of a particle, see front.glsl.
+enum class Fronts : uint8_t { None = FRONTS_NONE, Short = FRONTS_SHORT, Noted = FRONTS_NOTED };
 
 struct Snapshot {
     double time = 0;
     gpu::SimState state{};             // telemetry at that instant
     std::shared_ptr<uint32_t[]> words; // SNAPSHOT_WORDS per particle
     uint64_t serial = 0;               // unique for the recorder's lifetime
-    bool pinned = false;               // bookmarked: survives thinning
+    bool pinned = false;               // of a hit: survives thinning
     bool analyzed = false;
-    bool fronts = true;                // false: from before shock fronts were noted, holds the heating instead
+    Fronts fronts = Fronts::Noted;
     bool spilled = false;              // lives in RAM because the storage had no block for it
     std::vector<Clump> clumps;
     Outcome outcome;
@@ -40,6 +43,8 @@ public:
     // Drops everything later than `time`, for branching.
     void truncate(double time);
     void pinNearest(double time);
+    // All from `from` on, unless so many are pinned that the rest would get too little room.
+    void pinSince(double from);
 
     double interval() const { return interval_; }
     bool empty() const { return items_.empty(); }

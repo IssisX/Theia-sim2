@@ -21,8 +21,12 @@ namespace theia::gpu {
 #define OVERLAY_SHOCKS 32u
 #define LOOK_LIQUID 64u        // the balls are drawn as one closed liquid surface
 #define LOOK_CUT 128u          // everything above the plane of the orbits is left out
-#define SHOWN_OLD_A 256u       // the recorded moments around the shown one are from before fronts were noted
-#define SHOWN_OLD_B 512u
+// How the recorded moments before and after the shown one note shock fronts, one of FRONTS_*.
+#define SHOWN_FRONTS_A 8
+#define SHOWN_FRONTS_B 10
+#define FRONTS_NONE 0u         // not at all, the word holds the heating instead
+#define FRONTS_SHORT 1u        // build 94: eight bits each for time and energy
+#define FRONTS_NOTED 2u        // see front.glsl
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity

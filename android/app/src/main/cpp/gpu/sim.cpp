@@ -556,14 +556,14 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             d.first = 1;
             d.a = partials;
             d.b = 0;
-            d.count = partials * 5;
+            d.count = partials * 6;
             const uint32_t tops = (partials + 63) / 64;
             dispatch(cmd, diag_, tops, d);
             vk::computeBarrier(cmd);
             SimPush adv;
             adv.first = 1;
             adv.a = tops;
-            adv.b = partials * 5;
+            adv.b = partials * 6;
             dispatch(cmd, advance_, 1, adv);
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,

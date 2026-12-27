@@ -75,6 +75,15 @@ void Recorder::pinNearest(double time) {
     items_[b.fraction < 0.5 ? b.a : b.b].pinned = true;
 }
 
+void Recorder::pinSince(double from) {
+    size_t pinned = 0;
+    for (const Snapshot& s : items_) pinned += s.pinned;
+    for (size_t i = items_.size(); i-- > 0 && items_[i].time >= from && pinned < capacity_ / 3;) {
+        pinned += !items_[i].pinned;
+        items_[i].pinned = true;
+    }
+}
+
 Snapshot* Recorder::find(uint64_t serial) {
     const auto it = std::lower_bound(items_.begin(), items_.end(), serial,
                                      [](const Snapshot& s, uint64_t v) { return s.serial < v; });

@@ -36,6 +36,7 @@ constexpr double kEscapeKms = 5.0;        // the escape shell marks where this s
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
+constexpr double kBlastLead = 0.15, kBlastTail = 1.0;  // code time around a blast that stays recorded as finely as it was
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
 constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
 
@@ -534,8 +535,7 @@ void Engine::collect(Slot& s) {
         angularScale_ = std::max(angularScale_, length(baseAngular_));
     }
     takeSnapshots(st);
-    if (const double finished = clockOf(st) - st.cycleTime; mode_ == RunMode::Running && finished > blastWatch_.time())
-        blastWatch_.feed(finished, st.frontPower, {st.shockX, st.shockY, st.shockZ}, shockScale_, blasts_);
+    watchBlasts(st);
     if (mode_ == RunMode::Running) {
         const double level = shockLevel(st.shockPower);
         if (pulseArmed_ && level > 0.35) {
@@ -557,8 +557,16 @@ void Engine::takeSnapshots(const gpu::SimState& st) {
         const uint32_t* words = sim_->snapshotData().as<uint32_t>() + size_t(k) * sim_->particles() * SNAPSHOT_WORDS;
         intervalPending_ |= recorder_.append(clockOf(headers[k]), headers[k], words);
         analyzer_.submit(recorder_.back());
+        watchBlasts(headers[k]);  // a picture can take several cycles, and the strongest need not be the last
     }
     ackPending_ = true;
+}
+
+void Engine::watchBlasts(const gpu::SimState& st) {
+    const double finished = clockOf(st) - st.cycleTime;
+    if (mode_ != RunMode::Running || finished <= blastWatch_.time()) return;
+    blastWatch_.feed(finished, st.frontPower, {st.frontX, st.frontY, st.frontZ}, shockScale_, blasts_);
+    if (!blasts_.empty() && finished < blasts_.back().time + kBlastTail) recorder_.pinSince(blasts_.back().time - kBlastLead);
 }
 
 void Engine::takeAnalysis() {
@@ -947,7 +955,6 @@ void Engine::branchHere() {
     const double from = recorder_.endTime();
     THEIA_LOGI("Branched at %.2f h", units::hours(from));
     std::erase_if(bookmarks_, [&](const ImpactEvent& e) { return e.time > from; });
-    std::erase_if(blasts_, [&](const Blast& b) { return b.time > from; });
     continueFrom(recorder_.back());
     branchedAt_ = units::hours(from);
     mode_ = RunMode::Running;
@@ -966,7 +973,7 @@ void Engine::continueFrom(const Snapshot& at) {
     for (size_t i = 0; i < n; ++i) {
         restoreState_.posMass[i] = {f.pos[i].x, f.pos[i].y, f.pos[i].z, sim_->config().particleMass};
         restoreState_.velU[i] = {f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
-        restoreState_.material[i] = materials_[i] | (at.fronts ? at.words[i * SNAPSHOT_WORDS + 4] & 0xFFFF0000u : 0u);
+        restoreState_.material[i] = materials_[i] | (at.fronts == Fronts::Noted ? at.words[i * SNAPSHOT_WORDS + 4] & 0xFFFF0000u : 0u);
         membership_[i] = uint8_t(at.words[i * SNAPSHOT_WORDS + 5] >> 24);
     }
     restoreState_.rho = std::move(f.rho);
@@ -982,7 +989,7 @@ void Engine::continueFrom(const Snapshot& at) {
     cyclesDone_ = 0;
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
-    blastWatch_.reset(at.time, at.fronts ? at.state.frontPower : 1e30);  // runs from before that do not tell
+    blastWatch_.goBack(at.time, at.fronts == Fronts::None ? 1e30 : at.state.frontPower, blasts_);  // 1e30: nobody knows
     pacer_.reset();
     pulseArmed_ = true;
     windowStart_ = -1;  // the clock has jumped, which is no pace
@@ -1302,7 +1309,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         const Recorder::Bracket k = recorder_.bracket(playhead_);
         u.replay.x = float(k.fraction);
         u.replay.y = float(k.duration);
-        u.mode.y |= (recorder_[k.a].fronts ? 0u : SHOWN_OLD_A) | (recorder_[k.b].fronts ? 0u : SHOWN_OLD_B);
+        u.mode.y |= uint32_t(recorder_[k.a].fronts) << SHOWN_FRONTS_A | uint32_t(recorder_[k.b].fronts) << SHOWN_FRONTS_B;
         easingRun_ = 0;
     } else {
         // New results blend in over one cycle, unless the previous frame showed something else.
@@ -1342,10 +1349,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         const float jet = float(1.4 * strength * std::min(age / 0.04, 1.0) * std::exp(-age / 0.38) * (1.0 - age / kBlastLife));
         u.shell[shell] = {b->center.x, b->center.y, b->center.z, float(kBlastBegins + kBlastSpeed * age)};
         (&u.flash[shell / 4].x)[shell % 4] = float(3.0 * strength * std::min(age / 0.02, 1.0) * std::exp(-age / 0.10));
-        // The two bodies touch in a plane that faces Earth's center.
-        const Vec3f up = normalize(b->center - scene_.earth().pos);
-        const float s = 1.0f / (std::abs(up.x) + std::abs(up.y) + std::abs(up.z));
-        Vec3f o = up * s;
+        // The two bodies touch in a plane that faces Earth's center. In the very center any plane does.
+        const Vec3f up = b->center - scene_.earth().pos;
+        const float sum = std::abs(up.x) + std::abs(up.y) + std::abs(up.z);
+        Vec3f o = up * (sum > 1e-6f ? 1.0f / sum : 0.0f);
         if (o.z < 0) o = {std::copysign(1 - std::abs(o.y), o.x), std::copysign(1 - std::abs(o.x), o.y), 0};
         u.shellColor[shell++] = {jet, o.x, o.y, -1.0f};
     }
