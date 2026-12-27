@@ -45,6 +45,15 @@ class LabTextTest {
         assertEquals("Run these 3 crashes", startText(setOf(LabCell(0, 0), LabCell(1, 0), LabCell(2, 0)), all))
     }
 
+    @Test fun `the page says what runs without a mark, and that is what runs`() {
+        val all = NightLab.cells.associateWith { result(1.0) }
+        for ((done, words) in listOf(0 to "all 56.", 1 to "the 55 that are still empty.", 55 to "the one that is still empty.", 56 to "all 56 again.")) {
+            val results = all.entries.take(done).associate { it.toPair() }
+            assertEquals("Tap the boxes you want. Tap none, and it runs $words", pickText(results))
+            assertEquals(if (done == 56) 56 else 56 - done, NightLab.plan(emptySet(), results).size)
+        }
+    }
+
     @Test fun `says how long it takes, from the last crashes on this phone`() {
         fun crashes(vararg seconds: Double) = seconds.map {
             LabCrash(ImpactParams(), 12.0, it, OutcomeMetrics(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0), Fate.BROKEN)

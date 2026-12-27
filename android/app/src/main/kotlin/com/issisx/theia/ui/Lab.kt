@@ -69,7 +69,7 @@ internal fun LabScreen(screen: Screen, modifier: Modifier, upperHalfOnly: Boolea
                     size = 13.sp, color = Ink.soft,
                 )
                 if (lab.running == null) {
-                    Txt("Tap the boxes you want. Tap none, and it runs all ${NightLab.cells.size}.", size = 14.sp, weight = FontWeight.SemiBold)
+                    Txt(pickText(results), size = 14.sp, weight = FontWeight.SemiBold)
                 }
                 LabMap(results, lab, memory.labCell, state.preview.escapeKms) { cell ->
                     memory.labCell = if (lab.running == null) {
@@ -266,6 +266,17 @@ private fun Control(lab: LabState, results: Map<LabCell, LabResult>, screen: Scr
         },
         size = 12.sp, color = Ink.soft,
     )
+}
+
+/** What the boxes are for. Without a mark the button does what is left of the map. */
+internal fun pickText(results: Map<LabCell, LabResult>): String {
+    val all = NightLab.cells.size
+    return "Tap the boxes you want. Tap none, and it runs " + when (val left = all - results.size) {
+        all -> "all $all."
+        0 -> "all $all again."
+        1 -> "the one that is still empty."
+        else -> "the $left that are still empty."
+    }
 }
 
 /** What the button does: "Run these 3 crashes", "Run all 56", "Run the other 44", "Run all 56 again". */

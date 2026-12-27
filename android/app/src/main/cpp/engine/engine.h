@@ -290,6 +290,7 @@ private:
     std::vector<uint8_t> crust_;
     uint64_t crustVersion_ = 1, crustPlacement_ = 0;  // the latter: the builder's it is for, 0 = none of them
     double turned_[2] = {};                  // how far each planet has turned on the setup page, in radians
+    double launched_[2] = {};                // and how far when the run on screen began
     bool stageDirty_ = true, rebuild_ = true;
     Work work_ = Work::None;
     Vec3d placedTarget_, placedImpactor_;    // where the particles on the GPU are

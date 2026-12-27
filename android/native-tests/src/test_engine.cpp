@@ -676,6 +676,23 @@ TEST("engine/spinning planets turn before the start, and in the run they go on f
     std::printf("    Theia, %.0f dots across: the start changes most parts by less than %.1f, a quarter of a turn by more than %.1f\n", 2 * reach / 0.7,
                 apart(before, after), apart(early, before));
     CHECK_LT(apart(before, after), 0.5 * apart(early, before));
+
+    // The marks belong to the run: a file brings them back, and a run that goes on from there keeps them.
+    CHECK(r.runTo(0.2));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    const auto shown = seenFromAbove(r, 0.1);
+    SavedRun run = throughFile(r);
+    CHECK(run.turned[1] != 0);
+    open(r, run);
+    const double kept = meanDifference(shown, seenFromAbove(r, 0.1));
+    CHECK(throughFile(r).turned[1] == run.turned[1]);
+    run.turned[1] = 0;  // as if the angle had not been kept
+    open(r, run);
+    const double lost = meanDifference(shown, seenFromAbove(r, 0.1));
+    std::printf("    reopened, a dot differs by %.3f on average, without the angle by %.3f\n", kept, lost);
+    CHECK_LT(kept, 0.05);
+    CHECK_LT(10 * kept, lost);
     r.done();
 }
 

@@ -722,6 +722,7 @@ void Engine::beginRun() {
     renderer_->setMaterials(materials_);
     // So far the picture turned and not the planets. Now the matter at each place takes along what was seen there last.
     if (turned_[0] != 0 || turned_[1] != 0) setCrust(builder_.crust(turned_[0], turned_[1]), 0);
+    std::copy_n(turned_, 2, launched_);
     turned_[0] = turned_[1] = 0;
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
     analyzer_.reset(materials_, sim_->config().particleMass);
@@ -1081,6 +1082,7 @@ SavedRun Engine::capture(bool present) {
     run.branchedAtHours = branchedAt_;
     run.interval = recorder_.interval();
     if (mode_ == RunMode::Replay) run.playhead = playhead_;
+    std::copy_n(launched_, 2, run.turned);
     run.bookmarks = bookmarks_;
     run.blasts = blasts_;
     run.materials = materials_;
@@ -1100,7 +1102,8 @@ void Engine::open(SavedRun run) {
     materials_ = std::move(run.materials);
     if (renderer_) renderer_->setMaterials(materials_);
     turned_[0] = turned_[1] = 0;
-    setCrust(builder_.crust(), builder_.placement());
+    std::copy_n(run.turned, 2, launched_);
+    setCrust(builder_.crust(launched_[0], launched_[1]), 0);
     stageDirty_ = rebuild_ = drifted_ = launchPending_ = launchNow_ = false;
     aiming_ = grabbing_ = dragged_ = false;
     settleLeft_ = 0;
