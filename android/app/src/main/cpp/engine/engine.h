@@ -47,8 +47,9 @@ struct Telemetry {
 // The part of the telemetry that is worth reading on every display frame.
 struct FrameClock {
     double hours = 0, endHours = 0;
-    uint32_t pulses = 0;              // increments with every collision that should be felt
-    double pulseStrength = 0;
+    double force = 0;    // of the shock fronts at the shown moment, 1 = a usual impact. 0 while time stands still
+    uint32_t hits = 0;   // how many there were that should be felt and heard. One picture can pass several
+    std::array<double, 4> strength{};  // of the last ones, the k-th at k % 4, in the same measure
 };
 
 // What the run has come to, whatever moment is on screen.
@@ -230,6 +231,7 @@ private:
     void ensureRenderer(VkFormat format);
     bool prepareTargets();
     void feel(double strength);
+    void feelBlasts();
     void publish();
     void logPace();
     bool animating() const;
@@ -240,9 +242,9 @@ private:
     const gpu::SimState& shownState() const;
     double energyDrift(const gpu::SimState& s) const;
     double angularDrift(const gpu::SimState& s) const;
-    double shockLevel(double power) const;
-    double blastStrength(const Blast& b) const;  // 1 = a usual impact
-    double eventStrength(const ImpactEvent& e) const;
+    double frontStrength(double power) const;  // of shock fronts, 1 = a usual impact
+    double shownForce() const;
+    double softHit(const ImpactEvent& e) const;
     float escapeRadius() const;
     bool aimPoint(float x, float y, Vec3f& out) const;
     void follow(uint32_t id);
@@ -318,6 +320,8 @@ private:
     std::vector<ImpactEvent> bookmarks_;
     std::vector<Blast> blasts_;
     BlastWatch blastWatch_;
+    struct FrontPower { double time, power; };
+    std::vector<FrontPower> fronts_;         // of a live run, from the shown moment on
     double playhead_ = 0;
     float replaySpeed_ = 1;
     bool playing_ = false;
@@ -361,8 +365,8 @@ private:
     uint64_t windowSteps_ = 0, windowFrames_ = 0, totalSteps_ = 0;
     double logFrom_ = 0, logAt_ = -1, logTime_ = 0;  // the first and the last entry of logPace()
     uint64_t logSteps_ = 0, logFrame_ = 0;
-    FrameClock clockNow_;                    // hours and shock level are refreshed every frame
-    bool pulseArmed_ = true;
+    FrameClock clockNow_;                    // refreshed every frame
+    size_t felt_ = 0;                        // blasts of a live run that are done with
 
     mutable std::mutex publishMutex_;
     Published published_;

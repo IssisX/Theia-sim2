@@ -42,7 +42,7 @@ internal object NativeEngine {
     /** Fills [out] for [decodeState] and returns how many values the state has. */
     external fun read(engine: Long, out: DoubleArray): Int
 
-    /** Shown hours, recorded hours, number of collisions so far, strength of the last one. */
+    /** Shown hours, recorded hours, force of the shock fronts now, and for [Hits] their number and the last strengths. */
     external fun readClock(engine: Long, out: DoubleArray)
 
     external fun setParams(

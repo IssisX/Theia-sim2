@@ -16,7 +16,10 @@ class HapticsTest {
         assertTrue(blowSteps(1f).second.first() > blowSteps(0.2f).second.first())
     }
 
-    @Test fun `a blow is over in half a second`() {
-        assertEquals(500, blowSteps(1f).first.sum())
+    @Test fun `the harder, the longer, and it always ends`() {
+        val lasts = listOf(0f, 0.3f, 0.6f, 1f).map { blowSteps(it).first.sum() }
+        assertEquals(lasts.sorted().distinct(), lasts)
+        assertTrue("$lasts", lasts.first() in 200..400 && lasts.last() in 1000..1500)
+        assertEquals(lasts.last(), blowSteps(5f).first.sum())
     }
 }

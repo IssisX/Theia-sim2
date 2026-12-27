@@ -75,6 +75,7 @@ private fun Effects(screen: Screen) {
     val switches = listOf(
         Switch(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays) { actions.setOverlay(Overlay.SHOCKS, it) },
         Switch("Shock inside", state.shockInside, actions::setShockInside),
+        Switch("Sound", state.sound, actions::setSound),
         Switch("Vibration", state.haptics, actions::setHaptics),
     )
     val count = switches.count { it.on }

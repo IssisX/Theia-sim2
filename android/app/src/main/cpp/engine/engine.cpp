@@ -36,6 +36,7 @@ constexpr double kEscapeKms = 5.0;        // the escape shell marks where this s
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
+constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
 constexpr double kBlastLead = 0.15, kBlastTail = 1.0;  // code time around a blast that stays recorded as finely as it was
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
 constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
@@ -334,8 +335,10 @@ bool Engine::frame(double now, int64_t showAt) {
     if (animating()) touch();
     else --drawFrames_;
     asleep_ = drawFrames_ <= 0;
+    feelBlasts();
     clockNow_.hours = units::hours(shownTime());
     clockNow_.endHours = units::hours(recorder_.endTime());
+    clockNow_.force = shownForce();
     {
         std::lock_guard lock(publishMutex_);
         publishedClock_ = clockNow_;
@@ -536,15 +539,6 @@ void Engine::collect(Slot& s) {
     }
     takeSnapshots(st);
     watchBlasts(st);
-    if (mode_ == RunMode::Running) {
-        const double level = shockLevel(st.shockPower);
-        if (pulseArmed_ && level > 0.35) {
-            feel(level);
-            pulseArmed_ = false;
-        } else if (level < 0.15) {
-            pulseArmed_ = true;
-        }
-    }
 }
 
 void Engine::takeSnapshots(const gpu::SimState& st) {
@@ -567,6 +561,8 @@ void Engine::watchBlasts(const gpu::SimState& st) {
     const double finished = clockOf(st) - st.cycleTime;
     if (mode_ == RunMode::Staged || finished <= blastWatch_.time()) return;
     blastWatch_.feed(finished, st.frontPower, {st.frontX, st.frontY, st.frontZ}, shockScale_, blasts_);
+    while (fronts_.size() > 1 && (fronts_[1].time <= shownTime() || fronts_.size() > 64)) fronts_.erase(fronts_.begin());
+    fronts_.push_back({finished, st.frontPower});
 }
 
 void Engine::takeAnalysis() {
@@ -577,6 +573,7 @@ void Engine::takeAnalysis() {
             THEIA_LOGI("%s at %.2f h, %.2f lunar masses", r.event->type == ImpactEvent::Type::PeakImpact ? "Impact" : "Collision",
                        units::hours(r.event->time), r.event->massLunar);
             recorder_.pinNearest(r.event->time);
+            if (const double soft = softHit(*r.event); mode_ == RunMode::Running && soft > 0) feel(soft);
         }
         if (Snapshot* s = recorder_.find(r.serial)) {  // it may have been thinned away meanwhile
             s->clumps = r.analysis.clumps;
@@ -696,6 +693,8 @@ void Engine::beginRun() {
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
+    fronts_.clear();
+    felt_ = 0;
     clumps_.clear();
     membership_.clear();
     ++membershipVersion_;
@@ -708,7 +707,6 @@ void Engine::beginRun() {
     liveTime_ = liveShown_ = 0;
     pacer_.reset();
     branchedAt_ = -1;
-    pulseArmed_ = true;
     const double reduced = s.target.mass * s.impactor.mass / (s.target.mass + s.impactor.mass);
     const double v = s.approach.hits ? s.approach.impactSpeed : s.escapeSpeed;
     // Drift of a nearly head-on run is measured against what a grazing one would carry.
@@ -890,6 +888,8 @@ void Engine::reset() {
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
+    fronts_.clear();
+    felt_ = 0;
     clumps_.clear();
     membership_.clear();
     ++membershipVersion_;
@@ -942,8 +942,11 @@ void Engine::advanceReplay(double dt) {
     for (size_t i = was; i < at; ++i) recorder_.prefetch(i + 1 + kReplayAhead);
     for (size_t i = was; i > at; --i)
         if (i > kReplayAhead) recorder_.prefetch(i - 1 - kReplayAhead);
+    auto passes = [&](double time) { return (from < time) != (playhead_ < time); };
+    for (const Blast& b : blasts_)
+        if (passes(b.time + kTouch)) feel(frontStrength(b.power));
     for (const ImpactEvent& e : bookmarks_)
-        if ((from < e.time) != (playhead_ < e.time)) feel(eventStrength(e));
+        if (const double soft = softHit(e); soft > 0 && passes(e.time)) feel(soft);
     if (playhead_ == (replaySpeed_ > 0 ? recorder_.endTime() : recorder_.startTime())) playing_ = false;
 }
 
@@ -990,8 +993,9 @@ void Engine::continueFrom(const Snapshot& at) {
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
     blastWatch_.goBack(at.watch, blasts_);
+    fronts_ = {{at.time, at.state.frontPower}};
+    felt_ = size_t(std::count_if(blasts_.begin(), blasts_.end(), [&](const Blast& b) { return b.time + kTouch <= at.time; }));
     pacer_.reset();
-    pulseArmed_ = true;
     windowStart_ = -1;  // the clock has jumped, which is no pace
     playing_ = false;
 }
@@ -1330,7 +1334,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     double dazzle = 0;
     for (const Blast& b : blasts_)
         if (const double age = shownTime() - b.time; age > 0)
-            dazzle += blastStrength(b) * std::min(age / 0.03, 1.0) * std::exp(-age / kDazzled);
+            dazzle += frontStrength(b.power) * std::min(age / 0.03, 1.0) * std::exp(-age / kDazzled);
     u.shock = {shocks ? 1.0f : 0.0f, hit && shockInside_ ? 0.9f : shocks ? 9.0f : 0.0f, 0.02f,
                shocks ? float(1.0 / (1.0 + 1.5 * dazzle)) : 1.0f};
     const float ground = float(camera_.flight());
@@ -1345,7 +1349,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         const double age = shownTime() - b->time;
         if (age <= 0) continue;
         if (age > kBlastLife) break;
-        const double strength = blastStrength(*b);
+        const double strength = frontStrength(b->power);
         const float jet = float(1.4 * strength * std::min(age / 0.04, 1.0) * std::exp(-age / 0.38) * (1.0 - age / kBlastLife));
         u.shell[shell] = {b->center.x, b->center.y, b->center.z, float(kBlastBegins + kBlastSpeed * age)};
         (&u.flash[shell / 4].x)[shell % 4] = float(3.0 * strength * std::min(age / 0.02, 1.0) * std::exp(-age / 0.10));
@@ -1569,19 +1573,43 @@ double Engine::energyDrift(const gpu::SimState& s) const { return (totalEnergy(s
 double Engine::angularDrift(const gpu::SimState& s) const {
     return length(angularMomentum(s) - baseAngular_) / angularScale_ * 100.0;
 }
-double Engine::shockLevel(double power) const { return std::clamp(std::sqrt(std::max(power, 0.0) / shockScale_), 0.0, 1.0); }
+double Engine::frontStrength(double power) const { return std::min(std::sqrt(std::max(power, 0.0) / (0.6 * shockScale_)), 1.2); }
 
-double Engine::eventStrength(const ImpactEvent& e) const {
-    double most = 0;
-    for (const ImpactEvent& b : bookmarks_) most = std::max(most, b.power);
-    return most > 0 ? std::sqrt(e.power / most) : 0.0;
+double Engine::shownForce() const {
+    if (mode_ == RunMode::Running) {  // the picture of a live run is a little behind what the solver knows
+        const double t = shownTime();
+        size_t i = 1;
+        while (i < fronts_.size() && fronts_[i].time < t) ++i;
+        if (i >= fronts_.size()) return fronts_.empty() ? 0 : frontStrength(fronts_.back().power);
+        const FrontPower &a = fronts_[i - 1], &b = fronts_[i];
+        return frontStrength(std::lerp(a.power, b.power, std::clamp((t - a.time) / (b.time - a.time), 0.0, 1.0)));
+    }
+    if (mode_ != RunMode::Replay || !playing_) return 0;
+    const Recorder::Bracket k = recorder_.bracket(playhead_);
+    return frontStrength(std::lerp(recorder_[k.a].state.frontPower, recorder_[k.b].state.frontPower, float(k.fraction)));
 }
 
-double Engine::blastStrength(const Blast& b) const { return std::min(std::sqrt(b.power / (0.6 * shockScale_)), 1.2); }
+// Most collisions send out shock fronts, which are felt as they set out. A piece that comes down softly, or sinks into
+// what is molten already, only heats: 0 if it was not one of those.
+double Engine::softHit(const ImpactEvent& e) const {
+    for (const Blast& b : blasts_)
+        if (std::abs(b.time - e.time) < 0.7) return 0;
+    return 0.6 * std::clamp(std::sqrt(std::max(e.power, 0.0) / shockScale_), 0.0, 1.0);
+}
+
+// Blasts of a live run, as soon as the picture gets to them and it is known how strong they are.
+void Engine::feelBlasts() {
+    if (mode_ != RunMode::Running) return;
+    for (; felt_ < blasts_.size(); ++felt_) {
+        const Blast& b = blasts_[felt_];
+        const double age = shownTime() - b.time - kTouch, strength = frontStrength(b.power);
+        if (age < 0 || (strength < 0.45 && blastWatch_.time() < b.peak + 0.03)) return;
+        if (age < 0.5) feel(strength);  // else nobody was looking then
+    }
+}
 
 void Engine::feel(double strength) {
-    ++clockNow_.pulses;
-    clockNow_.pulseStrength = std::clamp(strength, 0.05, 1.0);
+    clockNow_.strength[clockNow_.hits++ % clockNow_.strength.size()] = std::max(strength, 0.05);
 }
 
 // What this device really does during a run: every ten seconds at first, every ten minutes in the end.

@@ -93,6 +93,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private val runs = ExperimentRepository(app)
     private val labRuns = LabRepository(app)
     private val haptics = Haptics(app)
+    private val sound = Sound()
 
     private var engine = 0L
     private val ready = CompletableDeferred<Unit>()
@@ -100,7 +101,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private var covered = Covered()
 
     private val values = DoubleArray(4096)  // as many as the bridge ever writes
-    private val clock = DoubleArray(4)
+    private val clock = DoubleArray(Hits.CLOCK)
+    private val hits = Hits()
     private var reads = 0
 
     /** Settings the engine has not reported back yet; until then its older ones are ignored. */
@@ -125,7 +127,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                 it.copy(
                     params = saved.lastParams, viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
-                    shockInside = saved.shockInside, haptics = saved.haptics,
+                    shockInside = saved.shockInside, sound = saved.sound, haptics = saved.haptics,
                 )
             }
             engine = NativeEngine.create(saved.autoParticles, app.cacheDir.path, app.codeCacheDir.path)
@@ -175,6 +177,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         engine = 0
         awayNow.value = false
         haptics.rest()
+        sound.rest()
         if (closing == 0L) return
         NativeEngine.command(closing, Command.PAUSE.ordinal, 0.0)
         // Swiped away, the app may still have its window for a while.
@@ -249,7 +252,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             }
         } finally {
             onScreen.value = false
+            hits.forget()
             haptics.rest()
+            sound.rest()
             val own = lab?.own ?: ui.value.params
             save { it.copy(lastParams = own) }
         }
@@ -337,8 +342,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.readClock(engine, clock)
         playhead = if (clock[1] > 0) (clock[0] / clock[1]).toFloat() else 0f
         val live = ui.value.telemetry.run { mode == RunMode.RUNNING || playing }
-        if (live && ui.value.haptics && lab == null) haptics.follow(clock[2].toInt(), clock[3].toFloat())
-        else haptics.rest()
+        val sounds = live && ui.value.sound && lab == null
+        val shakes = live && ui.value.haptics && lab == null
+        if (sounds) sound.follow(clock[0], clock[2].toFloat()) else sound.rest()
+        if (!shakes) haptics.rest()
+        if (!live) hits.forget()
+        else hits.take(clock) { strengths ->
+            if (sounds) strengths.forEach(sound::hit)
+            if (shakes) haptics.hit(strengths.max())
+        }
         if (!live && !watching) moving.value = false
     }
 
@@ -593,6 +605,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     override fun setAimPlane(plane: AimPlane) = tap {
         ui.update { it.copy(aimPlane = plane) }
         send(Command.AIM_PLANE, plane.ordinal.toDouble())
+    }
+
+    override fun setSound(on: Boolean) = tap {
+        ui.update { it.copy(sound = on) }
+        if (!on) sound.rest()
+        save { it.copy(sound = on) }
     }
 
     override fun setHaptics(on: Boolean) {

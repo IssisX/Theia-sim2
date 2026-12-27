@@ -15,6 +15,7 @@ class SettingsStoreTest {
     private val changed = AppSettings(
         viewMode = ViewMode.PHASE,
         overlays = setOf(Overlay.GRID, Overlay.ROCHE),
+        sound = false,
         haptics = false,
         softness = 0.35f,
         liquidSkin = true,
