@@ -555,18 +555,18 @@ void Engine::takeSnapshots(const gpu::SimState& st) {
     for (; snapshotsTaken_ != st.snapCount; ++snapshotsTaken_) {
         const uint32_t k = snapshotsTaken_ % SNAPSHOT_SLOTS;
         const uint32_t* words = sim_->snapshotData().as<uint32_t>() + size_t(k) * sim_->particles() * SNAPSHOT_WORDS;
-        intervalPending_ |= recorder_.append(clockOf(headers[k]), headers[k], words);
-        analyzer_.submit(recorder_.back());
         watchBlasts(headers[k]);  // a picture can take several cycles, and the strongest need not be the last
+        intervalPending_ |= recorder_.append(clockOf(headers[k]), headers[k], words, blastWatch_.mark(blasts_));
+        if (!blasts_.empty() && recorder_.endTime() < blasts_.back().time + kBlastTail) recorder_.pinSince(blasts_.back().time - kBlastLead);
+        analyzer_.submit(recorder_.back());
     }
     ackPending_ = true;
 }
 
 void Engine::watchBlasts(const gpu::SimState& st) {
     const double finished = clockOf(st) - st.cycleTime;
-    if (mode_ != RunMode::Running || finished <= blastWatch_.time()) return;
+    if (mode_ == RunMode::Staged || finished <= blastWatch_.time()) return;
     blastWatch_.feed(finished, st.frontPower, {st.frontX, st.frontY, st.frontZ}, shockScale_, blasts_);
-    if (!blasts_.empty() && finished < blasts_.back().time + kBlastTail) recorder_.pinSince(blasts_.back().time - kBlastLead);
 }
 
 void Engine::takeAnalysis() {
@@ -989,7 +989,7 @@ void Engine::continueFrom(const Snapshot& at) {
     cyclesDone_ = 0;
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
-    blastWatch_.goBack(at.time, at.fronts == Fronts::None ? 1e30 : at.state.frontPower, blasts_);  // 1e30: nobody knows
+    blastWatch_.goBack(at.watch, blasts_);
     pacer_.reset();
     pulseArmed_ = true;
     windowStart_ = -1;  // the clock has jumped, which is no pace

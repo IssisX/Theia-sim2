@@ -13,40 +13,52 @@ constexpr double kForget = 0.4;   // code time
 
 }  // namespace
 
-void BlastWatch::reset() { *this = {}; }
+BlastWatch::Mark BlastWatch::mark(const std::vector<Blast>& blasts) const {
+    Mark m = now_;
+    m.count = uint32_t(blasts.size());
+    if (m.count) m.last = blasts.back();
+    return m;
+}
 
-void BlastWatch::goBack(double time, double power, std::vector<Blast>& blasts) {
-    std::erase_if(blasts, [&](const Blast& b) { return b.time >= time; });
-    time_ = time;
-    least_ = power;
-    rising_ = false;
-    if (blasts.empty()) return;
-    Blast& b = blasts.back();
-    if (b.peak > time) {  // on its way up, and how far it goes is open again
-        b.power = std::min(b.power, power);
-        b.peak = time;
+void BlastWatch::goBack(const Mark& to, std::vector<Blast>& blasts) {
+    now_ = to;
+    blasts.resize(std::min<size_t>(to.count, blasts.size()));
+    if (!blasts.empty()) blasts.back() = to.last;
+}
+
+BlastWatch::Mark BlastWatch::guess(double time, double power, const std::vector<Blast>& blasts) {
+    Mark m;
+    m.time = time;
+    m.least = power;
+    m.count = uint32_t(std::count_if(blasts.begin(), blasts.end(), [&](const Blast& b) { return b.time < time; }));
+    if (!m.count) return m;
+    m.last = blasts[m.count - 1];
+    if (m.last.peak > time) {  // on its way up, and how far it had come is taken to be this far
+        m.last.power = std::min(m.last.power, power);
+        m.last.peak = time;
     }
-    rising_ = power > kFading * b.power;
+    m.rising = power > kFading * m.last.power;
+    return m;
 }
 
 bool BlastWatch::feed(double time, double power, const Vec3f& center, double scale, std::vector<Blast>& blasts) {
-    const double dt = std::max(time - time_, 0.0);
-    time_ = time;
-    if (rising_ && !blasts.empty()) {
+    const double dt = std::max(time - now_.time, 0.0);
+    now_.time = time;
+    if (now_.rising && !blasts.empty()) {
         Blast& b = blasts.back();
         if (power > b.power) {
             b.power = power;
             b.peak = time;
         }
         if (power < kFading * b.power) {
-            rising_ = false;
-            least_ = power;
+            now_.rising = false;
+            now_.least = power;
         }
         return false;
     }
-    least_ = std::min(power, least_ + (power - least_) * (1.0 - std::exp(-dt / kForget)));
-    if (power < kRise * least_ + kFaintest * scale) return false;
-    rising_ = true;
+    now_.least = std::min(power, now_.least + (power - now_.least) * (1.0 - std::exp(-dt / kForget)));
+    if (power < kRise * now_.least + kFaintest * scale) return false;
+    now_.rising = true;
     blasts.push_back({time - dt, power, center, time});
     return true;
 }

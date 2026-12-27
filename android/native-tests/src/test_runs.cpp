@@ -52,6 +52,7 @@ SavedRun example(size_t moments) {
         s.time = 0.1 * double(i) + 1e-9;
         s.pinned = i == 3;
         s.fronts = Fronts(i % 3);
+        s.watch = {v(), v(), i % 2 == 0, uint32_t(i), {v(), v(), {v(), v(), v()}, v()}};
         s.analyzed = true;
         s.words.reset(new uint32_t[kWords]);
         for (size_t k = 0; k < kWords; ++k) s.words[k] = uint32_t(k * 2654435761u + i);
@@ -90,6 +91,12 @@ bool same(const Clump& a, const Clump& b) {
            o.inclinationDeg == q.inclinationDeg && o.periapsis == q.periapsis && o.apoapsis == q.apoapsis &&
            o.period == q.period && o.energy == q.energy && o.bound == q.bound;
 }
+bool same(const Blast& a, const Blast& b) {
+    return a.time == b.time && a.power == b.power && same(a.center, b.center) && a.peak == b.peak;
+}
+bool same(const BlastWatch::Mark& a, const BlastWatch::Mark& b) {
+    return a.time == b.time && a.least == b.least && a.rising == b.rising && a.count == b.count && same(a.last, b.last);
+}
 bool sameWords(const Snapshot& a, const Snapshot& b) { return std::memcmp(a.words.get(), b.words.get(), kWords * 4) == 0; }
 
 }  // namespace
@@ -118,14 +125,11 @@ TEST("runs/a file gives back every value and every particle, even after it was d
         CHECK(e.type == f.type && e.time == f.time && e.power == f.power && e.massLunar == f.massLunar && same(e.position, f.position));
     }
     CHECK(b.blasts.size() == 3);
-    for (size_t i = 0; i < b.blasts.size(); ++i) {
-        const Blast &e = a.blasts[i], &f = b.blasts[i];
-        CHECK(e.time == f.time && e.power == f.power && same(e.center, f.center) && e.peak == f.peak);
-    }
+    for (size_t i = 0; i < b.blasts.size(); ++i) CHECK(same(a.blasts[i], b.blasts[i]));
     for (size_t i = 0; i < b.moments.size(); ++i) {
         const Snapshot &s = a.moments[i], &t = b.moments[i];
         CHECK(s.time == t.time && s.pinned == t.pinned && s.fronts == t.fronts && t.analyzed && !t.spilled && sameWords(s, t));
-        CHECK(std::memcmp(&s.outcome, &t.outcome, sizeof s.outcome) == 0);
+        CHECK(std::memcmp(&s.outcome, &t.outcome, sizeof s.outcome) == 0 && same(s.watch, t.watch));
         CHECK(s.clumps.size() == t.clumps.size());
         for (size_t c = 0; c < t.clumps.size(); ++c) CHECK(same(s.clumps[c], t.clumps[c]));
         // Not kept: how far the solver was inside a cycle, and its work on snapshots.
@@ -149,6 +153,36 @@ TEST("runs/a file gives back every value and every particle, even after it was d
         CHECK(sameWords(r[i], a.moments[i]) && (i == 0 || r[i].serial > r[i - 1].serial));
     }
     CHECK(r[20].serial > r[19].serial && r[20].words[5] == 7);
+}
+
+TEST("runs/after a file was opened, going back into a hit counts it as before") {
+    // The second hit in the new course is only told apart from the first by what the power had been before the moment.
+    const double before[] = {0, 0.003, 0.0025}, dropped[] = {0.0038}, fresh[] = {0.0018, 0.005};
+    SavedRun a = example(4);
+    a.blasts.clear();
+    BlastWatch watch;
+    double time = 1;
+    auto feed = [&](BlastWatch& w, const auto& powers, std::vector<Blast>& blasts) {
+        for (const double power : powers) w.feed(time += 0.01, power, {}, 0.004, blasts);
+    };
+    feed(watch, before, a.blasts);
+    a.moments[2].watch = watch.mark(a.blasts);
+    const double then = time;
+    feed(watch, dropped, a.blasts);
+    CHECK(a.blasts.size() == 1 && a.blasts[0].power == 0.0038);
+
+    const Folder folder;
+    std::atomic<float> progress;
+    CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
+    SavedRun b;
+    CHECK(readRun(folder.file(), b) == RunFile::Ok);
+    BlastWatch other;
+    other.goBack(b.moments[2].watch, b.blasts);
+    CHECK(b.blasts.size() == 1 && b.blasts[0].power == 0.003);
+    CHECK_NEAR(b.blasts[0].peak, then - 0.01, 1e-12);
+    time = then;
+    feed(other, fresh, b.blasts);
+    CHECK(b.blasts.size() == 2 && b.blasts[0].power == 0.003 && b.blasts[1].power == 0.005);
 }
 
 TEST("runs/with little room a long recording keeps moments from all of it") {
@@ -220,7 +254,10 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
-    for (const Snapshot& s : a.moments) drop(s.state.frontX, 0, 3);
+    for (const Snapshot& s : a.moments) {
+        drop(s.state.frontX, 0, 3);
+        drop(s.watch.time, 0, 10);
+    }
     for (const Blast& b : a.blasts) drop(b.peak, 0, 1);
     if (version < 3) {
         drop(a.blasts[0].time, 1, 1 + 5 * a.blasts.size());
@@ -261,7 +298,10 @@ TEST("runs/files of every older version still open") {
         CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
-        for (const Snapshot& s : b.moments) CHECK(s.state.frontX == 0);
+        for (const Snapshot& s : b.moments) {
+            CHECK(s.state.frontX == 0 && s.watch.time == s.time);
+            CHECK(s.watch.count == size_t(std::count_if(b.blasts.begin(), b.blasts.end(), [&](const Blast& e) { return e.time < s.time; })));
+        }
         for (const Blast& e : b.blasts) CHECK(e.peak > e.time && e.peak < e.time + 0.1);
         if (version == 3) {  // 3: from before it was known where the fronts are, and when they were strongest
             CHECK(b.blasts.size() == 3);

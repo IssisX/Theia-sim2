@@ -262,7 +262,8 @@ TEST("engine/going on from the middle of a hit takes back what came later and co
         rising += s.time > first[0].time && s.time < first[0].peak;
         CHECK(s.pinned == (s.time >= first[0].time - 0.15 && s.time < first[0].time + 1.0));
     }
-    // On its way up, at its peak, and well before it began.
+    // On its way up, at its peak, and well before it began. The first time the run comes from a file.
+    open(r, throughFile(r));
     for (const double at : {0.5 * (first[0].time + first[0].peak), first[0].peak, first[0].time - 0.3}) {
         e.post([=](Engine& g) { g.scrubTo(units::hours(at)); });
         r.frames(2);

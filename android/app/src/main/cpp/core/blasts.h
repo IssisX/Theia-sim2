@@ -1,5 +1,6 @@
 // The moments when bodies hit each other, seen in what shock fronts give to the matter at the end of every cycle.
 #pragma once
+#include <cstdint>
 #include <vector>
 
 #include "core/math.h"
@@ -15,16 +16,28 @@ struct Blast {
 
 class BlastWatch {
 public:
-    void reset();
-    // Goes on from an earlier moment, when the fronts had this power. What came later has not happened.
-    void goBack(double time, double power, std::vector<Blast>& blasts);
-    double time() const { return time_; }  // of what was fed last
+    // Where the watch stands after a moment, and all it takes to go on from there later. Of the blasts so far only the
+    // last one can still change.
+    struct Mark {
+        double time = 0;   // of what was fed last
+        double least = 0;  // the least power since the last blast, slowly forgotten
+        bool rising = false;
+        uint32_t count = 0;
+        Blast last;
+    };
+    Mark mark(const std::vector<Blast>& blasts) const;
+    // Back to that moment. What came later has not happened.
+    void goBack(const Mark& to, std::vector<Blast>& blasts);
+    // A mark for recordings that have none, as far as the power at that moment tells. 1e30: not even that is known.
+    static Mark guess(double time, double power, const std::vector<Blast>& blasts);
+
+    void reset() { now_ = {}; }
+    double time() const { return now_.time; }
     // In time order. `scale` is the power of a usual impact. Returns true when `blasts` got a new one.
     bool feed(double time, double power, const Vec3f& center, double scale, std::vector<Blast>& blasts);
 
 private:
-    double time_ = 0, least_ = 0;  // the least power since the last blast, slowly forgotten
-    bool rising_ = false;
+    Mark now_;  // without what belongs to the blasts
 };
 
 }  // namespace theia

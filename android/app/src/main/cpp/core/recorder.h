@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/analysis.h"
+#include "core/blasts.h"
 #include "core/block_store.h"
 #include "shared/render_types.h"
 
@@ -22,6 +23,7 @@ struct Snapshot {
     bool pinned = false;               // of a hit: survives thinning
     bool analyzed = false;
     Fronts fronts = Fronts::Noted;
+    BlastWatch::Mark watch;            // where the watch for blasts stood then
     bool spilled = false;              // lives in RAM because the storage had no block for it
     std::vector<Clump> clumps;
     Outcome outcome;
@@ -39,7 +41,7 @@ public:
     // Takes over the moments of a saved run, right after a reset. What is appended goes on behind them.
     void adopt(std::vector<Snapshot> moments);
     // Copies one snapshot. Returns true when the history was thinned, which doubles interval().
-    bool append(double time, const gpu::SimState& state, const uint32_t* words);
+    bool append(double time, const gpu::SimState& state, const uint32_t* words, const BlastWatch::Mark& watch = {});
     // Drops everything later than `time`, for branching.
     void truncate(double time);
     void pinNearest(double time);

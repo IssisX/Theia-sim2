@@ -44,11 +44,12 @@ bool Recorder::thin() {
     return true;
 }
 
-bool Recorder::append(double time, const gpu::SimState& state, const uint32_t* words) {
+bool Recorder::append(double time, const gpu::SimState& state, const uint32_t* words, const BlastWatch::Mark& watch) {
     bool thinned = items_.size() >= capacity_ && thin();
     Snapshot s;
     s.time = time;
     s.state = state;
+    s.watch = watch;
     s.serial = nextSerial_++;
     s.words = store_->take();
     if (!s.words && !thinned && thin()) {  // others have filled the phone: make do with what there is
