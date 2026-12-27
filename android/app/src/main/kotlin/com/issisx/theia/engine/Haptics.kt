@@ -4,19 +4,29 @@ import android.content.Context
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
+import kotlin.math.exp
 import kotlin.math.roundToInt
 
-/** Milliseconds and strengths of a collision that hits hard and dies away. */
+/**
+ * Milliseconds and strengths of a collision: the blow, and an uneven rumble that dies away. The harder it hits, the
+ * stronger and longer, from a third of a second to a little over one.
+ */
 internal fun blowSteps(strength: Float): Pair<LongArray, IntArray> {
-    val peak = 90 + 165 * strength.coerceIn(0f, 1f)
-    val falloff = floatArrayOf(1f, 0.55f, 0.78f, 0.42f, 0.24f, 0.11f)
-    val timings = longArrayOf(70, 30, 60, 90, 110, 140)
-    return timings to IntArray(falloff.size) { (peak * falloff[it]).roundToInt().coerceIn(1, 255) }
+    val s = strength.coerceIn(0f, 1f)
+    val timings = mutableListOf<Long>()
+    val amplitudes = mutableListOf<Int>()
+    while (true) {
+        val peak = (95 + 160 * s) * exp(-timings.sum() / (150 + 350 * s))
+        if (peak < 20) return timings.toLongArray() to amplitudes.toIntArray()
+        val on = 90L - timings.size * 5 % 35
+        timings += listOf(on, on / 2)
+        amplitudes += listOf(peak.roundToInt(), (0.4f * peak).roundToInt())
+    }
 }
 
 /**
- * Every collision is felt once, as a blow of half a second. What follows it stays silent: with many
- * particles that takes minutes of real time.
+ * Every collision is felt once. What follows it stays silent: with many particles that takes minutes of
+ * real time.
  */
 internal class Haptics(context: Context) {
     private val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator

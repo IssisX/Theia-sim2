@@ -26,6 +26,7 @@ data class SimUiState(
     val aiming: Boolean = false,
     val aimTool: AimTool = AimTool.PULL,
     val aimPlane: AimPlane = AimPlane.ORBITAL,
+    val sound: Boolean = true,
     val haptics: Boolean = true,
     val experiments: List<Experiment> = emptyList(),
     val lab: LabState = LabState(),
@@ -80,6 +81,7 @@ interface SimActions {
     fun setAimTool(tool: AimTool)
     fun setAimPlane(plane: AimPlane)
 
+    fun setSound(on: Boolean)
     fun setHaptics(on: Boolean)
 
     /** Puts what the app has noted about itself on the clipboard: speed, heat, how it was left and why it ended. */

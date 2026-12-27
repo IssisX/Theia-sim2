@@ -62,8 +62,12 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   direction and strength come from the power that the solver finds in the fronts. A long run thins out its recording, but
   not around a hit.
 - **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
-  Best together with "Cut open". The Look page has a line "Effects" with a switch for each of these and for vibration.
-- **Vibration** marks impacts as they happen, one buzz for each.
+  Best together with "Cut open". The Look page has a line "Effects" with a switch for each of these, for sound and for
+  vibration.
+- **Sound and vibration:** the app makes the sound itself from what the solver measures, nothing of it is recorded. A hit
+  is a deep blow, the stronger the lower, and the shock fronts behind it roar for as long as they are strong. All of it
+  keeps the pace of the picture, in a replay too, and stops with it. Every hit is felt once, the stronger the longer, from
+  a quarter of a second to a little over one.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
   that into a glowing volume. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way
@@ -127,8 +131,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 99 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
-| 74 Kotlin tests: state decoding, gestures, haptics levels, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 100 native tests: log, EOS, planet builder, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
+| 81 Kotlin tests: state decoding, gestures, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -157,6 +161,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Shock front through Earth, 16,384 particles | deep inside, the time noted grows with the way from the place of the impact (correlation 0.92), neighbors differ by 19 simulated seconds in the median. Before the impact 8 particles have noted something strong enough to show; nothing is drawn before the first blast. 27 minutes later all that it went through still note one |
 | Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
+| Sound of a usual impact at normal pace, made on a computer | half a second at its loudest, 10 dB quieter after two seconds, over after six; never beyond full scale; a second of it takes 17 ms of work. Not heard on a phone yet |
 | Going on from a moment in the middle of a hit | what came later is forgotten, the hit counts once and with its new strength |
 | What they cost, 250,000 particles, 1856 x 2160, software GPU | 11 to 22 % more time per picture during the hit, 4 to 8 % hours later, not measured on the phone yet |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
@@ -213,8 +218,8 @@ blurry, with controls that covered the picture; then usable, but crawling at the
 down for heat on a cool phone; then saved runs that opened at the start, and a run that went on after the app was
 swiped away. What is described above is the answer to those reports. **It has not run on the phone yet.** Also open:
 the frame rate and particle count it settles at, how fast a run goes on with the screen off, whether other apps stay
-fluid meanwhile, heat over a long run, the feel of the haptics, folding on the real hinge, and the colors on the OLED
-panel.
+fluid meanwhile, heat over a long run, the feel of the vibration, the sound from its speakers, folding on the real
+hinge, and the colors on the OLED panel.
 
 ## Get the APK
 

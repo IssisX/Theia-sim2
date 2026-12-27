@@ -31,6 +31,7 @@ data class AppSettings(
     val liquidSkin: Boolean = false,
     val cutOpen: Boolean = false,
     val shockInside: Boolean = true,
+    val sound: Boolean = true,
     val haptics: Boolean = true,
     /** Particle count measured for this device; 0 = not measured yet. */
     val autoParticles: Int = 0,
@@ -62,6 +63,7 @@ private object Keys {
     val liquidSkin = booleanPreferencesKey("liquid_skin")
     val cutOpen = booleanPreferencesKey("cut_open")
     val shockInside = booleanPreferencesKey("shock_inside")
+    val sound = booleanPreferencesKey("sound")
     val haptics = booleanPreferencesKey("haptics")
     val autoParticles = intPreferencesKey("auto_particles")
     val autoParticlesMeasured = stringPreferencesKey("auto_particles_device")
@@ -93,6 +95,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         liquidSkin = this[Keys.liquidSkin] ?: fallback.liquidSkin,
         cutOpen = this[Keys.cutOpen] ?: fallback.cutOpen,
         shockInside = this[Keys.shockInside] ?: fallback.shockInside,
+        sound = this[Keys.sound] ?: fallback.sound,
         haptics = this[Keys.haptics] ?: fallback.haptics,
         autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesMeasured] == here }
             ?: fallback.autoParticles,
@@ -122,6 +125,7 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.liquidSkin] = settings.liquidSkin
     this[Keys.cutOpen] = settings.cutOpen
     this[Keys.shockInside] = settings.shockInside
+    this[Keys.sound] = settings.sound
     this[Keys.haptics] = settings.haptics
     this[Keys.autoParticles] = settings.autoParticles
     this[Keys.autoParticlesMeasured] = here
