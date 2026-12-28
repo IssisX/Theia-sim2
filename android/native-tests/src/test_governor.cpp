@@ -39,15 +39,26 @@ TEST("governor/load cuts resolution and solver budget") {
     CHECK(run(g, frame(1.0, true), 60).renderScale == light.renderScale);
 }
 
-TEST("governor/hard balls stay sharp, however many there are") {
+TEST("governor/planets stay sharp, however much there is to draw and however fuzzy the rest is") {
+    constexpr float kSharp = Governor::kScales[Governor::kSharp], kCoarsest = Governor::kScales[0];
     Governor g;
     Governor::Input in = frame(14.0, true);
-    in.hardBalls = true;
-    CHECK(run(g, in, 30).renderScale == Governor::kScales[Governor::kSharp]);
-    in.hardBalls = false;  // fuzzier: now it is the pixels that cost
-    CHECK(run(g, in, 30).renderScale == Governor::kScales[0]);
-    in.hardBalls = true;
-    CHECK(run(g, in, 0.1).renderScale == Governor::kScales[Governor::kSharp]);
+    in.glow = 0;
+    Governor::Plan p = run(g, in, 30);
+    CHECK(p.renderScale == kSharp);
+    CHECK(p.glowScale == kSharp);  // a coarser one would save next to nothing
+    in.glow = 0.1f;  // costs with every pixel, so it gives way, alone
+    p = run(g, in, 30);
+    CHECK(p.renderScale == kSharp);
+    CHECK(p.glowScale == kCoarsest);
+    in.glow = 1;  // nothing else is left
+    p = run(g, in, 0.1);
+    CHECK(p.renderScale == kCoarsest);
+    CHECK(p.glowScale == kCoarsest);
+    in.glow = 0;
+    p = run(g, in, 0.1);
+    CHECK(p.renderScale == kSharp);
+    CHECK(p.glowScale == kSharp);
 }
 
 TEST("governor/part of the GPU is for drawing and physics together") {

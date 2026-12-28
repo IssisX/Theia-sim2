@@ -40,7 +40,8 @@ float levelOf(vec3 r) {
 
 // Follows the ray `eye + t way` from `t` down to the ground. `past`: how close it comes to the center, squared, at `along`.
 bool findGround(vec3 eye, vec3 way, float along, float past, float outer, float lod, inout float t) {
-    float a = dot(way, way), inner = edge + amp * (RELIEF_LOW - CRACK_DEPTH * torn), dip = inner * inner - past;
+    // A little below the deepest crack in the deepest canyon, or a ray could slip through its floor.
+    float a = dot(way, way), inner = edge + amp * (RELIEF_LOW - 0.0005 - CRACK_DEPTH * crackAt(1.0)), dip = inner * inner - past;
     float half_ = sqrt(max(outer * outer - past, 0.0) / a), end = dip > 0.0 ? along - sqrt(dip / a) : along + half_;
     float was = 0.0, from = t;
     int steps = int(mix(24.0, 7.0, clamp(sqrt(max(outer * outer - past, 0.0)) / outer * 1.4, 0.0, 1.0)));

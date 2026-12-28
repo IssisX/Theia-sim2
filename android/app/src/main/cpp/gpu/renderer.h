@@ -37,7 +37,7 @@ public:
     void bindSim(const GpuSim& sim);  // after every change of the particle count
     // Before the first replay of a run. `measuredRock` as in SimSettings.
     void setMaterials(std::span<const uint32_t> materialById, bool measuredRock);
-    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, bool liquid, bool worlds);
+    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, float glowScale, bool liquid, bool worlds);
     // The surfaces of Earth and Theia, for a pair of planets each. Whether they are not there yet, and makes them.
     bool wantsWorlds(uint32_t seed) const { return worldSeed_ != seed || worldSize_ != wantedWorld_; }
     void makeWorlds(uint32_t seed);
@@ -68,7 +68,12 @@ public:
         bool particles = true;
     };
     void recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source);
-    void recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTargetInfo& target, const Counts& counts);
+    // What a picture is made of, in the order in which the GPU makes it.
+    enum class Part { Lists, Core, Planets, Skin, Glow, Shocks, Bloom, Colors, Overlays, Count };
+    static constexpr uint32_t kParts = uint32_t(Part::Count);
+    static const char* partName(Part part);
+    // Leaves the time at the end of every part in `stamps`, from `first` on, also of those that add nothing.
+    void recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTargetInfo& target, const Counts& counts, VkQueryPool stamps, uint32_t first);
 
     uint32_t sceneWidth() const { return width_; }
     uint32_t sceneHeight() const { return height_; }

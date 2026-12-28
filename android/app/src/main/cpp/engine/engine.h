@@ -17,6 +17,7 @@
 #include "engine/governor.h"
 #include "engine/pacer.h"
 #include "engine/scene.h"
+#include "gpu/renderer.h"
 #include "gpu/swapchain.h"
 
 namespace theia {
@@ -89,6 +90,7 @@ public:
         double solverMs = 0;          // headless runs: fixed physics budget per frame, 0 = governed
         double backgroundHours = 24;  // a run nobody watches pauses at every multiple of this, in simulated time
         float renderScale = 0;        // headless runs: fixed resolution, 0 = governed
+        float glowScale = 0;          // the same for all that is blurry, 0 = as the rest
         std::string pipelineFile;     // keeps what the GPU driver has translated for the next start
     };
     explicit Engine(const Options& options);
@@ -184,7 +186,7 @@ public:
 
 private:
     static constexpr uint32_t kMaxMarks = 128;
-    static constexpr uint32_t kPictureStamp = kMaxMarks + 2, kStamps = kPictureStamp + 2;  // after those of the physics
+    static constexpr uint32_t kPictureStamp = kMaxMarks + 2, kStamps = kPictureStamp + 1 + Renderer::kParts;  // after those of the physics
     struct Slot {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer draw = VK_NULL_HANDLE, solve = VK_NULL_HANDLE;
@@ -242,6 +244,7 @@ private:
     Renderer::Counts paintOverlays(uint32_t index, const CameraMatrices& m);
     void ensureRenderer(VkFormat format);
     bool prepareTargets();
+    float glow() const;
     void feel(double strength);
     void feelBlasts();
     void publish();
@@ -276,7 +279,7 @@ private:
     vk::Image offscreen_;
     VkFormat format_ = VK_FORMAT_UNDEFINED;
     uint32_t width_ = 0, height_ = 0;
-    float pxPerDp_ = 2.6f, scale_ = 0;
+    float pxPerDp_ = 2.6f, scale_ = 0, glowScale_ = 0;
     bool reconfigure_ = false;
     Slot slots_[kFrameSlots];
     uint64_t frame_ = 0;
@@ -389,6 +392,7 @@ private:
     std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
     bool passMeasured_ = false;
     double drawMs_ = 0, gpuMs_ = 0, idleMs_ = 0;  // of the GPU, per frame
+    std::array<double, Renderer::kParts> partMs_{};  // what drawMs_ consists of
     uint64_t gpuEnd_ = 0;                         // when it was through with the frame before, by its own clock
     double windowStart_ = -1, windowTime_ = 0, rate_ = 0, stepRate_ = 0, fps_ = 0;
     uint64_t windowSteps_ = 0, windowFrames_ = 0, totalSteps_ = 0;

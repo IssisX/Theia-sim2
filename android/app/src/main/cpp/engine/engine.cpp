@@ -255,11 +255,14 @@ std::vector<uint8_t> Engine::readPixels() {
 // Sizes everything that depends on the output or on the governor's render scale. False when the window gives nothing to
 // draw into: what is left from before has another size.
 bool Engine::prepareTargets() {
-    const float scale = options_.renderScale > 0 ? options_.renderScale : still_ ? 1.0f : governor_.plan().renderScale;
+    const Governor::Plan& plan = governor_.plan();
+    const float fixed = options_.renderScale;
+    const float scale = fixed > 0 ? fixed : still_ ? 1.0f : plan.renderScale;
+    const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : still_ ? 1.0f : plan.glowScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
     const bool worlds = worlds_ && renderer_->surfaces().good() && camera_.flight() <= 0;
-    if (!reconfigure_ && scale == scale_ && liquid == skinReady_ && worlds == tiled_) return true;
+    if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_) return true;
     drain();
     if (device_.lost()) return false;
     if (reconfigure_ && swapchain_) {
@@ -269,9 +272,10 @@ bool Engine::prepareTargets() {
     }
     reconfigure_ = false;
     scale_ = scale;
+    glowScale_ = glow;
     skinReady_ = liquid;
     tiled_ = worlds;
-    renderer_->resize(width_, height_, scale, liquid, worlds);
+    renderer_->resize(width_, height_, scale, glow, liquid, worlds);
     camera_.setViewport(float(width_), float(height_));
     return true;
 }
@@ -304,7 +308,7 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.dt = dt;
     gov.drawMs = drawMs_;
     gov.drawShare = 0.85;
-    gov.hardBalls = softness_ < 0.05f;
+    gov.glow = glow();
     gov.simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
     gov.thermalStatus = thermalStatus_;
@@ -368,7 +372,7 @@ bool Engine::frame(double now, int64_t showAt) {
         windowFrames_ = 0;
     }
 
-    const bool sharper = !still_ && scale_ < 1 && options_.renderScale <= 0;  // is still to come
+    const bool sharper = !still_ && std::min(scale_, glowScale_) < 1 && options_.renderScale <= 0;  // is still to come
     if (animating() || sharper) touch();
     else --drawFrames_;
     asleep_ = drawFrames_ <= 0;
@@ -386,7 +390,7 @@ bool Engine::frame(double now, int64_t showAt) {
 
 bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapchain::Frame* output, int64_t showAt, VkFence done) {
     beginOnce(s.draw);
-    vkCmdResetQueryPool(s.draw, s.queries, kPictureStamp, 2);
+    vkCmdResetQueryPool(s.draw, s.queries, kPictureStamp, 1 + Renderer::kParts);
     vkCmdWriteTimestamp2(s.draw, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, kPictureStamp);
     updateScene(dt);
     updateCamera(dt);
@@ -423,8 +427,7 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
         target.view = offscreen_.view;
         target.finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     }
-    renderer_->recordDraw(s.draw, index, target, counts);
-    vkCmdWriteTimestamp2(s.draw, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, kPictureStamp + 1);
+    renderer_->recordDraw(s.draw, index, target, counts, s.queries, kPictureStamp + 1);
     vkEndCommandBuffer(s.draw);
     if (!submit(s.draw, output, done)) return false;
     if (output && !swapchain_->present(*output, showAt)) reconfigure_ = true;
@@ -547,7 +550,7 @@ void Engine::collect(Slot& s) {
         return vkGetQueryPoolResults(device_.handle(), s.queries, first, count, count * sizeof(uint64_t), &t[first],
                                      sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
     };
-    if (device_.hasTimestamps() && read(0, marks + 2) && (!s.drawn || read(kPictureStamp, 2))) {
+    if (device_.hasTimestamps() && read(0, marks + 2) && (!s.drawn || read(kPictureStamp, 1 + Renderer::kParts))) {
         auto ns = [&](uint64_t from, uint64_t to) { return double((to - from) & device_.timestampMask()) * device_.timestampPeriodNs(); };
         std::array<double, GpuSim::kPassCount> time{}, count{};
         for (uint32_t i = 0; i < marks; ++i) {
@@ -557,16 +560,19 @@ void Engine::collect(Slot& s) {
         for (size_t p = 0; p < passNs_.size(); ++p)
             if (count[p] > 0) passNs_[p] += (time[p] / count[p] - passNs_[p]) * (passMeasured_ ? 0.25 : 1.0);
         passMeasured_ |= marks > 0;
-        const double solve = ns(t[0], t[marks + 1]) * 1e-6, draw = s.drawn ? ns(t[kPictureStamp], t[kPictureStamp + 1]) * 1e-6 : 0;
+        constexpr uint32_t kPictureEnd = kStamps - 1;
+        const double solve = ns(t[0], t[marks + 1]) * 1e-6, draw = s.drawn ? ns(t[kPictureStamp], t[kPictureEnd]) * 1e-6 : 0;
         if (s.drawn && s.still) {
             // Says nothing about how long a picture takes when they have to come fast.
         } else if (s.drawn) {
-            drawMs_ += (draw - drawMs_) * (drawMs_ > 0 ? 0.15 : 1.0);
+            const double fresh = drawMs_ > 0 ? 0.15 : 1.0;
+            drawMs_ += (draw - drawMs_) * fresh;
+            for (uint32_t p = 0; p < Renderer::kParts; ++p) partMs_[p] += (ns(t[kPictureStamp + p], t[kPictureStamp + p + 1]) * 1e-6 - partMs_[p]) * fresh;
             gpuMs_ += (solve + draw - gpuMs_) * (gpuMs_ > 0 ? 0.15 : 1.0);
         } else {
             hiddenMs_ += (solve - hiddenMs_) * 0.25;
         }
-        const uint64_t end = t[s.drawnLast ? kPictureStamp + 1 : marks + 1];
+        const uint64_t end = t[s.drawnLast ? kPictureEnd : marks + 1];
         if (gpuEnd_) idleMs_ += (std::clamp(ns(gpuEnd_, end) * 1e-6 - solve - draw, 0.0, 100.0) - idleMs_) * 0.15;
         gpuEnd_ = end;
     }
@@ -1389,11 +1395,9 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         u.replay.x = !same ? 1.0f : mode_ == RunMode::Running ? float(pacer_.fresh()) : 0.0f;
         easingRun_ = runId_;
     }
-    // The start of the softness range only lets the balls glow. Past it they dissolve.
-    const float melt = std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f);
     // A cut shows the core as it is. The skin still needs it as a layer of its own, or rock and iron would run together.
     const float shine = cutOpen_ ? (skinReady_ ? 1e-3f : 0.0f) : viewMode_ == VIEW_VELOCITY || ground >= 1 ? 0.0f : kCoreShine * (1 - ground);  // from the ground rock is rock
-    u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), std::sin(melt * float(kPi) * 0.5f),
+    u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), glow(),
                  std::min(softness_ * 2.0f, 1.0f), shine};
 
     // Nothing before the first blast is a front.
@@ -1501,6 +1505,9 @@ void Engine::setViewMode(uint32_t mode) { viewMode_ = std::min(mode, uint32_t(VI
 void Engine::setOverlays(uint32_t mask) { overlays_ = mask; }
 
 void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f, 1.0f); }
+
+// How much of the balls has dissolved into glow. The start of the softness range only lets them shine.
+float Engine::glow() const { return std::sin(std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f) * float(kPi) * 0.5f); }
 void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
 void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setShockInside(bool on) { shockInside_ = on; }
@@ -1784,10 +1791,17 @@ void Engine::logPace() {
             std::snprintf(one, sizeof one, " %s %.2f", GpuSim::passName(GpuSim::Pass(p)), passNs_[size_t(p)] * n * 1e-6);
             passes += one;
         }
-        char drawing[96] = "";
+        std::string drawing;
         if (!hidden()) {
-            std::snprintf(drawing, sizeof drawing, ", %.1f drawing %ux%u at %.2f, softness %.2f%s", drawMs_, width_, height_, scale_,
-                          softness_, skinReady_ ? ", liquid skin" : "");
+            char one[128];
+            std::snprintf(one, sizeof one, ", %.1f drawing %ux%u at %.2f, glow at %.2f, softness %.2f%s", drawMs_, width_, height_, scale_,
+                          std::min(glowScale_, 0.5f), softness_, skinReady_ ? ", liquid skin" : "");
+            drawing = one;
+            for (uint32_t p = 0; p < Renderer::kParts; ++p) {
+                std::snprintf(one, sizeof one, "%s %s %.2f", p ? "" : " (", Renderer::partName(Renderer::Part(p)), partMs_[p]);
+                drawing += one;
+            }
+            drawing += ")";
         }
         char beat[64] = "";
         if (const auto b = swapchain_ ? swapchain_->takeBeat() : vk::Swapchain::Beat{}; b.pictures) {
@@ -1798,7 +1812,7 @@ void Engine::logPace() {
                    "%.3f %%, spin by %.3f %%, disk %.2f and moon seed %.2f lunar masses, passes%s", n / 1000,
                    units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
                    double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
-                   beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_, drawing, thermalStatus_, energyDrift(live_), angularDrift(live_),
+                   beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_, drawing.c_str(), thermalStatus_, energyDrift(live_), angularDrift(live_),
                    outcome_.diskMassLunar * scene_.unit.mass(), outcome_.moonSeedMassLunar * scene_.unit.mass(), passes.c_str());
     }
     logAt_ = now_;

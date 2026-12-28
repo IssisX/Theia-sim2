@@ -14,7 +14,9 @@ public:
         double dt = 0;           // seconds since the previous frame
         double drawMs = 0;       // smoothed GPU cost of drawing one frame
         double drawShare = 1;    // share of that cost that scales with scene resolution
-        bool hardBalls = false;  // their cost comes with each ball: a coarse picture would hardly save any
+        // How much of the picture is glow, from 0 to 1. Its cost comes with the pixels, and it is blurry by nature. That
+        // of planets and balls comes with each of them: a coarse picture would hardly save any.
+        float glow = 1;
         bool simulating = false;
         float displayHz = 120;
         int thermalStatus = 0;
@@ -23,7 +25,8 @@ public:
     struct Plan {
         float targetFps = 60;
         double solverMs = 8;     // GPU milliseconds per frame for physics
-        float renderScale = 1.0f;
+        float renderScale = 1.0f;  // for planets and balls
+        float glowScale = 1.0f;    // for everything that is blurry
         float duty = 1;          // share of the full solver budget that heat leaves
         bool halt = false;       // too hot to simulate at all
     };
@@ -32,7 +35,7 @@ public:
     const Plan& plan() const { return plan_; }
 
     static constexpr float kScales[] = {0.36f, 0.45f, 0.55f, 0.68f, 0.84f, 1.0f};  // of the display's resolution
-    static constexpr int kSharp = 4;  // the coarsest of them for hard balls
+    static constexpr int kSharp = 4;  // the coarsest of them for planets and balls
 
 private:
     Plan plan_;

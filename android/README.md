@@ -62,7 +62,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
-  waits for the screen. When drawing takes too long, its resolution drops, and a quarter of a second after the last
+  waits for the screen. When drawing takes too long, the resolution of everything blurry drops, glow, vapor and liquid
+  skin; planets and balls keep at least 84 % of the display's. A quarter of a second after the last
   movement the picture gets every pixel; when Android reports that the phone is hot,
   physics slows down and the screen says so. Android's forecast of heat does not count:
   on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures the phone's GPU
@@ -105,8 +106,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   longer, from a quarter of a second to a little over one.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
-  that into a glowing volume. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way
-  to draw.
+  that into a glowing volume: loose matter first, and a crust that is still whole only past the middle of the range. At
+  0, the default, nothing is blurred, sorted or blended, which is also the cheapest way to draw.
 - **The controls** are one column at the left of the open screen, ranked by what matters: before the start the ready-made
   crashes, then angle and speed, then a line for every other setting; in a run the clock far
   larger than all else, then time line and speed; and the button to press next at the foot. Whatever can be tapped lies on
@@ -127,7 +128,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   speed, and comes from 128 crashes of 10,000 particles over 14 hours. It is no forecast: other seeds and more particles
   can end differently, and outside of it some crashes leave a Moon's mass too.
 - **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
-  the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
+  the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles. The
+  crust of a whole planet is closed already and stays as it is.
 - **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
   works with balls, glow and liquid skin, live and in replay.
 - **Camera:** Auto frames what matters and moves by itself. The first turn or pinch switches to Manual, and from then on
@@ -232,6 +234,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | What they cost, 250,000 particles, 1856 x 2160, software GPU | 11 to 22 % more time per picture during the hit, 4 to 8 % hours later, not measured on the phone yet |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
 | Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
+| A whole crust with liquid skin on and off, thermal and material view | the same picture; before, the core was painted over the crust a second time, a big blue disc in every hit |
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 27 recorded frames identical |
@@ -337,7 +340,8 @@ From Termux on the phone itself, over wireless debugging:
 The app keeps notes, at most 256 KB, on the phone: how long the GPU driver took, every run with its simulated hours,
 steps and pictures per second, how many of those came off the beat, the GPU time of each pass, how far energy and spin
 have drifted and what orbits, the temperature and current of the battery, how the app was left, how it ended and, after a
-crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
+crash, where. Speed, and what each part of a picture costs, is noted every ten seconds at first and
+every ten minutes in the end.
 **Copy report** at the end of the Data page puts the latest 40 KB of that on the clipboard.
 
 **Let Claude see this app**, below it, keeps one file up to date where you want it, for example in your Google Drive. You

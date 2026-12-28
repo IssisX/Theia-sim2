@@ -19,20 +19,9 @@ void main() {
     if (k >= drawArgs[layer * 5u] / 6u) return;
     uint i = visible[layer * fr.mode.z + k];
     RenderParticle p = part[i];
-    uint kind = p.attr.z & 3u, f = fitOf(kind);
-    uvec2 w = home[i];
-    vec3 h = homeOf(w);
-    float edge = (kind & 1u) != 0u ? fr.world[kind >> 1].y : fr.world[kind >> 1].x, apart = fr.world[kind >> 1].z;
-    float deep = max(length(h), 1e-4), usual, missing = missingHeat(kind, w, deep / edge, usual);
-    float hotter = (unpackHalf2x16(p.attr.x).x * 1000.0 + missing) / usual;
-    float sound = (1.0 - smoothstep(1.12, 1.7, hotter)) * condensedShare(lowerHalf(p.attr.y)) * smoothstep(0.12, 0.30, wholeShare(f));
-    bool face = onCut(p.posH.xyz, ballRadius(lowerHalf(p.attr.y), (kind & 1u) != 0u));
-    if (sound > 0.0 && !face) {
-        // As far below the skin as it was at home?
-        float closed, off = length(strayed(kind, p.posH.xyz, h, closed)) / apart;
-        sound *= 1.0 - smoothstep(1.4, 3.5, off / (1.0 + 0.4 * (edge - deep) / apart));
-        if (sound > 0.98 && closed > 0.72) return;
-    }
+    bool face = onCut(p.posH.xyz, ballRadius(lowerHalf(p.attr.y), (p.attr.z & 1u) != 0u));
+    float sound = 0.0;
+    if (!face && underSkin(i, p, sound)) return;
     uint list = 5u + layer + (sound > 0.5 && !face ? 0u : 2u), n = atomicAdd(drawArgs[list * 5u], 6u) / 6u;
     visible[(list + 1u) * fr.mode.z + n] = i;
 }

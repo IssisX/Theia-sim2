@@ -60,7 +60,7 @@ vec3 litVolume(vec4 scene, vec3 ray, float cosView) {
 
 struct Layer {
     vec3 color;    // times opacity
-    float z, opacity, cover;
+    float z, opacity, cover, skin;
 };
 
 // Skin where at least a third of the surroundings is matter, the single balls elsewhere:
@@ -69,8 +69,8 @@ Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D d
     vec4 s = textureLod(shapes, at, 0.0);
     float edge = clamp(0.75 * fwidth(s.w), 0.01, 0.12), skin = smoothstep(0.30 - edge, 0.30 + edge, s.w);
     float d = textureLod(depths, at, 0.0).r;
-    Layer l = Layer(vec3(0.0), 1e6, 0.0, s.w);
-    if (d > 0.0) l = Layer(textureLod(colors, at, 0.0).rgb, fr.range.x / d, 1.0, s.w);
+    Layer l = Layer(vec3(0.0), 1e6, 0.0, s.w, 0.0);
+    if (d > 0.0) l = Layer(textureLod(colors, at, 0.0).rgb, fr.range.x / d, 1.0, s.w, 0.0);
     if (skin <= 0.0) return l;
     float z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
     if ((fr.mode.y & LOOK_WORLDS) != 0u && d > 0.0) {  // behind a planet that is whole, or running up to it
@@ -101,6 +101,7 @@ Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D d
     }
     l.color = mix(l.color, c, skin);
     l.opacity = max(l.opacity, skin);
+    l.skin = skin;
     return l;
 }
 
@@ -110,7 +111,10 @@ vec4 skinLayers() {
     if (fr.quality.w > 0.0) {
         Layer iron = skinLayer(ironShapeTex, ironGlowTex, ironTex, ironDepthTex, true);
         float shows = iron.opacity;
-        if (iron.z > rock.z) shows *= fr.quality.w * exp(-0.35 * (iron.z - rock.z));
+        if (iron.z > rock.z) {
+            shows *= fr.quality.w * exp(-0.35 * (iron.z - rock.z));
+            if ((fr.mode.y & LOOK_WORLDS) != 0u) shows *= rock.skin;  // the rest already shows it, see ballLayers()
+        }
         if (cutOpen()) {
             // Both lie in one face: the larger share decides, and a few balls of iron stay single balls.
             float front = step(textureLod(rockDepthTex, at, 0.0).r, textureLod(ironDepthTex, at, 0.0).r - 1e-9);
@@ -186,8 +190,10 @@ void main() {
         if (opacity > 1e-3) volumeZ = textureLod(depthTex, at, 0.0).r / opacity;
         // From the ground no glow comes through the rock, until the balls are nearly gone.
         float through = grounded() && opacity > 1e-3 ? smoothstep(0.1, 0.3, volumeZ - ballZ) * (1.0 - smoothstep(0.7, 1.0, soft)) : 0.0;
-        color = mix(color, litVolume(scene, ray, cosView), soft * (1.0 - through));
+        soft *= 1.0 - through;
+        color = color * (1.0 - soft * opacity) + litVolume(scene, ray, cosView) * soft;
     }
+    float veil = soft * opacity;
     if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && fr.mode.x == VIEW_THERMAL)
         for (uint who = 0u; who < 2u; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
     color = color * fr.shock.w + front;
@@ -207,7 +213,7 @@ void main() {
             float facing = s / R;  // |cos| between the ray and the shell normal at both crossings
             float glow = pow(max(1.0 - facing, 0.0), rim);
             float z = t * cosView;
-            float hidden = mix(z > ballZ ? 1.0 : 0.0, z > volumeZ ? opacity : 0.0, soft);
+            float hidden = mix(z > ballZ ? 1.0 : 0.0, z > volumeZ ? 1.0 : 0.0, veil);
             color += fr.shellColor[k].rgb * glow * (1.0 - 0.96 * hidden);
         }
     }

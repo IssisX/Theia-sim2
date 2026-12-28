@@ -44,7 +44,7 @@ const Governor::Plan& Governor::update(const Input& in) {
     // Resolution follows the drawing cost, one notch at a time and never flapping.
     const double allowed = frameMs * (in.simulating ? 0.30 : 0.70);
     sinceChange_ += in.dt;
-    const int coarsest = in.hardBalls ? kSharp : 0;
+    const int coarsest = in.glow > 0 ? 0 : kSharp;
     const bool canGrow = scale_ + 1 < int(std::size(kScales));
     const double grown = canGrow ? in.drawMs * (1.0 + in.drawShare * (std::pow(kScales[scale_ + 1] / kScales[scale_], 2) - 1.0)) : 0;
     heavy_ = in.drawMs > allowed ? heavy_ + in.dt : 0;
@@ -59,7 +59,8 @@ const Governor::Plan& Governor::update(const Input& in) {
         ++scale_;
         heavy_ = light_ = sinceChange_ = 0;
     }
-    plan_.renderScale = kScales[scale_];
+    plan_.glowScale = kScales[scale_];
+    plan_.renderScale = in.glow < 1 ? kScales[std::max(scale_, kSharp)] : plan_.glowScale;
     return plan_;
 }
 

@@ -1639,6 +1639,37 @@ TEST("engine/real planets and sunlight change the picture each by itself, before
     r.done();
 }
 
+TEST("engine/a whole crust stays as it is with liquid skin on, and a little fuzziness does not blur it") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.setOverlays(0); });
+    auto shows = [&](bool liquid, float softness) {
+        e.post([=](Engine& g) {
+            g.setLiquidSkin(liquid);
+            g.setSoftness(softness);
+        });
+        r.frames(100);
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    // How much neighboring dots differ: craters and cracks, not wide glow.
+    auto detail = [](const std::vector<uint8_t>& px) {
+        double sum = 0;
+        for (size_t i = 4; i < px.size(); i += 4) sum += std::abs(int(px[i]) - int(px[i - 4]));
+        return sum;
+    };
+    r.frames(400);  // the last thousandths of the camera's way there
+    for (uint32_t view : {VIEW_THERMAL, VIEW_MATERIAL}) {
+        e.post([=](Engine& g) { g.setViewMode(view); });
+        const auto plain = shows(false, 0), liquid = shows(true, 0), shining = shows(true, 0.2f), fuzzy = shows(true, 0.26f);
+        const double closed = meanDifference(plain, liquid), blur = detail(fuzzy) / detail(shining);
+        std::printf("    view %u: %.3f of 255 between with and without liquid skin, %.3f of the detail left with fuzziness\n", view, closed, blur);
+        CHECK_LT(closed, 0.2);
+        CHECK(blur > 0.95);
+    }
+    r.done();
+}
+
 TEST("engine/full softness lists nothing, however long it stays, and the planets come back whole") {
     Rig r;
     Engine& e = r.engine;
