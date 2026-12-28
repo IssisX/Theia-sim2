@@ -21,9 +21,11 @@ void main() {
         k = VAPOR_BOXES - 1;
         if (vaporBox(d, 2.0) > k) return;
     }
-    float hot = vaporShare(l.rho, l.tempK), heat = min(l.tempK / VAPOR_HOTTEST, 1.0);
-    float much = (hot + max(1.0 - condensedShare(l.rho) - hot, 0.0) * fr.vapor.z) * VAPOR_UNIT;
-    vec3 at = d / vaporCell(k) + 0.5 * vec3(VAPOR_BOX) - 0.5;  // whole numbers are the middles of cells
+    float hot = vaporShare(l.rho, l.tempK), heat = min(l.tempK / VAPOR_HOTTEST, 1.0), side = vaporCell(k);
+    // Where many particles share a cell each counts less, or the sum would not fit. It is opaque either way.
+    float unit = min(VAPOR_UNIT, VAPOR_FULL * fr.replay.z / max(l.rho * side * side * side, 1e-12));
+    float much = (hot + max(1.0 - condensedShare(l.rho) - hot, 0.0) * fr.vapor.z) * unit;
+    vec3 at = d / side + 0.5 * vec3(VAPOR_BOX) - 0.5;  // whole numbers are the middles of cells
     ivec3 mid = ivec3(floor(at + 0.5));
     vec3 w[3];
     splineShares(at - vec3(mid), w);
@@ -33,6 +35,6 @@ void main() {
         atomicAdd(sum[VAPOR_HEAD + vaporIndex(k, mid + e - 1)], int(share + 0.5) | int(share * heat + 0.5) << 16);
     }
     vec4 flow_ = vec4(1.0, unpackMotion(visible[n + 1u])) * much;
-    uint o = 6u + flowIndex(k, ivec3(floor(d / (float(VAPOR_FLOW) * vaporCell(k)) + 0.5 * vec3(FLOW_BOX)))) * VAPOR_FLOW_WORDS;
+    uint o = 6u + flowIndex(k, ivec3(floor(d / (float(VAPOR_FLOW) * side) + 0.5 * vec3(FLOW_BOX)))) * VAPOR_FLOW_WORDS;
     for (int j = 0; j < 4; ++j) atomicAdd(sum[o + uint(j)], int(flow_[j]));
 }

@@ -75,6 +75,7 @@ namespace theia::gpu {
 #define VAPOR_NOISE_LEVELS 5     // that and coarser ones
 #define VAPOR_UNIT 512.0f        // units per particle. In the lower half of a cell's word: how dense it is. In the upper: that
 #define VAPOR_HOTTEST 6144.0f    // times how hot, as a share of this many Kelvin. Hotter gas hides behind its cloud tops
+#define VAPOR_FULL 30000.0f      // units in a cell full of dense rock, about half of what fits
 #define VAPOR_LIST 10u           // which of the lists in publish_common.glsl names its particles
 #define VAPOR_ARGS 45u           // where the size of the work stands behind the draw commands, then how many there are
 

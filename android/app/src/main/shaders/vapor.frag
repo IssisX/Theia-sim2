@@ -17,15 +17,16 @@ const float SUNLIT = 0.10;  // of the light that falls on it, the cloud gives ba
 
 // Swirls go with the gas: around Earth's axis, and away from Earth or toward it. Where it turns faster inside than outside
 // they are drawn out into streaks. Before that goes too far others take over. x: 0 to 1, a half on average, y: how much of
-// them is left, because they are as coarse as the steps are long. `before`: where the last step looked.
-vec2 swirl(vec3 p, vec3 v, float way, inout vec3 before[2]) {
+// them is left, because they are as coarse as the steps are long or a dot of the picture is wide. `before`: where the last
+// step looked.
+vec2 swirl(vec3 p, vec3 v, float way, float dot_, inout vec3 before[2]) {
     float turn = (p.x * v.y - p.y * v.x) / (dot(p.xy, p.xy) + 0.02);
     float grow = dot(v, p) / (dot(p, p) + 0.02);
     vec2 sum = vec2(0.0);
     for (int j = 0; j < 2; ++j) {
         float a = -turn * fr.swirl[j].x, s = sin(a), c = cos(a);
         vec3 q = vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z) * (exp(-grow * fr.swirl[j].x) * fr.swirl[j].z);
-        float far = before[j].x > 1e5 ? way * fr.swirl[j].z : length(q - before[j]);
+        float far = max(before[j].x > 1e5 ? way * fr.swirl[j].z : length(q - before[j]), dot_ * fr.swirl[j].z);
         before[j] = q;
         float level = log2(max(far * 0.5 * float(VAPOR_NOISE), 1.0));
         vec4 n = textureLod(swirlTex, q + fr.swirl[j].w * vec3(1.0, 3.7, 7.3), level);
@@ -77,7 +78,7 @@ void main() {
         }
         in_ = clamp(at / float(VAPOR_FLOW), vec3(0.5), vec3(FLOW_BOX) - 0.5);
         vec4 v = textureLod(flowTex, vec3(in_.xy, in_.z + float(FLOW_BOX.z * k)) / vec3(FLOW_BOX.xy, FLOW_BOX.z * VAPOR_BOXES), 0.0);
-        vec2 s = swirl(p, v.xyz / max(v.w, 1e-6), way, before);
+        vec2 s = swirl(p, v.xyz / max(v.w, 1e-6), way, 4.0 * t / (fr.camPos.w * fr.target.y), before);
         float heat = c.r / c.a, sun = c.g / c.a;
         // Thin places tear into wisps. Where the cloud is dense it is also cooler, and in the gaps it shines from below.
         float dense = max(c.a * (0.35 + 1.3 * s.x) - 0.9 * s.y * (1.0 - s.x), 0.0);
