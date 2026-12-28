@@ -157,6 +157,16 @@ private fun Dial(screen: Screen, label: String, value: String, unit: String, col
     }
 }
 
+/** What both planets are made of. It cannot change under way, so it is here and not with the looks. */
+@Composable
+internal fun Rock(screen: Screen) {
+    val params = screen.state.params
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Tick("Real rock", params.realRock, { screen.actions.setParams(params.copy(realRock = !params.realRock)) })
+        Txt("Melts and boils as measured", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+    }
+}
+
 /** Everything else about the start, a line each. */
 @Composable
 internal fun setupLines(screen: Screen): List<Opening> =
@@ -176,6 +186,7 @@ internal fun RunSetup(screen: Screen) {
             if (state.preview.hits) add(Stat("Hits at", speedText(state.preview.impactSpeedKms)))
             add(Stat("Seed", params.seed.toString()))
             state.telemetry.shockShare.let { if (it != ShockShare.NONE) add(Stat("Shock engine", shockShareText(it))) }
+            if (params.realRock) add(Stat("Rock", rockText(true)))
             if (branchedAt >= 0) add(Stat("Branched at", formatHours(branchedAt)))
             if (params.custom != null) add(Stat("Aimed", "by hand"))
         },

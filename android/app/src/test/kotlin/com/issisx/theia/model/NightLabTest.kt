@@ -44,10 +44,11 @@ class NightLabTest {
         assertEquals(2, result.crashes)
         assertEquals(1.5, result.diskMassLunar, 1e-9)
         // Angle, speed, seed, particles and engine are not what makes a world, and the lab has one engine for all.
-        assertEquals(1, NightLab.map(crashes, world.copy(earthSpin = 0f, angleDeg = 3f, velocity = 2.7f, seed = 9, particles = 250_000, shockEngine = true)).size)
+        assertEquals(1, NightLab.map(crashes, world.copy(earthSpin = 0f, angleDeg = 3f, velocity = 2.7f, seed = 9, particles = 250_000, shockEngine = true, realRock = true)).size)
         assertTrue(NightLab.map(crashes, world.copy(coreFraction = 0.4f)).isEmpty())
         assertNull(NightLab.params(world.copy(custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f)), cell, 0).custom)
         assertFalse(NightLab.params(world.copy(shockEngine = true), cell, 0).shockEngine)
+        assertFalse(NightLab.params(world.copy(realRock = true), cell, 0).realRock)
     }
 
     @Test fun `knows what has become of Theia`() {

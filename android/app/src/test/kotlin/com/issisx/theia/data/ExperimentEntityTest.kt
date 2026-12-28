@@ -11,6 +11,7 @@ import com.issisx.theia.model.OutcomeMetrics
 import com.issisx.theia.model.ShockShare
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExperimentEntityTest {
@@ -22,7 +23,7 @@ class ExperimentEntityTest {
         params = ImpactParams(
             angleDeg = 41f, velocity = 1.2f, massRatio = 0.14f, coreFraction = 0.31f, coolingBoost = 450f,
             seed = 1L shl 40, particles = 16_384, custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f),
-            earthSpin = 7.5f, theiaSpin = -3f, shockEngine = true,
+            earthSpin = 7.5f, theiaSpin = -3f, shockEngine = true, realRock = true,
         ),
         particles = 32_768,
         hours = 21.5,
@@ -51,6 +52,7 @@ class ExperimentEntityTest {
         assertEquals(21.5, row.hours, 0.0)
         assertEquals(3.25, row.branchedAtHours!!, 0.0)
         assertEquals(2, row.shockShare)
+        assertTrue(row.realRock)
         assertEquals(OutcomeColumns(1.1, 2.2, 3.3, 4400.0, 5.5, 6.6, 7.7, 8.8), row.outcome)
     }
 

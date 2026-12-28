@@ -120,6 +120,8 @@ internal fun shockShareText(share: ShockShare) = when (share) {
     ShockShare.PART -> "part of it"
 }
 
+internal fun rockText(real: Boolean) = if (real) "real" else "simple"
+
 internal fun shareText(fraction: Float) = "${(fraction * 100).roundToInt()} %"
 
 /** Length of a day for so many turns in 24 hours: "2.7 h", "−24 h" when turning against the orbit, or "none". */

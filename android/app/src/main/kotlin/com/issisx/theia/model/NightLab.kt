@@ -31,9 +31,10 @@ object NightLab {
     fun plan(marked: Set<LabCell>, done: Map<LabCell, LabResult>): List<LabCell> =
         order.filter { it in marked }.ifEmpty { order.filter { it !in done } }.ifEmpty { order }
 
-    /** Always with the same engine, so that one map holds all crashes of a world. */
+    /** Always with the same engine and the same rock, so that one map holds all crashes of a world. */
     fun params(world: ImpactParams, cell: LabCell, round: Int) = world.copy(
-        angleDeg = cell.angleDeg, velocity = cell.velocity, custom = null, particles = PARTICLES, seed = world.seed + round, shockEngine = false,
+        angleDeg = cell.angleDeg, velocity = cell.velocity, custom = null, particles = PARTICLES, seed = world.seed + round,
+        shockEngine = false, realRock = false,
     )
 
     /** The results for planets like those of [world], by cell. */
