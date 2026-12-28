@@ -52,6 +52,8 @@ internal fun LookPage(screen: Screen) {
     Group("Surface") {
         Fuzziness(screen)
         Ticks(screen) {
+            Tick("Real planets", state.realPlanets, { screen.actions.setRealPlanets(!state.realPlanets) })
+            Tick("Sunlight", state.sunlight, { screen.actions.setSunlight(!state.sunlight) })
             Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
             Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })
         }

@@ -18,6 +18,8 @@ class SettingsStoreTest {
         sound = false,
         haptics = false,
         softness = 0.35f,
+        realPlanets = false,
+        sunlight = false,
         liquidSkin = true,
         cutOpen = true,
         shockInside = false,

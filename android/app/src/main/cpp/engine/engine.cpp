@@ -1407,13 +1407,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         u.rain.x = float(calm);
         u.rain.z = float(smoothstep(FALLS_BACK, 2 * FALLS_BACK, first)) * (1 - ground);
     }
-    Sunlight sun = sunlight(m, toFloat(builder_.staging().approach.contactPos), ground, u.rain.z);
-    if (sunlight_ && ground <= 0) {
-        const float a = 0.10f, e = 0.32f;
-        sun.from = {std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
-        sun.right = normalize(cross(Vec3f{0, 0, 1}, sun.from));
-        sun.up = cross(sun.from, sun.right);
-    }
+    const Sunlight sun = sunlight(m, toFloat(builder_.staging().approach.contactPos), ground, u.rain.z, sunlight_);
     u.sun = {sun.from.x, sun.from.y, sun.from.z, 1.0f};
     u.sunRight = {sun.right.x, sun.right.y, sun.right.z, 0};
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
