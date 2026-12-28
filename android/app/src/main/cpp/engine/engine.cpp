@@ -33,6 +33,7 @@ constexpr uint32_t kTiers[] = {10000, 20000, 50000, 100000, 150000, 200000, 2500
 constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
+constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the light a cloud stops, see render_types.h
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
@@ -83,6 +84,22 @@ Vec3f limited(const Vec3f& v, float most) {
     return l > most ? v * (most / l) : v;
 }
 double ease(double rate, double dt) { return 1.0 - std::exp(-rate * dt); }
+
+// Two sets of swirls for the cloud of vapor, half a life apart, see FrameUniforms. The older the crash, the longer a set
+// lasts, because everything in it moves slower and slower.
+void swirls(double time, gpu::VEC4 (&out)[2]) {
+    constexpr double kBegins = 0.5, kShare = 0.35, kLongest = 5.0, kFine = 0.45;  // code time, of the age, code time, per Earth radius
+    constexpr double kEven = kLongest / kShare - kBegins;                         // from then on all last equally long
+    const double evenAt = std::log(kEven / kBegins + 1) / kShare;
+    const double t = std::max(time, 0.0);
+    const double lives = t < kEven ? std::log(t / kBegins + 1) / kShare : evenAt + (t - kEven) / kLongest;
+    for (int j = 0; j < 2; ++j) {
+        const double at = lives + 0.5 * j, set = std::floor(at), age = at - set, born = set - 0.5 * j;
+        const double since = born < evenAt ? kBegins * (std::exp(std::max(born, 0.0) * kShare) - 1) : kEven + (born - evenAt) * kLongest;
+        out[j] = {float((age + 0.35) * std::min((t + kBegins) * kShare, kLongest)), float(1 - std::abs(2 * age - 1)),
+                  float(kFine * (1 + 2 * std::exp(-since / 3.0))), float(std::fmod(set * 0.618 + 0.31 * j, 1.0))};
+    }
+}
 
 void beginOnce(VkCommandBuffer cmd) {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -1437,8 +1454,15 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sun = {sun.from.x, sun.from.y, sun.from.z, 1.0f};
     u.sunRight = {sun.right.x, sun.right.y, sun.right.z, 0};
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
-    const bool flares = shocks || u.rain.x > 0;
+    // Data views color every single particle. On small worlds nothing ever boils.
+    const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
+    const bool clouds = vapor_ && !untouched && !sim_->settings().small && viewMode_ == VIEW_THERMAL && u.quality.y < 1;
+    const bool flares = shocks || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
+    if (clouds) {
+        u.vapor = {1.0f, kVaporDense, kVaporDust, 0.0f};
+        swirls(shownTime(), u.swirl);
+    }
     int shell = 0;
     if (escapeFade_ > 0) {
         u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};
@@ -1524,6 +1548,7 @@ void Engine::setShockInside(bool on) { shockInside_ = on; }
 void Engine::setDebrisRain(bool on) { debrisRain_ = on; }
 void Engine::setWorlds(bool on) { worlds_ = on; }
 void Engine::setSunlight(bool on) { sunlight_ = on; }
+void Engine::setVapor(bool on) { vapor_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }

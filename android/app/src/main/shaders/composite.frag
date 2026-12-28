@@ -15,6 +15,7 @@ layout(set = 1, binding = 9) uniform sampler2D rockGlowTex;
 layout(set = 1, binding = 10) uniform sampler2D ironShapeTex;
 layout(set = 1, binding = 11) uniform sampler2D ironGlowTex;
 layout(set = 1, binding = 12) uniform sampler2D frontTex;
+layout(set = 1, binding = 13) uniform sampler2D vaporTex;
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
 
@@ -128,6 +129,21 @@ vec4 skinLayers() {
     return vec4(rock.color, rock.opacity > 0.0 ? fr.range.x / rock.z : 0.0);
 }
 
+// The cloud of vapor over the balls. Beside the edge of one only those of its dots count that end about as far away.
+vec3 vaporOver(vec3 color) {
+    if (textureLod(vaporTex, at, 0.0) == vec4(0.0, 0.0, 0.0, 1.0)) return color;
+    vec2 size = vec2(textureSize(vaporTex, 0)), p = at * size - 0.5, f = fract(p);
+    vec4 sum = vec4(0.0);
+    float all_ = 0.0, d = ballDepth(at);
+    for (int k = 0; k < 4; ++k) {
+        vec2 e = vec2(k & 1, k >> 1), q = (floor(p) + e + 0.5) / size, near = mix(1.0 - f, f, e);
+        float other = ballDepth(q), w = (near.x * near.y + 1e-3) / (0.02 + abs(other - d) / max(max(other, d), 1e-6));
+        sum += textureLod(vaporTex, q, 0.0) * w;
+        all_ += w;
+    }
+    return (color * sum.a + sum.rgb) / all_;
+}
+
 // The air around a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
 vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
     float much = airOf(who), size = fr.world[who].x;
@@ -183,6 +199,7 @@ void main() {
         vec4 balls = (fr.mode.y & LOOK_LIQUID) != 0u ? skinLayers() : ballLayers(at);
         color = balls.rgb;
         if (balls.a > 0.0) ballZ = fr.range.x / balls.a;
+        if (fr.vapor.x > 0.0) color = vaporOver(color);
     }
     if (soft > 0.0) {
         vec4 scene = textureLod(sceneTex, at, 0.0);

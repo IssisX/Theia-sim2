@@ -1,0 +1,40 @@
+#version 460
+// What is seen of every cell: how hot, and how much the cloud and the planet let through of the sun. Both times how dense.
+#include "particle.glsl"
+#include "vapor.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 1) readonly buffer CloudBlock { uint cloud[]; };
+layout(std430, set = 1, binding = 2) writeonly buffer LitBlock { uvec2 lit[]; };
+
+const int WAYS = 7;
+
+void main() {
+    uint c = gl_GlobalInvocationID.x;
+    if (c >= VAPOR_CELLS * uint(VAPOR_BOXES)) return;
+    vec2 own = unpackHalf2x16(cloud[c]);
+    float dense = own.x;
+    if (dense <= 0.0) {
+        lit[c] = uvec2(0u);
+        return;
+    }
+    int k = int(c / VAPOR_CELLS);
+    ivec3 at = vaporAt(c % VAPOR_CELLS);
+    vec3 d = (vec3(at) + 0.5 - 0.5 * vec3(VAPOR_BOX)) * vaporCell(k);
+    // Toward the sun in longer and longer steps, always whole cells, so that neighbors see the same shifted by one.
+    float thick = 0.0, gone = 0.5, before = 0.0;
+    int box = k;
+    for (int j = 0; j < WAYS; ++j) {
+        gone += 1.0 + 0.5 * float(j);
+        vec3 p = d + fr.sun.xyz * (gone * vaporCell(k));
+        box = max(box, vaporBox(p, 0.5));
+        if (box >= VAPOR_BOXES) break;
+        ivec3 q = ivec3(floor(p / vaporCell(box) + 0.5 * vec3(VAPOR_BOX)));
+        thick += unpackHalf2x16(cloud[vaporIndex(box, clamp(q, ivec3(0), VAPOR_BOX - 1))]).x * (gone - before) * vaporCell(k);
+        before = gone;
+    }
+    float along = -dot(d, fr.sun.xyz), past = length(d + fr.sun.xyz * along);
+    float shade = along > 0.0 ? smoothstep(0.93, 1.04, past / fr.planet.w) : 1.0;
+    float sun = fr.light.x * shade * exp(-0.6 * thick) + fr.light.y;
+    float heat = vaporSeen(dense / fr.vapor.y, 1000.0 * own.y / dense) / 1000.0;
+    lit[c] = uvec2(packHalf2x16(dense * vec2(heat, sun)), packHalf2x16(vec2(0.0, dense)));
+}

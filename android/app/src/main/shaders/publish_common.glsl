@@ -5,12 +5,13 @@ layout(std430, set = 0, binding = 8) readonly buffer RampBlock { vec4 ramp[]; };
 #include "look.glsl"
 #include "shock.glsl"
 #include "rain.glsl"
+#include "vapor.glsl"
 layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer KeyBlock { uint depthKey[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer IndexBlock { uint depthIndex[]; };
 
 // Draw lists: [0, n) hard balls of rock, [n, 2n) of iron when the core is a layer of its own, [2n, 3n) what may throw
-// a shadow, [3n, 5n) what shines in a shock, with how it moves, [5n, 6n) where rock lands.
+// a shadow, [3n, 5n) what shines in a shock, with how it moves, [5n, 6n) where rock lands. From 10 n on what is cloud.
 layout(std430, set = 0, binding = 4) writeonly buffer VisibleBlock { uint visible[]; };
 layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // an indexed indirect command each
 layout(std430, set = 0, binding = 6) buffer GroundBlock { int groundBin[]; };
@@ -56,18 +57,24 @@ void probeGround(vec3 d, vec3 dv, float rho) {
     atomicAdd(groundBin[o + 4u], v.z);
 }
 
-// Adds what a particle gives off to the cell it is in, unless it is covered by others.
-void shine(vec3 d, Look l, float shown) {
+// Adds what a particle gives off to the cell it is in, unless it is covered by others. `vapor`: how much of it is cloud.
+void shine(vec3 d, Look l, float shown, float vapor) {
     vec3 at = d / LAMP_CELL + 0.5 * float(LAMP_CELLS);
     if (any(lessThan(at, vec3(0.0))) || any(greaterThanEqual(at, vec3(float(LAMP_CELLS))))) return;
     float r = ballRadius(l.rho, l.iron);
-    vec3 c = grounded() ? thermalGlow(l).rgb : vec3(0.0);  // from afar only a shock outshines the sun
+    vec3 c = grounded() ? thermalGlow(l).rgb * (1.0 - vapor) : vec3(0.0);  // from afar only a shock and the cloud outshine the sun
     c /= 1.0 + 0.25 * max(c.r, max(c.g, c.b));  // as the balls are drawn
     if (fr.shock.x > 0.0 || l.rain) {
         vec3 s = shockGlow(l);
         c += s * (3.0 / (1.0 + 0.25 * max(s.r, max(s.g, s.b))));
     }
-    c *= shown * r * r;
+    c *= shown;
+    if (vapor > 0.0) {  // the outside of the cloud, as far as it is dense enough to shine
+        l.tempK = vaporSeen(l.rho, l.tempK);
+        l.iron = false;
+        c += thermalGlow(l).rgb * (vapor * 0.3 * smoothstep(0.12, 0.32, l.surface) * (1.0 - exp(-2.0 * r * fr.vapor.y * l.rho)));
+    }
+    c *= r * r;
     float w = (c.r + c.g + c.b) * LAMP_UNIT;
     if (w < 1.0) return;
     ivec3 cell = ivec3(at);
@@ -83,6 +90,14 @@ void shine(vec3 d, Look l, float shown) {
 // Queues where rock lands, unless that is behind Earth.
 void listLanding(uint i, vec3 d, vec3 rel) {
     if (dot(d, rel) < 0.5 * length(d) * length(rel)) visible[5u * fr.mode.z + atomicAdd(drawArgs[20], 6u) / 6u] = i;
+}
+
+// Queues what is part of the cloud, and how it moves against Earth.
+void listVapor(uint i, vec3 dv) {
+    uint n = atomicAdd(drawArgs[VAPOR_ARGS + 3u], 1u), k = VAPOR_LIST * fr.mode.z + 2u * n;
+    if ((n & 63u) == 0u) atomicAdd(drawArgs[VAPOR_ARGS], 1u);
+    visible[k] = i;
+    visible[k + 1u] = packMotion(dv);
 }
 
 // Queues what is in a shock front, wherever in a body it is, and how it moves against Earth.
@@ -147,7 +162,16 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
                          packSnorm2x16(octEncodeN(normal)));
     vec3 rel = p - fr.camPos.xyz;
     float z = dot(rel, fr.camForward.xyz);
-    if (fr.quality.y < 1.0) listBall(i, rel, z, rho, rim / 255.0, normal, (mat & 1u) != 0u);
+    float vapor = 0.0;
+    if (fr.vapor.x > 0.0) {
+        float reach = vaporReach(d);
+        vapor = vaporShare(rho, a.x * 1e3) * reach;
+        // Nobody sees into the depths of a body.
+        if (max(vapor, loose * reach * fr.vapor.z) > 0.004 && (loose > 0.5 || rim > 12.0)) listVapor(i, dv);
+        vapor *= fr.vapor.x;
+    }
+    // Drops turn into cloud one by one.
+    if (fr.quality.y < 1.0 && vapor < 0.25 + 0.5 * float(hashId(i) >> 24) / 255.0) listBall(i, rel, z, rho, rim / 255.0, normal, (mat & 1u) != 0u);
     bool gone = cutOpen() && aboveCut(p) > 0.0;  // with the half that is cut off
     if (landing && !gone) listLanding(i, d, rel);
     else if ((fr.shock.y > 0.0 || falling) && !gone) listFront(i, rel, z, dv, loose, shown);
@@ -157,12 +181,12 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
         depthIndex[i] = i;
     }
     if (fr.ground.w > 0.0) probeGround(d, dv, rho);
-    if (fr.lamps.x > 0.0 && (grounded() || shown != 0u)) {
+    if (fr.lamps.x > 0.0 && (grounded() || shown != 0u || vapor > 0.0)) {
         Look l = unpackLook(outp[i]);
         // In a body only the skin shines outward. A single drop shows its whole face.
         float shown = mix(1.0, 0.3 * smoothstep(0.12, 0.32, l.surface), condensedShare(l.rho));
         if (landing) shown = 1.0;
-        if (shown > 0.0 && !gone) shine(landing ? d * (1.0 + 0.12 / r) : d, l, shown);  // a fireball stands above the ground
+        if (shown > 0.0 && !gone) shine(landing ? d * (1.0 + 0.12 / r) : d, l, shown, vapor);  // a fireball stands above the ground
         if (grounded()) listShadow(i, d, rho, l.surface, normal, l.iron);
     }
 }

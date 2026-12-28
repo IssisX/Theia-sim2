@@ -60,6 +60,25 @@ namespace theia::gpu {
 #define LAMP_UNIT 1.0e6f        // units per light of one Earth radius squared
 #define LAMP_WEIGHT 1024.0f
 
+// Hot and thin matter is drawn as a cloud: summed in boxes of cells around Earth, each box twice as wide as the one inside
+// it, see vapor.glsl.
+#define VAPOR_BOXES 3
+#define VAPOR_SIDE 64            // cells in the plane of the orbits
+#define VAPOR_HIGH 40            // and across it
+#define VAPOR_CELL 0.083f        // of the finest box, in Earth radii
+#define VAPOR_FLOW 4             // cells along each side of a larger one, for how the cloud moves there
+#define VAPOR_FLOW_WORDS 4u      // how much of the cloud is in there, and that times its speed
+#define VAPOR_FLOW_CELLS (VAPOR_BOXES * (VAPOR_SIDE / VAPOR_FLOW) * (VAPOR_SIDE / VAPOR_FLOW) * (VAPOR_HIGH / VAPOR_FLOW))
+#define VAPOR_HEAD (6u + VAPOR_FLOW_CELLS * VAPOR_FLOW_WORDS)  // words before the cells: how far the cloud reaches, both
+                                 // ways along each axis, then the larger cells
+#define VAPOR_NOISE 64           // dots along each side of a block of swirls
+#define VAPOR_NOISE_LEVELS 5     // that and coarser ones
+#define VAPOR_UNIT 512.0f        // units per particle. In the lower half of a cell's word: how dense it is. In the upper: that
+#define VAPOR_HOTTEST 6144.0f    // times how hot, as a share of this many Kelvin. Hotter gas hides behind its cloud tops
+#define VAPOR_FULL 30000.0f      // units in a cell full of dense rock, about half of what fits
+#define VAPOR_LIST 10u           // which of the lists in publish_common.glsl names its particles
+#define VAPOR_ARGS 45u           // where the size of the work stands behind the draw commands, then how many there are
+
 #define SHADOW_SIZE 1024
 #define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
 #define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
@@ -125,6 +144,10 @@ struct FrameUniforms {
     UVEC4 fitFrom[2];             // particles near the surface: first of the core, how many, first of the rock, how many
     UVEC4 net[4];                 // over rock and iron of Earth, then of Theia: first knot, how many, first corner, cells
     VEC4 homeHeat[4];             // Kelvin in the same four as they were built: a + b r^2 + c r^4, r from 0 to 1
+    VEC4 vapor;                   // x: 1 = hot and thin matter is drawn as a cloud, y: how opaque that is, z: and the dust in
+                                  // what is cooler, w: -
+    VEC4 swirl[2];                // two sets of swirls in the cloud: how long the gas has been drawing them out, how much
+                                  // of each is seen, how fine they are, which part of the block they come from
 };
 
 // What a knot of a net has found out.

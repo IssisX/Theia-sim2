@@ -4,6 +4,7 @@
 #include "balls.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 12) uniform sampler2D frontTex;
+layout(set = 1, binding = 13) uniform sampler2D vaporTex;
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
 
@@ -11,6 +12,10 @@ vec3 fetch(vec2 uv) {
     vec3 c = vec3(0.0);
     if (fr.quality.z > 0.0) {
         if (fr.quality.y < 1.0) c = ballLayers(uv).rgb;
+        if (fr.vapor.x > 0.0) {
+            vec4 vapor = textureLod(vaporTex, uv, 0.0);
+            c = c * vapor.a + vapor.rgb;
+        }
         if (fr.quality.y > 0.0) {
             vec4 scene = textureLod(sceneTex, uv, 0.0);
             c = c * hardShare(fr.quality.y, scene.a) + scene.rgb * fr.quality.y;

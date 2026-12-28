@@ -1,5 +1,6 @@
 package com.issisx.theia.data
 
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -7,7 +8,11 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Overlay
+import com.issisx.theia.model.PRESETS
+import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
+import com.issisx.theia.model.usual
+import com.issisx.theia.model.withCrash
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -25,6 +30,7 @@ class SettingsStoreTest {
         cutOpen = true,
         shockInside = false,
         debrisRain = false,
+        vaporCloud = false,
         autoParticles = 65_536,
         lastParams = ImpactParams(
             angleDeg = 12f, velocity = 2.1f, massRatio = 0.4f, coreFraction = 0.2f, coolingBoost = 0f,
@@ -48,6 +54,27 @@ class SettingsStoreTest {
         val plain = changed.copy(lastParams = changed.lastParams.copy(custom = null))
         stored.write(plain, "phone")
         assertEquals(plain, stored.toSettings("phone"))
+    }
+
+    @Test fun `the kind of rock set by hand outlasts a crash that needs real rock, and a restart`() {
+        val (needy, others) = PRESETS.partition { it.needsRealRock }
+        for (byHand in listOf(false, true)) {
+            val state = SimUiState().withCrash(ImpactParams(realRock = byHand)).let { it.withCrash(needy.single().like(it.usual)) }
+            assertEquals(true, state.params.realRock)
+            val stored = mutablePreferencesOf().apply { write(AppSettings(lastParams = state.params, own = state.own, ownRock = state.ownRock), "phone") }
+            val saved = stored.toSettings("phone")
+            val again = SimUiState(own = saved.own, ownRock = saved.ownRock).withCrash(saved.lastParams)
+            assertEquals(state, again)
+            for (next in others) assertEquals(byHand, again.withCrash(next.like(again.usual)).params.realRock)
+        }
+    }
+
+    @Test fun `an older version had no such crash, so its last one tells the kind of rock`() {
+        for (byHand in listOf(false, true)) {
+            val stored = mutablePreferencesOf().apply { write(AppSettings(lastParams = ImpactParams(realRock = byHand)), "phone") }
+            stored.remove(booleanPreferencesKey("real_rock_by_hand"))
+            assertEquals(byHand, stored.toSettings("phone").ownRock)
+        }
     }
 
     @Test fun `all overlays off stays off`() {

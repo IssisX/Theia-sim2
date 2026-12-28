@@ -11,6 +11,17 @@ class CrashesTest {
         for (preset in PRESETS) assertEquals(listOf(preset), PRESETS.filter { it.fits(preset.params.copy(seed = 7, particles = 250_000, shockEngine = true, realRock = true)) })
     }
 
+    @Test fun `a crash that needs real rock ticks it for itself only`() {
+        val synestia = PRESETS.single { it.needsRealRock }
+        fun SimUiState.pick(preset: Preset) = withCrash(preset.like(usual))
+        val picked = SimUiState().pick(synestia)
+        assertTrue(picked.params.realRock && synestia.fits(picked.params))
+        assertEquals(PRESETS[0].params, picked.pick(PRESETS[0]).params)
+        assertNull(PRESETS.find { it.fits(picked.params.copy(realRock = false)) })
+        val real = SimUiState().withCrash(PRESETS[1].params.copy(realRock = true)).pick(synestia).pick(PRESETS[0])
+        assertEquals(PRESETS[0].params.copy(realRock = true), real.params)
+    }
+
     @Test fun `what the sliders were set to is there again after trying a ready-made crash`() {
         val start = SimUiState()
         assertNull(start.withCrash(PRESETS[1].params).own)

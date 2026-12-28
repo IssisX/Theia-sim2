@@ -132,10 +132,10 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch {
             val saved = store.settings.first()
             ui.update {
-                it.copy(own = saved.own).withCrash(saved.lastParams).copy(
+                it.copy(own = saved.own, ownRock = saved.ownRock).withCrash(saved.lastParams).copy(
                     viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
-                    shockInside = saved.shockInside, debrisRain = saved.debrisRain, sound = saved.sound, haptics = saved.haptics,
+                    shockInside = saved.shockInside, debrisRain = saved.debrisRain, vaporCloud = saved.vaporCloud, sound = saved.sound, haptics = saved.haptics,
                     pauseEvery = saved.pauseEvery,
                 )
             }
@@ -149,6 +149,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             send(Command.CUT_OPEN, if (saved.cutOpen) 1.0 else 0.0)
             send(Command.SHOCK_INSIDE, if (saved.shockInside) 1.0 else 0.0)
             send(Command.DEBRIS_RAIN, if (saved.debrisRain) 1.0 else 0.0)
+            send(Command.VAPOR_CLOUD, if (saved.vaporCloud) 1.0 else 0.0)
             push(saved.lastParams)
             pushCovered()
             window?.run { NativeEngine.setSurface(engine, surface, width, height, pxPerDp) }
@@ -272,7 +273,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             haptics.rest()
             sound.rest()
             val params = lab?.own ?: ui.value.params
-            save { it.copy(lastParams = params, own = ui.value.own) }
+            save { it.copy(lastParams = params, own = ui.value.own, ownRock = ui.value.ownRock) }
         }
     }
 
@@ -527,7 +528,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             if (ui.value.aiming) setAiming(false)
             expect(true)
             send(Command.START)
-            save { it.copy(lastParams = ui.value.params, own = ui.value.own) }
+            save { it.copy(lastParams = ui.value.params, own = ui.value.own, ownRock = ui.value.ownRock) }
         }
     }
 
@@ -648,6 +649,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         ui.update { it.copy(debrisRain = on) }
         send(Command.DEBRIS_RAIN, if (on) 1.0 else 0.0)
         save { it.copy(debrisRain = on) }
+    }
+
+    override fun setVaporCloud(on: Boolean) = tap {
+        ui.update { it.copy(vaporCloud = on) }
+        send(Command.VAPOR_CLOUD, if (on) 1.0 else 0.0)
+        save { it.copy(vaporCloud = on) }
     }
 
     override fun setShockEngine(on: Boolean) = tap {
