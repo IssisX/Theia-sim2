@@ -1,0 +1,21 @@
+#version 460
+// Third step of a planet's surface: the next coarser level of both maps, for a planet seen from afar.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, set = 0, binding = 1) buffer PaintBlock { uint paint[]; };
+layout(std430, set = 0, binding = 2) buffer SlopesBlock { uint slopes[]; };
+#include "box.glsl"
+
+void main() {
+    uvec2 at = gl_GlobalInvocationID.xy;
+    if (at.x >= pc.size || at.y >= pc.size) return;
+    vec4 p = vec4(0.0), s = vec4(0.0);
+    for (uint k = 0u; k < 4u; ++k) {
+        uint i = pc.from + (2u * at.y + (k >> 1)) * 2u * pc.size + 2u * at.x + (k & 1u);
+        p += 0.25 * unpackUnorm4x8(paint[i]);
+        s += 0.25 * unpackUnorm4x8(slopes[i]);
+    }
+    uint to = pc.to + at.y * pc.size + at.x;
+    paint[to] = packUnorm4x8(p);
+    slopes[to] = packUnorm4x8(s);
+}

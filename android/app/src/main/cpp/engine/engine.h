@@ -96,6 +96,7 @@ public:
     bool init(const std::vector<const char*>& instanceExtensions, bool presentable);
     const std::string& error() const { return device_.error(); }
     vk::Device& device() { return device_; }
+    const Renderer::Surfaces& surfaces() const { return renderer_->surfaces(); }
 
     // --- Any thread ---------------------------------------------------------------------------
     void post(std::function<void(Engine&)> command);

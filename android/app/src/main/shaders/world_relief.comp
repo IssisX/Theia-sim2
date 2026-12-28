@@ -1,28 +1,27 @@
 #version 460
-// Second step of a planet's surface: the slopes that light falls on, and two maps that tile.frag reads.
+// Second step of a planet's surface: the slopes that light falls on, and the finest level of its two maps, see crust.glsl.
 #extension GL_GOOGLE_include_directive : require
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(set = 0, binding = 1, rgba8) writeonly uniform image2DArray paint;   // tone, root of the heat, height, next cracks
-layout(set = 0, binding = 2, rgba8) writeonly uniform image2DArray slopes;  // how much a surface leans, from -1 to 1; hue
-layout(set = 0, binding = 3) uniform samplerCube rough;
-layout(push_constant) uniform Push { uint seed; uint theia; uint side; } pc;
+layout(std430, set = 0, binding = 0) readonly buffer RoughBlock { vec4 rough[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer PaintBlock { uint paint[]; };    // tone, root of the heat, height, next cracks
+layout(std430, set = 0, binding = 2) writeonly buffer SlopesBlock { uint slopes[]; };  // how much a surface leans, from -1 to 1; hue
 #include "box.glsl"
 #include "relief.glsl"
 
-float high(vec3 d) { return textureLod(rough, d, 0.0).r; }
+float high(ivec2 at) { return rough[uint(at.y + 1) * (pc.size + 2u) + uint(at.x + 1)].x; }
 
 void main() {
-    ivec3 at = ivec3(gl_GlobalInvocationID.xy, pc.side);
-    int size = imageSize(paint).x;
-    if (at.x >= size || at.y >= size) return;
-    vec3 d = wayOf(at, size), side = normalize(cross(d, abs(d.z) < 0.8 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
-    vec3 up = cross(side, d);
-    vec4 here = textureLod(rough, d, 0.0);
-    float e = 1.5708 / float(size);
-    float a = high(d + e * side) - high(d - e * side), b = high(d + e * up) - high(d - e * up);
-    vec3 lean = -(a * side + b * up) / (2.0 * e);
+    if (gl_GlobalInvocationID.x >= pc.size || gl_GlobalInvocationID.y >= pc.size) return;
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 E = ivec2(1, 0);
+    vec4 here = rough[uint(at.y + 1) * (pc.size + 2u) + uint(at.x + 1)];
+    // From the dots left, right, above and below. The way to those is not square to each other near a corner of the box.
+    vec3 d = wayOf(at, pc.size), a = wayOf(at + E, pc.size) - wayOf(at - E, pc.size), b = wayOf(at + E.yx, pc.size) - wayOf(at - E.yx, pc.size);
+    float riseA = high(at + E) - high(at - E), riseB = high(at + E.yx) - high(at - E.yx);
+    vec3 lean = -(riseA * cross(b, d) + riseB * cross(d, a)) / dot(d, cross(a, b));
     lean /= max(1.0, length(lean) / 0.98);
-    float hue = floor(here.a);
-    imageStore(paint, at, vec4(here.g, sqrt(here.b), (here.r - RELIEF_LOW) / (RELIEF_HIGH - RELIEF_LOW), (here.a - hue) / 0.96));
-    imageStore(slopes, at, vec4(lean * 0.5 + 0.5, hue / 31.0));
+    float hue = floor(here.w);
+    uint to = pc.to + uint(at.y) * pc.size + uint(at.x);
+    paint[to] = packUnorm4x8(vec4(here.y, sqrt(here.z), (here.x - RELIEF_LOW) / (RELIEF_HIGH - RELIEF_LOW), (here.w - hue) / 0.96));
+    slopes[to] = packUnorm4x8(vec4(lean * 0.5 + 0.5, hue / 31.0));
 }
