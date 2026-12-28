@@ -21,6 +21,7 @@ constexpr double kPublishEvery = 0.1;
 // Physics in the background is handed over in portions this long. Phones let apps take turns on the GPU
 // between portions, so a long one would make whatever is on the screen stutter.
 constexpr double kBackgroundMs = 10;
+constexpr double kMostOwed = 50e6;  // nanoseconds: an estimate that was far off must not stop physics for long
 constexpr size_t kReplayAhead = 4;         // recorded moments
 constexpr double kTooHotRest = 1.0;        // seconds between looks at the temperature
 constexpr double kClockNews = 5.0;         // per second, how fast the shown time takes in measured cycle lengths
@@ -914,14 +915,20 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
 
     stamp();
     double spent = 0;  // nanoseconds
-    const double budget = (options_.solverMs > 0 ? options_.solverMs : background_ ? kBackgroundMs : governor_.plan().solverMs) * 1e6;
+    const bool governed = options_.solverMs <= 0 && !background_;
+    double budget = (options_.solverMs > 0 ? options_.solverMs : background_ ? kBackgroundMs : governor_.plan().solverMs) * 1e6;
+    // The smallest piece of a pass may take longer than a frame's share: the next ones do less for it.
+    if (!governed) owed_ = 0;
+    const double paid = std::min(owed_, budget);
+    owed_ -= paid;
+    budget -= paid;
     const GpuSim::Mark mark = [&](const GpuSim::Slice& slice) {
         s.marks.push_back(slice);
         spent += passNs_[size_t(slice.pass)] * slice.count;
         stamp();
     };
     const GpuSim::Admit admit = [&](const GpuSim::Slice& slice) -> uint32_t {
-        if (s.marks.size() >= kMaxMarks) return 0;
+        if (s.marks.size() >= kMaxMarks || budget <= 0) return 0;
         const uint32_t least = GpuSim::divisible(slice.pass) ? std::min(GpuSim::portion(slice.pass), slice.count) : slice.count;
         const double fits = (budget - spent) / std::max(passNs_[size_t(slice.pass)], 1e-3);
         if (fits >= slice.count) return slice.count;
@@ -976,6 +983,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         liveShown_ = std::max(liveShown_, next + (exact - next) * ease(kClockNews, dt));
     }
 
+    if (governed) owed_ = std::min(owed_ + std::max(spent - budget, 0.0), kMostOwed);
     finish();
 }
 

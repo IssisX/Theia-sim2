@@ -395,6 +395,7 @@ private:
     float displayHz_ = 120;
     std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
     bool passMeasured_ = false;
+    double owed_ = 0;  // nanoseconds that physics took beyond its share
     Vec3f lastEye_{};
     double drawMs_ = 0, gpuMs_ = 0, idleMs_ = 0;  // of the GPU, per frame
     std::array<double, Renderer::kParts> partMs_{};  // what drawMs_ consists of

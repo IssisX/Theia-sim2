@@ -9,7 +9,8 @@ namespace {
 
 constexpr double kGpuUtilization = 0.95;  // leave the compositor some time every frame
 constexpr double kDotsPerPicture = 2;     // a movement this small from one picture to the next looks even
-constexpr double kCalmAfter = 1;          // seconds
+constexpr double kFewerAfter = 1;         // seconds
+constexpr float kRates[] = {60, 40, 30, 20, 15, 10, 5};  // pictures per second that suit displays of 60 and 120 Hz
 
 // Android slows the chips by itself long before the phone gets too hot, so the app gives way only
 // once it reports severe heat, and then little by little. Below that it comes back, slowly, so a long
@@ -18,7 +19,7 @@ constexpr double kCalmAfter = 1;          // seconds
 // (thermal headroom) stays out of it: a cool one reported a hot one.
 float cooledDuty(float duty, int status, double dt) {
     const float t = float(dt);
-    if (status >= kThermalCritical) return std::max(duty - 0.20f * t, std::min(duty, 0.15f));
+    if (status >= kThermalCritical) return std::max(duty - 0.20f * t, std::min(duty, 0.25f));
     if (status >= kThermalSevere) return std::max(duty - 0.02f * t, std::min(duty, 0.50f));
     if (status >= kThermalModerate) return std::min(duty + 0.004f * t, 1.0f);
     return std::min(duty + 0.02f * t, 1.0f);
@@ -33,24 +34,39 @@ const Governor::Plan& Governor::update(const Input& in) {
     if (!in.simulating && in.displayHz > 90 && in.drawMs < 1000.0 / in.displayHz * 0.8) fps = in.displayHz;
     if (in.thermalStatus >= kThermalSevere) fps = 40;
     if (in.thermalStatus >= kThermalCritical) fps = 30;
-    // Physics that lags behind gets the time of pictures that would show next to nothing new. A finger
-    // that turns the scene gets them back at once.
-    const bool severe = in.thermalStatus >= kThermalSevere;
-    const float calmFps = severe && in.stir < kDotsPerPicture * 20 ? 20 : 30;
-    calm_ = in.simulating && in.stir < kDotsPerPicture * 30 ? calm_ + in.dt : 0;
-    const bool calm = calm_ > kCalmAfter;
-    if (calm) fps = std::min(fps, calmFps);
-    plan_.targetFps = std::min(fps, in.displayHz);
-
     plan_.duty = cooledDuty(plan_.duty, in.thermalStatus, in.dt);
     plan_.halt = in.thermalStatus >= kThermalEmergency;
 
+    // Heat comes from pictures and physics alike, so what it leaves of the GPU's time is for both.
+    const double part = kGpuUtilization * in.share * plan_.duty;
+    if (in.simulating && std::isfinite(in.stir)) {
+        // Physics lags behind, so it gets the time of pictures that would show next to nothing new. There are never
+        // more of them than fit into their own share: half of the time in a calm scene, three quarters otherwise.
+        const float enough = in.thermalStatus >= kThermalSevere ? 20 : 30;
+        const bool calm = in.stir < kDotsPerPicture * enough;
+        const double fit = in.drawMs > 0 ? 1000.0 * part * (calm ? 0.5 : 0.75) / in.drawMs : 1e9;
+        float rate = kRates[std::size(kRates) - 1];
+        for (float r : kRates)
+            if (r <= fps && (r <= enough || in.stir >= kDotsPerPicture * enough) && r <= (r > rate_ ? fit / 1.1 : fit)) {
+                rate = r;
+                break;
+            }
+        fewer_ = rate < rate_ ? fewer_ + in.dt : 0;
+        if (rate > rate_ || fewer_ > kFewerAfter) {
+            rate_ = rate;
+            fewer_ = 0;
+        }
+        fps = std::min(fps, rate_);
+    } else {  // a hand on the scene, or nothing to win: at once
+        rate_ = kRates[0];
+        fewer_ = 0;
+    }
+    plan_.targetFps = std::min(fps, in.displayHz);
+
     const double frameMs = 1000.0 / plan_.targetFps;
-    // Heat comes from pictures and physics alike, so what it leaves is for both. Physics always keeps a
-    // part of it, also when drawing alone takes longer than planned.
-    const double both = frameMs * kGpuUtilization * in.share * plan_.duty;
-    const double least = std::max(both * (calm ? 0.5 : 0.25), in.drawMs / 3.0 * plan_.duty);
-    plan_.solverMs = plan_.halt ? 0.0 : std::max(both - in.drawMs, least);
+    const double both = frameMs * part;
+    // Under a finger pictures may take more than that. Physics does not stop for them.
+    plan_.solverMs = plan_.halt ? 0.0 : std::max(both - in.drawMs, std::max(both * 0.25, in.drawMs / 3.0 * plan_.duty));
 
     // Resolution follows the drawing cost, one notch at a time and never flapping.
     const double allowed = 1000.0 / std::max(plan_.targetFps, std::min(60.0f, in.displayHz)) * (in.simulating ? 0.30 : 0.70);

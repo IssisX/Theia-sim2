@@ -45,7 +45,8 @@ private:
     int scale_ = 5;
     double heavy_ = 0, light_ = 0;  // seconds spent over / under the drawing budget
     double sinceChange_ = 0;
-    double calm_ = 0;  // seconds for which fewer pictures would have done
+    float rate_ = 60;    // pictures per second that leave physics its share
+    double fewer_ = 0;   // seconds for which fewer would have done
 };
 
 }  // namespace theia
