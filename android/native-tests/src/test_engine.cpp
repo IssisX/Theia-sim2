@@ -1534,6 +1534,50 @@ TEST("engine/shock waves and the shock inside are drawn each by itself, and noth
     r.done();
 }
 
+TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(3.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) { g.setOverlays(0); });
+    auto shows = [&](bool cloud) {
+        e.post([=](Engine& g) { g.setVapor(cloud); });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    auto red = [](const std::vector<uint8_t>& px) {
+        double sum = 0;
+        for (size_t i = 0; i < px.size(); i += 4) sum += std::max(int(px[i]) - int(px[i + 2]), 0);
+        return sum / double(px.size());
+    };
+    const auto live = shows(false), liveCloud = shows(true);
+    std::printf("    live at 3 h: %.3f of fire without, %.3f with\n", red(live), red(liveCloud));
+    CHECK(red(liveCloud) > 1.2 * red(live));
+    for (double hours : {0.3, 1.6, 2.2, 2.9}) {
+        e.post([=](Engine& g) { g.scrubTo(hours); });
+        r.frames(400);
+        const auto balls = shows(false), cloud = shows(true), again = shows(false), cloudAgain = shows(true);
+        std::printf("    %.1f h: %.3f of fire without, %.3f with\n", hours, red(balls), red(cloud));
+        CHECK(samePicture(balls, again));
+        CHECK(samePicture(cloud, cloudAgain));
+        CHECK(samePicture(balls, cloud) == (hours < 0.5));  // before the impact nothing boils
+    }
+    // Data colors belong to particles, and full softness shows all of them as glow.
+    for (uint32_t view : {VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
+        e.post([=](Engine& g) { g.setViewMode(view); });
+        CHECK(samePicture(shows(false), shows(true)));
+    }
+    e.post([](Engine& g) {
+        g.setViewMode(VIEW_THERMAL);
+        g.setSoftness(1);
+    });
+    CHECK(samePicture(shows(false), shows(true)));
+    r.done();
+}
+
 TEST("engine/debris rain burns where rock comes down, only when it is on, and nothing stays behind") {
     Rig r;
     Engine& e = r.engine;

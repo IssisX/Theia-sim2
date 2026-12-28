@@ -34,6 +34,7 @@ data class AppSettings(
     val cutOpen: Boolean = false,
     val shockInside: Boolean = true,
     val debrisRain: Boolean = true,
+    val vaporCloud: Boolean = true,
     val sound: Boolean = true,
     val haptics: Boolean = true,
     /** Particle count measured for this device; 0 = not measured yet. */
@@ -71,6 +72,7 @@ private object Keys {
     val cutOpen = booleanPreferencesKey("cut_open")
     val shockInside = booleanPreferencesKey("shock_inside")
     val debrisRain = booleanPreferencesKey("debris_rain")
+    val vaporCloud = booleanPreferencesKey("vapor_cloud")
     val sound = booleanPreferencesKey("sound")
     val haptics = booleanPreferencesKey("haptics")
     val autoParticles = intPreferencesKey("auto_particles")
@@ -113,6 +115,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         cutOpen = this[Keys.cutOpen] ?: fallback.cutOpen,
         shockInside = this[Keys.shockInside] ?: fallback.shockInside,
         debrisRain = this[Keys.debrisRain] ?: fallback.debrisRain,
+        vaporCloud = this[Keys.vaporCloud] ?: fallback.vaporCloud,
         sound = this[Keys.sound] ?: fallback.sound,
         haptics = this[Keys.haptics] ?: fallback.haptics,
         autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesMeasured] == here }
@@ -155,6 +158,7 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.cutOpen] = settings.cutOpen
     this[Keys.shockInside] = settings.shockInside
     this[Keys.debrisRain] = settings.debrisRain
+    this[Keys.vaporCloud] = settings.vaporCloud
     this[Keys.sound] = settings.sound
     this[Keys.haptics] = settings.haptics
     this[Keys.autoParticles] = settings.autoParticles

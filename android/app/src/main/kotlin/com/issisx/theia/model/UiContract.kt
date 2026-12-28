@@ -29,6 +29,8 @@ data class SimUiState(
     val shockInside: Boolean = true,
     /** Rock that falls back burns on its way down and lands as a fireball. */
     val debrisRain: Boolean = true,
+    /** Rock hot enough to boil is a glowing cloud. Else its particles are balls like all others. */
+    val vaporCloud: Boolean = true,
     /** Null after the camera was moved by hand. */
     val camera: CameraSnap? = CameraSnap.AUTO,
     val aiming: Boolean = false,
@@ -86,6 +88,7 @@ interface SimActions {
     fun setSunlight(on: Boolean)
     fun setShockInside(on: Boolean)
     fun setDebrisRain(on: Boolean)
+    fun setVaporCloud(on: Boolean)
     /** Calculates sharper shocks from now on, in a run on its way too. Not while the lab runs, which has an engine of its own. */
     fun setShockEngine(on: Boolean)
     fun snapCamera(snap: CameraSnap)

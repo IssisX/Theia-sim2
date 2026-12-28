@@ -70,6 +70,13 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   how fast is the simulation's own, and a landing is a shock that the solver noted at the surface, later than eleven minutes
   after a strong hit: before that it is the hit's own. The thin vapor that rock burns in is not simulated, and the fireball
   is smaller than a particle, so these are drawn. While rock rains the sun stands lower, so that the glow lights the scene.
+- **Vapor cloud:** rock too hot and too thin for drops is a glowing cloud that one can look into, not a heap of balls. Its
+  particles are summed up in three boxes of 64 x 64 x 40 cells around Earth, the finest cells 330 miles wide, and the
+  picture looks through them at a quarter of its size. Where the cloud is, how dense and how hot, and how it moves are the
+  simulation's own. The wisps in it are finer than a cell, so these are drawn, but they drift and wind up at the speed that
+  the gas has. Of hot gas one sees the tops of its clouds, where rock condenses, at 2300 K and more the denser it is. Above
+  the critical point of rock, about 6200 K, nothing has a surface, so there it is cloud at any density, unless the planets
+  are cut open. The sun shines into it, a planet throws its shadow through it, and its light falls on the rocks around.
 - **Shock engine:** a box to tick, off at first. Artificial viscosity makes a shock by braking particles that approach each
   other, and it cannot tell a shock from matter that is gently squeezed. With the shock engine every particle also knows how
   the speed changes around it, and of a pair only the jump is braked that this does not explain (Frontiere, Raskin & Owen,
