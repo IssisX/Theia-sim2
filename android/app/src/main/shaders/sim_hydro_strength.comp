@@ -1,0 +1,3 @@
+#version 460
+#define STRENGTH
+#include "sim_hydro.glsl"

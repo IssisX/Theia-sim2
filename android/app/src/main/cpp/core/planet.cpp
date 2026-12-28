@@ -9,13 +9,15 @@ namespace {
 
 constexpr double kSurfaceTempK = 1900.0;  // partially molten magma-ocean surface
 constexpr double kCoreRefTempK = 2600.0;  // iron temperature at reference density
+constexpr double kColdSurfaceK = 250.0, kColdCoreK = 340.0;  // the same in a small world
 
 // Density as a function of pressure along an adiabat T = T0 * (rho / rho_ref).
 class Adiabat {
 public:
-    Adiabat(int material, double refTempK) : mat_(material), refT_(refTempK) {
-        const MaterialSet& set = materials();
+    Adiabat(int material, double refTempK, bool small) : refT_(refTempK) {
+        const MaterialSet& set = materials(small);
         const Material& m = set.mat[material];
+        rho0_ = m.rho0;
         double prevP = -1.0;
         for (int i = 0; i < kN; ++i) {
             double eta = 0.75 + (4.0 - 0.75) * i / (kN - 1);
@@ -32,7 +34,7 @@ public:
             }
         }
     }
-    double tempAt(double rho) const { return refT_ * rho / materials().mat[mat_].rho0; }
+    double tempAt(double rho) const { return refT_ * rho / rho0_; }
     double density(double p) const {
         if (p <= 0.0) return rho_.front();
         auto it = std::upper_bound(p_.begin(), p_.end(), p);
@@ -44,30 +46,29 @@ public:
 
 private:
     static constexpr int kN = 1200;
-    int mat_;
-    double refT_;
+    double refT_, rho0_;
     std::vector<double> rho_, p_;
 };
 
-const Adiabat& adiabat(int material) {
-    static const Adiabat silicate(kSilicate, kSurfaceTempK);
-    static const Adiabat iron(kIron, kCoreRefTempK);
-    return material == kIron ? iron : silicate;
+const Adiabat& adiabat(int material, bool small) {
+    static const Adiabat silicate(kSilicate, kSurfaceTempK, false), iron(kIron, kCoreRefTempK, false);
+    static const Adiabat coldSilicate(kSilicate, kColdSurfaceK, true), coldIron(kIron, kColdCoreK, true);
+    return material == kIron ? small ? coldIron : iron : small ? coldSilicate : silicate;
 }
 
 // Integrates outward from the center. Returns the mass enclosed where the pressure vanishes.
-double integrate(double pc, double coreMass, double massCap, PlanetProfile* out) {
+double integrate(double pc, double coreMass, double massCap, bool small, PlanetProfile* out) {
     double r = 0.0, m = 0.0, p = pc;
     double coreRadius = 0.0;
     constexpr double dr = 1.0 / 1200.0;
     int material = coreMass > 0.0 ? kIron : kSilicate;
     while (p > 0.0 && m < massCap) {
-        const double rho = adiabat(material).density(p);
-        if (out) out->samples.push_back({r, m, rho, adiabat(material).tempAt(rho), p, material});
+        const double rho = adiabat(material, small).density(p);
+        if (out) out->samples.push_back({r, m, rho, adiabat(material, small).tempAt(rho), p, material});
         const double rm = r + 0.5 * dr;
         const double mHalf = m + 2.0 * kPi * rm * rm * rho * dr;
         const double pMid = p - 0.5 * dr * rho * mHalf / (rm * rm);
-        const double rhoMid = adiabat(material).density(std::max(pMid, 0.0));
+        const double rhoMid = adiabat(material, small).density(std::max(pMid, 0.0));
         const double dm = 4.0 * kPi * rm * rm * rhoMid * dr;
         double step = 1.0;
         if (material == kIron && m + dm >= coreMass) step = (coreMass - m) / dm;
@@ -84,13 +85,13 @@ double integrate(double pc, double coreMass, double massCap, PlanetProfile* out)
         p -= dp;
         if (step < 1.0) {
             coreRadius = r;
-            if (out) out->samples.push_back({r, m, rhoMid, adiabat(material).tempAt(rhoMid), p, material});
+            if (out) out->samples.push_back({r, m, rhoMid, adiabat(material, small).tempAt(rhoMid), p, material});
             material = kSilicate;
         }
     }
     if (out) {
-        const double rho = adiabat(material).density(0.0);
-        out->samples.push_back({r, m, rho, adiabat(material).tempAt(rho), 0.0, material});
+        const double rho = adiabat(material, small).density(0.0);
+        out->samples.push_back({r, m, rho, adiabat(material, small).tempAt(rho), 0.0, material});
         out->mass = m;
         out->radius = r;
         out->coreRadius = coreRadius;
@@ -157,16 +158,17 @@ void lookAround(std::vector<Shell>& shells, double particleMass) {
 
 }  // namespace
 
-PlanetProfile solveProfile(double mass, double coreFraction) {
+PlanetProfile solveProfile(double mass, double coreFraction, bool small) {
     const double coreMass = mass * std::clamp(coreFraction, 0.0, 0.95);
     double lo = 1e-6, hi = 8.0;
     for (int i = 0; i < 48; ++i) {
         const double mid = std::sqrt(lo * hi);
-        (integrate(mid, coreMass, mass * 1.5, nullptr) < mass ? lo : hi) = mid;
+        (integrate(mid, coreMass, mass * 1.5, small, nullptr) < mass ? lo : hi) = mid;
     }
     PlanetProfile p;
+    p.small = small;
     p.samples.reserve(2000);
-    integrate(std::sqrt(lo * hi), coreMass, mass * 1.5, &p);
+    integrate(std::sqrt(lo * hi), coreMass, mass * 1.5, small, &p);
     return p;
 }
 
@@ -177,7 +179,7 @@ std::vector<ParticleInit> placeParticles(const PlanetProfile& p, uint32_t count,
     Prng rng(seed);
     const double mp = p.mass / count;
     const uint32_t coreCount = uint32_t(std::lround(p.coreMass / mp));
-    const MaterialSet& set = materials();
+    const MaterialSet& set = materials(p.small);
 
     struct Layer { int material; uint32_t count; size_t begin, end; };
     size_t split = 0;

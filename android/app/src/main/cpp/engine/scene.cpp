@@ -17,13 +17,27 @@ template <class... Args> std::string format(const char* f, Args... args) {
     return buffer;
 }
 
-// Three digits say enough: "21,500 mph".
-std::string speedText(double v) {
-    const double mph = units::mph(v);
+// Three digits say enough: "21,500".
+std::string rounded(double v) {
     long step = 1;
-    while (mph / double(step) >= 999.5) step *= 10;
-    const long shown = std::lround(mph / double(step)) * step;
-    return shown < 1000 ? format("%ld mph", shown) : format("%ld,%03ld mph", shown / 1000, shown % 1000);
+    while (v / double(step) >= 999.5) step *= 10;
+    const long shown = std::lround(v / double(step)) * step;
+    return shown < 1000 ? format("%ld", shown) : format("%ld,%03ld", shown / 1000, shown % 1000);
+}
+
+std::string speedText(double v, const units::Unit& unit) { return rounded(units::mph(v * unit.length)) + " mph"; }
+
+// `earths`: how to say it in Earth radii.
+std::string lengthText(const char* earths, double v, const units::Unit& unit) {
+    return unit.length < 1 ? rounded(v * unit.length / units::kMile) + " mi" : format(earths, v);
+}
+
+std::string massText(const SceneBody& b, const Scene& s) {
+    if (s.unit.length < 1) {
+        const double share = 100 * b.massLunar * units::kLunarMass * s.unit.mass() / kSmallMass;
+        return format(share >= 9.5 ? "%.0f %% of both worlds" : "%.1f %% of both worlds", share);
+    }
+    return format(b.massLunar >= 0.095 ? "%.2f lunar masses" : "%.3f lunar masses", b.massLunar);
 }
 
 Color bodyColor(ClumpKind k) {
@@ -156,16 +170,16 @@ private:
 // Name tag tied to the body's limb by a short leader. It stays where it was in the previous frame
 // for as long as it covers nothing there, so tags do not hop around while bodies pass each other. Where there is no room
 // at all a small body goes without.
-void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory) {
+void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory) {
     float x, y, depth;
     const CameraMatrices& cam = d.camera();
     if (!cam.project(b.pos, x, y, depth)) return;
     if (!tags.sees(x, y, d.dp(40), d.dp(40))) return;
     const float r = std::min(b.radius / cam.pixelSize(depth), cam.height);
     const Color c = bodyColor(b.kind);
-    const std::string name = bodyName(b.kind, b.ordinal);
+    const std::string name = bodyName(b.kind, b.ordinal, s.unit.length < 1);
     const bool earth = b.kind == ClumpKind::Earth;
-    const std::string detail = earth ? "" : format(b.massLunar >= 0.095 ? "%.2f lunar masses" : "%.3f lunar masses", b.massLunar);
+    const std::string detail = earth ? "" : massText(b, s);
     const float size = 11.0f, small = 9.0f, line = d.dp(8);
     const float w = std::max(d.textWidth(name, size), d.textWidth(detail, small)) + d.dp(12), h = d.dp(earth ? 15 : 27);
     const float outward = x >= awayFrom ? 1.0f : -1.0f;
@@ -220,7 +234,7 @@ void label(DrawList& d, Tags& tags, const SceneBody& b, float awayFrom, bool tra
 }
 
 // Only where nothing else is written: what a planet is called matters more, and every tenth number is enough.
-void gridNumbers(DrawList& d, Tags& tags) {
+void gridNumbers(DrawList& d, Tags& tags, const units::Unit& unit) {
     const Color c = rgb(0x8FA6B2, 0.9f);
     const CameraMatrices& cam = d.camera();
     float x0, y0, x1, y1, depth;
@@ -233,7 +247,8 @@ void gridNumbers(DrawList& d, Tags& tags) {
             const float gap = std::hypot(x1 - x0, y1 - y0);  // on-screen size of two grid units
             const float fade = std::clamp((gap / d.dp(1) - 5.0f) / 8.0f, 0.0f, 1.0f);
             if (fade <= 0.0f || (k % 2 && std::abs(k) != 5 && gap < d.dp(10))) continue;
-            const std::string s = format("%s%d%s", v < 0 ? "^" : "+", std::abs(int(v)), std::abs(k) == 5 ? " R\x7F" : "");
+            const std::string s = (v < 0 ? "^" : "+") + (unit.length < 1 ? lengthText("", std::abs(v), unit) :
+                                  format("%d%s", std::abs(int(v)), std::abs(k) == 5 ? " R\x7F" : ""));
             const Box box = tags.boxOf({x0, y0 + d.dp(9), 0}, s, 9.0f);
             if (!tags.fits(box)) continue;
             tags.take(box);
@@ -363,7 +378,7 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
         }
         if (d.camera().project(contact, x, y, depth)) {
             const float px = radius / d.camera().pixelSize(depth) + d.dp(11);
-            tags.put({{x, y + px, 0}, {x, y - px, 0}}, format("%.0f` ~ ", t.impactAngleDeg) + speedText(t.impactSpeed), 10.0f, kRust);
+            tags.put({{x, y + px, 0}, {x, y - px, 0}}, format("%.0f` ~ ", t.impactAngleDeg) + speedText(t.impactSpeed, p.scene.unit), 10.0f, kRust);
         }
     } else if (t.path.size() > 2) {
         size_t nearest = 0;
@@ -373,7 +388,7 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
         d.line(target, at, kBlue, kBlue, {1.2f, 5.0f, 0.2f});
         if (d.camera().project(lerp(target, at, 0.5f), x, y, depth))
             tags.put({{x, y - d.dp(12), 0}, {x, y + d.dp(12), 0}},
-                     format("misses by %.1f R\x7F", t.closestApproach - s.contactDistance), 10.0f, kBlue);
+                     "misses by " + lengthText("%.1f R\x7F", t.closestApproach - s.contactDistance, p.scene.unit), 10.0f, kBlue);
     }
 
     spinArrow(d, s.target);
@@ -383,8 +398,8 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
         const Vec3f a = impactor + dir * float(s.impactor.radius), b = a + dir * (0.35f + 0.9f * speed);
         d.arrow(a, b, kAmber, {2.2f, 0.0f, 0.0f});
         if (d.camera().project(b, x, y, depth))
-            tags.put({{x, y - d.dp(13), 0}, {x, y + d.dp(13), 0}, {x, y - d.dp(27), 0}, {x, y + d.dp(27), 0}}, speedText(speed),
-                     10.0f, kAmber);
+            tags.put({{x, y - d.dp(13), 0}, {x, y + d.dp(13), 0}, {x, y - d.dp(27), 0}, {x, y + d.dp(27), 0}},
+                     speedText(speed, p.scene.unit), 10.0f, kAmber);
         tags.takeLine(a, b);
     }
     for (size_t i = 8; i < t.path.size(); i += 8) tags.takeLine(target + t.path[i - 8], target + t.path[i]);
@@ -418,10 +433,10 @@ Sunlight sunlight(const CameraMatrices& m, const Vec3f& contact, float ground, f
     return {from, right, cross(from, right)};
 }
 
-std::string bodyName(ClumpKind kind, uint32_t ordinal) {
+std::string bodyName(ClumpKind kind, uint32_t ordinal, bool small) {
     switch (kind) {
-        case ClumpKind::Earth: return "EARTH";
-        case ClumpKind::Impactor: return "THEIA";
+        case ClumpKind::Earth: return small ? "BIG WORLD" : "EARTH";
+        case ClumpKind::Impactor: return small ? "LITTLE WORLD" : "THEIA";
         case ClumpKind::MoonSeed: return ordinal > 1 ? "MOON-SEED-" + std::to_string(ordinal) : "MOON-SEED";
         case ClumpKind::Escaping: return "EJECTA-" + std::to_string(ordinal);
         default: return "CLUMP-" + std::to_string(ordinal);
@@ -528,7 +543,7 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     size_t shown = 0;
     for (const SceneBody& b : s.bodies)
         if (!hidden(b) && shown++ < 8)
-            label(d, tags, b, b.kind == ClumpKind::Earth ? earthX + 1.0f : earthX, p.trackId == b.id && b.id > 1,
+            label(d, tags, s, b, b.kind == ClumpKind::Earth ? earthX + 1.0f : earthX, p.trackId == b.id && b.id > 1,
                   memory(b.id % slots));
     const Vec3f c = s.earth().pos;
     // Beside the ring at some angle, on the side away from its center.
@@ -543,12 +558,12 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
         const Vec3f out = d.camera().eye - c;
         const float facing = std::atan2(out.y, out.x);
         tags.putAround([&](float turn) { return beside(c + Vec3f{std::cos(facing + turn), std::sin(facing + turn), 0} * s.roche); },
-                       format("ROCHE %.2f R\x7F", double(s.roche)), 9.5f, kAmber, memory(slots));
+                       "ROCHE " + lengthText("%.2f R\x7F", double(s.roche), s.unit), 9.5f, kAmber, memory(slots));
     }
     if ((p.overlays & OVERLAY_ESCAPE) && p.escapeRadius > 0) {
         const Vec3f right = d.camera().right, up = d.camera().up;
         tags.putAround([&](float turn) { return beside(c + (up * std::cos(turn) + right * std::sin(turn)) * p.escapeRadius); },
-                       "ESCAPE " + speedText(kEscapeSpeed), 9.5f, kBlue, memory(slots + 1));
+                       "ESCAPE " + speedText(escapeSpeed(s.unit), s.unit), 9.5f, kBlue, memory(slots + 1));
     }
 }
 
@@ -561,7 +576,7 @@ void paintScene(DrawList& d, const ScenePaint& p) {
     Tags tags(d);
     if (p.staging) approach(d, tags, p);
     if ((p.overlays & OVERLAY_LABELS) && s.hasEarth()) names(d, tags, p);
-    if (p.overlays & OVERLAY_GRID) gridNumbers(d, tags);
+    if (p.overlays & OVERLAY_GRID) gridNumbers(d, tags, s.unit);
 }
 
 }  // namespace theia

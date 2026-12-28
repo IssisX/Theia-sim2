@@ -31,6 +31,7 @@ struct SimSettings {
     float theta = 0.55f;
     float cfl = 0.5f;
     bool shockEngine = false;  // sharper shocks, see sim_hydro.glsl
+    bool small = false;        // small worlds: in their own units, and solid rock holds its shape. No shock engine there
     BodySpin target, impactor;  // from launch on. Settling gives the bodies the shape for it
 };
 
@@ -137,7 +138,9 @@ private:
     void planCycle();
     void recordPath(VkCommandBuffer cmd, bool still);  // where the particles are, for the picture
     void recordSlice(VkCommandBuffer cmd, const Slice& s);
-    void copyStrain(VkCommandBuffer cmd, const vk::Buffer* from, const vk::Buffer& to);
+    // The first `bytes` of a buffer.
+    void copyOver(VkCommandBuffer cmd, const vk::Buffer* from, const vk::Buffer& to, VkDeviceSize bytes);
+    void makeStress();
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
     uint32_t withWalkers(uint32_t count) const;
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
@@ -153,13 +156,14 @@ private:
     VkDescriptorSetLayout setLayout_, auxLayout_;
     VkPipelineLayout layout_;
     VkPipeline kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, gravity_, hydro_,
-        hydroShock_, kick_, diag_, advance_, front_, snapshot_, launch_, path_;
+        hydroShock_, hydroStrength_, gatherStress_, kick_, diag_, advance_, front_, snapshot_, launch_, path_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
-                    pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, snapSet_ = VK_NULL_HANDLE;
+                    pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, stressSet_ = VK_NULL_HANDLE,
+                    snapSet_ = VK_NULL_HANDLE;
 
     vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, ledger_,
-        ledgerTmp_, paths_, fronts_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, strain_, strainOf_, snapData_, snapHeaders_;
+        ledgerTmp_, paths_, fronts_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, strain_, strainOf_, stress_, stressOf_, snapData_, snapHeaders_;
 
     std::vector<Slice> plan_;  // the passes of the next cycle
     size_t cursor_ = 0;        // the pass at hand
@@ -167,6 +171,7 @@ private:
     uint64_t cycles_ = 0;      // since the last upload or launch
     bool shockEngine_ = false; // calculates the cycle at hand
     bool strainKnown_ = false; // from the step before
+    bool stressKnown_ = false;   // the stress in it, likewise
 };
 
 }  // namespace theia

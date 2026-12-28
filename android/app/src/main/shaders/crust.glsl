@@ -88,7 +88,7 @@ void groundLook(vec4 map, float hue, float fire, float kelvin, float melted, out
     rock *= mix(vec3(0.86, 0.98, 1.12), vec3(1.18, 0.98, 0.80), hue);
     rock = mix(rock, vec3(0.105, 0.075, 0.058) * (0.5 + 1.1 * map.r), melted);
     // Lava lights up the walls that it runs between.
-    glow += rock * vec3(1.0, 0.30, 0.06) * (4.0 * fire * fire * (1.0 - melted));
+    glow += rock * vec3(1.0, 0.30, 0.06) * (4.0 * fire * fire * (1.0 - melted) * fr.light.w);
 }
 
 // The core shines through the rock in front of it. `closed`: how much rock of a whole planet lets through, by its look.

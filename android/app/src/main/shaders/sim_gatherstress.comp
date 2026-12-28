@@ -1,0 +1,15 @@
+#version 460
+// What strong rock keeps of each particle, see sim_hydro.glsl and sim_gather.comp.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 0) readonly buffer StressBlock { uvec4 stress[]; };
+layout(std430, set = 1, binding = 1) writeonly buffer StressesBlock { uvec4 stressOf[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= cfg.n) return;
+    uint own = cfg.n + 1u, from = order[i];
+    stressOf[i] = stress[from];
+    stressOf[own + 2u * i] = stress[own + 2u * from];
+    stressOf[own + 2u * i + 1u] = stress[own + 2u * from + 1u];
+}

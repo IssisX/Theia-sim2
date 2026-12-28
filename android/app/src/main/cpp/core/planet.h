@@ -15,6 +15,7 @@ struct ProfileSample {
 struct PlanetProfile {
     std::vector<ProfileSample> samples;  // center to surface
     double mass = 0, radius = 0, coreRadius = 0, coreMass = 0, centralPressure = 0;
+    bool small = false;
 };
 
 constexpr double kSmoothing = 1.25;  // smoothing length in particle spacings: ~65 neighbors
@@ -30,8 +31,9 @@ struct ParticleInit {
     Vec3f surface;  // see `surf` in sim_common.glsl
 };
 
-// Solves dP/dr = -rho G m / r^2 for an iron core of mass fraction `coreFraction` under a silicate mantle.
-PlanetProfile solveProfile(double mass, double coreFraction);
+// Solves dP/dr = -rho G m / r^2 for an iron core of mass fraction `coreFraction` under a silicate mantle. Planets like
+// Earth are still hot from growing. Small worlds have long gone cold, and everything about them is in their own units.
+PlanetProfile solveProfile(double mass, double coreFraction, bool small = false);
 
 // Places exactly `count` equal-mass particles on spherical shells that follow the profile
 // (after Kegerreis et al. 2019), with deterministic per-shell rotations drawn from `seed`.

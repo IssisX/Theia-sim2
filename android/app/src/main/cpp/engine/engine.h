@@ -59,6 +59,8 @@ struct RunResult {
     Outcome outcome;
 };
 
+// Masses are in M_earth or lunar masses here, lengths in R_earth and speeds in km/s, for small worlds too. Only `params`
+// keeps a launch by hand in the units that it is calculated in.
 struct Published {
     Telemetry telemetry;
     RunResult result;
