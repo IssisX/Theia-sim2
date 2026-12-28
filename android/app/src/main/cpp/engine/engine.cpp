@@ -1318,23 +1318,14 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const float w = float(renderer_->sceneWidth()), h = float(renderer_->sceneHeight());
     u.target = {w, h, 1.0f / w, 1.0f / h};
     u.output_ = {float(width_), float(height_), pxPerDp_, kBloom};
-    Vec3f sun = normalize(m.right * -0.55f + m.up * 0.62f - m.forward * 0.62f);  // over the viewer's shoulder
-    float near = kNear;
-    if (const float down = float(camera_.flight()); down > 0) {  // it stands still in the sky for who stands on Earth
-        const Vec3f hit = normalize(toFloat(builder_.staging().approach.contactPos));
-        sun = normalize(lerp(sun, normalize(cross(Vec3f{0, 0, 1}, hit) * 0.75f + hit * 0.35f + Vec3f{0, 0, 0.55f}), down));
-        near = std::lerp(kNear, kNearOnGround, down);
-        const Vec3f across = normalize(cross(std::abs(sun.z) < 0.9f ? Vec3f{0, 0, 1} : Vec3f{1, 0, 0}, sun)), upward = cross(sun, across);
-        u.sunRight = {across.x, across.y, across.z, 0};
-        u.sunUp = {upward.x, upward.y, upward.z, 0};
-        u.groundLook = {float(groundBin()), down, std::lerp(1.0f, 0.25f, down), 0.3f};
-    }
+    const float ground = float(camera_.flight());
+    const float near = std::lerp(kNear, kNearOnGround, ground);
+    if (ground > 0) u.groundLook = {float(groundBin()), ground, std::lerp(1.0f, 0.25f, ground), 0.3f};
     if (camera_.grounded()) {
         const Vec3f up = toFloat(camera_.ground().place());
         u.ground = {up.x, up.y, up.z, float(std::max(1.5 * std::cbrt(4.19 / double(sim_->particles())), 0.035))};
         u.groundLook.x = float(groundBin());
     }
-    u.sun = {sun.x, sun.y, sun.z, 1.0f};
     u.surface = {0.050f, 0.030f, 0.024f, 1.3f};
     if (scene_.hasEarth()) {
         const SceneBody& e = scene_.earth();
@@ -1368,7 +1359,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     // The start of the softness range only lets the balls glow. Past it they dissolve.
     const float melt = std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f);
     // A cut shows the core as it is. The skin still needs it as a layer of its own, or rock and iron would run together.
-    const float shine = cutOpen_ ? (skinReady_ ? 1e-3f : 0.0f) : viewMode_ == VIEW_VELOCITY || camera_.flight() >= 1 ? 0.0f : kCoreShine * (1 - float(camera_.flight()));  // from the ground rock is rock
+    const float shine = cutOpen_ ? (skinReady_ ? 1e-3f : 0.0f) : viewMode_ == VIEW_VELOCITY || ground >= 1 ? 0.0f : kCoreShine * (1 - ground);  // from the ground rock is rock
     u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), std::sin(melt * float(kPi) * 0.5f),
                  std::min(softness_ * 2.0f, 1.0f), shine};
 
@@ -1381,9 +1372,26 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
             dazzle += frontStrength(b.power) * std::min(age / 0.03, 1.0) * std::exp(-age / kDazzled);
     u.shock = {shocks ? 1.0f : 0.0f, hit && shockInside_ ? 0.9f : shocks ? 9.0f : 0.0f, 0.02f,
                shocks ? float(1.0 / (1.0 + 1.5 * dazzle)) : 1.0f};
-    const float ground = float(camera_.flight());
-    if (u.quality.y < 1 && (ground > 0 || shocks))
-        u.lamps = {shocks ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
+    // What the first blast threw up comes down again. By then the eye is used to the dark, and the sun has gone round.
+    if (debrisRain_ && hit) {
+        // While something plunges into Earth, that is what comes down. Rock has to go up before it falls back.
+        const double first = shownTime() - blasts_.front().time;
+        double calm = smoothstep(FALLS_BACK, 2 * FALLS_BACK, first);
+        for (const Blast& b : blasts_) {
+            const double age = shownTime() - b.time, strength = std::min(frontStrength(b.power), 1.0);
+            if (age <= 0) break;
+            calm *= 1 - strength * std::min(age / 0.03, 1.0) * (1 - smoothstep(FALLS_BACK, 2 * FALLS_BACK, age));
+            if (strength > 0.3) u.rain.w = std::exchange(u.rain.y, float(age));
+        }
+        u.rain.x = float(calm);
+        u.rain.z = float(smoothstep(FALLS_BACK, 2 * FALLS_BACK, first)) * (1 - ground);
+    }
+    const Sunlight sun = sunlight(m, toFloat(builder_.staging().approach.contactPos), ground, u.rain.z);
+    u.sun = {sun.from.x, sun.from.y, sun.from.z, 1.0f};
+    u.sunRight = {sun.right.x, sun.right.y, sun.right.z, 0};
+    u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
+    const bool flares = shocks || u.rain.x > 0;
+    if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     int shell = 0;
     if (escapeFade_ > 0) {
         u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};
@@ -1440,6 +1448,7 @@ void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f
 void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
 void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setShockInside(bool on) { shockInside_ = on; }
+void Engine::setDebrisRain(bool on) { debrisRain_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }

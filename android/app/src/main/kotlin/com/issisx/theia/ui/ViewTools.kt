@@ -91,6 +91,7 @@ private fun Effects(screen: Screen) {
     Ticks(screen) {
         Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
         Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
+        Tick("Debris rain", state.debrisRain, { actions.setDebrisRain(!state.debrisRain) })
         Tick("Sound", state.sound, { actions.setSound(!state.sound) })
         Tick("Vibration", state.haptics, { actions.setHaptics(!state.haptics) })
     }

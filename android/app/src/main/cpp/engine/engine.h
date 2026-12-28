@@ -145,6 +145,7 @@ public:
     void setLiquidSkin(bool on);       // the balls close into one liquid surface
     void setCutOpen(bool on);          // the half above the plane of the orbits is left out
     void setShockInside(bool on);      // shock fronts shine through the rock
+    void setDebrisRain(bool on);       // rock that falls back burns, flashes where it lands and lights up the night side
     void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
     void setNames(float left, float bottom);
     // Android can change the size of a dp and leave the surface as it is.
@@ -352,7 +353,7 @@ private:
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
-    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true;
+    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true;
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known
     uint32_t landing_ = 0;   // counts them, and worlds. What a picture saw before is no news for a later one

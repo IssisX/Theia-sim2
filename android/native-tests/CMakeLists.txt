@@ -11,16 +11,22 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_subdirectory(../app/src/main/cpp engine)
 enable_testing()
 
-# A test-only shader that moves data in and out of GPU-only storage buffers.
+# Test-only shaders: one moves data in and out of GPU-only storage buffers, one asks the rain's functions directly.
 find_program(GLSLC glslc REQUIRED)
-set(COPY_INC "${CMAKE_CURRENT_BINARY_DIR}/test_copy.comp.inc")
-add_custom_command(OUTPUT "${COPY_INC}"
-    COMMAND ${GLSLC} --target-env=vulkan1.3 -O -Werror -mfmt=num -o "${COPY_INC}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_copy.comp"
-    DEPENDS shaders/test_copy.comp VERBATIM)
+set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main")
+set(TEST_SPIRV)
+foreach(s copy rain)
+    set(inc "${CMAKE_CURRENT_BINARY_DIR}/test_${s}.comp.inc")
+    add_custom_command(OUTPUT "${inc}"
+        COMMAND ${GLSLC} --target-env=vulkan1.3 -O -Werror -mfmt=num "-I${APP}/shaders" "-I${APP}/cpp/shared" -o "${inc}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_${s}.comp"
+        DEPENDS shaders/test_${s}.comp "${APP}/shaders/particle.glsl" "${APP}/shaders/render_common.glsl"
+                "${APP}/shaders/front.glsl" "${APP}/shaders/rain.glsl" "${APP}/cpp/shared/render_types.h" VERBATIM)
+    list(APPEND TEST_SPIRV "${inc}")
+endforeach()
 
-set(GROUPS log eos planet crust orbit device sort solver cooling snapshot analysis recorder runs blasts governor pacer camera engine)
-set(SOURCES src/main.cpp "${COPY_INC}")
+set(GROUPS log eos planet crust orbit device sort solver cooling snapshot analysis recorder runs blasts governor pacer camera rain engine)
+set(SOURCES src/main.cpp ${TEST_SPIRV})
 foreach(g ${GROUPS})
     list(APPEND SOURCES src/test_${g}.cpp)
 endforeach()

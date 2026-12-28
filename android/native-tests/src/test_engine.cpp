@@ -1302,3 +1302,40 @@ TEST("engine/shock waves and the shock inside are drawn each by itself, and noth
     CHECK(lit > plain.size() / 4 / 20 && missing * 100 < lit);
     r.done();
 }
+
+TEST("engine/debris rain burns where rock comes down, only when it is on, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(3.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) {
+        g.setOverlays(0);
+        g.setShockInside(false);
+    });
+    auto shows = [&](bool rain) {
+        e.post([=](Engine& g) { g.setDebrisRain(rain); });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    auto light = [](const std::vector<uint8_t>& px) {
+        double sum = 0;
+        for (size_t i = 0; i < px.size(); i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+        return sum / double(px.size());
+    };
+    int falling = 0;
+    for (double hours : {0.3, 1.6, 2.2, 2.8}) {
+        e.post([=](Engine& g) { g.scrubTo(hours); });
+        r.frames(400);
+        const auto dry = shows(false), rain = shows(true), again = shows(false), rainAgain = shows(true);
+        std::printf("    %.1f h: light %.3f without, %.3f with\n", hours, light(dry), light(rain));
+        CHECK(samePicture(dry, again));
+        CHECK(samePicture(rain, rainAgain));
+        if (hours < 0.5) CHECK(samePicture(dry, rain));  // before the impact nothing falls
+        else falling += !samePicture(dry, rain);
+    }
+    CHECK(falling == 3);
+    r.done();
+}

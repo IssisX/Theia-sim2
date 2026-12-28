@@ -19,12 +19,12 @@ float coldEnergy(uint m, float rho) {
 }
 
 // `since`: from the recorded moment to the shown one.
-vec2 frontOf(uint word, int noted, float since) {
+vec3 frontOf(uint word, int noted, float since) {
     uint f = word >> 16, how = (fr.mode.y >> noted) & 3u;
-    if (how == FRONTS_NONE) return vec2(FRONT_LAG + abs(since), 0.06 * unpackHalf2x16(word).y);
-    if (f == 0u) return vec2(-1.0, 0.0);
-    if (how == FRONTS_SHORT) return vec2(float(f & 255u) / 512.0 + since, exp2(float(f >> 8) / 12.5 - 20.0));
-    return vec2(frontAge(f) + since, frontEnergy(f));
+    if (how == FRONTS_NONE) return vec3(FRONT_LAG + abs(since), 0.06 * unpackHalf2x16(word).y, 0.0);
+    if (f == 0u) return vec3(-1.0, 0.0, 0.0);
+    if (how == FRONTS_SHORT) return vec3(float(f & 255u) / 512.0 + since, exp2(float(f >> 8) / 12.5 - 20.0), 1.0);
+    return vec3(frontAge(f) + since, frontEnergy(f), 1.0);
 }
 
 void main() {
@@ -54,8 +54,8 @@ void main() {
     vec3 n = mix(octDecode(sa.xy * 2.0 - 1.0), octDecode(sb.xy * 2.0 - 1.0), t);
     uint clump = (t < 0.5 ? snapA[o + 5u] : snapB[o + 5u]) >> 24;
     // The later moment knows the front that comes through in between, the earlier one what went before it.
-    vec2 front = frontOf(snapB[o + 4u], SHOWN_FRONTS_B, (t - 1.0) * dt);
-    if (front.x < FRONT_LAG - FRONT_RISE) front = frontOf(snapA[o + 4u], SHOWN_FRONTS_A, t * dt);
+    vec3 front = frontOf(snapB[o + 4u], SHOWN_FRONTS_B, (t - 1.0) * dt);
+    if (front.x < frontLag(front, p, rho, mix(sa.z, sb.z, t)) - FRONT_RISE) front = frontOf(snapA[o + 4u], SHOWN_FRONTS_A, t * dt);
     publish(i, p, h, v.xyz, rho, tempK, front, mat, phaseOf(m, rho, uth, tempK, pressure), clump, n, mix(sa.z, sb.z, t),
             1.0);
 }

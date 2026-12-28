@@ -43,7 +43,7 @@ void main() {
     if (fr.mode.x == VIEW_THERMAL) {
         vec2 light = crustLight(l);
         glow = thermalGlow(l).rgb * light.x;
-        if (fr.shock.x > 0.0) glow += shockGlow(l);
+        if (fr.shock.x > 0.0 || l.rain) glow += shockGlow(l);
         glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));  // white-hot balls keep their shape
         crust = crustColor(l.iron) * light.y;
     } else {

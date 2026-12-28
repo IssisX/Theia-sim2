@@ -4,12 +4,13 @@ layout(std430, set = 0, binding = 8) readonly buffer RampBlock { vec4 ramp[]; };
 #include "front.glsl"
 #include "look.glsl"
 #include "shock.glsl"
+#include "rain.glsl"
 layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer KeyBlock { uint depthKey[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer IndexBlock { uint depthIndex[]; };
 
 // Draw lists: [0, n) hard balls of rock, [n, 2n) of iron when the core is a layer of its own, [2n, 3n) what may throw
-// a shadow, [3n, 5n) what shines in a shock, with how it moves.
+// a shadow, [3n, 5n) what shines in a shock, with how it moves, [5n, 6n) where rock lands.
 layout(std430, set = 0, binding = 4) writeonly buffer VisibleBlock { uint visible[]; };
 layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // an indexed indirect command each
 layout(std430, set = 0, binding = 6) buffer GroundBlock { int groundBin[]; };
@@ -62,7 +63,7 @@ void shine(vec3 d, Look l, float shown) {
     float r = ballRadius(l.rho, l.iron);
     vec3 c = grounded() ? thermalGlow(l).rgb : vec3(0.0);  // from afar only a shock outshines the sun
     c /= 1.0 + 0.25 * max(c.r, max(c.g, c.b));  // as the balls are drawn
-    if (fr.shock.x > 0.0) {
+    if (fr.shock.x > 0.0 || l.rain) {
         vec3 s = shockGlow(l);
         c += s * (3.0 / (1.0 + 0.25 * max(s.r, max(s.g, s.b))));
     }
@@ -79,9 +80,14 @@ void shine(vec3 d, Look l, float shown) {
     atomicAdd(lamp[o + 6u], int(w));
 }
 
+// Queues where rock lands, unless that is behind Earth.
+void listLanding(uint i, vec3 d, vec3 rel) {
+    if (dot(d, rel) < 0.5 * length(d) * length(rel)) visible[5u * fr.mode.z + atomicAdd(drawArgs[20], 6u) / 6u] = i;
+}
+
 // Queues what is in a shock front, wherever in a body it is, and how it moves against Earth.
 void listFront(uint i, vec3 rel, float z, vec3 dv, float loose, uint shown) {
-    if (z < fr.range.x || frontLight(shown, loose) < 0.004 || (cutOpen() && aboveCut(rel + fr.camPos.xyz) > 0.0)) return;
+    if (z < fr.range.x || frontLight(shown, loose) < 0.004) return;
     vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;
     vec2 at = vec2(dot(rel, fr.camRight.xyz), -dot(rel, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * z;
     if (any(greaterThan(abs(at), half_ * z + 0.2))) return;
@@ -98,12 +104,16 @@ void listShadow(uint i, vec3 d, float rho, float surface, vec3 normal, bool iron
     visible[2u * fr.mode.z + atomicAdd(drawArgs[10], 6u) / 6u] = i;
 }
 
-// Fronts are noted a little before all of them has gone through. So the picture shows them this much later.
+// Fronts are noted a little before all of them has gone through. So the picture shows them this much later. A landing
+// shows as soon as the rock is there.
 const float FRONT_LAG = 0.05;
+float frontLag(vec3 front, vec3 p, float rho, float surface) {
+    return landed(front, length(p - fr.planet.xyz), rho, surface) ? 0.0 : FRONT_LAG;
+}
 
-// `front`: time since the last shock, and its energy. `fresh`: share of the new values to show, the rest stays what the
+// `front`: time since the last shock, its energy, and whether that is known (1) or made from the heat (0). `fresh`: share of the new values to show, the rest stays what the
 // previous frame showed.
-void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front, uint mat, uint phase, uint clump,
+void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front, uint mat, uint phase, uint clump,
              vec3 normal, float surface, float fresh) {
     // Flag matter that is leaving Earth for good.
     vec3 d = p - fr.planet.xyz;
@@ -121,16 +131,26 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front
         rim = rim > was ? ceil(mix(was, rim, fresh)) : floor(mix(was, rim, fresh));  // never stops short of it
         normal = mix(octDecodeN(unpackSnorm2x16(old.attr.w)), normal / max(length(normal), 1e-6), fresh);
     }
-    uint shown = packShown(front.x - FRONT_LAG, front.y);
+    float loose = 1.0 - condensedShare(rho), lag = frontLag(front, p, rho, surface);
+    uint shown = packShown(front.x - lag, front.y);
+    bool landing = lag == 0.0 && shown != 0u, falling = false;
+    if (!landing) {
+        uint burning = packBurn(burn(r, -dot(d, dv) / max(r, 1e-3)) * loose);
+        falling = burning > 255u && frontLight(burning, loose) > fr.shock.x * frontLight(shown, loose);
+        if (falling) shown = burning;
+    }
     outp[i].posH = vec4(p, h);
     outp[i].attr = uvec4(packHalf2x16(a), packHalf2x16(vec2(rho, 0.0)) | shown << 16,
-                         mat | (phase << 4) | (clump << 8) | (escaping ? 1u << 13 : 0u) | (uint(rim) << 16) |
+                         mat | (phase << 4) | (clump << 8) | (escaping ? 1u << 13 : 0u) |
+                             (landing || falling ? 1u << 14 : 0u) | (uint(rim) << 16) |
                              ((crustOf[i >> 2] >> ((i & 3u) * 8u)) << 24),
                          packSnorm2x16(octEncodeN(normal)));
     vec3 rel = p - fr.camPos.xyz;
     float z = dot(rel, fr.camForward.xyz);
     if (fr.quality.y < 1.0) listBall(i, rel, z, rho, rim / 255.0, normal, (mat & 1u) != 0u);
-    if (fr.shock.y > 0.0) listFront(i, rel, z, dv, 1.0 - condensedShare(rho), shown);
+    bool gone = cutOpen() && aboveCut(p) > 0.0;  // with the half that is cut off
+    if (landing && !gone) listLanding(i, d, rel);
+    else if ((fr.shock.y > 0.0 || falling) && !gone) listFront(i, rel, z, dv, loose, shown);
     if (fr.quality.y > 0.0) {
         float k = clamp(log(max(z, fr.range.x) / fr.range.x) * fr.range.z, 0.0, 1.0);
         depthKey[i] = uint((1.0 - k) * 262143.0);  // ascending sort = back to front
@@ -141,7 +161,8 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front
         Look l = unpackLook(outp[i]);
         // In a body only the skin shines outward. A single drop shows its whole face.
         float shown = mix(1.0, 0.3 * smoothstep(0.12, 0.32, l.surface), condensedShare(l.rho));
-        if (shown > 0.0) shine(d, l, shown);
+        if (landing) shown = 1.0;
+        if (shown > 0.0 && !gone) shine(landing ? d * (1.0 + 0.12 / r) : d, l, shown);  // a fireball stands above the ground
         if (grounded()) listShadow(i, d, rho, l.surface, normal, l.iron);
     }
 }

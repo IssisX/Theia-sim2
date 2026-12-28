@@ -23,6 +23,8 @@ data class SimUiState(
     val cutOpen: Boolean = false,
     /** Shock fronts shine through the rock on their way through a planet. */
     val shockInside: Boolean = true,
+    /** Rock that falls back burns on its way down and lands as a fireball. */
+    val debrisRain: Boolean = true,
     /** Null after the camera was moved by hand. */
     val camera: CameraSnap? = CameraSnap.AUTO,
     val aiming: Boolean = false,
@@ -77,6 +79,7 @@ interface SimActions {
     fun setLiquidSkin(on: Boolean)
     fun setCutOpen(on: Boolean)
     fun setShockInside(on: Boolean)
+    fun setDebrisRain(on: Boolean)
     fun snapCamera(snap: CameraSnap)
     /** Follows one body with the camera; 0 stops following. */
     fun track(bodyId: Int)

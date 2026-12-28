@@ -1,0 +1,20 @@
+#version 460
+// What rain.glsl says for each case: x: the way through a ball along +z, y: how far ahead its middle is, z: 1 = a landing.
+#include "particle.glsl"
+#include "front.glsl"
+#include "rain.glsl"
+layout(local_size_x = 1) in;
+struct Case {
+    vec4 eye;    // from the ball's center, and the ball's radius
+    vec4 front;  // see publish(), and distance from Earth's center
+    vec4 rock;   // density, surface
+};
+layout(std430, set = 0, binding = 1) readonly buffer CaseBlock { Case cases[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer ResultBlock { vec4 result[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    Case c = cases[i];
+    result[i] = vec4(throughBall(c.eye.xyz, vec3(0.0, 0.0, 1.0), c.eye.w),
+                     landed(c.front.xyz, c.front.w, c.rock.x, c.rock.y) ? 1.0 : 0.0, 0.0);
+}

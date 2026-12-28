@@ -15,7 +15,7 @@ constexpr uint32_t kLampCells = LAMP_CELLS * LAMP_CELLS * LAMP_CELLS;
 constexpr VkFormat kLdr = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr float kSoftScale = 0.5f;  // the glow is blurry by nature and gains nothing from more pixels
 constexpr uint32_t kImages = 13;  // that a pass which reads the picture can see
-constexpr uint32_t kLists = 4;  // of balls to draw, see publish_common.glsl
+constexpr uint32_t kLists = 5;  // of balls to draw, see publish_common.glsl
 constexpr uint32_t kTorusVertices = 160 * 14 * 6;
 constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto UNIFORM = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -25,6 +25,9 @@ constexpr VkPipelineStageFlags2 COLOR_OUT = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT
 constexpr VkPipelineStageFlags2 DEPTH_TESTS =
     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 constexpr VkImageAspectFlags DEPTH = VK_IMAGE_ASPECT_DEPTH_BIT;
+
+// Shocks and falling rock have a picture of their own, see particle.glsl.
+bool frontsDrawn(const gpu::FrameUniforms& u) { return u.shock.y > 0 || u.rain.x > 0; }
 
 void toAttachment(VkCommandBuffer cmd, const vk::Image& im, bool keep) {
     vk::transition(cmd, im.handle, keep ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
@@ -88,6 +91,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     skinDown_ = device.createGraphics({"fullscreen.vert", "skin_down.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     splat_ = device.createGraphics({"splat.vert", "splat.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied});
     shock_ = device.createGraphics({"shock.vert", "shock.frag", drawPL_, {kHdr}, Blend::Additive});
+    rain_ = device.createGraphics({"rain.vert", "rain.frag", drawPL_, {kHdr}, Blend::Additive});
     blast_ = device.createGraphics({"fullscreen.vert", "blast.frag", drawPL_, {kHdr}, Blend::Additive});
     bloomSource_ = device.createGraphics({"fullscreen.vert", "bloom_source.frag", drawPL_, {kHdr}, Blend::None});
     bloomDown_ = device.createGraphics({"fullscreen.vert", "bloom_down.frag", bloomPL_, {kHdr}, Blend::None});
@@ -159,7 +163,7 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, shadow_, ball_, ballGlowing_, shock_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, shadow_, ball_, ballGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -350,7 +354,7 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     const VkDescriptorSet sets[] = {s.publish, live ? s.live : s.replay};
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
     const gpu::Vec4f quality = u->quality;
-    const bool listing = quality.y < 1 || u->shock.y > 0, probing = u->ground.w > 0, lit = u->lamps.x > 0;
+    const bool listing = quality.y < 1 || frontsDrawn(*u), probing = u->ground.w > 0, lit = u->lamps.x > 0;
     constexpr VkPipelineStageFlags2 kInUse = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
                                              VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
     constexpr VkAccessFlags2 kWrites = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -468,13 +472,15 @@ void Renderer::drawSkin(VkCommandBuffer cmd, const Slot& s, int layer) {
     pass(skinDown_, 2, layer);
 }
 
-// What shines in a shock, over the depth of the balls or of the glow.
+// What shines in a shock and rock that falls back, over the depth of the balls or of the glow.
 void Renderer::drawFront(VkCommandBuffer cmd, const Slot& s, bool particles) {
     constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
     toAttachment(cmd, front_, false);
     beginPass(cmd, {&front_.view, 1}, front_.width, front_.height, true);
     const VkDescriptorSet sets[] = {s.frame, overlaySet_};
-    const auto& shells = s.uniforms.as<gpu::FrameUniforms>()->shellColor;
+    const auto* u = s.uniforms.as<gpu::FrameUniforms>();
+    const auto& shells = u->shellColor;
+    const bool rain = u->rain.x > 0;
     const bool blasts = std::any_of(std::begin(shells), std::end(shells), [](const Vec4f& c) { return c.w < 0; });
     if (particles) {
         vkCmdBindPipeline(cmd, GFX, shock_);
@@ -482,6 +488,10 @@ void Renderer::drawFront(VkCommandBuffer cmd, const Slot& s, bool particles) {
         vkCmdBindIndexBuffer(cmd, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
         constexpr uint32_t kStride = sizeof(VkDrawIndexedIndirectCommand);
         vkCmdDrawIndexedIndirect(cmd, drawArgs_.handle, 3 * VkDeviceSize(kStride), 1, kStride);
+        if (rain) {
+            vkCmdBindPipeline(cmd, GFX, rain_);
+            vkCmdDrawIndexedIndirect(cmd, drawArgs_.handle, 4 * VkDeviceSize(kStride), 1, kStride);
+        }
     }
     if (blasts) {
         vkCmdBindPipeline(cmd, GFX, blast_);
@@ -497,7 +507,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
 
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
-    const bool balls = u->quality.y < 1, volume = u->quality.y > 0, front = u->shock.y > 0, bloom = u->quality.z > 0 || front;
+    const bool balls = u->quality.y < 1, volume = u->quality.y > 0, front = frontsDrawn(*u), bloom = u->quality.z > 0 || front;
 
     // 1. Opaque balls: rock (with the iron, unless that shines through it), then the iron core.
     if (balls) {

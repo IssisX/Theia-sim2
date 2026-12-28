@@ -128,7 +128,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                 it.copy(own = saved.own).withCrash(saved.lastParams).copy(
                     viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
-                    shockInside = saved.shockInside, sound = saved.sound, haptics = saved.haptics,
+                    shockInside = saved.shockInside, debrisRain = saved.debrisRain, sound = saved.sound, haptics = saved.haptics,
                 )
             }
             engine = NativeEngine.create(saved.autoParticles, app.cacheDir.path, app.codeCacheDir.path)
@@ -138,6 +138,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             send(Command.LIQUID_SKIN, if (saved.liquidSkin) 1.0 else 0.0)
             send(Command.CUT_OPEN, if (saved.cutOpen) 1.0 else 0.0)
             send(Command.SHOCK_INSIDE, if (saved.shockInside) 1.0 else 0.0)
+            send(Command.DEBRIS_RAIN, if (saved.debrisRain) 1.0 else 0.0)
             push(saved.lastParams)
             pushCovered()
             window?.run { NativeEngine.setSurface(engine, surface, width, height, pxPerDp) }
@@ -588,6 +589,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         ui.update { it.copy(shockInside = on) }
         send(Command.SHOCK_INSIDE, if (on) 1.0 else 0.0)
         save { it.copy(shockInside = on) }
+    }
+
+    override fun setDebrisRain(on: Boolean) = tap {
+        ui.update { it.copy(debrisRain = on) }
+        send(Command.DEBRIS_RAIN, if (on) 1.0 else 0.0)
+        save { it.copy(debrisRain = on) }
     }
 
     override fun snapCamera(snap: CameraSnap) = tap { send(Command.SNAP, snap.ordinal.toDouble()) }

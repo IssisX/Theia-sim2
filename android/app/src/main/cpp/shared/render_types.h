@@ -62,6 +62,8 @@ namespace theia::gpu {
 #define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
 #define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
 
+#define FALLS_BACK 0.8f          // code time after a blast until rock that it threw up is back
+
 struct FrameUniforms {
     MAT4 viewProj;
     MAT4 view;
@@ -92,6 +94,8 @@ struct FrameUniforms {
                         // y: how fast rock swallows the light of a front, per Earth radius (0 = fronts are not drawn)
                         // z: how far they bend the picture behind them, w: light left for all that is not in a shock
     VEC4 lamps;         // hot matter and shocks light what is near them: x: how much (0 = not at all), y: most lamps
+    VEC4 rain;          // rock that falls back: x: how much it burns (0 = not drawn), y: time since the last strong blast,
+                        // z: how dark the night side is, w: time since the blast before that one (0 = there is none)
     VEC4 shell[MAX_SHELLS];       // center, radius
     VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused). Negative: a blast, strength and axis instead of rgb
     VEC4 flash[2];                // of each blast
