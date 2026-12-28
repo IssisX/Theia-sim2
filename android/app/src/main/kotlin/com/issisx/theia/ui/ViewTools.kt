@@ -47,7 +47,7 @@ internal val CameraSnap.title: String
 @Composable
 internal fun LookPage(screen: Screen) {
     val state = screen.state
-    Group(if (state.camera == null) "Camera, by hand" else "Camera") { Cameras(screen, if (screen.low) 4 else 3, Modifier) }
+    Group("Camera") { Cameras(screen, if (screen.low) 5 else 3, Modifier) }
     Group("Color") { Colors(screen, Modifier) }
     Group("Surface") {
         Fuzziness(screen)

@@ -87,11 +87,6 @@ class EngineStateTest {
         assertEquals(-0.5f, launch.vx)
     }
 
-    @Test fun `a camera moved by hand matches no snap`() {
-        val values = state(camera = CameraSnap.entries.size)
-        assertNull(decodeState(values, values.size).camera)
-    }
-
     @Test fun `a format that drifted apart is noticed`() {
         val values = state()
         assertThrows(IllegalStateException::class.java) { decodeState(values + 0.0, values.size + 1) }

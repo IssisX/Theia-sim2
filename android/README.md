@@ -119,6 +119,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
 - **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
   works with balls, glow and liquid skin, live and in replay.
+- **Camera:** Auto frames what matters and moves by itself. The first turn or pinch switches to Manual, and from then on
+  nothing but your fingers moves the view: not the debris, not START, not the next crash, until another button is tapped.
+  It stays beside Earth, which the impact pushes along. Only if neither planet of a new crash can be seen from there, it
+  looks for them once. Around a body that you track one finger turns the view, and the camera goes on following it.
 - **Ground:** a camera button that puts you on Earth, near the place Theia hits, looking up. One finger looks around, two
   fingers walk, a pinch narrows the view. The rock under you is the simulated one and carries you along: it turns with a
   spinning Earth, forward and backward, and is torn away with it. The sun stands still in space there, planets throw

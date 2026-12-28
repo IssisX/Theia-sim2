@@ -62,6 +62,7 @@ public:
 
     void jumpTo(const CameraPose& p) { goal_ = pose_ = p; shown_ = frame_; stop(); }
     void moveTo(const CameraPose& p);
+    void hold() { goal_ = pose_; stop(); }
     void setGoalTarget(const Vec3d& t) { goal_.target = t; }
     void setGoalDistance(double d) { goal_.distance = std::clamp(d, kMinDistance, kMaxDistance); }
     // Moves the target together with a body the camera follows.

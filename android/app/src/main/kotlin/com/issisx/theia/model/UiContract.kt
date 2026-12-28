@@ -29,8 +29,7 @@ data class SimUiState(
     val shockInside: Boolean = true,
     /** Rock that falls back burns on its way down and lands as a fireball. */
     val debrisRain: Boolean = true,
-    /** Null after the camera was moved by hand. */
-    val camera: CameraSnap? = CameraSnap.AUTO,
+    val camera: CameraSnap = CameraSnap.AUTO,
     val aiming: Boolean = false,
     val aimTool: AimTool = AimTool.PULL,
     val aimPlane: AimPlane = AimPlane.ORBITAL,
