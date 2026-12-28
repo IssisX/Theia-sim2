@@ -64,10 +64,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
   waits for the screen. When drawing takes too long, the resolution of everything blurry drops, glow, vapor and liquid
   skin; planets and balls keep at least 84 % of the display's. A quarter of a second after the last
-  movement the picture gets every pixel. Where physics lags behind the pace asked for, pictures get three quarters
-  of the GPU's time at most, and no more than half of it where they would move by less than two dots from one to the
-  next: so there are fewer of them, down to 20 or 30 a second in most cases. A finger that turns the scene has all of
-  them back. When Android reports severe heat, the app goes down to half of the GPU's time for pictures and physics
+  movement the picture gets every pixel. Beside physics, pictures get three quarters
+  of the GPU's time at most. Where physics lags behind the pace asked for, they get no more than half of it as long as
+  they would move by less than two dots from one to the next: so there are fewer of them, down to 20 or 30 a second in
+  most cases. A finger on the scene has all of them back until it lifts, even on a hot phone. When Android reports severe heat, the app goes down to half of the GPU's time for pictures and physics
   together, a quarter in critical heat, and the screen says so. Android's forecast of heat does not count:
   on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures the phone's GPU
   after every update and picks the most particles that play at normal pace with room to spare.

@@ -110,7 +110,10 @@ TEST("governor/physics that lags behind gets the time of pictures nobody would m
             // 17 ms for a picture: 250,000 particles of two small worlds on a hot Galaxy Z Fold 6.
             Governor::Input in = frame(17.0, true, phone.status);
             in.share = phone.share;
+            in.hand = true;  // a finger turns the scene
             const Governor::Plan turned = run(g, in, 60);
+            in.hand = false;
+            in.behind = true;
             in.stir = stir;
             const Governor::Plan p = run(g, in, 60);
             const double all = 1000 * 0.95 * phone.share * phone.duty, used = (17.0 + p.solverMs) * p.targetFps;
@@ -118,15 +121,29 @@ TEST("governor/physics that lags behind gets the time of pictures nobody would m
                         p.targetFps, p.solverMs * p.targetFps, used, all);
             CHECK(used <= all * 1.001);
             CHECK(p.solverMs * p.targetFps > (stir < 100 ? 0.49 : 0.24) * all);
-            in.stir = std::numeric_limits<double>::infinity();  // a finger turns the scene: at once
+            in.hand = true;  // at once
             CHECK(g.update(in).targetFps == turned.targetFps);
-            in.stir = stir;
+            in.hand = false;
             CHECK(run(g, in, 0.5).targetFps == turned.targetFps);  // and not back and forth between two moves
             CHECK(run(g, in, 1).targetFps == p.targetFps);
+        }
+    // Physics that has time to spare, and a replay, do not let pictures heat the phone either.
+    for (const auto& phone : phones)
+        for (bool simulating : {true, false}) {
+            Governor g;
+            Governor::Input in = frame(17.0, simulating, phone.status);
+            in.share = phone.share;
+            in.stir = 5;
+            const Governor::Plan p = run(g, in, 60);
+            const double all = 1000 * 0.95 * phone.share * phone.duty, used = (17.0 + (simulating ? p.solverMs : 0)) * p.targetFps;
+            std::printf("    %s, %s: %.0f pictures in a second, %.0f of %.0f ms in all\n", phone.name, simulating ? "keeping up" : "a replay", p.targetFps, used, all);
+            CHECK(used <= all * 1.001);
+            CHECK(17.0 * p.targetFps > 0.35 * all);
         }
     // Cheap pictures keep coming, and a cost that wavers does not make them come and go.
     Governor g;
     Governor::Input in = frame(3.0, true);
+    in.behind = true;
     in.stir = 1000;
     CHECK(run(g, in, 5).targetFps == 60);
     float last = 0;

@@ -335,6 +335,8 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
     gov.thermalStatus = thermalStatus_;
     gov.share = share_;
+    gov.behind = pacer_.behind();
+    gov.hand = grabbing_;
     gov.stir = stir(dt);
     governor_.update(gov);
     const bool stirs = animating() || shownTime() != restTime_ || softness_ != restSoftness_;
@@ -549,14 +551,13 @@ bool Engine::moving() const {
            rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0);
 }
 
-// How fast the picture changes, in dots per second. It asks for as many as there can be where physics has time to spare,
-// where that is not known yet and where somebody has a hand on the scene.
+// How fast the picture changes, in dots per second. As fast as can be where that is not known.
 double Engine::stir(double dt) {
     constexpr double kAll = std::numeric_limits<double>::infinity();
     const CameraMatrices m = camera_.matrices();
     const double dot = m.pixelSize(float(camera_.pose().distance)), way = length(m.eye - lastEye_);
     lastEye_ = m.eye;
-    if (mode_ != RunMode::Running || !pacer_.behind() || grabbing_ || camera_.flight() > 0 || dt <= 0 || rate_ <= 0) return kAll;
+    if (mode_ != RunMode::Running || camera_.flight() > 0 || dt <= 0 || rate_ <= 0) return kAll;
     // Most matter is slower than half of what the fastest does.
     return (0.5 * double(live_.maxSpeed) * rate_ / units::hours(1.0) + way / dt) / dot;
 }

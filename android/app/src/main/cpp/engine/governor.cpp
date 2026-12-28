@@ -39,33 +39,39 @@ const Governor::Plan& Governor::update(const Input& in) {
 
     // Heat comes from pictures and physics alike, so what it leaves of the GPU's time is for both.
     const double part = kGpuUtilization * in.share * plan_.duty;
-    if (in.simulating && std::isfinite(in.stir)) {
-        // Physics lags behind, so it gets the time of pictures that would show next to nothing new. There are never
-        // more of them than fit into their own share: half of the time in a calm scene, three quarters otherwise.
+    if (in.hand) {
+        rate_ = fps;
+        fewer_ = 0;
+    } else {
+        // Pictures never take more than their own share: all of it without physics, three quarters beside it. Where physics
+        // lags behind it also gets the time of pictures that would show next to nothing new, and half of the share.
         const float enough = in.thermalStatus >= kThermalSevere ? 20 : 30;
-        const bool calm = in.stir < kDotsPerPicture * enough;
-        const double fit = in.drawMs > 0 ? 1000.0 * part * (calm ? 0.5 : 0.75) / in.drawMs : 1e9;
+        const bool lags = in.simulating && in.behind, calm = lags && in.stir < kDotsPerPicture * enough;
+        const float most = calm ? std::min(fps, enough) : fps;
+        const double fit = in.drawMs > 0 ? 1000.0 * part * (!in.simulating ? 1.0 : calm ? 0.5 : 0.75) / in.drawMs : 1e9;
+        const auto fits = [&](float r) { return r <= most && r <= (r > rate_ ? fit / 1.1 : fit); };
         float rate = kRates[std::size(kRates) - 1];
-        for (float r : kRates)
-            if (r <= fps && (r <= enough || in.stir >= kDotsPerPicture * enough) && r <= (r > rate_ ? fit / 1.1 : fit)) {
-                rate = r;
-                break;
-            }
+        if (fits(fps)) {
+            rate = fps;
+        } else {
+            for (float r : kRates)
+                if (fits(r)) {
+                    rate = r;
+                    break;
+                }
+        }
         fewer_ = rate < rate_ ? fewer_ + in.dt : 0;
         if (rate > rate_ || fewer_ > kFewerAfter) {
             rate_ = rate;
             fewer_ = 0;
         }
         fps = std::min(fps, rate_);
-    } else {  // a hand on the scene, or nothing to win: at once
-        rate_ = kRates[0];
-        fewer_ = 0;
     }
     plan_.targetFps = std::min(fps, in.displayHz);
 
     const double frameMs = 1000.0 / plan_.targetFps;
     const double both = frameMs * part;
-    // Under a finger pictures may take more than that. Physics does not stop for them.
+    // Under a finger pictures may take more than that, for as long as it is there. Physics does not stop for them.
     plan_.solverMs = plan_.halt ? 0.0 : std::max(both - in.drawMs, std::max(both * 0.25, in.drawMs / 3.0 * plan_.duty));
 
     // Resolution follows the drawing cost, one notch at a time and never flapping.
