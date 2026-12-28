@@ -30,7 +30,7 @@ val PRESETS = listOf(
     Preset("Small and fast", Leaves.SPRAY, "Rock flies off, no Moon", 3, ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
     Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", 12, ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f), "Nearly 4 Moons of rock in orbit"),
     Preset("Stuck", Leaves.STUCK, "Two worlds turn as one", 3, ImpactParams(angleDeg = 45f, velocity = 1.0f, massRatio = 0.2f, small = true)),
-    Preset("Torn off", Leaves.TORN, "Comes back 4 hours later", 3, ImpactParams(angleDeg = 60f, velocity = 1.0f, massRatio = 0.2f, small = true)),
+    Preset("Torn off", Leaves.TORN, "Leaves a small solid moon", 8, ImpactParams(angleDeg = 60f, velocity = 1.0f, massRatio = 0.2f, small = true)),
 )
 
 /** The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own. */
