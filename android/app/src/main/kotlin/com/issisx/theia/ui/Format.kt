@@ -122,7 +122,7 @@ internal fun formatPercent(pct: Double): String = when {
 }
 
 /** Whole degrees, or millions of them inside stars. */
-internal fun temperatureText(kelvin: Double): String = "${if (kelvin < 999_500) formatCount(kelvin.toLong()) else long(kelvin)} K"
+internal fun temperatureText(kelvin: Double): String = "${if (kelvin < 999_500) formatCount(kelvin.toLong()) else short(kelvin)} K"
 
 /** 65536 as "65,536". */
 internal fun formatCount(value: Long): String = String.format(Locale.US, "%,d", value)
@@ -186,7 +186,7 @@ internal fun massWithUnit(lunar: Double, p: ImpactParams): String = if (p.small)
 
 /** A distance in Earth radii, but for small worlds and in scenes in miles. */
 internal fun distanceText(earthRadii: Double, p: ImpactParams): String =
-    if (p.small || p.scene) "${long(earthRadii * 3958.76)} mi" else "${fixed(earthRadii, 1)} R⊕"
+    if (p.small || p.scene) "${short(earthRadii * 3958.76)} mi" else "${fixed(earthRadii, 1)} R⊕"
 
 private const val MOONS_PER_EARTH = 81.3006
 

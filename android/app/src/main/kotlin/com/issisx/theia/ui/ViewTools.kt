@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.ViewMode
@@ -122,6 +123,8 @@ private fun Extras(screen: Screen) = Ticks(screen) {
     val state = screen.state
     for (overlay in Overlay.values()) {
         if (overlay == Overlay.SHOCKS) continue  // is with the other effects
+        // A planet has one edge of what gets away. Among several bodies nobody could say from where, and only a hole tears.
+        if (state.params.scene && (overlay == Overlay.ESCAPE || overlay == Overlay.ROCHE && state.params.bodies.none { it.type == BodyType.HOLE })) continue
         val on = overlay in state.overlays
         Tick(overlay.title, on, { screen.actions.setOverlay(overlay, !on) })
     }

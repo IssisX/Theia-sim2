@@ -36,6 +36,7 @@ import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.Telemetry
 import com.issisx.theia.model.ViewMode
 import com.issisx.theia.model.holdsBack
+import com.issisx.theia.model.labWorld
 import com.issisx.theia.model.withCrash
 import java.io.File
 import kotlinx.coroutines.CancellationException

@@ -469,19 +469,20 @@ internal fun ValueBar(
     }
 }
 
-/** Items in [columns], with more about the one that is [open] right below its row, over the full width. */
+/** Items in [columns], with more about the one that is [open] right below its row, over the full width. [fill]: so is a last row that is short of items. */
 @Composable
 internal fun <T> OpeningList(
     items: List<T>,
     columns: Int,
     open: T?,
     gap: Dp = Gap,
+    fill: Boolean = false,
     cell: @Composable (T, Modifier) -> Unit,
     more: @Composable (T) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(if (gap == Gap) Gap else 0.dp)) {
         for (row in items.chunked(columns)) {
-            ChoiceGrid(row, columns, gap = gap, cell = cell)
+            ChoiceGrid(row, if (fill) row.size else columns, gap = gap, cell = cell)
             if (open != null && open in row) more(open)
         }
     }

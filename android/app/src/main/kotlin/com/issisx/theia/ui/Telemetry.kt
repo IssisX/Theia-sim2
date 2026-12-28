@@ -86,7 +86,7 @@ internal fun results(state: SimUiState): List<Stat> {
         val loose = (100 - t.wholePct - t.swallowedPct - t.escapingPct).coerceAtLeast(0.0)
         return listOfNotNull(
             Stat(if (holes) "Still whole" else if (p.stars) "In stars" else "In planets", formatPercent(t.wholePct), Ink.cyan),
-            Stat(if (holes) "Around the hole" else if (p.stars) "Loose gas" else "Loose rock", formatPercent(loose)),
+            Stat(if (holes) "Circling" else if (p.stars) "Loose gas" else "Loose rock", formatPercent(loose)),
             Stat("Flying off", formatPercent(t.escapingPct), Ink.blue),
             if (holes) Stat("Swallowed", formatPercent(t.swallowedPct)) else null,
         )
