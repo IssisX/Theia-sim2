@@ -36,3 +36,21 @@ vec3 strayed(uint kind, vec3 p, vec3 home_, out float closed) {
     float edge = (kind & 1u) != 0u ? fr.world[kind >> 1].y : fr.world[kind >> 1].x;
     return p - skin - turnedBy(fitOf(kind), home_ - way * edge);
 }
+
+// Whether the skin over its planet already shows this particle: cold enough, and as far below skin without a hole as it was
+// at home. `sound`: how much it still is a piece of crust, if not. What a cut lays bare is neither.
+bool underSkin(uint i, RenderParticle p, out float sound) {
+    sound = 0.0;
+    if (onCut(p.posH.xyz, ballRadius(lowerHalf(p.attr.y), (p.attr.z & 1u) != 0u))) return false;
+    uint kind = p.attr.z & 3u, f = fitOf(kind);
+    uvec2 w = home[i];
+    vec3 h = homeOf(w);
+    float edge = (kind & 1u) != 0u ? fr.world[kind >> 1].y : fr.world[kind >> 1].x, apart = fr.world[kind >> 1].z;
+    float deep = max(length(h), 1e-4), usual, missing = missingHeat(kind, w, deep / edge, usual);
+    float hotter = (unpackHalf2x16(p.attr.x).x * 1000.0 + missing) / usual;
+    sound = (1.0 - smoothstep(1.12, 1.7, hotter)) * condensedShare(lowerHalf(p.attr.y)) * smoothstep(0.12, 0.30, wholeShare(f));
+    if (sound <= 0.0) return false;
+    float closed, off = length(strayed(kind, p.posH.xyz, h, closed)) / apart;
+    sound *= 1.0 - smoothstep(1.4, 3.5, off / (1.0 + 0.4 * (edge - deep) / apart));
+    return sound > 0.98 && closed > 0.72;
+}

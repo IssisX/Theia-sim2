@@ -37,6 +37,7 @@ data class AppSettings(
     val vaporCloud: Boolean = true,
     val sound: Boolean = true,
     val haptics: Boolean = true,
+    val pauseEvery: Int = SimUiState.DEFAULT_PAUSE,
     /** Particle count measured for this device; 0 = not measured yet. */
     val autoParticles: Int = 0,
     val lastParams: ImpactParams = ImpactParams(),
@@ -77,6 +78,7 @@ private object Keys {
     val vaporCloud = booleanPreferencesKey("vapor_cloud")
     val sound = booleanPreferencesKey("sound")
     val haptics = booleanPreferencesKey("haptics")
+    val pauseEvery = intPreferencesKey("pause_every")
     val ownRock = booleanPreferencesKey("real_rock_by_hand")
     val autoParticles = intPreferencesKey("auto_particles")
     val autoParticlesMeasured = stringPreferencesKey("auto_particles_device")
@@ -122,6 +124,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         vaporCloud = this[Keys.vaporCloud] ?: fallback.vaporCloud,
         sound = this[Keys.sound] ?: fallback.sound,
         haptics = this[Keys.haptics] ?: fallback.haptics,
+        pauseEvery = this[Keys.pauseEvery]?.takeIf { it in SimUiState.PAUSE_CHOICES } ?: fallback.pauseEvery,
         autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesMeasured] == here }
             ?: fallback.autoParticles,
         lastParams = params(last),
@@ -167,6 +170,7 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.vaporCloud] = settings.vaporCloud
     this[Keys.sound] = settings.sound
     this[Keys.haptics] = settings.haptics
+    this[Keys.pauseEvery] = settings.pauseEvery
     this[Keys.autoParticles] = settings.autoParticles
     this[Keys.autoParticlesMeasured] = here
     write(settings.lastParams, last)

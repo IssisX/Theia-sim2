@@ -41,6 +41,10 @@ data class SimUiState(
     val haptics: Boolean = true,
     val experiments: List<Experiment> = emptyList(),
     val lab: LabState = LabState(),
+    /** Out of sight a run pauses at every multiple of so many simulated hours and the phone says so; 0 = never. */
+    val pauseEvery: Int = DEFAULT_PAUSE,
+    /** A run out of sight waits for the charger, because the battery is low. */
+    val waiting: Boolean = false,
     /** The saved run that is on screen, until it goes on or gives way to something else. */
     val currentExperimentId: Long? = null,
     /** The app has opened the run on screen by itself, because it was there when the app ended, and nothing has happened to it since. */
@@ -55,6 +59,8 @@ data class SimUiState(
 ) {
     companion object {
         const val DEFAULT_SOFTNESS = 0f
+        const val DEFAULT_PAUSE = 48
+        val PAUSE_CHOICES = listOf(24, 48, 0)
     }
 }
 
@@ -79,6 +85,8 @@ interface SimActions {
     fun branchHere()
     /** Pace of live physics, 1 = normal. Anything the phone cannot reach runs as fast as it goes. */
     fun setSpeed(speed: Float)
+    /** One of [SimUiState.PAUSE_CHOICES]. */
+    fun setPauseEvery(hours: Int)
 
     fun setViewMode(mode: ViewMode)
     fun setOverlay(overlay: Overlay, on: Boolean)

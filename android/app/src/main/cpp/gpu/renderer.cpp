@@ -332,12 +332,12 @@ void Renderer::releaseTargets() {
     device_.destroy(ldr_);
 }
 
-void Renderer::resize(uint32_t outW, uint32_t outH, float scale, bool liquid, bool worlds) {
+void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale, bool liquid, bool worlds) {
     auto sized = [](uint32_t full, float s) { return std::max(16u, uint32_t(float(full) * s)); };
     const uint32_t bw = sized(outW, scale), bh = sized(outH, scale);
     // A planet can fill the picture, and one side of the box then covers most of it.
     wantedWorld_ = std::clamp(std::bit_ceil(std::max(outW, outH) / 2), 64u, 1024u);
-    const float soft = std::min(scale, kSoftScale);
+    const float soft = std::min(glowScale, kSoftScale);
     const uint32_t w = sized(outW, soft), h = sized(outH, soft);
     if (bw == width_ && bh == height_ && w == scene_.width && h == scene_.height && liquid == liquid_ && worlds == tiled_) return;
     releaseTargets();
@@ -497,7 +497,6 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, worldPieces_);
         vkCmdDispatch(cmd, (particles_ + 63) / 64, 2, 1);
     }
-    if (clouds) vapor_->gather(cmd, s.publish, drawArgs_);
     if (quality.y > 0) {  // only the glow is blended and needs an order
         vk::computeBarrier(cmd);
         depthSort_->record(cmd, particles_);
@@ -744,24 +743,37 @@ void Renderer::drawVapor(VkCommandBuffer cmd, const Slot& s, bool particles) {
     toSampled(cmd, cloud_);
 }
 
-void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTargetInfo& target, const Counts& counts) {
+const char* Renderer::partName(Part part) {
+    static constexpr const char* kNames[kParts] = {"lists", "vapor cells", "core", "planets", "skin", "glow",
+                                                    "vapor", "shocks", "bloom", "colors", "overlays"};
+    return kNames[size_t(part)];
+}
+
+void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTargetInfo& target, const Counts& counts, VkQueryPool stamps,
+                          uint32_t first) {
+    const auto done = [&](Part part) {
+        vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, stamps, first + uint32_t(part));
+    };
+    done(Part::Lists);
     const Slot& s = slots_[slot];
     constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
 
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
     const bool balls = u->quality.y < 1, volume = u->quality.y > 0, front = frontsDrawn(*u), bloom = u->quality.z > 0 || front;
+    const bool clouds = u->vapor.x > 0 && counts.particles;
+    if (clouds) vapor_->gather(cmd, s.publish, drawArgs_);
+    done(Part::Cells);
 
     // 1. Opaque balls: the iron core if it shines through the rock, then the rock with all other iron.
-    if (balls) {
-        if (u->groundLook.y > 0 && counts.particles) drawShadows(cmd, s);
-        const bool core = u->quality.w > 0;
-        if (core) drawBalls(cmd, s, 1, counts.particles);
-        drawBalls(cmd, s, 0, counts.particles);
-        if (liquid_) {
-            drawSkin(cmd, s, 0);
-            if (core) drawSkin(cmd, s, 1);
-        }
-    }
+    const bool core = balls && u->quality.w > 0;
+    if (balls && u->groundLook.y > 0 && counts.particles) drawShadows(cmd, s);
+    if (core) drawBalls(cmd, s, 1, counts.particles);
+    done(Part::Core);
+    if (balls) drawBalls(cmd, s, 0, counts.particles);
+    done(Part::Planets);
+    if (balls && liquid_) drawSkin(cmd, s, 0);
+    if (core && liquid_) drawSkin(cmd, s, 1);
+    done(Part::Skin);
 
     // 2. Emission-absorption volume.
     if (volume) {
@@ -782,9 +794,13 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         toSampled(cmd, normal_);
     }
 
+    done(Part::Glow);
+
     // 3. Vapor and shock fronts.
-    if (u->vapor.x > 0) drawVapor(cmd, s, counts.particles);
+    if (u->vapor.x > 0) drawVapor(cmd, s, clouds);
+    done(Part::Vapor);
     if (front) drawFront(cmd, s, counts.particles);
+    done(Part::Shocks);
 
     // 4. Bloom mip chain, down then up.
     auto bloomPass = [&](VkPipeline pipeline, int set, const vk::Image& src, const vk::Image& dst, bool keep, float a, float b) {
@@ -813,6 +829,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
             bloomPass(bloomDown_, i, i == 0 ? scene_ : bloom_[i - 1], bloom_[i], false, 1.1f, i == 0 ? 1.0f : 0.0f);
         for (int i = kBloomLevels - 1; i > 0; --i) bloomPass(bloomUp_, i + 1, bloom_[i], bloom_[i - 1], true, 0.85f, 0.0f);
     }
+    done(Part::Bloom);
 
     // 5. Tone mapping, for the balls into a picture whose edges can be smoothed.
     VkDescriptorSet sets[] = {s.frame, compositeSet_, s.lineSet};
@@ -828,6 +845,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         vkCmdEndRendering(cmd);
         toSampled(cmd, ldr_);
     }
+    done(Part::Colors);
 
     // 6. The picture and display-resolution overlays in one pass.
     vk::transition(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, COLOR_OUT, 0,
@@ -867,6 +885,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
                    VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                    present ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                    present ? 0 : VK_ACCESS_2_TRANSFER_READ_BIT);
+    done(Part::Overlays);
 }
 
 }  // namespace theia

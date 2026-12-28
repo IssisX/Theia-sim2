@@ -90,5 +90,9 @@ class NightLabTest {
         assertNull(Power(plugged = false, percent = 80).holdsBack(withoutCharger = true))
         assertEquals(LabWait.BATTERY, Power(plugged = false, percent = 14).holdsBack(withoutCharger = true))
         assertEquals(LabWait.BATTERY, Power(plugged = true, percent = 14).holdsBack(withoutCharger = false))
+        // A single run out of sight needs no charger until the battery is low.
+        assertFalse(Power(plugged = false, percent = 15).short)
+        assertTrue(Power(plugged = false, percent = 14).short)
+        assertFalse(Power(plugged = true, percent = 3).short)
     }
 }

@@ -5,6 +5,11 @@
 #include "particle_color.glsl"
 #include "front.glsl"
 #include "shock.glsl"
+#include "world.glsl"
+#define NET_BINDING 9
+#define KNOT_BINDING 10
+#define CORNER_BINDING 11
+#include "net.glsl"
 layout(std430, set = 0, binding = 2) readonly buffer OrderBlock { uint order[]; };
 
 layout(location = 0) out vec2 vUv;
@@ -27,7 +32,14 @@ void main() {
     Look l = unpackLook(p);
     float condensed = condensedShare(l.rho);
     float keep = mix(1.0, fr.quality.x, condensed * (1.0 - smoothstep(0.02, 0.12, l.surface)));
-    if (z < fr.range.x || (cutOpen() && aboveCut(p.posH.xyz) > 0.0) || float(hashId(id) >> 24) >= keep * 256.0) {
+    bool gone = z < fr.range.x || (cutOpen() && aboveCut(p.posH.xyz) > 0.0) || float(hashId(id) >> 24) >= keep * 256.0;
+    // Whole crust is no glow. It only becomes one when the planets themselves fade.
+    float share = 1.0, sound;
+    if (!gone && (fr.mode.y & LOOK_WORLDS) != 0u && fr.quality.y < 1.0 && underSkin(id, p, sound)) {
+        share = smoothstep(0.5, 1.0, fr.quality.y);
+        gone = share <= 0.0;
+    }
+    if (gone) {
         gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
         return;
     }
@@ -79,7 +91,7 @@ void main() {
     float pixel = z * 2.0 / (fr.camPos.w * fr.target.y);
     float grown = max(radius, 1.1 * pixel);
     tau *= (radius * radius) / (grown * grown);
-    tau = max(tau, 0.02 * condensed) / keep;
+    tau = max(tau, 0.02 * condensed) * share / keep;
     // The fragment stage drops opacity below SPLAT_CUTOFF; end the quad exactly there.
     float inner = sqrt(max(1.0 - pow(SPLAT_CUTOFF / tau, 1.0 / 6.0), 0.0));
     vUv = corner * inner;

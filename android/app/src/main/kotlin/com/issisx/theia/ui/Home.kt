@@ -37,6 +37,7 @@ import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimUiState
 import kotlin.math.abs
+import kotlin.math.min
 import kotlinx.coroutines.delay
 
 private val PlayShape = RoundedCornerShape(14.dp)
@@ -141,7 +142,13 @@ internal fun HomeLines(screen: Screen) {
     val state = screen.state
     if (state.telemetry.mode != RunMode.STAGED) {
         Facts(screen, results(state))
-        Lines(screen, listOf(particleLine(screen), Opening(Item.SETUP, "Crash", crashText(screen)) { RunSetup(screen) }))
+        Lines(
+            screen,
+            listOf(
+                Opening(Item.AWAY, "Auto-pause", pauseText(state.pauseEvery)) { AwayPause(screen) },
+                particleLine(screen), Opening(Item.SETUP, "Crash", crashText(screen)) { RunSetup(screen) },
+            ),
+        )
     } else if (state.aiming) {
         AimPage(screen)
     } else {
@@ -169,7 +176,7 @@ private fun Progress(screen: Screen) {
         }
     } else {
         Clock(screen, scrub, null)
-        if (recorded) UprightTimeline(screen, scrub, Modifier.fillMaxWidth().height(190.dp))
+        if (recorded) UprightTimeline(screen, scrub, Modifier.fillMaxWidth().height(160.dp))
     }
     Pace(screen)
 }
@@ -182,8 +189,9 @@ private fun Clock(screen: Screen, scrub: Scrub, control: (@Composable (Modifier)
     val shown = scrub.hours ?: t.hours
     val replay = t.mode == RunMode.REPLAY
     val event = state.bookmarks.firstOrNull { abs(it.hours - shown) < 1.0 / 120 }
+    val time = formatHours(shown)
     Big(
-        screen, if (replay) "Replay, hours" else "Hours", formatHours(shown), First,
+        screen, if (replay) "Replay, hours" else "Hours", time, First * min(1f, 5f / time.length),  // days fit as well
         color = if (replay || scrub.hours != null) Ink.amber else Ink.text,
         note = when {
             scrub.factor < 1f -> "fine ${paceText(scrub.factor)}"
@@ -282,6 +290,23 @@ private fun ReplaySpeeds(screen: Screen, modifier: Modifier) {
             Segment("Backward", direction < 0, { play(-1) })
             Segment("Forward", direction > 0, { play(1) })
         }
+    }
+}
+
+/** Where a run pauses while the app is out of sight. */
+@Composable
+private fun AwayPause(screen: Screen) {
+    Column {
+        Segments(3, Modifier.fillMaxWidth()) {
+            for (hours in SimUiState.PAUSE_CHOICES) {
+                Segment(pauseText(hours), screen.state.pauseEvery == hours, { screen.actions.setPauseEvery(hours) })
+            }
+        }
+        Txt(
+            if (screen.state.pauseEvery > 0) "Out of the app, a run pauses every ${pauseText(screen.state.pauseEvery)} and your phone tells you. Tap Continue in that message to go on."
+            else "Out of the app, a run goes on until you stop it.",
+            Modifier.padding(top = 4.dp), size = 11.sp, color = Ink.soft, align = TextAlign.Start, shadow = true,
+        )
     }
 }
 

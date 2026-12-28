@@ -17,6 +17,7 @@
 #include "engine/governor.h"
 #include "engine/pacer.h"
 #include "engine/scene.h"
+#include "gpu/renderer.h"
 #include "gpu/swapchain.h"
 
 namespace theia {
@@ -87,8 +88,8 @@ public:
         int settleCycles = 15;
         uint32_t autoParticles = 0;   // from an earlier measurement on this device, 0 = measure
         double solverMs = 0;          // headless runs: fixed physics budget per frame, 0 = governed
-        double backgroundHours = 24;  // a run nobody watches pauses at every multiple of this, in simulated time
         float renderScale = 0;        // headless runs: fixed resolution, 0 = governed
+        float glowScale = 0;          // the same for all that is blurry, 0 = as the rest
         std::string pipelineFile;     // keeps what the GPU driver has translated for the next start
     };
     explicit Engine(const Options& options);
@@ -138,8 +139,9 @@ public:
     // Puts a saved run in place of the present one, paused where it was left. From there it goes on like any other.
     void open(SavedRun run);
     void setSpeed(float speed);  // 1 = normal; anything above what the GPU can do = as fast as it goes
-    // On: a run goes on at full speed while there is nothing to draw into, and pauses at the next full day.
-    void setBackground(bool on);
+    // On: a run goes on at full speed while there is nothing to draw into, and pauses at the next multiple of so many
+    // simulated hours, 0 or less = never.
+    void setBackground(bool on, double pauseEvery = 0);
     // Of the GPU time that drawing and physics may take: 1 = all of it. 0 holds the physics where it is, settling planets
     // and a pending start included, and later goes on from there.
     void setShare(float share);
@@ -185,7 +187,7 @@ public:
 
 private:
     static constexpr uint32_t kMaxMarks = 128;
-    static constexpr uint32_t kPictureStamp = kMaxMarks + 2, kStamps = kPictureStamp + 2;  // after those of the physics
+    static constexpr uint32_t kPictureStamp = kMaxMarks + 2, kStamps = kPictureStamp + 1 + Renderer::kParts;  // after those of the physics
     struct Slot {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer draw = VK_NULL_HANDLE, solve = VK_NULL_HANDLE;
@@ -243,6 +245,7 @@ private:
     Renderer::Counts paintOverlays(uint32_t index, const CameraMatrices& m);
     void ensureRenderer(VkFormat format);
     bool prepareTargets();
+    float glow() const;
     void feel(double strength);
     void feelBlasts();
     void publish();
@@ -277,7 +280,7 @@ private:
     vk::Image offscreen_;
     VkFormat format_ = VK_FORMAT_UNDEFINED;
     uint32_t width_ = 0, height_ = 0;
-    float pxPerDp_ = 2.6f, scale_ = 0;
+    float pxPerDp_ = 2.6f, scale_ = 0, glowScale_ = 0;
     bool reconfigure_ = false;
     Slot slots_[kFrameSlots];
     uint64_t frame_ = 0;
@@ -365,7 +368,7 @@ private:
     bool cameraReady_ = false;               // before, nobody can see what a finger would move, nor does the camera know
     double autoRadius_ = 0;
     Vec3d autoCenter_{};
-    Vec3f followPos_{};
+    Vec3f followPos_{}, stagedPos_{};  // of the body it goes along with, and of Earth before a start
     uint32_t followId_ = 1, trackId_ = 0;
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
@@ -374,6 +377,8 @@ private:
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known
     uint32_t landing_ = 0;   // counts them, and worlds. What a picture saw before is no news for a later one
+    double followTime_ = 0;  // shown when the camera last moved along with a body
+    bool lostSight_ = false; // no planet was in the picture when the app was left
     double groundTime_ = 0;  // shown when the eye last rode with the ground
     float gridFade_ = 0, rocheFade_ = 0, escapeFade_ = 0;
     std::array<uint8_t, 64> labelMemory_{};
@@ -390,6 +395,7 @@ private:
     std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
     bool passMeasured_ = false;
     double drawMs_ = 0, gpuMs_ = 0, idleMs_ = 0;  // of the GPU, per frame
+    std::array<double, Renderer::kParts> partMs_{};  // what drawMs_ consists of
     uint64_t gpuEnd_ = 0;                         // when it was through with the frame before, by its own clock
     double windowStart_ = -1, windowTime_ = 0, rate_ = 0, stepRate_ = 0, fps_ = 0;
     uint64_t windowSteps_ = 0, windowFrames_ = 0, totalSteps_ = 0;

@@ -111,7 +111,8 @@ void Vapor::gather(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buf
     vk::computeBarrier(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, light_);
     vkCmdDispatch(cmd, (kAll + 63) / 64, 1, 1);
-    vk::barrier(cmd, CS, VK_ACCESS_2_SHADER_WRITE_BIT, COPY, VK_ACCESS_2_TRANSFER_READ_BIT);
+    vk::barrier(cmd, CS, VK_ACCESS_2_SHADER_WRITE_BIT, COPY | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
     device_.fillBlock(cmd, block_, lit_, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
     device_.fillBlock(cmd, moving_, moves_, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }

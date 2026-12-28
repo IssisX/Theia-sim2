@@ -2,6 +2,7 @@
 #pragma once
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -29,10 +30,13 @@ inline void report(bool ok, const char* expr, const char* file, int line, const 
     ++failures();
     std::printf("    FAIL %s:%d  %s  %s\n", file, line, expr, detail.c_str());
 }
+// Arguments: part of a name; and which share of these cases to run, as in 1 3 for the second third.
 inline int runAll(int argc, char** argv) {
-    int failedCases = 0, ran = 0;
+    int failedCases = 0, ran = 0, found = 0;
+    const int share = argc > 3 ? std::atoi(argv[2]) : 0, shares = argc > 3 ? std::atoi(argv[3]) : 1;
     for (const Case& c : cases()) {
         if (argc > 1 && !std::strstr(c.name, argv[1])) continue;
+        if (found++ % shares != share) continue;
         const int before = failures();
         std::printf("[ RUN  ] %s\n", c.name);
         std::fflush(stdout);

@@ -1196,16 +1196,16 @@ TEST("engine/fingers on the screen before there is a picture change nothing") {
 TEST("engine/a camera steered by hand is moved by nothing but fingers") {
     Rig r;
     Engine& e = r.engine;
-    struct Seen { Vec3d beside; double distance, yaw, pitch; };
+    struct Seen { Vec3d target; double distance, yaw, pitch; };
     auto earth = [&] { return toDouble(e.scene().earth().pos); };
     auto look = [&] {
         const CameraPose p = e.camera().pose();
-        return Seen{p.target - earth(), p.distance, p.yaw, p.pitch};
+        return Seen{p.target, p.distance, p.yaw, p.pitch};
     };
     auto same = [](const Seen& a, const Seen& b, double off) {
-        std::printf("    %.4f R beside where it was, %.4f and %.4f R away, turned by %.4f and %.4f\n", length(a.beside - b.beside), a.distance,
+        std::printf("    %.4f R from where it was, %.4f and %.4f R away, turned by %.4f and %.4f\n", length(a.target - b.target), a.distance,
                     b.distance, b.yaw - a.yaw, b.pitch - a.pitch);
-        return length(a.beside - b.beside) < off && std::abs(a.distance - b.distance) < 1e-3 && std::abs(a.yaw - b.yaw) < 1e-3 &&
+        return length(a.target - b.target) < off && std::abs(a.distance - b.distance) < 1e-3 && std::abs(a.yaw - b.yaw) < 1e-3 &&
                std::abs(a.pitch - b.pitch) < 1e-3;
     };
     auto turn = [](Engine& g) {
@@ -1248,7 +1248,7 @@ TEST("engine/a camera steered by hand is moved by nothing but fingers") {
     r.frames(60);
     e.post([](Engine& g) { g.pinch(1, 4000, 0); });
     r.frames(60);
-    CHECK(length(look().beside) > 8);
+    CHECK(length(look().target - earth()) > 8);
     e.post([](Engine& g) { g.reset(); });
     r.frames(60);
     float x, y, depth;
@@ -1266,6 +1266,52 @@ TEST("engine/a camera steered by hand is moved by nothing but fingers") {
     const Seen left = look();
     r.frames(60);
     CHECK(e.published().camera == CameraSnap::Manual && same(left, look(), 1e-3));
+    r.done();
+}
+
+TEST("engine/two big worlds that merge and part again pull at no camera") {
+    // What counts as Earth jumps here: it is one body with Theia as soon as they touch, and two again as they part.
+    Rig r;
+    Engine& e = r.engine;
+    ImpactParams p = angled(47);
+    p.massRatio = 0.5;
+    p.velocity = 0.99;
+    e.post([=](Engine& g) { g.setParams(p); g.setSpeed(2); });
+    r.frames(60);
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    r.launch();
+    const CameraPose mine = e.camera().pose();
+    double moved = 0, jump = 0;
+    Vec3f earth = e.scene().earth().pos;
+    auto watch = [&] {
+        r.frames(1);
+        const CameraPose now = e.camera().pose();
+        moved = std::max({moved, length(now.target - mine.target), std::abs(now.distance - mine.distance), std::abs(now.yaw - mine.yaw), std::abs(now.pitch - mine.pitch)});
+        jump = std::max(jump, double(length(e.scene().earth().pos - earth)));
+        earth = e.scene().earth().pos;
+    };
+    for (int i = 0; i < 6000 && e.frameClock().hours < 2.5; ++i) watch();
+    std::printf("    live to %.2f h: Earth jumped by %.3f R, the camera moved by %.4f\n", e.frameClock().hours, jump, moved);
+    CHECK(e.frameClock().hours >= 2.5 && jump > 0.2 && moved < 1e-6);
+    e.post([](Engine& g) { g.scrubTo(0.3); g.replay(2); });
+    for (int i = 0; i < 2000 && e.frameClock().hours < 2.4; ++i) watch();
+    std::printf("    replay: the camera moved by %.4f\n", moved);
+    CHECK(moved < 1e-6 && e.published().camera == CameraSnap::Manual);
+
+    // One that follows Earth on purpose glides there.
+    e.post([](Engine& g) { g.scrubTo(0.3); g.snap(CameraSnap::Disk); });
+    r.frames(400);
+    e.post([](Engine& g) { g.replay(1); });
+    double most = 0;
+    Vec3d last = e.camera().pose().target;
+    for (int i = 0; i < 3000 && e.frameClock().hours < 2.4; ++i) {
+        r.frames(1);
+        const Vec3d now = e.camera().pose().target;
+        most = std::max(most, length(now - last));
+        last = now;
+    }
+    std::printf("    following: at most %.4f R from picture to picture\n", most);
+    CHECK(most < 0.15 * jump);
     r.done();
 }
 
@@ -1410,10 +1456,9 @@ TEST("engine/a run goes on bit for bit without a window, and the picture is ther
     CHECK(e.device().validationErrors() == 0);
 }
 
-TEST("engine/a run in the background respects heat, pauses when told and ends by itself") {
+TEST("engine/a run in the background respects heat, waits when told and pauses only where the user wants to be asked") {
     Engine::Options o = Rig::options(1e-3);  // one slice of work at a time, however fast this computer is
     o.renderScale = 0;
-    o.backgroundHours = 0.6;
     WindowRig r(o);
     if (!r.ok) return;
     Engine& e = r.engine;
@@ -1442,18 +1487,29 @@ TEST("engine/a run in the background respects heat, pauses when told and ends by
     CHECK(r.hours() == held && e.mode() == RunMode::Running);
     e.post([](Engine& g) { g.setThermal(kThermalNone); });
 
-    // It pauses at the full 0.6 hours and says so.
-    CHECK(r.until([&] { return e.mode() == RunMode::Paused; }));
-    CHECK(!r.step());
-    CHECK_NEAR(e.published().telemetry.hours, 0.6, 0.02);
-    CHECK(e.published().telemetry.mode == RunMode::Paused);
+    // Without a share of the GPU, as with a low battery, it waits just as it is.
+    CHECK(r.until([&] { return r.hours() > held + 0.05; }));
+    e.post([](Engine& g) { g.setShare(0); });
+    r.step();
+    const double waits = r.hours();
+    for (int i = 0; i < 20; ++i) CHECK(!r.step());
+    CHECK(r.hours() == waits && e.mode() == RunMode::Running);
+    e.post([](Engine& g) { g.setShare(1); });
+    CHECK(r.until([&] { return r.hours() > waits + 0.05; }));
 
-    // Resumed and left again it goes to the next one, unless told to stop.
-    r.come();
-    e.post([](Engine& g) { g.resume(); });
-    for (int i = 0; i < 5; ++i) r.step();
-    r.leave();
-    CHECK(r.until([&] { return r.hours() > 0.65; }));
+    // It pauses at the hour the user has chosen, and not before the clock says so.
+    e.post([](Engine& g) { g.setBackground(true, 0.4); });
+    CHECK(r.until([&] { return e.mode() == RunMode::Paused; }));
+    CHECK(r.hours() >= 0.4 && r.hours() < 0.5);
+    // Told to go on, it goes past that hour, up to the next one.
+    e.post([](Engine& g) { g.setBackground(true, 0.4); g.resume(); });
+    CHECK(r.step() && e.mode() == RunMode::Running);
+    CHECK(r.until([&] { return e.mode() == RunMode::Paused; }));
+    CHECK(r.hours() >= 0.8 && r.hours() < 0.9);
+
+    // Without such an hour nothing but the user ends it.
+    e.post([](Engine& g) { g.setBackground(true); g.resume(); });
+    CHECK(r.until([&] { return r.hours() > 1.25; }));
     CHECK(e.mode() == RunMode::Running);
     e.post([](Engine& g) { g.pause(); });
     CHECK(!r.step());
@@ -1637,6 +1693,75 @@ TEST("engine/real planets and sunlight change the picture each by itself, before
     const Renderer::Surfaces& made = e.surfaces();
     std::printf("    %u of %u places of the surfaces looked at, %u wrong, %u empty\n", made.looked, made.places, made.wrong, made.empty);
     CHECK(made.places > 1000 && made.looked == made.places && made.wrong == 0 && made.empty == 0);
+    r.done();
+}
+
+TEST("engine/a whole crust stays as it is with liquid skin on, and a little fuzziness does not blur it") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.setOverlays(0); });
+    auto shows = [&](bool liquid, float softness) {
+        e.post([=](Engine& g) {
+            g.setLiquidSkin(liquid);
+            g.setSoftness(softness);
+        });
+        r.frames(100);
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    // How much neighboring dots differ: craters and cracks, not wide glow.
+    auto detail = [](const std::vector<uint8_t>& px) {
+        double sum = 0;
+        for (size_t i = 4; i < px.size(); i += 4) sum += std::abs(int(px[i]) - int(px[i - 4]));
+        return sum;
+    };
+    r.frames(400);  // the last thousandths of the camera's way there
+    for (uint32_t view : {VIEW_THERMAL, VIEW_MATERIAL}) {
+        e.post([=](Engine& g) { g.setViewMode(view); });
+        const auto plain = shows(false, 0), liquid = shows(true, 0), shining = shows(true, 0.2f), fuzzy = shows(true, 0.26f);
+        const double closed = meanDifference(plain, liquid), blur = detail(fuzzy) / detail(shining);
+        std::printf("    view %u: %.3f of 255 between with and without liquid skin, %.3f of the detail left with fuzziness\n", view, closed, blur);
+        CHECK_LT(closed, 0.2);
+        CHECK(blur > 0.95);
+        // What a cut lays bare is no crust: it dissolves as it does without a crust.
+        e.post([](Engine& g) { g.setCutOpen(true); });
+        const auto face = shows(false, 0.2f), melting = shows(false, 0.4f);
+        e.post([](Engine& g) { g.setWorlds(false); });
+        const auto balls = shows(false, 0.2f), meltingBalls = shows(false, 0.4f);
+        e.post([](Engine& g) {
+            g.setWorlds(true);
+            g.setCutOpen(false);
+        });
+        const double change = meanDifference(face, melting), changeBalls = meanDifference(balls, meltingBalls);
+        std::printf("    cut open: fuzziness changes it by %.3f, balls by %.3f\n", change, changeBalls);
+        CHECK(change > 0.5 * changeBalls);
+    }
+    r.done();
+}
+
+TEST("engine/fuzziness takes the balls out of the picture without a jump at its end") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) {
+        g.scrubTo(0.95);
+        g.setOverlays(0);
+    });
+    r.frames(400);  // the last thousandths of the camera's way there
+    auto shows = [&](float softness) {
+        e.post([=](Engine& g) { g.setSoftness(softness); });
+        r.frames(100);
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    const auto before = shows(0.95f), near = shows(0.99f), end = shows(1.0f);
+    const double last = meanDifference(near, end), earlier = meanDifference(before, near);
+    std::printf("    from 0.95 to 0.99 it changes by %.3f of 255, from there to 1 by %.3f\n", earlier, last);
+    CHECK(earlier < 0.5 && last < 0.5);  // of 255: with the air painted as deep as the glow's middle it was 0.85
     r.done();
 }
 

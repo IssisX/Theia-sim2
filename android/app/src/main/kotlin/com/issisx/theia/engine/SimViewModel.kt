@@ -136,6 +136,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
                     shockInside = saved.shockInside, debrisRain = saved.debrisRain, vaporCloud = saved.vaporCloud, sound = saved.sound, haptics = saved.haptics,
+                    pauseEvery = saved.pauseEvery,
                 )
             }
             engine = NativeEngine.create(saved.autoParticles, app.cacheDir.path, app.codeCacheDir.path)
@@ -297,9 +298,21 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             keep()
             return saves.value > 0
         }
-        NativeEngine.command(engine, Command.BACKGROUND.ordinal, 1.0)
+        goAway()
         awayNow.value = true
         return true
+    }
+
+    /** From here the engine goes on by itself, up to the next hour at which the user wants to be asked. */
+    private fun goAway() {
+        val every = if (lab != null) 0 else ui.value.pauseEvery
+        NativeEngine.command(engine, Command.BACKGROUND.ordinal, if (every > 0) every.toDouble() else -1.0)
+    }
+
+    /** A run that has paused out of sight goes on, still out of sight. */
+    internal fun goOnAway() {
+        goAway()
+        goOn()
     }
 
     /** The app is back on screen, or Android does not let it go on without one. */
@@ -323,13 +336,27 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
      */
     internal suspend fun followAway(report: (SimUiState) -> Unit) = coroutineScope {
         val heat = launch { followHeat { 60f } }
-        while (goesOn() || saves.value > 0) {
-            report(ui.value)
-            delay(1000)
+        val power = launch { if (lab == null) watchPower(getApplication()) { hold(it.short) } }  // the lab has rules of its own
+        try {
+            while (goesOn() || saves.value > 0) {
+                report(ui.value)
+                delay(1000)
+            }
+        } finally {
+            hold(false)
         }
+        power.cancel()
         heat.cancel()
         keep()
         saves.first { it == 0 }
+    }
+
+    /** Holds a run just as it is, or lets it go on from there. */
+    private fun hold(on: Boolean) {
+        if (ui.value.waiting == on) return
+        send(Command.SHARE, if (on) 0.0 else 1.0)
+        ui.update { it.copy(waiting = on) }
+        NativeEngine.note(if (on) "Battery low: the run waits for the charger" else "The run goes on")
     }
 
     /** Whether there is a run that goes on by itself. */
@@ -664,6 +691,11 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         save { it.copy(sound = on) }
     }
 
+    override fun setPauseEvery(hours: Int) = tap {
+        ui.update { it.copy(pauseEvery = hours) }
+        save { it.copy(pauseEvery = hours) }
+    }
+
     override fun setHaptics(on: Boolean) {
         ui.update { it.copy(haptics = on) }
         if (on) haptics.click() else haptics.rest()
@@ -973,7 +1005,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             read()
             val s = latest ?: continue
             val fate = NightLab.fate(s.bodies, params)
-            // Out of sight the engine pauses by itself at the end of the day.
+            // It pauses by itself when the GPU has given up.
             if (NightLab.judged(s.runHours, fate, s.bookmarks) || s.telemetry.mode != RunMode.RUNNING) {
                 val known = ui.value.lab.crashes.size
                 withContext(NonCancellable) { labRuns.add(LabCrash(params, s.runHours, seconds, s.runOutcome, fate)) }

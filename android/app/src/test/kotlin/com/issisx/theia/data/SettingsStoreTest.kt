@@ -22,6 +22,7 @@ class SettingsStoreTest {
         overlays = setOf(Overlay.GRID, Overlay.ROCHE),
         sound = false,
         haptics = false,
+        pauseEvery = 0,
         softness = 0.35f,
         realPlanets = false,
         sunlight = false,
@@ -97,6 +98,11 @@ class SettingsStoreTest {
             val stored = mutablePreferencesOf().apply { write(AppSettings(lastParams = ImpactParams(particles = old)), "phone") }
             assertEquals(new, stored.toSettings("phone").lastParams.particles)
         }
+    }
+
+    @Test fun `a pause that is not on offer falls back`() {
+        val stored = mutablePreferencesOf().apply { write(AppSettings(pauseEvery = 7), "phone") }
+        assertEquals(AppSettings(), stored.toSettings("phone"))
     }
 
     @Test fun `the measured particle count belongs to one phone`() {
