@@ -36,6 +36,7 @@ constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
 constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the light a cloud stops, see render_types.h
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
+constexpr double kTumble = 0.064, kTumbleMost = 0.0128;  // of what loose rocks turn in all, in an hour of the crash and at most in a second
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
@@ -339,6 +340,9 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.hand = grabbing_;
     gov.stir = stir(dt);
     governor_.update(gov);
+    const double turned = kTumble * units::hours(shownTime() - restTime_), most = kTumbleMost * dt;
+    tumble_ += std::clamp(turned, -most, most);
+    tumble_ -= std::floor(tumble_);
     const bool stirs = animating() || shownTime() != restTime_ || softness_ != restSoftness_;
     rested_ = stirs ? 0 : rested_ + dt;
     restTime_ = shownTime();
@@ -1486,6 +1490,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     if (clouds) u.quality.y = std::min(u.quality.y, 0.999f);
     const bool flares = shocks || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
+    u.lamps.z = float(tumble_);
     if (clouds) {
         u.vapor = {1.0f, kVaporDense, kVaporDust, 0.0f};
         swirls(shownTime(), u.swirl);

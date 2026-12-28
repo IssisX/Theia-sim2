@@ -66,6 +66,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     const VkDescriptorSetLayout layouts[] = {setLayout_, auxLayout_};
     layout_ = device.createPipelineLayout(layouts, sizeof(SimPush), VK_SHADER_STAGE_COMPUTE_BIT);
     kickdrift_ = device.createCompute("sim_kickdrift.comp", layout_);
+    axes_ = device.createCompute("sim_axes.comp", layout_);
     keys_ = device.createCompute("sim_keys.comp", layout_);
     gather_ = device.createCompute("sim_gather.comp", layout_);
     gatherMeta_ = device.createCompute("sim_gathermeta.comp", layout_);
@@ -98,7 +99,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
 
 GpuSim::~GpuSim() {
     release();
-    for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, gravity_,
+    for (VkPipeline p : {kickdrift_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, gravity_,
                          hydro_, hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, diag_, diagRock_, advance_, front_, snapshot_, snapshotStress_, launch_, path_})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
@@ -529,6 +530,10 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
     switch (s.pass) {
         case Pass::Sort: {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &keySet_, 0, nullptr);
+            for (push.a = 0; push.a < 4; ++push.a) {
+                dispatch(cmd, axes_, push.a == 0 ? AXIS_ROWS : push.a == 1 ? n : 64, push);
+                vk::computeBarrier(cmd);
+            }
             dispatch(cmd, keys_, n);
             vk::computeBarrier(cmd);
             sort_->record(cmd, n);

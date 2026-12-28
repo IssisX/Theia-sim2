@@ -593,3 +593,40 @@ TEST("solver/the lists have room for the largest particle count") {
     CHECK_LT(size_t(crowded), heads.size() / 100);
     CHECK_VALIDATION();
 }
+
+// The order of the particles once made long thin groups of whatever lay off the middle, with several times the lists. A
+// crash whose planets drift apart then took twenty times as long.
+TEST("solver/planets far off the middle are as little work as in the middle") {
+    double usual[3]{};
+    for (float away : {0.0f, 5.0f, 20.0f, 250.0f}) {
+        test::Sim s(test::Sim::defaults(60000));
+        s.start(2);
+        test::gpu().device.immediate([&](VkCommandBuffer cmd) {
+            s.sim.recordTranslate(cmd, {-0.8f * away, 0.6f * away, 0.05f}, {0.7f * away, -0.6f * away, 0.1f * away});
+        });
+        s.cycles(3);
+        const uint32_t groups = s.sim.config().level[GROUP_LEVEL].y, leaves = s.sim.config().level[0].y;
+        const auto rows = test::download<gpu::UVec4>(*s.sim.arrays().group, size_t(groups) * GROUP_ROWS);
+        const auto leafRows = test::download<gpu::UVec4>(*s.sim.arrays().leafLists, size_t(leaves) * LEAF_ROWS);
+        double pull = 0, near = 0, own = 0;
+        uint32_t alone = 0;
+        for (uint32_t g = 0; g < groups; ++g) {
+            const gpu::UVec4& used = rows[size_t(g) * GROUP_ROWS];
+            alone += used.x == LISTS_NONE || used.z == LISTS_NONE;
+            pull += used.x == LISTS_NONE ? GROUP_POOL_ROWS : used.x + used.y;
+            near += used.z == LISTS_NONE ? GROUP_NEAR_ROWS : used.z;
+        }
+        for (uint32_t l = 0; l < leaves; ++l) {
+            const gpu::UVec4& used = leafRows[size_t(l) * LEAF_ROWS];
+            own += used.y == LISTS_NONE ? LEAF_POOL_ROWS : used.y + used.z;
+        }
+        const double now[3] = {pull / groups, near / groups, own / leaves};
+        std::printf("    %3.0f Earth radii off: a group reads %.0f rows for its pull and %.0f for neighbors, a leaf %.0f, %u groups search alone\n", away, now[0], now[1], now[2], alone);
+        for (int k = 0; k < 3; ++k) {
+            if (away == 0) usual[k] = now[k];
+            CHECK_LT(now[k], 1.25 * usual[k]);
+        }
+        CHECK_LT(alone, groups / 50);
+    }
+    CHECK_VALIDATION();
+}

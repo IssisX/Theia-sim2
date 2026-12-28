@@ -1,6 +1,7 @@
 // The engine as the app drives it: launch, recording, replay, branching, slingshot and windows.
 #include <bit>
 #include <filesystem>
+#include <unistd.h>
 
 #include "core/snapshot.h"
 #include "core/units.h"
@@ -264,7 +265,7 @@ SavedRun throughFile(Rig& r) {
     r.engine.post([&](Engine& e) { run = e.capture(); });
     r.step();
     CHECK(!run.moments.empty());
-    const std::string path = (std::filesystem::temp_directory_path() / "theia-engine-test.run").string();
+    const std::string path = (std::filesystem::temp_directory_path() / ("theia-engine-test-" + std::to_string(getpid()) + ".run")).string();  // others may run side by side
     std::atomic<float> progress;
     CHECK(writeRun(path, std::move(run), progress) == RunFile::Ok);
     CHECK(readRun(path, run) == RunFile::Ok);
@@ -1533,6 +1534,43 @@ TEST("engine/a start that still waits is off as soon as the crash changes") {
     e.post([](Engine& g) { g.start(); });
     for (int i = 0; i < 200 && e.mode() == RunMode::Staged; ++i) r.step();
     CHECK(e.mode() == RunMode::Running);
+    r.done();
+}
+
+TEST("engine/loose rocks tumble on without a jump, stand still with the crash and turn back with it") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 200 && e.mode() == RunMode::Staged; ++i) r.step();
+    // Every rock makes whole turns while this goes from 0 to 1, the fastest one 47.
+    auto turned = [&, last = e.tumble()]() mutable {
+        const double now = e.tumble(), by = now - last;
+        last = now;
+        return by - std::round(by);
+    };
+    double all = 0;
+    for (int i = 0; i < 300; ++i) {
+        r.step();
+        const double by = turned();
+        CHECK(by >= 0 && 47 * by <= 0.61 * r.frameTime);
+        all += by;
+    }
+    std::printf("    the fastest turned %.2f times until %.2f h\n", 47 * all, e.frameClock().hours);
+    CHECK(all > 0);
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    turned();
+    r.frames(20);
+    CHECK(turned() == 0);
+    e.post([](Engine& g) { g.scrubTo(g.frameClock().hours - 0.02); });
+    double back = 0;
+    for (int i = 0; i < 20; ++i) {
+        r.step();
+        const double by = turned();
+        CHECK(47 * std::abs(by) <= 0.61 * r.frameTime);
+        back += by;
+    }
+    CHECK(back < 0);
     r.done();
 }
 

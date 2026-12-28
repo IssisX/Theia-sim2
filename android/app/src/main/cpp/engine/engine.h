@@ -107,6 +107,7 @@ public:
     void setWake(std::function<void()> wake) { wake_ = std::move(wake); }  // before other threads exist
     Published published() const;
     FrameClock frameClock() const;
+    double tumble() const { return tumble_; }  // of loose rocks, 0 to 1, where every one of them lies as it did at 0
 
     // --- Render thread: output ----------------------------------------------------------------
     bool attachSurface(VkSurfaceKHR surface, uint32_t width, uint32_t height, float pxPerDp);  // false: see error()
@@ -288,6 +289,7 @@ private:
     int drawFrames_ = int(kFrameSlots) + 1;  // still to draw although nothing moves
     // What moves is drawn as finely as the GPU manages in time. A picture that rests has the time to get every pixel.
     bool still_ = false;
+    double tumble_ = 0;  // how far loose rocks have turned, 0 to 1
     double rested_ = 0, restTime_ = 0;  // for how many seconds, showing which moment
     float restSoftness_ = 0;
     double lastFrame_ = 0, now_ = 0;
