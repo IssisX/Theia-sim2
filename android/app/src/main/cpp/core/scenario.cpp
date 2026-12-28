@@ -353,15 +353,17 @@ std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impacto
     std::vector<uint32_t> out;
     out.reserve(2 * size_t(staging_.params.particleCount));
     const auto snorm = [](double v) { return uint32_t(int32_t(std::lround(std::clamp(v / double(HOME_REACH), -1.0, 1.0) * 32767.0))) & 0xFFFFu; };
-    const auto append = [&](const std::vector<ParticleInit>& particles, double turned) {
-        const double c = std::cos(turned), s = std::sin(turned);
+    const auto append = [&](const std::vector<ParticleInit>& particles, double turned, double unit) {
+        const double c = std::cos(turned) / unit, s = std::sin(turned) / unit;
         for (const ParticleInit& q : particles) {
             const double heat = std::clamp(double(q.tempK) / double(RAMP_MAX_KELVIN), 0.0, 1.0);
             out.push_back(snorm(c * q.pos.x + s * q.pos.y) | snorm(c * q.pos.y - s * q.pos.x) << 16);
-            out.push_back(snorm(q.pos.z) | uint32_t(std::lround(heat * 65535.0)) << 16);
+            out.push_back(snorm(q.pos.z / unit) | uint32_t(std::lround(heat * 65535.0)) << 16);
         }
     };
-    for (size_t k = 0; k < parts_.size(); ++k) append(parts_[k].particles, k == 0 ? targetTurned : k == 1 ? impactorTurned : 0);
+    const std::vector<const BodyState*> bodies = staging_.solid();
+    for (size_t k = 0; k < parts_.size(); ++k)
+        append(parts_[k].particles, k == 0 ? targetTurned : k == 1 ? impactorTurned : 0, staging_.params.stars() ? bodies[k]->radius : 1.0);
     return out;
 }
 

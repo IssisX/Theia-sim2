@@ -1,0 +1,160 @@
+// Pictures of scenes with stars and black holes, see gpu/space.h.
+#include <unistd.h>
+
+#include <atomic>
+#include <cmath>
+#include <filesystem>
+
+#include "check.h"
+#include "core/run_file.h"
+#include "core/scenario.h"
+#include "core/units.h"
+#include "engine/engine.h"
+
+using namespace theia;
+
+namespace {
+
+constexpr uint32_t kWide = 640, kHigh = 480, kTile = 80;
+
+class View {
+public:
+    Engine engine;
+    double now = 1;
+
+    View(uint32_t particles, std::vector<PlacedBody> bodies) : engine(options()) {
+        ok = engine.init({}, false);
+        if (!ok) std::printf("    %s\n", engine.error().c_str());
+        CHECK(ok);
+        if (!ok) return;
+        engine.attachOffscreen(kWide, kHigh, 1.0f);
+        ImpactParams p;
+        p.particleCount = particles;
+        p.bodies = std::move(bodies);
+        engine.post([=](Engine& e) {
+            e.setOverlays(0);
+            e.setParams(p);
+        });
+    }
+    bool ok = false;
+    static Engine::Options options() {
+        Engine::Options o;
+        o.validation = true;
+        o.settleCycles = 2;
+        o.solverMs = 1e6;
+        return o;
+    }
+    void frames(int n) {
+        for (int i = 0; i < n; ++i) engine.frame(now += 0.05);
+    }
+    std::vector<uint8_t> rested() {
+        for (int i = 0; i < 2000 && engine.frame(now += 0.05); ++i) {}
+        return engine.readPixels();
+    }
+};
+
+int brightness(const std::vector<uint8_t>& px, uint32_t x, uint32_t y) {
+    const uint8_t* p = &px[4 * (size_t(y) * kWide + x)];
+    return p[0] + p[1] + p[2];
+}
+
+}  // namespace
+
+TEST("space/places count in radii of a star, and in radii of Earth where there are planets alone") {
+    for (BodyType type : {BodyType::Star, BodyType::Planet}) {
+        ImpactParams p;
+        p.particleCount = 4000;
+        p.bodies = {{type, 1.0f, 0.3f, {-3.0f, 0, 0}, {}}, {type, 0.2f, 0.3f, {3.0f, 0, 0}, {}}};
+        ScenarioBuilder builder;
+        const Staging& s = builder.stage(p);
+        const std::vector<uint32_t> homes = builder.homes();
+        const std::vector<const BodyState*> bodies = s.solid();
+        CHECK(bodies.size() == 2 && homes.size() == 2 * size_t(bodies[0]->particles + bodies[1]->particles));
+        size_t i = 0;
+        for (const BodyState* b : bodies) {
+            double most = 0;
+            const auto part = [](uint32_t w) { return double(int16_t(w & 0xFFFFu)) / 32767.0 * HOME_REACH; };
+            for (uint32_t k = 0; k < b->particles; ++k, i += 2) most = std::max(most, std::hypot(part(homes[i]), part(homes[i] >> 16), part(homes[i + 1])));
+            const double edge = type == BodyType::Star ? 1.0 : b->radius;
+            std::printf("    %s of %.2f: radius %.3f, the outermost place %.3f\n", type == BodyType::Star ? "star" : "planet", b->mass, b->radius, most);
+            CHECK(most > 0.5 * edge && most < 1.1 * edge);  // few particles are far out in a star, it is so thin there
+        }
+    }
+}
+
+TEST("space/the sky has light everywhere around a star, and the star is a disc with grain on it") {
+    View v(4096, {{BodyType::Star, 1.0f}});
+    if (!v.ok) return;
+    const std::vector<uint8_t> px = v.rested();
+    // The sky is made once for a box around the eye. A side or a strip of it that stayed empty would be black.
+    int tiles = 0, dark = 0;
+    for (uint32_t ty = 0; ty < kHigh / kTile; ++ty)
+        for (uint32_t tx = 0; tx < kWide / kTile; ++tx) {
+            int most = 0;
+            for (uint32_t y = ty * kTile; y < (ty + 1) * kTile; ++y)
+                for (uint32_t x = tx * kTile; x < (tx + 1) * kTile; ++x) most = std::max(most, brightness(px, x, y));
+            ++tiles;
+            dark += most < 40;
+        }
+    // The star is framed in the middle.
+    double sum = 0, squares = 0, inside = 0, outside = 0;
+    const int n = 60;
+    for (int y = -n / 2; y < n / 2; ++y)
+        for (int x = -n / 2; x < n / 2; ++x) {
+            const double b = brightness(px, uint32_t(int(kWide) / 2 + x), uint32_t(int(kHigh) / 2 + y));
+            sum += b;
+            squares += b * b;
+        }
+    const double mean = sum / (n * n), spread = std::sqrt(std::max(squares / (n * n) - mean * mean, 0.0));
+    for (uint32_t y = 0; y < kHigh; ++y)
+        for (uint32_t x = 0; x < kWide; ++x) (std::hypot(double(x) - kWide / 2.0, double(y) - kHigh / 2.0) < 0.2 * kHigh ? inside : outside) += brightness(px, x, y);
+    std::printf("    %d of %d parts dark, the star %.0f of 765 bright, give or take %.0f\n", dark, tiles, mean, spread);
+    CHECK(dark == 0);
+    CHECK(mean > 250 && spread > 8);
+    CHECK(inside / (3.14159 * 0.04 * kHigh * kHigh) > 4 * outside / (double(kWide) * kHigh));
+    CHECK(v.engine.device().validationErrors() == 0);
+}
+
+TEST("space/two stars that meet look the same live, played back and out of a file") {
+    const auto seenBy = [](View& v, double hours) {
+        v.engine.post([=](Engine& g) { g.scrubTo(hours); });
+        return v.rested();
+    };
+    const auto apart = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {  // of 255 on average
+        double sum = 0;
+        for (size_t i = 0; i < a.size(); ++i) sum += i % 4 == 3 ? 0 : std::abs(int(a[i]) - int(b[i]));
+        return sum / (double(a.size()) / 4 * 3);
+    };
+    View v(4096, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.6f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.6f, 0, 0}}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 4000 && units::hours(e.recorder().endTime()) < 0.35; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(3);
+    e.waitForAnalysis();
+    const std::vector<uint8_t> live = v.rested();
+    const double at = e.frameClock().hours;  // the newest moment calculated is a little later
+    const std::vector<uint8_t> played = seenBy(v, at), before = seenBy(v, 0.1);
+
+    SavedRun run;
+    e.post([&](Engine& g) { run = g.capture(); });
+    v.frames(1);
+    const std::string path = (std::filesystem::temp_directory_path() / ("theia-space-test-" + std::to_string(getpid()) + ".run")).string();
+    std::atomic<float> progress;
+    CHECK(writeRun(path, std::move(run), progress) == RunFile::Ok);
+    CHECK(readRun(path, run) == RunFile::Ok);
+    std::filesystem::remove(path);
+    View other(4096, {{BodyType::Star, 1.0f}});
+    if (!other.ok) return;
+    other.engine.post([&](Engine& g) { g.open(run); });
+    other.frames(1);
+    const std::vector<uint8_t> opened = seenBy(other, at);
+
+    // Whoever plays back sees what lies between two moments kept, whoever looks on live between two steps.
+    std::printf("    at %.2f h, of 255: live and played %.2f apart, out of the file %.2f, an earlier hour %.1f\n", at, apart(live, played),
+                apart(played, opened), apart(played, before));
+    CHECK(apart(played, before) > 20);
+    CHECK(apart(live, played) < 6 && apart(played, opened) < 0.5);
+    CHECK(e.device().validationErrors() == 0 && other.engine.device().validationErrors() == 0);
+}
