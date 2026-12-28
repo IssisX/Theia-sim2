@@ -2,6 +2,7 @@
 
 #include <cassert>
 
+#include "core/rock.h"
 #include "core/units.h"
 
 namespace theia {
@@ -10,6 +11,8 @@ namespace {
 constexpr double kSurfaceTempK = 1900.0;  // partially molten magma-ocean surface
 constexpr double kCoreRefTempK = 2600.0;  // iron temperature at reference density
 constexpr double kColdSurfaceK = 250.0, kColdCoreK = 340.0;  // the same in a small world
+// The same for measured rock and iron, without pressure: hot, but not melted yet.
+constexpr double kMeasuredSurfaceK = 1900.0, kMeasuredCoreK = 1580.0;
 
 // Density as a function of pressure along an adiabat T = T0 * (rho / rho_ref).
 class Adiabat {
@@ -34,7 +37,32 @@ public:
             }
         }
     }
-    double tempAt(double rho) const { return refT_ * rho / rho0_; }
+    // Measured rock, squeezed without a loss or gain of heat from where it has this temperature and no pressure.
+    struct Measured { int material; double tempK; };
+    explicit Adiabat(const Measured& m) : mat_(m.material), refT_(0), rho0_(materials().mat[m.material].rho0) {
+        const auto pressure = [&](double rho, double u) { return double(rockStateOf(mat_, float(rho), float(u)).pressure); };
+        double lo = 0.5 * materials().mat[mat_].rho0, hi = 1.2 * materials().mat[mat_].rho0;
+        for (int i = 0; i < 40; ++i) {
+            const double mid = 0.5 * (lo + hi);
+            (pressure(mid, rockEnergyAt(mat_, float(mid), m.tempK)) < 1e-6 ? lo : hi) = mid;
+        }
+        double rho = hi, u = rockEnergyAt(mat_, float(hi), m.tempK), p = 0.0;
+        constexpr double kStep = 1.0 / 800;
+        while (rho < 4.0 * hi / 1.2) {
+            rho_.push_back(rho);
+            p_.push_back(p);
+            t_.push_back(rockStateOf(mat_, float(rho), float(u)).tempK);
+            u_.push_back(u);
+            do {
+                const double half = rho * (1 + 0.5 * kStep), uHalf = u + pressure(rho, u) / (rho * rho) * (half - rho);
+                u += pressure(half, uHalf) / (half * half) * rho * kStep;
+                rho *= 1 + kStep;
+            } while (pressure(rho, u) <= p);
+            p = pressure(rho, u);
+        }
+    }
+    double tempAt(double rho) const { return t_.empty() ? refT_ * rho / rho0_ : at(t_, rho); }
+    double energyAt(double rho) const { return u_.empty() ? 0.0 : at(u_, rho); }
     double density(double p) const {
         if (p <= 0.0) return rho_.front();
         auto it = std::upper_bound(p_.begin(), p_.end(), p);
@@ -45,30 +73,42 @@ public:
     }
 
 private:
+    double at(const std::vector<double>& v, double rho) const {
+        const size_t i = std::clamp<size_t>(size_t(std::upper_bound(rho_.begin(), rho_.end(), rho) - rho_.begin()), 1, rho_.size() - 1);
+        return v[i - 1] + (v[i] - v[i - 1]) * std::clamp((rho - rho_[i - 1]) / (rho_[i] - rho_[i - 1]), 0.0, 1.0);
+    }
+
     static constexpr int kN = 1200;
+    int mat_;
     double refT_, rho0_;
-    std::vector<double> rho_, p_;
+    std::vector<double> rho_, p_, t_, u_;  // the last two only of measured rock
 };
 
-const Adiabat& adiabat(int material, bool small) {
+const Adiabat& adiabat(int material, bool measured, bool small) {
+    if (measured) {
+        static const Adiabat silicate(Adiabat::Measured{kSilicate, kMeasuredSurfaceK});
+        static const Adiabat iron(Adiabat::Measured{kIron, kMeasuredCoreK});
+        return material == kIron ? iron : silicate;
+    }
     static const Adiabat silicate(kSilicate, kSurfaceTempK, false), iron(kIron, kCoreRefTempK, false);
     static const Adiabat coldSilicate(kSilicate, kColdSurfaceK, true), coldIron(kIron, kColdCoreK, true);
     return material == kIron ? small ? coldIron : iron : small ? coldSilicate : silicate;
 }
 
 // Integrates outward from the center. Returns the mass enclosed where the pressure vanishes.
-double integrate(double pc, double coreMass, double massCap, bool small, PlanetProfile* out) {
+double integrate(double pc, double coreMass, double massCap, bool measured, bool small, PlanetProfile* out) {
+    const auto along = [=](int material) -> const Adiabat& { return adiabat(material, measured, small); };
     double r = 0.0, m = 0.0, p = pc;
     double coreRadius = 0.0;
     constexpr double dr = 1.0 / 1200.0;
     int material = coreMass > 0.0 ? kIron : kSilicate;
     while (p > 0.0 && m < massCap) {
-        const double rho = adiabat(material, small).density(p);
-        if (out) out->samples.push_back({r, m, rho, adiabat(material, small).tempAt(rho), p, material});
+        const double rho = along(material).density(p);
+        if (out) out->samples.push_back({r, m, rho, along(material).tempAt(rho), p, material, along(material).energyAt(rho)});
         const double rm = r + 0.5 * dr;
         const double mHalf = m + 2.0 * kPi * rm * rm * rho * dr;
         const double pMid = p - 0.5 * dr * rho * mHalf / (rm * rm);
-        const double rhoMid = adiabat(material, small).density(std::max(pMid, 0.0));
+        const double rhoMid = along(material).density(std::max(pMid, 0.0));
         const double dm = 4.0 * kPi * rm * rm * rhoMid * dr;
         double step = 1.0;
         if (material == kIron && m + dm >= coreMass) step = (coreMass - m) / dm;
@@ -85,13 +125,13 @@ double integrate(double pc, double coreMass, double massCap, bool small, PlanetP
         p -= dp;
         if (step < 1.0) {
             coreRadius = r;
-            if (out) out->samples.push_back({r, m, rhoMid, adiabat(material, small).tempAt(rhoMid), p, material});
+            if (out) out->samples.push_back({r, m, rhoMid, along(material).tempAt(rhoMid), p, material, along(material).energyAt(rhoMid)});
             material = kSilicate;
         }
     }
     if (out) {
-        const double rho = adiabat(material, small).density(0.0);
-        out->samples.push_back({r, m, rho, adiabat(material, small).tempAt(rho), 0.0, material});
+        const double rho = along(material).density(0.0);
+        out->samples.push_back({r, m, rho, along(material).tempAt(rho), 0.0, material, along(material).energyAt(rho)});
         out->mass = m;
         out->radius = r;
         out->coreRadius = coreRadius;
@@ -158,17 +198,18 @@ void lookAround(std::vector<Shell>& shells, double particleMass) {
 
 }  // namespace
 
-PlanetProfile solveProfile(double mass, double coreFraction, bool small) {
+PlanetProfile solveProfile(double mass, double coreFraction, bool measuredRock, bool small) {
     const double coreMass = mass * std::clamp(coreFraction, 0.0, 0.95);
     double lo = 1e-6, hi = 8.0;
     for (int i = 0; i < 48; ++i) {
         const double mid = std::sqrt(lo * hi);
-        (integrate(mid, coreMass, mass * 1.5, small, nullptr) < mass ? lo : hi) = mid;
+        (integrate(mid, coreMass, mass * 1.5, measuredRock, small, nullptr) < mass ? lo : hi) = mid;
     }
     PlanetProfile p;
     p.small = small;
     p.samples.reserve(2000);
-    integrate(std::sqrt(lo * hi), coreMass, mass * 1.5, small, &p);
+    integrate(std::sqrt(lo * hi), coreMass, mass * 1.5, measuredRock, small, &p);
+    p.measuredRock = measuredRock;
     return p;
 }
 
@@ -209,6 +250,7 @@ std::vector<ParticleInit> placeParticles(const PlanetProfile& p, uint32_t count,
             s.m = a.m + f * (b.m - a.m);
             s.rho = a.rho + f * (b.rho - a.rho);
             s.tempK = a.tempK + f * (b.tempK - a.tempK);
+            s.u = a.u + f * (b.u - a.u);
             return s;
         };
         const double m0 = p.samples[layer.begin].m;
@@ -224,7 +266,7 @@ std::vector<ParticleInit> placeParticles(const PlanetProfile& p, uint32_t count,
             if (n == 0) continue;
             const ProfileSample mid = sampleAt(xi.back() * (s + 0.5) / steps);
             shells.push_back({layer.material, n, n == 1 && s == 0 ? 0.0 : mid.r, mid.rho,
-                              set.energyAt(layer.material, float(mid.rho), float(mid.tempK))});
+                              p.measuredRock ? float(mid.u) : set.energyAt(layer.material, float(mid.rho), float(mid.tempK))});
         }
     }
     lookAround(shells, mp);
@@ -235,10 +277,17 @@ std::vector<ParticleInit> placeParticles(const PlanetProfile& p, uint32_t count,
         q.material = uint32_t(s.material) | (impactor ? 2u : 0u);
         q.rho = float(s.rho);
         q.foundRho = float(s.foundRho);
-        const Material& m = set.mat[size_t(s.material)];
-        const float heat = std::max(s.u - set.coldEnergy(s.material, q.foundRho), m.cv * kColdestK);
-        q.tempK = temperatureK(m, q.foundRho, heat);
-        q.phase = phaseOf(m, q.foundRho, heat, q.tempK, evalTillotson(m, q.foundRho, s.u).pressure);
+        if (p.measuredRock) {
+            const RockRow row = rockRow(uint(s.material), q.foundRho);
+            const RockState state = rockState(uint(s.material), row, q.foundRho, s.u);
+            q.tempK = state.tempK;
+            q.phase = rockPhase(row, state, s.u);
+        } else {
+            const Material& m = set.mat[size_t(s.material)];
+            const float heat = std::max(s.u - set.coldEnergy(s.material, q.foundRho), m.cv * kColdestK);
+            q.tempK = temperatureK(m, q.foundRho, heat);
+            q.phase = phaseOf(m, q.foundRho, heat, q.tempK, evalTillotson(m, q.foundRho, s.u).pressure);
+        }
 
         // Fibonacci sphere with a random orientation per shell, so shells do not align.
         const double a0 = 2.0 * kPi * rng.uniform();

@@ -51,7 +51,7 @@ internal fun Crashes(screen: Screen) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         val pick: @Composable (Preset, Modifier) -> Unit = { preset, modifier ->
-            Pick(preset.name, preset.outcome, preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
+            Pick(preset.name, preset.outcome(params.realRock), preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
         }
         val (small, earthSize) = PRESETS.partition { it.params.small }
         Title("Pick what comes out")
@@ -68,7 +68,7 @@ internal fun Crashes(screen: Screen) {
         val picked = PRESETS.find { it.fits(params) }
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(if (picked != null) "In tests" else "My own", size = 11.sp, color = Ink.amber, maxLines = 1, shadow = true)
-            Txt(picked?.outcome ?: ownText(params), size = 11.sp, color = Ink.text, maxLines = 1, shadow = true)
+            Txt(picked?.outcome(params.realRock) ?: ownText(params), size = 11.sp, color = Ink.text, maxLines = 1, shadow = true)
         }
         if (picked != null) Txt("There after about ${picked.hour} hours on the clock", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }

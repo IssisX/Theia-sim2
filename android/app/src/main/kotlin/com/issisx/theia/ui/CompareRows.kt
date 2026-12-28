@@ -40,6 +40,7 @@ internal fun inputRows(a: Experiment, b: Experiment): List<CompareRow> {
         row("${names.impactor}'s day", dayText(p.theiaSpin), dayText(q.theiaSpin)),
         row("Cooling", "×${fixed(p.coolingBoost, 0)}", "×${fixed(q.coolingBoost, 0)}"),
         row("Shock engine", shockShareText(a.shockShare), shockShareText(b.shockShare)),
+        row("Rock", rockText(p), rockText(q)),
         row("Seed", p.seed.toString(), q.seed.toString()),
         row("Particles", formatCount(a.particles.toLong()), formatCount(b.particles.toLong())),
         row("Simulated time", formatHours(a.hours), formatHours(b.hours)),

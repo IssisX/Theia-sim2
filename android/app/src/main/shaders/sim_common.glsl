@@ -46,7 +46,11 @@ layout(std430, set = 0, binding = 10) restrict buffer MetaBlock { uvec2 meta[]; 
 layout(std430, set = 0, binding = 11) restrict buffer LedgerBlock { float ledger[]; };  // energy radiated in this cycle
 layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { uvec4 node[]; };  // see nodeA, nodeB
 layout(std430, set = 0, binding = 13) restrict TREE_ACCESS buffer BoxBlock { vec4 box[]; };    // see boxMin, boxMax
+#ifdef MEASURED_ROCK
+layout(std430, set = 0, binding = 14) restrict readonly buffer RockBlock { float cold[2 * COLD_SAMPLES]; uvec2 rock[]; };
+#else
 layout(std430, set = 0, binding = 14) restrict readonly buffer ColdBlock { float cold[]; };
+#endif
 #ifdef SCRATCH_BITS
 layout(std430, set = 0, binding = 15) restrict SCRATCH_ACCESS buffer ScratchBlock { uvec4 scratch[]; };
 #else
@@ -93,6 +97,9 @@ uvec4 packMoments(float m, float open2, vec3 xx_xy_xz, vec3 yy_yz_zz) {
 const float PI = 3.14159265358979;
 const float WENDLAND = 21.0 / (16.0 * PI);  // C2 kernel, compact support 2h
 
+#ifdef MEASURED_ROCK
+#include "rock.h"
+#else
 float coldEnergy(uint m, float rho) {
     float x = (rho / cfg.mat[m].rho0 - 1.0) / (COLD_MAX - 1.0) * float(COLD_SAMPLES - 1);
     if (x <= 0.0) return 0.0;
@@ -100,6 +107,7 @@ float coldEnergy(uint m, float rho) {
     int o = int(m) * COLD_SAMPLES + i;
     return mix(cold[o], cold[o + 1], x - float(i));
 }
+#endif
 
 // Where row `r` of particle i's neighbor list is. The rows of a workgroup's 64 particles sit side by side.
 uint listRow(uint i, uint r) { return ((i >> 6) * LIST_ROWS + r) * 64u + (i & 63u); }

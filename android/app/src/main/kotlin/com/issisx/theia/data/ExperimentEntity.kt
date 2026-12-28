@@ -24,6 +24,8 @@ data class ExperimentEntity(
     val branchedAtHours: Double?,
     /** One of [ShockShare]. Since version 4. Before it, there was only the usual engine. */
     @ColumnInfo(defaultValue = "0") val shockShare: Int,
+    /** Since version 5. Before it, there were only the simple formulas. */
+    @ColumnInfo(defaultValue = "0") val realRock: Boolean,
     @Embedded(prefix = "out_") val outcome: OutcomeColumns,
 )
 
@@ -38,7 +40,7 @@ data class ParamColumns(
     // Since version 2. Before it, no planet turned.
     @ColumnInfo(defaultValue = "0") val earthSpin: Float,
     @ColumnInfo(defaultValue = "0") val theiaSpin: Float,
-    /** Since version 5. Before it, all were as big as Earth and Theia. */
+    /** Since version 6. Before it, all were as big as Earth and Theia. */
     @ColumnInfo(defaultValue = "0") val small: Boolean,
 )
 
@@ -68,6 +70,7 @@ internal fun Experiment.toEntity() = ExperimentEntity(
     hours = hours,
     branchedAtHours = branchedAtHours,
     shockShare = shockShare.ordinal,
+    realRock = params.realRock,
     outcome = outcome.toColumns(),
 )
 
@@ -75,7 +78,7 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
     id = id,
     name = name,
     savedAtMillis = savedAtMillis,
-    params = params.toModel(custom?.run { CustomLaunch(x, y, z, vx, vy, vz) }, shockEngine = shockShare != ShockShare.NONE.ordinal),
+    params = params.toModel(custom?.run { CustomLaunch(x, y, z, vx, vy, vz) }, shockEngine = shockShare != ShockShare.NONE.ordinal, realRock = realRock),
     particles = particles,
     hours = hours,
     branchedAtHours = branchedAtHours,
@@ -87,7 +90,7 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
 internal fun ImpactParams.toColumns() =
     ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin, small)
 
-internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boolean = false) = ImpactParams(
+internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boolean = false, realRock: Boolean = false) = ImpactParams(
     angleDeg = angleDeg,
     velocity = velocity,
     massRatio = massRatio,
@@ -99,6 +102,7 @@ internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boo
     earthSpin = earthSpin,
     theiaSpin = theiaSpin,
     shockEngine = shockEngine,
+    realRock = realRock,
     small = small,
 )
 

@@ -7,8 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CrashesTest {
-    @Test fun `a ready-made crash stays one with another seed, particle count and engine`() {
-        for (preset in PRESETS) assertEquals(listOf(preset), PRESETS.filter { it.fits(preset.params.copy(seed = 7, particles = 250_000, shockEngine = true)) })
+    @Test fun `a ready-made crash stays one with another seed, particle count, engine and kind of rock`() {
+        for (preset in PRESETS) assertEquals(listOf(preset), PRESETS.filter { it.fits(preset.params.copy(seed = 7, particles = 250_000, shockEngine = true, realRock = true)) })
     }
 
     @Test fun `what the sliders were set to is there again after trying a ready-made crash`() {
@@ -21,8 +21,10 @@ class CrashesTest {
     }
 
     @Test fun `a ready-made crash that leaves no Moon does not lie in the Moon range, and the ones it is made for do`() {
-        val inside = PRESETS.filter { moonZone(it.params)?.holds(it.params.angleDeg, it.params.velocity) == true }.map { it.name }
-        assertEquals(listOf("One big moon", "Moon swarm", "Equal halves"), inside)
+        for (realRock in listOf(false, true)) {
+            val inside = PRESETS.filter { moonZone(it.params.copy(realRock = realRock))?.holds(it.params.angleDeg, it.params.velocity) == true }
+            assertEquals(listOf("One big moon", "Moon swarm", "Equal halves"), inside.map { it.name })
+        }
     }
 
     @Test fun `small worlds make another crash of the same angle and speed, and say what they are`() {
@@ -59,15 +61,31 @@ class CrashesTest {
             "55 0.97 4.66, 55 1 6.73, 55 1.05 0, 55 1.15 0",
     )
 
+    /** The same with real rock, 12 hours after a start with 8,000 particles. */
+    private val measuredReal = mapOf(
+        0.1f to "44 1.03 0.98, 44 1.08 1.05, 45 1.03 1.58, 45 1.08 1.29, 46 1.03 1.61, 46 1.08 1.51",
+        0.13f to "41 0.97 0.59, 41 1.07 1.19, 42 0.97 0.93, 43 0.97 0.97, 43 1.07 2.15, 44 0.97 1.24, " +
+            "44 1.07 1.77, 46 0.97 1.68, 46 1.07 1.92, 52 0.97 2, 52 1 1.95",
+        0.18f to "38 0.97 0.96, 38 1.05 1.99, 39 0.97 1.34, 40 0.97 1.38, 40 1.05 2.21, 46 0.97 1.75, " +
+            "46 1.05 2.46, 52 0.97 3.09, 52 1 2.75",
+        0.25f to "36 0.97 1.11, 36 1.05 0.98, 38 0.97 1.1, 38 1.05 2.95, 45 0.97 2.7, 45 1.05 3.15, " +
+            "52 1 3.25, 55 0.97 3.49, 55 1 3.21",
+        0.45f to "34 0.97 1.9, 34 1.05 2.34, 35 0.97 2.22, 36 0.97 2.3, 36 1.05 2.91, 45 0.97 3.37, " +
+            "45 1 4.45, 45 1.05 1.46, 48 1 6.22, 50 1 5.44, 52 0.97 6.33, 52 1 5.97, 55 0.97 5.77, " +
+            "55 1 0.04",
+    )
+
     @Test fun `every crash measured inside the marks left a Moon's mass in orbit`() {
-        var inside = 0
-        for ((mass, crashes) in measured) for (crash in crashes.split(", ")) {
-            val (angle, speed, orbit) = crash.split(" ").map { it.toFloat() }
-            if (moonZone(ImpactParams(massRatio = mass))?.holds(angle, speed) != true) continue
-            inside++
-            assertTrue("$mass at $crash", orbit >= 1f)
+        for ((realRock, all) in listOf(false to measured, true to measuredReal)) {
+            var inside = 0
+            for ((mass, crashes) in all) for (crash in crashes.split(", ")) {
+                val (angle, speed, orbit) = crash.split(" ").map { it.toFloat() }
+                if (moonZone(ImpactParams(massRatio = mass, realRock = realRock))?.holds(angle, speed) != true) continue
+                inside++
+                assertTrue("$mass at $crash, real rock $realRock", orbit >= 1f)
+            }
+            assertTrue("$inside", inside >= 10)
         }
-        assertTrue("$inside", inside >= 10)
     }
 
     @Test fun `outside the marks nothing is promised, because some crashes there leave a Moon's mass too`() {
@@ -77,8 +95,8 @@ class CrashesTest {
     }
 
     @Test fun `each slider has a mark that can be reached, whatever the other one is set to`() {
-        for (mass in 10..50) for (angle in 0..85) for (speed in 80..120) {
-            val zone = moonZone(ImpactParams(massRatio = mass / 100f))!!
+        for (realRock in listOf(false, true)) for (mass in 10..50) for (angle in 0..85) for (speed in 80..120) {
+            val zone = moonZone(ImpactParams(massRatio = mass / 100f, realRock = realRock))!!
             val angles = zone.anglesAt(speed / 100f)
             val speeds = zone.speedsAt(angle.toFloat())
             assertTrue("$mass $angle $speed", angles.start < angles.endInclusive && speeds.start < speeds.endInclusive)
@@ -115,11 +133,36 @@ class CrashesTest {
         ImpactParams(massRatio = 0.25f, theiaSpin = 9f) to 1.35f,
     )
 
+    /** With real rock. The Moon range leaves out more than it has to, but nothing that left less than a Moon's mass. */
+    private val spunOrIronReal = listOf(
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, coreFraction = 0.1f, realRock = true) to 1.7f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, coreFraction = 0.5f, realRock = true) to 1.68f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, coreFraction = 0.6f, realRock = true) to 1.3f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, coreFraction = 0.7f, realRock = true) to 1.41f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, earthSpin = -4f, realRock = true) to 2.09f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, earthSpin = -3f, realRock = true) to 1.41f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, earthSpin = -2f, realRock = true) to 1.83f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, earthSpin = 9f, realRock = true) to 2.83f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, theiaSpin = -9f, realRock = true) to 1.91f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, theiaSpin = 2f, realRock = true) to 2.06f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, theiaSpin = 4f, realRock = true) to 1.76f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, theiaSpin = 5f, realRock = true) to 1.36f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, theiaSpin = 6f, realRock = true) to 0.94f,
+        ImpactParams(angleDeg = 45f, velocity = 1.02f, massRatio = 0.13f, theiaSpin = 7f, realRock = true) to 0.98f,
+        ImpactParams(angleDeg = 43f, velocity = 1.02f, massRatio = 0.25f, coreFraction = 0.7f, realRock = true) to 2.49f,
+        ImpactParams(angleDeg = 43f, velocity = 1.02f, massRatio = 0.25f, earthSpin = -9f, realRock = true) to 1.46f,
+        ImpactParams(angleDeg = 43f, velocity = 1.02f, massRatio = 0.25f, theiaSpin = 9f, realRock = true) to 1.99f,
+    )
+
     @Test fun `there is no Moon range for a spin or an iron core that left less than a Moon's mass`() {
         for ((params, orbit) in spunOrIron) {
             assertEquals("$params", orbit < 1f, noRangeBecause(params) != null)
             assertEquals("$params", orbit >= 1f, moonZone(params)?.holds(43f, 1.02f) == true)
         }
+        for ((params, orbit) in spunOrIronReal) {
+            if (moonZone(params)?.holds(params.angleDeg, params.velocity) == true) assertTrue("$params", orbit >= 1f)
+        }
+        assertTrue(spunOrIronReal.count { (params, _) -> moonZone(params) != null } >= 8)
     }
 
     @Test fun `the marks move evenly with the mass, and there are none for a light Theia`() {

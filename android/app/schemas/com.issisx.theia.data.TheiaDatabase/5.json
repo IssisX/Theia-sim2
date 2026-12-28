@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 5,
-    "identityHash": "e992ad5584616c14839bbafc604f1be1",
+    "identityHash": "6f9bd6e0032ae1cb1548fc10d00a9818",
     "entities": [
       {
         "tableName": "experiments",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `savedAtMillis` INTEGER NOT NULL, `particles` INTEGER NOT NULL, `hours` REAL NOT NULL, `branchedAtHours` REAL, `shockShare` INTEGER NOT NULL DEFAULT 0, `param_angleDeg` REAL NOT NULL, `param_velocity` REAL NOT NULL, `param_massRatio` REAL NOT NULL, `param_coreFraction` REAL NOT NULL, `param_coolingBoost` REAL NOT NULL, `param_seed` INTEGER NOT NULL, `param_particles` INTEGER NOT NULL, `param_earthSpin` REAL NOT NULL DEFAULT 0, `param_theiaSpin` REAL NOT NULL DEFAULT 0, `param_small` INTEGER NOT NULL DEFAULT 0, `custom_x` REAL, `custom_y` REAL, `custom_z` REAL, `custom_vx` REAL, `custom_vy` REAL, `custom_vz` REAL, `out_diskMassLunar` REAL NOT NULL, `out_diskIronPct` REAL NOT NULL, `out_escapingPct` REAL NOT NULL, `out_peakTempK` REAL NOT NULL, `out_moonSeedMassLunar` REAL NOT NULL, `out_planetMass` REAL NOT NULL, `out_energyDriftPct` REAL NOT NULL, `out_angularMomentumDriftPct` REAL NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `savedAtMillis` INTEGER NOT NULL, `particles` INTEGER NOT NULL, `hours` REAL NOT NULL, `branchedAtHours` REAL, `shockShare` INTEGER NOT NULL DEFAULT 0, `realRock` INTEGER NOT NULL DEFAULT 0, `param_angleDeg` REAL NOT NULL, `param_velocity` REAL NOT NULL, `param_massRatio` REAL NOT NULL, `param_coreFraction` REAL NOT NULL, `param_coolingBoost` REAL NOT NULL, `param_seed` INTEGER NOT NULL, `param_particles` INTEGER NOT NULL, `param_earthSpin` REAL NOT NULL DEFAULT 0, `param_theiaSpin` REAL NOT NULL DEFAULT 0, `custom_x` REAL, `custom_y` REAL, `custom_z` REAL, `custom_vx` REAL, `custom_vy` REAL, `custom_vz` REAL, `out_diskMassLunar` REAL NOT NULL, `out_diskIronPct` REAL NOT NULL, `out_escapingPct` REAL NOT NULL, `out_peakTempK` REAL NOT NULL, `out_moonSeedMassLunar` REAL NOT NULL, `out_planetMass` REAL NOT NULL, `out_energyDriftPct` REAL NOT NULL, `out_angularMomentumDriftPct` REAL NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -46,6 +46,13 @@
           {
             "fieldPath": "shockShare",
             "columnName": "shockShare",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "realRock",
+            "columnName": "realRock",
             "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
@@ -103,13 +110,6 @@
             "fieldPath": "params.theiaSpin",
             "columnName": "param_theiaSpin",
             "affinity": "REAL",
-            "notNull": true,
-            "defaultValue": "0"
-          },
-          {
-            "fieldPath": "params.small",
-            "columnName": "param_small",
-            "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
           },
@@ -201,7 +201,7 @@
       },
       {
         "tableName": "lab_crashes",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `hours` REAL NOT NULL, `seconds` REAL NOT NULL, `fate` INTEGER NOT NULL, `param_angleDeg` REAL NOT NULL, `param_velocity` REAL NOT NULL, `param_massRatio` REAL NOT NULL, `param_coreFraction` REAL NOT NULL, `param_coolingBoost` REAL NOT NULL, `param_seed` INTEGER NOT NULL, `param_particles` INTEGER NOT NULL, `param_earthSpin` REAL NOT NULL DEFAULT 0, `param_theiaSpin` REAL NOT NULL DEFAULT 0, `param_small` INTEGER NOT NULL DEFAULT 0, `out_diskMassLunar` REAL NOT NULL, `out_diskIronPct` REAL NOT NULL, `out_escapingPct` REAL NOT NULL, `out_peakTempK` REAL NOT NULL, `out_moonSeedMassLunar` REAL NOT NULL, `out_planetMass` REAL NOT NULL, `out_energyDriftPct` REAL NOT NULL, `out_angularMomentumDriftPct` REAL NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `hours` REAL NOT NULL, `seconds` REAL NOT NULL, `fate` INTEGER NOT NULL, `realRock` INTEGER NOT NULL DEFAULT 0, `param_angleDeg` REAL NOT NULL, `param_velocity` REAL NOT NULL, `param_massRatio` REAL NOT NULL, `param_coreFraction` REAL NOT NULL, `param_coolingBoost` REAL NOT NULL, `param_seed` INTEGER NOT NULL, `param_particles` INTEGER NOT NULL, `param_earthSpin` REAL NOT NULL DEFAULT 0, `param_theiaSpin` REAL NOT NULL DEFAULT 0, `out_diskMassLunar` REAL NOT NULL, `out_diskIronPct` REAL NOT NULL, `out_escapingPct` REAL NOT NULL, `out_peakTempK` REAL NOT NULL, `out_moonSeedMassLunar` REAL NOT NULL, `out_planetMass` REAL NOT NULL, `out_energyDriftPct` REAL NOT NULL, `out_angularMomentumDriftPct` REAL NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -226,6 +226,13 @@
             "columnName": "fate",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "realRock",
+            "columnName": "realRock",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           },
           {
             "fieldPath": "params.angleDeg",
@@ -280,13 +287,6 @@
             "fieldPath": "params.theiaSpin",
             "columnName": "param_theiaSpin",
             "affinity": "REAL",
-            "notNull": true,
-            "defaultValue": "0"
-          },
-          {
-            "fieldPath": "params.small",
-            "columnName": "param_small",
-            "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
           },
@@ -349,7 +349,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e992ad5584616c14839bbafc604f1be1')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6f9bd6e0032ae1cb1548fc10d00a9818')"
     ]
   }
 }

@@ -26,9 +26,11 @@ struct ImpactParams {
     Vec3f customPos{};            // impactor relative to target, R_earth
     Vec3f customVel{};            // impactor relative to target, code velocity
     bool shockEngine = false;     // shock fronts half as thick, for about a fifth more work
+    bool measuredRock = false;    // rock and iron melt and boil as measured, see shared/rock.h. Not in small worlds
 
     // Two worlds about as big as Pluto, long gone cold. Their own pull is too weak to crush rock, so its strength counts.
     bool small() const { return totalMass < 0.05f; }
+    bool measured() const { return measuredRock && !small(); }
     units::Unit unit() const { return {small() ? units::kSmallLength : 1.0}; }
 };
 constexpr float kSmallMass = float(1.02 * units::kSmallLength * units::kSmallLength * units::kSmallLength);
@@ -88,6 +90,7 @@ private:
     PlanetProfile target_, impactor_;
     std::vector<ParticleInit> targetParticles_, impactorParticles_;
     float builtRatio_ = -1, builtCore_ = -1, builtMass_ = -1;
+    bool builtMeasured_ = false;
     uint64_t builtSeed_ = 0;
     uint32_t builtCount_ = 0;
     uint64_t placement_ = 0;

@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "core/materials.h"
+#include "core/rock.h"
 #include "core/units.h"
 
 namespace theia {
@@ -18,12 +19,14 @@ constexpr double kContactGap = 0.8;  // R_earth; farther out, a vanished clump d
 
 }  // namespace
 
-float particleTempK(const MaterialSet& set, uint32_t material, float rho, float u) {
+float particleTempK(const MaterialSet& set, uint32_t material, float rho, float u, bool measuredRock) {
+    if (measuredRock) return rockStateOf(int(material & 1u), rho, u).tempK;
     const int m = int(material & 1u);
     return temperatureK(set.mat[size_t(m)], rho, u - set.coldEnergy(m, rho));
 }
 
-void ClumpFinder::reset(std::span<const uint32_t> material, float particleMass, bool small) {
+void ClumpFinder::reset(std::span<const uint32_t> material, float particleMass, bool measuredRock, bool small) {
+    measuredRock_ = measuredRock;
     material_.assign(material.begin(), material.end());
     set_ = &materials(small);
     mass_ = particleMass;
@@ -156,7 +159,7 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     temps_.resize(n);
     double totalMass = 0;
     for (uint32_t i = 0; i < n; ++i) {
-        temps_[i] = particleTempK(set, material_[i], f.rho[i], f.u[i]);
+        temps_[i] = particleTempK(set, material_[i], f.rho[i], f.u[i], measuredRock_);
         totalMass += mass_;
         const uint8_t slot = cellOf_[i] != ~0u ? slotOf[find(i)] : 0;
         out.membership[i] = slot;

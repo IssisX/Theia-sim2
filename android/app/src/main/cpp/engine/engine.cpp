@@ -52,6 +52,7 @@ SimSettings settingsFor(const Staging& staging) {
     s.small = p.small();
     s.coolingBoost = p.coolingBoost;
     s.shockEngine = p.shockEngine;
+    s.measuredRock = p.measured();
     s.snapshotInterval = kFirstInterval;
     return s;
 }
@@ -194,7 +195,7 @@ void Engine::ensureRenderer(VkFormat format) {
     device_.keepPipelines();
     if (sim_->particles()) {
         renderer_->bindSim(*sim_);
-        if (materials_.size() == sim_->particles()) renderer_->setMaterials(materials_);
+        if (materials_.size() == sim_->particles()) renderer_->setMaterials(materials_, measuredRock());
     }
     for (Slot& s : slots_) s.snapA = s.snapB = s.membership = s.crust = 0;
 }
@@ -672,7 +673,7 @@ void Engine::applyStaging() {
     if (!sim_->madeFor(p.particleCount, p.small())) applyParticleCount(p.particleCount);
     rebuild_ |= p.massRatio != old.massRatio || p.coreFraction != old.coreFraction || p.totalMass != old.totalMass ||
                 p.seed != old.seed || s.target.spin != targetSpin || s.impactor.spin != impactorSpin ||
-                p.coolingBoost != old.coolingBoost || p.shockEngine != old.shockEngine;
+                p.coolingBoost != old.coolingBoost || p.shockEngine != old.shockEngine || p.measured() != old.measured();
     if (rebuild_) work_ = Work::Upload;
     else if (work_ == Work::None && length(s.target.pos - placedTarget_) + length(s.impactor.pos - placedImpactor_) > 1e-9)
         work_ = Work::Translate;
@@ -756,13 +757,13 @@ void Engine::markPlanets(double targetTurned, double impactorTurned, uint64_t pl
 void Engine::beginRun() {
     drain();
     const Staging& s = builder_.staging();
-    renderer_->setMaterials(materials_);
+    renderer_->setMaterials(materials_, measuredRock());
     // So far the picture turned and not the planets. Now the matter at each place takes along what was seen there last.
     if (turned_[0] != 0 || turned_[1] != 0) markPlanets(turned_[0], turned_[1], 0);
     std::copy_n(turned_, 2, launched_);
     turned_[0] = turned_[1] = 0;
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
-    analyzer_.reset(materials_, sim_->config().particleMass, sim_->settings().small);
+    analyzer_.reset(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small);
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
@@ -793,9 +794,9 @@ void Engine::beginRun() {
     mode_ = RunMode::Running;
     const ImpactParams& p = s.params;
     THEIA_LOGI("Start with %u particles: %s%.0f degrees, speed %.2f, Theia %.2f, iron %.2f, turning %.1f and %.1f times in 24 h, "
-               "cooling %.0f, seed %llu%s%s", p.particleCount, p.small() ? "small, cold worlds, " : "",
+               "cooling %.0f, seed %llu%s%s%s", p.particleCount, p.small() ? "small, cold worlds, " : "",
                p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.targetSpin, p.impactorSpin, p.coolingBoost, static_cast<unsigned long long>(p.seed),
-               p.custom ? ", aimed by hand" : "", p.shockEngine ? ", shock engine" : "");
+               p.custom ? ", aimed by hand" : "", p.shockEngine && !p.small() ? ", shock engine" : "", p.measured() ? ", real rock" : "");
 }
 
 // --- Solver ---------------------------------------------------------------------------------------
@@ -957,7 +958,7 @@ void Engine::reset() {
     ++runId_;
     launchPending_ = launchNow_ = playing_ = false;
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
-    analyzer_.reset(materials_, sim_->config().particleMass, sim_->settings().small);
+    analyzer_.reset(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small);
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
@@ -1056,7 +1057,7 @@ void Engine::continueFrom(const Snapshot& at) {
     restoreAt_ = at.state;
     work_ = Work::Restore;
 
-    analyzer_.resume(materials_, sim_->config().particleMass, sim_->settings().small, at);
+    analyzer_.resume(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small, at);
     clumps_ = at.clumps;
     outcome_ = at.outcome;
     analyzedAt_ = at.time;
@@ -1137,7 +1138,7 @@ void Engine::open(SavedRun run) {
     if (!sim_->madeFor(n, params_.small())) applyParticleCount(n);
     sim_->configure(settingsFor(builder_.staging()));
     materials_ = std::move(run.materials);
-    if (renderer_) renderer_->setMaterials(materials_);
+    if (renderer_) renderer_->setMaterials(materials_, measuredRock());
     turned_[0] = turned_[1] = 0;
     std::copy_n(run.turned, 2, launched_);
     markPlanets(launched_[0], launched_[1], 0);

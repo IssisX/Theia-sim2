@@ -106,59 +106,6 @@ TEST("engine/a run repeats bit for bit, however it was set up and however fast f
     b.done();
 }
 
-TEST("engine/two small worlds are weighed and timed as what they are, hit without a shock front, and leave nothing behind") {
-    Rig r;
-    Engine& e = r.engine;
-    e.post([](Engine& g) {
-        ImpactParams p = angled(45);
-        p.totalMass = kSmallMass;
-        p.velocity = 1.0f;
-        p.massRatio = 0.2f;
-        p.shockEngine = true;  // the switch stays as it is, but does nothing here
-        g.setParams(p);
-    });
-    r.launch();
-    r.frames(5);
-    const Published start = e.published();
-    CHECK(start.params.small());
-    CHECK(start.bodies.size() == 2);
-    if (start.bodies.size() != 2) return;
-    const double both = start.bodies[0].mass + start.bodies[1].mass;
-    std::printf("    %.4f lunar masses, %.0f and %.0f miles in radius, hit at %.2f km/s\n", both / units::kLunarMass,
-                start.bodies[0].radius / units::kMile, start.bodies[1].radius / units::kMile, start.impactSpeedKms);
-    CHECK_NEAR(both / kSmallMass, 1.0, 1e-3);
-    CHECK_NEAR(start.bodies[1].mass / both, 0.2, 1e-3);
-    CHECK(start.bodies[0].radius / units::kMile > 450 && start.bodies[0].radius / units::kMile < 600);
-    CHECK_NEAR(start.impactSpeedKms, 1.10, 0.02);
-    CHECK(r.runTo(1.6));
-    r.frames(5);
-    const Published after = e.published();
-    const FrameClock clock = e.frameClock();
-    std::printf("    %zu hits in the list, %u felt with %.2f; energy off by %.3f %%, hottest %.0f K\n", after.bookmarks.size(), clock.hits,
-                clock.strength[0], after.telemetry.energyDriftPct, after.telemetry.outcome.peakTempK);
-    CHECK(after.bookmarks.size() == 1 && clock.hits == 1 && clock.force == 0);
-    CHECK_LT(std::abs(after.telemetry.energyDriftPct), 0.5);
-    CHECK_LT(after.telemetry.outcome.peakTempK, 2500);
-
-    // The usual crash after it is the usual crash.
-    e.post([](Engine& g) {
-        g.reset();
-        g.setParams(angled(45));
-    });
-    r.frames(3);
-    CHECK(e.mode() == RunMode::Staged);
-    r.launch();
-    CHECK(r.runTo(0.85));
-    e.waitForAnalysis();
-    Rig usual;
-    usual.launch();
-    CHECK(usual.runTo(0.85));
-    usual.engine.waitForAnalysis();
-    checkSameRecording(r.engine.recorder(), usual.engine.recorder(), 25);
-    r.done();
-    usual.done();
-}
-
 TEST("engine/the shock engine can take over in the middle of a run, and what is saved knows it") {
     Rig r;
     Engine& e = r.engine;
@@ -561,6 +508,146 @@ TEST("engine/a saved run opens as it was left, whatever the app was doing, and g
     CHECK(a.runTo(0.05));
     a.done();
     b.done();
+}
+
+TEST("engine/measured rock is settled with the start, and replay and saved runs go by it") {
+    Rig r;
+    Engine& e = r.engine;
+    ImpactParams usual = angled(20), measured = usual;
+    usual.velocity = measured.velocity = 2.5f;  // fast enough for some of it to boil
+    measured.measuredRock = true;
+    e.post([=](Engine& g) { g.setOverlays(0); g.setParams(measured); });
+    r.launch();
+    CHECK(r.runTo(0.1));
+    e.post([=](Engine& g) { g.setParams(usual); });  // too late for this one
+    CHECK(r.runTo(0.2));
+
+    // The solver and the recording say the same about a moment, so the colors do not change with where it comes from. Shortly
+    // before the hit, when nothing flashes: what is compared is whose temperatures and phases are shown. (The camera makes
+    // room for the replay's controls, so the two pictures are not framed alike.)
+    const std::array<uint32_t, 2> modes = {0, 3};  // by temperature, by phase
+    const auto seen = [](Rig& q, uint32_t mode, double hours) {
+        q.engine.post([=](Engine& g) {
+            g.pause();
+            g.setOverlays(0);
+            g.setViewMode(mode);
+            g.snap(CameraSnap::Top);
+            if (hours < 0) g.goLive();
+            else g.scrubTo(hours);
+        });
+        q.frames(150);
+        return q.engine.readPixels();
+    };
+    const auto color = [](const std::vector<uint8_t>& picture) {  // the mean one of everything that is not black
+        std::array<double, 3> sum{};
+        double lit = 0;
+        for (size_t i = 0; i + 3 < picture.size(); i += 4) {
+            if (picture[i] + picture[i + 1] + picture[i + 2] < 60) continue;
+            for (size_t c = 0; c < 3; ++c) sum[c] += picture[i + c];
+            lit += 1;
+        }
+        for (double& c : sum) c /= std::max(lit, 1.0);
+        return sum;
+    };
+    const auto apart = [](const std::array<double, 3>& x, const std::array<double, 3>& y) {
+        return std::hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+    };
+    std::vector<std::vector<uint8_t>> live, recorded;
+    for (uint32_t mode : modes) live.push_back(seen(r, mode, -1));
+    const double shown = e.frameClock().hours;
+    for (uint32_t mode : modes) recorded.push_back(seen(r, mode, shown));
+
+    e.post([](Engine& g) { g.goLive(); g.resume(); });
+    CHECK(r.runTo(0.8));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    const Telemetry t = r.telemetry();
+    std::printf("    %.1f %% vapor, %.0f %% melt, energy drift %.3f %%\n", t.vaporPct, t.meltPct, t.energyDriftPct);
+    CHECK(e.published().params.measuredRock && t.vaporPct > 0.1 && t.meltPct > 20 && std::abs(t.energyDriftPct) < 1);
+
+    const SavedRun run = throughFile(r);
+    CHECK(run.params.measuredRock);
+    SavedRun mistaken = run;
+    mistaken.params.measuredRock = false;
+    Rig b;
+    for (size_t k = 0; k < modes.size(); ++k) {
+        open(b, run);
+        const auto saved = seen(b, modes[k], shown);
+        open(b, mistaken);
+        const auto wrong = seen(b, modes[k], shown);
+        const double same = apart(color(live[k]), color(recorded[k])), other = apart(color(live[k]), color(wrong));
+        std::printf("    colors at %.2f h against the solver's: recorded %.2f, as if it was the usual rock %.2f of 255. Saved %.3f\n", shown,
+                    same, other, meanDifference(recorded[k], saved));
+        CHECK_LT(meanDifference(recorded[k], saved), 0.1);
+        CHECK_LT(5 * same, other);
+    }
+
+    // And it goes on with it, like the run that never stopped.
+    open(b, run);
+    const double at = units::hours(b.engine.recorder().endTime());
+    for (Rig* q : {&r, &b}) {
+        q->engine.post([](Engine& g) { g.goLive(); g.resume(); });
+        CHECK(q->runTo(at + 0.3) && q->engine.published().params.measuredRock);
+    }
+    std::printf("    energy drift %.3f %% then %.3f %%, never stopped %.3f %%\n", t.energyDriftPct, b.telemetry().energyDriftPct,
+                r.telemetry().energyDriftPct);
+    CHECK_LT(std::abs(b.telemetry().energyDriftPct - r.telemetry().energyDriftPct), 0.1);
+    r.done();
+    b.done();
+}
+
+TEST("engine/two small worlds are weighed and timed as what they are, hit without a shock front, and leave nothing behind") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) {
+        ImpactParams p = angled(45);
+        p.totalMass = kSmallMass;
+        p.velocity = 1.0f;
+        p.massRatio = 0.2f;
+        p.shockEngine = true;  // the switch stays as it is, but does nothing here
+        g.setParams(p);
+    });
+    r.launch();
+    r.frames(5);
+    const Published start = e.published();
+    CHECK(start.params.small());
+    CHECK(start.bodies.size() == 2);
+    if (start.bodies.size() != 2) return;
+    const double both = start.bodies[0].mass + start.bodies[1].mass;
+    std::printf("    %.4f lunar masses, %.0f and %.0f miles in radius, hit at %.2f km/s\n", both / units::kLunarMass,
+                start.bodies[0].radius / units::kMile, start.bodies[1].radius / units::kMile, start.impactSpeedKms);
+    CHECK_NEAR(both / kSmallMass, 1.0, 1e-3);
+    CHECK_NEAR(start.bodies[1].mass / both, 0.2, 1e-3);
+    CHECK(start.bodies[0].radius / units::kMile > 450 && start.bodies[0].radius / units::kMile < 600);
+    CHECK_NEAR(start.impactSpeedKms, 1.10, 0.02);
+    CHECK(r.runTo(1.6));
+    r.frames(5);
+    const Published after = e.published();
+    const FrameClock clock = e.frameClock();
+    std::printf("    %zu hits in the list, %u felt with %.2f; energy off by %.3f %%, hottest %.0f K\n", after.bookmarks.size(), clock.hits,
+                clock.strength[0], after.telemetry.energyDriftPct, after.telemetry.outcome.peakTempK);
+    CHECK(after.bookmarks.size() == 1 && clock.hits == 1 && clock.force == 0);
+    CHECK_LT(std::abs(after.telemetry.energyDriftPct), 0.5);
+    CHECK_LT(after.telemetry.outcome.peakTempK, 2500);
+
+    // The usual crash after it is the usual crash.
+    e.post([](Engine& g) {
+        g.reset();
+        g.setParams(angled(45));
+    });
+    r.frames(3);
+    CHECK(e.mode() == RunMode::Staged);
+    r.launch();
+    CHECK(r.runTo(0.85));
+    e.waitForAnalysis();
+    Rig usual;
+    usual.launch();
+    CHECK(usual.runTo(0.85));
+    usual.engine.waitForAnalysis();
+    checkSameRecording(r.engine.recorder(), usual.engine.recorder(), 25);
+    r.done();
+    usual.done();
 }
 
 TEST("engine/a run of small worlds opens among usual ones and the other way around, with as many particles") {

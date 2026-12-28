@@ -35,7 +35,8 @@ public:
 
     // All three need an idle device.
     void bindSim(const GpuSim& sim);  // after every change of the particle count
-    void setMaterials(std::span<const uint32_t> materialById);  // before the first replay of a run
+    // Before the first replay of a run. `measuredRock` as in SimSettings.
+    void setMaterials(std::span<const uint32_t> materialById, bool measuredRock);
     void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, bool liquid, bool worlds);
     // The surfaces of Earth and Theia, for a pair of planets each. Whether they are not there yet, and makes them.
     bool wantsWorlds(uint32_t seed) const { return worldSeed_ != seed || worldSize_ != wantedWorld_; }
@@ -87,10 +88,11 @@ private:
     vk::Device& device_;
     const RadixSortPipelines& sortPipelines_;
     uint32_t particles_ = 0;
+    bool measuredRock_ = false;
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_;
     VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_;
-    VkPipeline publishLive_, publishReplay_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
+    VkPipeline publishLive_, publishReplay_, publishReplayRock_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
     VkSampler sampler_, nearest_, boxSampler_;
     VkFormat ballFormat_;
     vk::Image atlas_, shadowMap_;

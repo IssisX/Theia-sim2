@@ -24,7 +24,8 @@ namespace {
 // 5: how far the planets had turned on the setup page. Before it, their crust began where it was made.
 // 6: the shock engine: whether it goes on with it, and at each moment which engines had calculated the run so far.
 //    Before it, there was only the usual one.
-constexpr uint32_t kVersion = 6;
+// 7: whether rock and iron are the measured ones. Before it, they never were.
+constexpr uint32_t kVersion = 7;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
@@ -74,6 +75,7 @@ void describe(Values& v, ImpactParams& p) {
            p.particleCount, p.custom, p.customPos, p.customVel);
     if (v.version >= 2) v.each(p.targetSpin, p.impactorSpin);
     if (v.version >= 6) v(p.shockEngine);
+    if (v.version >= 7) v(p.measuredRock);
     p.seed = uint64_t(seed[1]) << 32 | seed[0];
 }
 

@@ -333,4 +333,5 @@ internal fun worldText(p: ImpactParams): String = buildList {
     if (p.earthSpin != 0f) add("Earth's day ${dayText(p.earthSpin)}")
     if (p.theiaSpin != 0f) add("Theia's day ${dayText(p.theiaSpin)}")
     add("cooling ${coolingValue(p.coolingBoost)}")
+    if (p.realRock) add("real rock")
 }.joinToString(", ")

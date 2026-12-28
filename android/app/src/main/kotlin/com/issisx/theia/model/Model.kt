@@ -46,6 +46,8 @@ data class ImpactParams(
     val theiaSpin: Float = 0f,
     /** Shock fronts half as thick, for about a fifth more work. */
     val shockEngine: Boolean = false,
+    /** Rock and iron as measured, which take up heat to melt and to boil. Else simple formulas. Counts from the start of a run. */
+    val realRock: Boolean = false,
     /** Two cold worlds about as big as Pluto instead of Earth and Theia: their rock is stronger than their own pull. */
     val small: Boolean = false,
 ) {
@@ -56,8 +58,9 @@ data class ImpactParams(
     /** Moon masses of both together. */
     val bothLunar: Double get() = if (small) 0.167 else 82.9
 
-    /** This crash, calculated as [other] is: seed, particles and engine are the user's own, not part of a crash. */
-    fun calculatedLike(other: ImpactParams) = copy(seed = other.seed, particles = other.particles, shockEngine = other.shockEngine)
+    /** This crash, calculated as [other] is: seed, particles, engine and kind of rock are the user's own, not part of a crash. */
+    fun calculatedLike(other: ImpactParams) =
+        copy(seed = other.seed, particles = other.particles, shockEngine = other.shockEngine, realRock = other.realRock)
 
     companion object {
         val ANGLE = 0f..85f

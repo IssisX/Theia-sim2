@@ -50,10 +50,18 @@ string(APPEND TABLE "}  // namespace\nstd::span<const uint32_t> theia::vk::embed
 file(GENERATE OUTPUT "${SHADER_OUT}/shader_table.cpp" CONTENT "${TABLE}")
 set_source_files_properties("${SHADER_OUT}/shader_table.cpp" PROPERTIES GENERATED TRUE OBJECT_DEPENDS "${SPIRV}")
 
+# --- Measured rock: core/rock.bin -> the numbers of a C array, see core/rock.cpp -----------------
+set(ROCK "${CMAKE_CURRENT_SOURCE_DIR}/core/rock.bin")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ROCK}")
+file(READ "${ROCK}" ROCK_HEX HEX)
+string(REGEX REPLACE "(..)(..)(..)(..)" "0x\\4\\3\\2\\1," ROCK_WORDS "${ROCK_HEX}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rock/rock_table.inc" CONTENT "${ROCK_WORDS}\n" @ONLY)
+
 # --- Engine: platform-independent physics, GPU passes and renderer ------------------------------
 file(GLOB ENGINE_SOURCES CONFIGURE_DEPENDS core/*.cpp gpu/*.cpp engine/*.cpp)
 add_library(theia_engine STATIC ${ENGINE_SOURCES} "${SHADER_OUT}/shader_table.cpp")
 target_include_directories(theia_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(theia_engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/rock")
 target_compile_options(theia_engine PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fno-math-errno)
 set_target_properties(theia_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

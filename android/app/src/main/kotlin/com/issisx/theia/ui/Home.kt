@@ -146,6 +146,7 @@ internal fun HomeLines(screen: Screen) {
         AimPage(screen)
     } else {
         Hit(screen)
+        if (!screen.state.params.small) Rock(screen)
         Lines(screen, setupLines(screen) + particleLine(screen) + Opening(Item.PACE, "Sim speed", paceText(state.telemetry.speed)) { LivePace(screen, Modifier) })
         if (meets(state.preview)) Txt(meetingText(state.preview, state.params.small), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }
