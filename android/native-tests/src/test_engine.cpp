@@ -253,12 +253,13 @@ double meanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
 
 // The same moment in the same look, drawn twice. Two balls can lie at exactly the same depth in a dot, and which one
 // shows there is up to the order the GPU lists them in, which is never the same. With its glow that is a hundred dots.
-bool samePicture(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+// `off`: by how many steps in 255 a color may be off and still count as the same.
+bool samePicture(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int off = 0) {
+    if (a.size() != b.size()) return false;
     size_t different = 0;
-    // The last digit of a color goes with the rounding of the GPU, nobody sees it.
-    const auto apart = [&](size_t i) { return std::abs(int(a[i]) - int(b[i])) > 1; };
-    for (size_t i = 0; i + 3 < std::min(a.size(), b.size()); i += 4) different += apart(i) || apart(i + 1) || apart(i + 2) || apart(i + 3);
-    return a.size() == b.size() && different < a.size() / 4 / 100;
+    const auto apart = [&](size_t i) { return std::abs(int(a[i]) - int(b[i])) > off; };
+    for (size_t i = 0; i < a.size(); i += 4) different += apart(i) || apart(i + 1) || apart(i + 2) || apart(i + 3);
+    return different < a.size() / 4 / 100;
 }
 
 // Out of the engine, through a file that is gone before the run is used, as if the app had been closed in between.
@@ -2016,7 +2017,7 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
     // Data colors belong to particles.
     for (uint32_t view : {VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
         e.post([=](Engine& g) { g.setViewMode(view); });
-        CHECK(samePicture(shows(false), shows(true)));
+        CHECK(samePicture(shows(false), shows(true), 1));  // the last step goes with the rounding
     }
     e.post([](Engine& g) {
         g.setViewMode(VIEW_THERMAL);
