@@ -313,11 +313,17 @@ From Termux on the phone itself, over wireless debugging:
 
 ### How it does on the phone
 
-The app keeps notes, at most 256 KB, only on the phone: how long the GPU driver took, every run with its simulated hours,
+The app keeps notes, at most 256 KB, on the phone: how long the GPU driver took, every run with its simulated hours,
 steps and pictures per second, how many of those came off the beat, the GPU time of each pass, how far energy and spin
 have drifted and what orbits, the temperature and current of the battery, how the app was left, how it ended and, after a
 crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
 **Copy report** at the end of the Data page puts the latest 40 KB of that on the clipboard.
+
+**Let Claude see this app**, below it, keeps one file up to date where you want it, for example in your Google Drive. You
+pick the place once, on the phone's own save screen, and Android then lets the app write to that one file and nothing
+else. In it are the report, the app's settings and up to five pictures of the screen: the planets before the hit, the hit
+and what came later. The app looks every 15 seconds while it is open, writes at most every two minutes and when you leave
+it, and only if there is something new. Switched off, it lets go of the file and leaves it where it is.
 
 From a computer, the same lines can be read while they are written:
 
