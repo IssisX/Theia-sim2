@@ -2,6 +2,9 @@
 #include "check.h"
 #include "engine/governor.h"
 
+#include <cmath>
+#include <limits>
+
 using namespace theia;
 
 namespace {
@@ -87,19 +90,77 @@ TEST("governor/severe heat slows physics gently and it settles") {
     CHECK(early.duty > 0.85f && early.duty < 0.95f && early.targetFps == 40 && !early.halt);
     const Governor::Plan later = run(g, frame(3.0, true, kThermalSevere), 10);
     CHECK(later.duty < 0.75f && later.duty > 0.65f);
-    // Cooler, but still warm: what helped stays as it is.
-    const Governor::Plan held = run(g, frame(3.0, true, kThermalModerate), 300);
-    CHECK_NEAR(held.duty, later.duty, 1e-6);
+    // Cooler, but still warm: back to full speed, so slowly that it settles.
+    const Governor::Plan held = run(g, frame(3.0, true, kThermalModerate), 10);
+    CHECK_NEAR(held.duty, later.duty + 0.04, 1e-3);
     CHECK(held.solverMs < full);
+    CHECK(run(g, frame(3.0, true, kThermalModerate), 300).duty == 1.0f);
+    run(g, frame(3.0, true, kThermalSevere), 15);
     CHECK(run(g, frame(3.0, true, kThermalLight), 5).duty < 0.85f);
     CHECK(run(g, frame(3.0, true, kThermalLight), 20).duty == 1.0f);
-    CHECK_NEAR(run(g, frame(3.0, true, kThermalSevere), 300).duty, 0.30, 1e-3);  // never slower than this
+    CHECK_NEAR(run(g, frame(3.0, true, kThermalSevere), 300).duty, 0.50, 1e-3);  // never slower than this
+}
+
+TEST("governor/physics that lags behind gets the time of pictures nobody would miss, and heat holds both together") {
+    const struct { const char* name; int status; double duty, share; } phones[] = {
+        {"cool", kThermalNone, 1, 1}, {"severe heat", kThermalSevere, 0.5, 1}, {"critical heat", kThermalCritical, 0.25, 1}, {"part of the GPU", kThermalNone, 1, 0.7}};
+    for (const auto& phone : phones)
+        for (double stir : {5.0, 1000.0}) {
+            Governor g;
+            // 17 ms for a picture: 250,000 particles of two small worlds on a hot Galaxy Z Fold 6.
+            Governor::Input in = frame(17.0, true, phone.status);
+            in.share = phone.share;
+            in.hand = true;  // a finger turns the scene
+            const Governor::Plan turned = run(g, in, 60);
+            in.hand = false;
+            in.behind = true;
+            in.stir = stir;
+            const Governor::Plan p = run(g, in, 60);
+            const double all = 1000 * 0.95 * phone.share * phone.duty, used = (17.0 + p.solverMs) * p.targetFps;
+            std::printf("    %s, %s: %.0f pictures and %.0f ms of physics in a second, %.0f of %.0f ms in all\n", phone.name, stir < 100 ? "calm" : "moving",
+                        p.targetFps, p.solverMs * p.targetFps, used, all);
+            CHECK(used <= all * 1.001);
+            CHECK(p.solverMs * p.targetFps > (stir < 100 ? 0.49 : 0.24) * all);
+            in.hand = true;  // at once
+            CHECK(g.update(in).targetFps == turned.targetFps);
+            in.hand = false;
+            CHECK(run(g, in, 0.5).targetFps == turned.targetFps);  // and not back and forth between two moves
+            CHECK(run(g, in, 1).targetFps == p.targetFps);
+        }
+    // Physics that has time to spare, and a replay, do not let pictures heat the phone either.
+    for (const auto& phone : phones)
+        for (bool simulating : {true, false}) {
+            Governor g;
+            Governor::Input in = frame(17.0, simulating, phone.status);
+            in.share = phone.share;
+            in.stir = 5;
+            const Governor::Plan p = run(g, in, 60);
+            const double all = 1000 * 0.95 * phone.share * phone.duty, used = (17.0 + (simulating ? p.solverMs : 0)) * p.targetFps;
+            std::printf("    %s, %s: %.0f pictures in a second, %.0f of %.0f ms in all\n", phone.name, simulating ? "keeping up" : "a replay", p.targetFps, used, all);
+            CHECK(used <= all * 1.001);
+            CHECK(17.0 * p.targetFps > 0.35 * all);
+        }
+    // Cheap pictures keep coming, and a cost that wavers does not make them come and go.
+    Governor g;
+    Governor::Input in = frame(3.0, true);
+    in.behind = true;
+    in.stir = 1000;
+    CHECK(run(g, in, 5).targetFps == 60);
+    float last = 0;
+    int changes = 0;
+    for (int i = 0; i < 3000; ++i) {
+        in.drawMs = 16.0 + 0.6 * std::sin(i * 0.05);
+        const float now = g.update(in).targetFps;
+        changes += last && now != last;
+        last = now;
+    }
+    CHECK(changes <= 2);
 }
 
 TEST("governor/critical heat slows at once, an emergency stops") {
     Governor g;
     const Governor::Plan critical = run(g, frame(3.0, true, kThermalCritical), 5);
-    CHECK_NEAR(critical.duty, 0.15, 1e-3);
+    CHECK_NEAR(critical.duty, 0.25, 1e-3);
     CHECK(critical.targetFps == 30 && !critical.halt);
     CHECK(run(g, frame(3.0, true, kThermalSevere), 5).duty <= critical.duty);  // no way up while it is hot
     const Governor::Plan stop = run(g, frame(3.0, true, kThermalEmergency), 1);

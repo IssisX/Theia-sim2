@@ -1,6 +1,7 @@
 // The engine as the app drives it: launch, recording, replay, branching, slingshot and windows.
 #include <bit>
 #include <filesystem>
+#include <unistd.h>
 
 #include "core/snapshot.h"
 #include "core/units.h"
@@ -252,10 +253,13 @@ double meanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
 
 // The same moment in the same look, drawn twice. Two balls can lie at exactly the same depth in a dot, and which one
 // shows there is up to the order the GPU lists them in, which is never the same. With its glow that is a hundred dots.
-bool samePicture(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+// `off`: by how many steps in 255 a color may be off and still count as the same.
+bool samePicture(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int off = 0) {
+    if (a.size() != b.size()) return false;
     size_t different = 0;
-    for (size_t i = 0; i < a.size(); i += 4) different += std::memcmp(&a[i], &b[i], 4) != 0;
-    return a.size() == b.size() && different < a.size() / 4 / 100;
+    const auto apart = [&](size_t i) { return std::abs(int(a[i]) - int(b[i])) > off; };
+    for (size_t i = 0; i < a.size(); i += 4) different += apart(i) || apart(i + 1) || apart(i + 2) || apart(i + 3);
+    return different < a.size() / 4 / 100;
 }
 
 // Out of the engine, through a file that is gone before the run is used, as if the app had been closed in between.
@@ -264,7 +268,7 @@ SavedRun throughFile(Rig& r) {
     r.engine.post([&](Engine& e) { run = e.capture(); });
     r.step();
     CHECK(!run.moments.empty());
-    const std::string path = (std::filesystem::temp_directory_path() / "theia-engine-test.run").string();
+    const std::string path = (std::filesystem::temp_directory_path() / ("theia-engine-test-" + std::to_string(getpid()) + ".run")).string();  // others may run side by side
     std::atomic<float> progress;
     CHECK(writeRun(path, std::move(run), progress) == RunFile::Ok);
     CHECK(readRun(path, run) == RunFile::Ok);
@@ -1520,6 +1524,59 @@ TEST("engine/a run in the background respects heat, waits when told and pauses o
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("engine/a start that still waits is off as soon as the crash changes") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.start(); });
+    r.frames(1);
+    CHECK(e.published().telemetry.launchPending && e.mode() == RunMode::Staged);
+    e.post([](Engine& g) { g.setParams(angled(30)); });
+    for (int i = 0; i < 5000 && e.published().telemetry.settling < 1; ++i) r.step();
+    r.frames(50);
+    CHECK(e.mode() == RunMode::Staged && !e.published().telemetry.launchPending);
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 200 && e.mode() == RunMode::Staged; ++i) r.step();
+    CHECK(e.mode() == RunMode::Running);
+    r.done();
+}
+
+TEST("engine/loose rocks tumble on without a jump, stand still with the crash and turn back with it") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 200 && e.mode() == RunMode::Staged; ++i) r.step();
+    // Every rock makes whole turns while this goes from 0 to 1, the fastest one 47.
+    auto turned = [&, last = e.tumble()]() mutable {
+        const double now = e.tumble(), by = now - last;
+        last = now;
+        return by - std::round(by);
+    };
+    double all = 0;
+    for (int i = 0; i < 300; ++i) {
+        r.step();
+        const double by = turned();
+        CHECK(by >= 0 && 47 * by <= 0.61 * r.frameTime);
+        all += by;
+    }
+    std::printf("    the fastest turned %.2f times until %.2f h\n", 47 * all, e.frameClock().hours);
+    CHECK(all > 0);
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    turned();
+    r.frames(20);
+    CHECK(turned() == 0);
+    e.post([](Engine& g) { g.scrubTo(g.frameClock().hours - 0.02); });
+    double back = 0;
+    for (int i = 0; i < 20; ++i) {
+        r.step();
+        const double by = turned();
+        CHECK(47 * std::abs(by) <= 0.61 * r.frameTime);
+        back += by;
+    }
+    CHECK(back < 0);
+    r.done();
+}
+
 TEST("engine/one run after another out of sight, with part of the GPU") {
     WindowRig r(Rig::options(1e-3));
     if (!r.ok) return;
@@ -1678,6 +1735,12 @@ TEST("engine/real planets and sunlight change the picture each by itself, before
                     g.setCutOpen(look == 2);
                     g.setSoftness(look == 3 ? 1.0f : 0.0f);
                 });
+                if (look == 3) {  // the vapor cloud ends at what lies in it, seen or not
+                    const double off = meanDifference(shows(true, false), shows(false, false));
+                    std::printf("    %.2f h, view %u: %.3f of 255 between planets and balls at full softness, with the vapor\n", hour, view, off);
+                    CHECK(off < 1);
+                }
+                e.post([=](Engine& g) { g.setVapor(look != 3); });
                 const auto balls = shows(false, false), real = shows(true, false), lit = shows(true, true), dayBalls = shows(false, true);
                 CHECK(same(shows(false, false), balls));
                 CHECK(same(shows(true, true), lit));
@@ -1762,6 +1825,43 @@ TEST("engine/fuzziness takes the balls out of the picture without a jump at its 
     const double last = meanDifference(near, end), earlier = meanDifference(before, near);
     std::printf("    from 0.95 to 0.99 it changes by %.3f of 255, from there to 1 by %.3f\n", earlier, last);
     CHECK(earlier < 0.5 && last < 0.5);  // of 255: with the air painted as deep as the glow's middle it was 0.85
+    r.done();
+}
+
+TEST("engine/what a hit throws out gets softer and softer from the left end of fuzziness to the right one") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) {
+        g.pause();
+        g.setOverlays(0);
+        g.setSunlight(false);  // one light for all of them
+    });
+    r.frames(400);
+    for (const bool cloud : {true, false}) {
+        double last = 1e9, first = 0;
+        for (const float softness : {0.2f, 0.4f, 0.6f, 0.8f, 1.0f}) {
+            e.post([=](Engine& g) {
+                g.setVapor(cloud);
+                g.setSoftness(softness);
+            });
+            r.frames(100);
+            for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+            const auto p = e.readPixels();
+            const int w = 320, h = int(p.size() / 4) / w;
+            auto light = [&](int x, int y) { const uint8_t* c = &p[size_t(y * w + x) * 4]; return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; };
+            double detail = 0;  // how far each dot stands out from its neighbors
+            for (int y = 1; y < h - 1; ++y)
+                for (int x = 1; x < w - 1; ++x) detail += std::abs(4 * light(x, y) - light(x - 1, y) - light(x + 1, y) - light(x, y - 1) - light(x, y + 1));
+            detail /= double(w) * h;
+            std::printf("    %s, fuzziness %.1f: detail %.2f\n", cloud ? "cloud" : "no cloud", softness, detail);
+            CHECK(detail < last * 1.02);
+            last = detail;
+            if (!first) first = detail;
+        }
+        CHECK(last < 0.5 * first);
+    }
     r.done();
 }
 
@@ -1914,16 +2014,24 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
         CHECK(samePicture(cloud, cloudAgain));
         CHECK(samePicture(balls, cloud) == (hours < 0.5));  // before the impact nothing boils
     }
-    // Data colors belong to particles, and full softness shows all of them as glow.
+    // Data colors belong to particles.
     for (uint32_t view : {VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
         e.post([=](Engine& g) { g.setViewMode(view); });
-        CHECK(samePicture(shows(false), shows(true)));
+        CHECK(samePicture(shows(false), shows(true), 1));  // the last step goes with the rounding
     }
     e.post([](Engine& g) {
         g.setViewMode(VIEW_THERMAL);
         g.setSoftness(1);
     });
-    CHECK(samePicture(shows(false), shows(true)));
+    const auto glow = shows(false), softCloud = shows(true);
+    // The halo around a bright planet is red as well, however much it changes. A cloud covers more ground.
+    const auto fiery = [](const std::vector<uint8_t>& px) {
+        size_t n = 0;
+        for (size_t i = 0; i < px.size(); i += 4) n += int(px[i]) - int(px[i + 2]) > 60;
+        return n;
+    };
+    std::printf("    at full softness: %zu dots of fire without, %zu with\n", fiery(glow), fiery(softCloud));
+    CHECK(fiery(softCloud) * 10 > fiery(glow) * 12);  // soft as well, and there
     r.done();
 }
 

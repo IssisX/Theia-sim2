@@ -24,6 +24,10 @@ using uint = std::uint32_t;
 #define MAT4 mat4
 #endif
 
+// The order of the particles looks at this many parts of each axis, see sim_axes.glsl.
+#define AXIS_BINS 4096
+#define AXIS_ROWS (AXIS_BINS + AXIS_BINS / 64 + 1)
+
 // Implicit 8-ary bounding-volume tree over Hilbert-sorted particles: node k of level l covers
 // nodes 8k..8k+7 of level l-1; level 0 covers particles 8k..8k+7.
 #define TREE_ARITY 8u

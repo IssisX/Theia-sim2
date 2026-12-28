@@ -129,6 +129,7 @@ struct FrameUniforms {
                         // y: how fast rock swallows the light of a front, per Earth radius (0 = fronts are not drawn)
                         // z: how far they bend the picture behind them, w: light left for all that is not in a shock
     VEC4 lamps;         // hot matter and shocks light what is near them: x: how much (0 = not at all), y: most lamps
+                        // z: how far loose rocks have turned, 0 to 1, where each has made whole turns, see shard.vert
     VEC4 rain;          // rock that falls back: x: how much it burns (0 = not drawn), y: time since the last strong blast,
                         // z: how dark the night side is, w: time since the blast before that one (0 = there is none)
     VEC4 shell[MAX_SHELLS];       // center, radius

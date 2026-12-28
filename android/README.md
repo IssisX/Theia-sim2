@@ -64,8 +64,11 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
   waits for the screen. When drawing takes too long, the resolution of everything blurry drops, glow, vapor and liquid
   skin; planets and balls keep at least 84 % of the display's. A quarter of a second after the last
-  movement the picture gets every pixel; when Android reports that the phone is hot,
-  physics slows down and the screen says so. Android's forecast of heat does not count:
+  movement the picture gets every pixel. Beside physics, pictures get three quarters
+  of the GPU's time at most. Where physics lags behind the pace asked for, they get no more than half of it as long as
+  they would move by less than two dots from one to the next: so there are fewer of them, down to 20 or 30 a second in
+  most cases. A finger on the scene has all of them back until it lifts, even on a hot phone. When Android reports severe heat, the app goes down to half of the GPU's time for pictures and physics
+  together, a quarter in critical heat, and the screen says so. Android's forecast of heat does not count:
   on the Fold 6 it spoke of heat while the phone was cool. With particles on "Auto", the app measures the phone's GPU
   after every update and picks the most particles that play at normal pace with room to spare.
 - **Shock waves:** the solver smears a shock over a few particles, but it knows when each of them was squeezed hardest and
@@ -114,8 +117,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   longer, from a quarter of a second to a little over one.
 - **Solid or soft:** every particle is an opaque, lit ball with its true depth, and the iron core shines through the
   rock in front of it. Balls so deep inside that nothing of them can show are left out. The Fuzziness setting blends
-  that into a glowing volume: loose matter first, and a crust that is still whole only past the middle of the range. At
-  0, the default, nothing is blurred, sorted or blended, which is also the cheapest way to draw.
+  that into a glowing volume: loose matter first, and a crust that is still whole only past the middle of the range. The
+  vapor cloud gets softer along with it. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way to draw.
 - **The controls** are one column at the left of the open screen, ranked by what matters: before the start the ready-made
   crashes, then angle and speed, then a line for every other setting; in a run the clock far
   larger than all else, then time line and speed; and the button to press next at the foot. Whatever can be tapped lies on
@@ -189,6 +192,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   run goes on, the app also makes a smaller copy, 256 MB at most: every minute at first, every ten minutes in the end.
   So a crash or a dead battery costs a tenth of the time the run has been going, and frames to look back on. Whatever
   would cost an unsaved run asks for a second tap: "New crash", "Branch from here", another particle count and opening another run.
+- **Nothing starts by itself:** only a tap on START does. One that waits for the planets to settle is off as soon as
+  anything about the crash changes, and START takes no tap in the moment it appears, where "New crash" was.
 
 The interface uses [IBM Plex](https://github.com/IBM/plex) under the SIL Open Font License 1.1; its text is in
 `app/src/main/assets/licenses`.
@@ -202,7 +207,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 137 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, engine | pass |
+| 140 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, engine | pass |
 | 109 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -244,7 +249,11 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Real rock without the limit of 2300 K for its glow | 0.2 instead of 5 % of all matter is vapor 8 hours after two equal halves met: it freezes out at once |
 | Cost of real rock, counted for the Adreno 750 with Mesa's compiler | 932 instead of 1,142 instructions for the pass that uses it most, half the reads there, 2 % more steps; not measured on the phone yet |
 | "Synestia" with 40,000 particles, to hour 9 | the halves meet again at hour 3.8. At hour 6 the inside turns as one, at 0.4 to 0.5 of the speed of an orbit, from 1.6 Earth radii on it orbits, and 13 Moon masses lie further out than 1.2 Earth radii, up to 1 to 2 Earth radii above the middle. It still glows at hour 9. With the simple rock and 12,000 particles it is one molten body at hour 7 |
-| Vapor cloud on and off, live and in the replay, thermal and data views, at full softness | on, there is 1.7 to 2.4 times as much fire in the picture while rock boils, and nothing changes before the impact, in data views and at full softness; off, the picture is what it was |
+| Vapor cloud on and off, live and in the replay, thermal and data views, at full softness | on, there is 1.7 to 2.4 times as much fire in the picture while rock boils, and nothing changes before the impact and in data views; at full softness the cloud is as soft as the rest; off, the picture is what it was |
+| Fine detail in what a hit throws out, at 0.2, 0.4, 0.6, 0.8 and 1.0 of Fuzziness | falls at every step, to 0.39 of the first with the vapor cloud and to 0.24 without; before, the cloud gave way to dots, and half was left |
+| The share of a second that physics gets, worked out from a Fold 6's own times with 250,000 particles of small worlds and 17 ms for a picture | 610 ms cool and 305 ms in severe heat, where nearly all of the picture stands still; before, 250 and about 80. Not measured on the phone yet |
+| The order of the particles, 100,000 of them, a crash of 34 degrees at 1.25 times escape speed at hour 4.2, both worlds 4 Earth radii off the middle | gravity takes a twelfth of the time and a whole round of steps a third of it, on a computer; off by 0.15 % in the median instead of 0.21 %. 182 of 1,563 groups searched the tree alone, now 6. The Fold 6 fell from 37 to 5 steps a second in this crash before; the new one is not measured there yet |
+| Two planets 5, 20 and 250 Earth radii off the middle, 60,000 particles | as much work as in the middle; with the order before, 575 of 937 groups searched alone at 20 |
 | Hot debris beyond the cloud, 2.5 hours after the start of a crash at 2.5 times escape speed | with the cloud on it is as visible as with the cloud off |
 | Cost of the vapor cloud, counted for the Adreno 750 with Mesa's compiler | 519 instructions and 31 atomic additions for each particle in it, 364 instructions for each step of the look into it, at most 64 steps for one of 16 pixels; not measured on the phone yet |
 | Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |

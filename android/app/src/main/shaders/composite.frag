@@ -129,9 +129,23 @@ vec4 skinLayers() {
     return vec4(rock.color, rock.opacity > 0.0 ? fr.range.x / rock.z : 0.0);
 }
 
-// The cloud of vapor over the balls. Beside the edge of one only those of its dots count that end about as far away.
+// The cloud of vapor over the balls and their glow. Beside the edge of one only those of its dots count that end about as far away.
+// Where the balls have dissolved it blurs as widely as their glow, and no edge is left.
 vec3 vaporOver(vec3 color) {
-    if (textureLod(vaporTex, at, 0.0) == vec4(0.0, 0.0, 0.0, 1.0)) return color;
+    float wide = smoothstep(0.2, 1.0, fr.quality.y);
+    vec4 blurred = textureLod(vaporTex, at, 0.0);
+    if (wide > 0.0) {
+        float z = max(dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz), fr.range.x);
+        vec2 reach = 3.0 * wide * ballRadius(0.0, false) * 0.5 * fr.camPos.w / z * vec2(1.0 / fr.camRight.w, 1.0);
+        const int LOOKS = 20;
+        for (int k = 0; k < LOOKS; ++k) {
+            float a = 2.39996 * float(k), s = sqrt((float(k) + 0.5) / float(LOOKS));
+            blurred += textureLod(vaporTex, at + s * vec2(cos(a), sin(a)) * reach, 0.0);
+        }
+        blurred /= float(LOOKS + 1);
+    }
+    if (blurred == vec4(0.0, 0.0, 0.0, 1.0)) return color;
+    if (wide >= 1.0) return color * blurred.a + blurred.rgb;
     vec2 size = vec2(textureSize(vaporTex, 0)), p = at * size - 0.5, f = fract(p);
     vec4 sum = vec4(0.0);
     float all_ = 0.0, d = ballDepth(at);
@@ -141,7 +155,8 @@ vec3 vaporOver(vec3 color) {
         sum += textureLod(vaporTex, q, 0.0) * w;
         all_ += w;
     }
-    return (color * sum.a + sum.rgb) / all_;
+    sum = mix(sum / all_, blurred, wide);
+    return color * sum.a + sum.rgb;
 }
 
 // The air around a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
@@ -201,7 +216,6 @@ void main() {
         vec4 balls = (fr.mode.y & LOOK_LIQUID) != 0u ? skinLayers() : ballLayers(at);
         color = balls.rgb;
         if (balls.a > 0.0) ballZ = fr.range.x / balls.a;
-        if (fr.vapor.x > 0.0) color = vaporOver(color);
     }
     if (soft > 0.0) {
         vec4 scene = textureLod(sceneTex, at, 0.0);
@@ -214,6 +228,7 @@ void main() {
         veil = soft * opacity;
         color = color * hard + litVolume(scene, ray, cosView) * soft;
     }
+    if (fr.vapor.x > 0.0) color = vaporOver(color);
     if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && fr.mode.x == VIEW_THERMAL)
         for (uint who = 0u; who < 2u; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
     color = color * fr.shock.w + front;

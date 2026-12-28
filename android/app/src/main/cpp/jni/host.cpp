@@ -168,9 +168,10 @@ void Host::onVsync(const AChoreographerFrameCallbackData* data) {
     }
     nextDue_ = t - nextDue_ > period ? t + period : nextDue_ + period;
     const bool more = engine_.frame(double(t) * 1.0e-9, momentFor(data, period));
-    if (const float fps = engine_.targetFps(); fps != frameRate_) {
-        frameRate_ = fps;  // lets the panel slow down with us
-        ANativeWindow_setFrameRateWithChangeStrategy(window_, fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT,
+    // Lets the panel slow down with us, but not the menus, which keep its pace.
+    if (const float fps = engine_.targetFps(), rate = fps < 40 ? 60.0f : fps; rate != frameRate_) {
+        frameRate_ = rate;
+        ANativeWindow_setFrameRateWithChangeStrategy(window_, rate, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT,
                                                      ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
     }
     if (more) schedule();

@@ -38,6 +38,8 @@ import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimUiState
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 
 private val PlayShape = RoundedCornerShape(14.dp)
@@ -102,6 +104,8 @@ private fun StartButton(settling: Float, pending: Boolean, onStart: () -> Unit) 
     val pressed by interaction.collectIsPressedAsState()
     val done = settling.coerceIn(0f, 1f)
     val waiting = pending && done < 1f
+    // It appears under the finger that has just asked for a new crash, twice if a run was at stake: that is no start.
+    val appeared = remember { TimeSource.Monotonic.markNow() }
     Box(
         Modifier
             .fillMaxWidth()
@@ -112,7 +116,7 @@ private fun StartButton(settling: Float, pending: Boolean, onStart: () -> Unit) 
                 if (waiting) drawRect(Ink.amber, size = Size(size.width * done, 6.dp.toPx()))
             }
             .border(1.dp, Ink.amber, PlayShape)
-            .press(interaction, onClick = onStart),
+            .press(interaction) { if (appeared.elapsedNow() > 700.milliseconds) onStart() },
         contentAlignment = Alignment.Center,
     ) {
         Txt(
@@ -196,7 +200,7 @@ private fun Clock(screen: Screen, scrub: Scrub, control: (@Composable (Modifier)
         note = when {
             scrub.factor < 1f -> "fine ${paceText(scrub.factor)}"
             // Without that word a run from yesterday looks like a new setup gone wrong.
-            !replay -> if (t.mode != RunMode.PAUSED) "running" else if (state.reopened) "your last run" else "paused"
+            !replay -> if (t.mode != RunMode.PAUSED) runningText(shown, t.rate) else if (state.reopened) "your last run" else "paused"
             event != null -> event.title
             else -> "of ${formatHours(t.endHours)}"
         },
@@ -312,7 +316,7 @@ private fun AwayPause(screen: Screen) {
 
 /**
  * How many particles to simulate. Before launch the choice applies as the finger lifts; a run keeps
- * its count, so there the choice comes with a restart.
+ * its count, so there the choice comes with a new crash.
  */
 @Composable
 internal fun ParticleControl(screen: Screen, modifier: Modifier = Modifier) {
@@ -329,12 +333,11 @@ internal fun ParticleControl(screen: Screen, modifier: Modifier = Modifier) {
         )
         if (!staged && choice != params.particles) {
             ReplaceButton(
-                "Restart with ${particleLabel(choice)}", screen,
+                "New crash with ${particleLabel(choice)}", screen,
                 {
                     screen.memory.openHome()
                     screen.actions.reset()
                     screen.actions.setParams(params.copy(particles = choice))
-                    screen.actions.start()
                 },
                 Modifier.fillMaxWidth().padding(top = 4.dp), ButtonKind.PRIMARY,
             )
@@ -342,11 +345,11 @@ internal fun ParticleControl(screen: Screen, modifier: Modifier = Modifier) {
     }
 }
 
-/** One line on the picture while heat holds the physics back. */
+/** One line on the picture while heat holds the app back. */
 @Composable
 internal fun WarmLine(duty: Double, modifier: Modifier = Modifier) {
     if (duty >= 0.95) return
-    Txt("Android reports severe heat: physics at ${formatPercent(duty * 100)}", modifier, size = 12.sp, color = Ink.amber, align = TextAlign.Start, shadow = true)
+    Txt("Phone hot, cooling down: the app runs at ${formatPercent(duty * 100)}", modifier, size = 12.sp, color = Ink.amber, align = TextAlign.Start, shadow = true)
 }
 
 /** One line on the picture about a run on its way to or from storage, or why that failed. */

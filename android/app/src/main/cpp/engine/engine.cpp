@@ -21,6 +21,7 @@ constexpr double kPublishEvery = 0.1;
 // Physics in the background is handed over in portions this long. Phones let apps take turns on the GPU
 // between portions, so a long one would make whatever is on the screen stutter.
 constexpr double kBackgroundMs = 10;
+constexpr double kMostOwed = 50e6;  // nanoseconds: an estimate that was far off must not stop physics for long
 constexpr size_t kReplayAhead = 4;         // recorded moments
 constexpr double kTooHotRest = 1.0;        // seconds between looks at the temperature
 constexpr double kClockNews = 5.0;         // per second, how fast the shown time takes in measured cycle lengths
@@ -35,6 +36,7 @@ constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
 constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the light a cloud stops, see render_types.h
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
+constexpr double kTumble = 0.064, kTumbleMost = 0.0128;  // of what loose rocks turn in all, in an hour of the crash and at most in a second
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
@@ -334,7 +336,13 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
     gov.thermalStatus = thermalStatus_;
     gov.share = share_;
+    gov.behind = pacer_.behind();
+    gov.hand = grabbing_;
+    gov.stir = stir(dt);
     governor_.update(gov);
+    const double turned = kTumble * units::hours(shownTime() - restTime_), most = kTumbleMost * dt;
+    tumble_ += std::clamp(turned, -most, most);
+    tumble_ -= std::floor(tumble_);
     const bool stirs = animating() || shownTime() != restTime_ || softness_ != restSoftness_;
     rested_ = stirs ? 0 : rested_ + dt;
     restTime_ = shownTime();
@@ -547,6 +555,17 @@ bool Engine::moving() const {
            rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0);
 }
 
+// How fast the picture changes, in dots per second. As fast as can be where that is not known.
+double Engine::stir(double dt) {
+    constexpr double kAll = std::numeric_limits<double>::infinity();
+    const CameraMatrices m = camera_.matrices();
+    const double dot = m.pixelSize(float(camera_.pose().distance)), way = length(m.eye - lastEye_);
+    lastEye_ = m.eye;
+    if (mode_ != RunMode::Running || camera_.flight() > 0 || dt <= 0 || rate_ <= 0) return kAll;
+    // Most matter is slower than half of what the fastest does.
+    return (0.5 * double(live_.maxSpeed) * rate_ / units::hours(1.0) + way / dt) / dot;
+}
+
 void Engine::drain() {
     for (uint32_t i = 0; i < kFrameSlots; ++i) {  // oldest first
         Slot& s = slots_[(frame_ + i) % kFrameSlots];
@@ -685,6 +704,7 @@ void Engine::setParams(const ImpactParams& p) {
         sim_->useShockEngine(p.shockEngine);
         return;
     }
+    launchPending_ = false;  // a START was for the crash as it was then
     params_ = p;
     stageDirty_ = true;
     lastEdit_ = now_;
@@ -900,18 +920,26 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
 
     stamp();
     double spent = 0;  // nanoseconds
-    const double budget = (options_.solverMs > 0 ? options_.solverMs : background_ ? kBackgroundMs : governor_.plan().solverMs) * 1e6;
+    const bool governed = options_.solverMs <= 0 && !background_;
+    double budget = (options_.solverMs > 0 ? options_.solverMs : background_ ? kBackgroundMs : governor_.plan().solverMs) * 1e6;
+    // The smallest piece of a pass may take longer than a frame's share: the next ones do less for it.
+    if (!governed) owed_ = 0;
+    const double paid = std::min(owed_, budget);
+    owed_ -= paid;
+    budget -= paid;
     const GpuSim::Mark mark = [&](const GpuSim::Slice& slice) {
         s.marks.push_back(slice);
         spent += passNs_[size_t(slice.pass)] * slice.count;
         stamp();
     };
     const GpuSim::Admit admit = [&](const GpuSim::Slice& slice) -> uint32_t {
-        if (s.marks.size() >= kMaxMarks) return 0;
-        double fits = (budget - spent) / std::max(passNs_[size_t(slice.pass)], 1e-3);
+        if (s.marks.size() >= kMaxMarks || budget <= 0) return 0;
+        const uint32_t least = GpuSim::divisible(slice.pass) ? std::min(GpuSim::portion(slice.pass), slice.count) : slice.count;
+        const double fits = (budget - spent) / std::max(passNs_[size_t(slice.pass)], 1e-3);
+        if (fits >= slice.count) return slice.count;
         // Every frame gets something done, also when it has less time than the smallest piece takes.
-        if (spent <= 0) fits = std::max(fits, double(GpuSim::divisible(slice.pass) ? GpuSim::kGrain : slice.count));
-        return uint32_t(std::clamp(fits, 0.0, double(slice.count)));
+        const uint32_t pieces = std::max(uint32_t(std::max(fits, 0.0) / least), spent <= 0 ? 1u : 0u);
+        return std::min(pieces * least, slice.count);
     };
     auto room = [&] { return passMeasured_ && spent < budget && s.marks.size() + 2 < kMaxMarks; };
 
@@ -960,6 +988,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         liveShown_ = std::max(liveShown_, next + (exact - next) * ease(kClockNews, dt));
     }
 
+    if (governed) owed_ = std::min(owed_ + std::max(spent - budget, 0.0), kMostOwed);
     finish();
 }
 
@@ -1456,9 +1485,12 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
     // Data views color every single particle. On small worlds nothing ever boils.
     const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
-    const bool clouds = vapor_ && !untouched && !sim_->settings().small && viewMode_ == VIEW_THERMAL && u.quality.y < 1;
+    const bool clouds = vapor_ && !untouched && !sim_->settings().small && viewMode_ == VIEW_THERMAL;
+    // The way through the cloud ends at the balls, so they are drawn even where nothing of them is left to see.
+    if (clouds) u.quality.y = std::min(u.quality.y, 0.999f);
     const bool flares = shocks || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
+    u.lamps.z = float(tumble_);
     if (clouds) {
         u.vapor = {1.0f, kVaporDense, kVaporDust, 0.0f};
         swirls(shownTime(), u.swirl);

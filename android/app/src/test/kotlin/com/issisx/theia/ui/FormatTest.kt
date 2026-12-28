@@ -21,6 +21,14 @@ class FormatTest {
     }
 
     @Test
+    fun aSlowRunShowsItsSeconds() {
+        assertEquals("running", runningText(1.5, 0.2))
+        assertEquals("running", runningText(0.0, 0.0))
+        assertEquals("and 36 seconds", runningText(0.51, 0.003))
+        assertEquals("and 0 seconds", runningText(0.5, 0.003))
+    }
+
+    @Test
     fun aDayIsShortWhenThePlanetTurnsFast() {
         assertEquals("none", dayText(0f))
         assertEquals("48 h", dayText(0.5f))

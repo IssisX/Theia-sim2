@@ -6,6 +6,7 @@
 #include "front.glsl"
 #include "shock.glsl"
 #include "world.glsl"
+#include "vapor.glsl"
 #define NET_BINDING 9
 #define KNOT_BINDING 10
 #define CORNER_BINDING 11
@@ -35,8 +36,10 @@ void main() {
     bool gone = z < fr.range.x || (cutOpen() && aboveCut(p.posH.xyz) > 0.0) || float(hashId(id) >> 24) >= keep * 256.0;
     // Whole crust is no glow. It only becomes one when the planets themselves fade.
     float share = 1.0, sound;
+    if (fr.vapor.x > 0.0) share -= vaporShare(l.rho, l.tempK) * vaporReach(p.posH.xyz - fr.planet.xyz);  // the cloud shows it
+    gone = gone || share <= 0.0;
     if (!gone && (fr.mode.y & LOOK_WORLDS) != 0u && fr.quality.y < 1.0 && underSkin(id, p, sound)) {
-        share = smoothstep(0.5, 1.0, fr.quality.y);
+        share *= smoothstep(0.5, 1.0, fr.quality.y);
         gone = share <= 0.0;
     }
     if (gone) {
@@ -81,9 +84,10 @@ void main() {
     float loose = (1.0 - smoothstep(0.01, 0.045, l.rho)) * (1.0 - smoothstep(3600.0, 5000.0, l.tempK));
     float radius = 2.0 * h, tau = kappa * column;
     if (loose > 0.0) {
-        float ball = ballRadius(0.0, l.iron);
+        // The further it all dissolves, the wider and fainter, or drops would be the only hard things left.
+        float wide = 1.0 + 3.0 * fr.quality.y * fr.quality.y, ball = ballRadius(0.0, l.iron) * wide;
         radius *= pow(ball / radius, loose);
-        tau *= pow(4.0 / tau, loose);
+        tau *= pow(4.0 / (tau * wide * sqrt(wide)), loose);
         if (mode == VIEW_THERMAL) albedo = mix(albedo, vec3(0.034, 0.027, 0.023), loose);  // cold slag stays visible
     }
 
@@ -98,7 +102,7 @@ void main() {
 
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
     vNormal = vec4(vec3(dot(n, fr.camRight.xyz), dot(n, fr.camUp.xyz), -dot(n, fr.camForward.xyz)) * (1.0 - loose),
-                   max(smoothstep(0.06, 0.3, l.surface) * condensed, loose));
+                   max(smoothstep(0.06, 0.3, l.surface) * condensed, loose * (1.0 - fr.quality.y)));
     vEmission = vec4(emission, tau);
     vAlbedo = vec4(albedo, z);
     vec3 world = p.posH.xyz + (fr.camRight.xyz * vUv.x + fr.camUp.xyz * vUv.y) * grown;

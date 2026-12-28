@@ -27,6 +27,12 @@ internal fun formatHours(hours: Double): String {
     return "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
 }
 
+/** Under the clock. Where a minute on it takes longer than a second, its seconds show that it does not stand still. */
+internal fun runningText(hours: Double, rate: Double): String {
+    if (rate <= 0 || rate > 1.0 / 60 || !hours.isFinite()) return "running"
+    return "and ${floor(hours.coerceAtLeast(0.0) * 3600 + 1e-4).toLong() % 60} seconds"
+}
+
 /** A speed as "37,800 mph", with the three digits that count. */
 internal fun speedText(kms: Float): String = "${mph(kms * MPH_PER_KMS)} mph"
 

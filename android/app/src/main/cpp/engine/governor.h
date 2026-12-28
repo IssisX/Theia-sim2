@@ -2,6 +2,7 @@
 // budget per frame and a render resolution. Pure logic, no GPU or clock access.
 #pragma once
 #include <cstdint>
+#include <limits>
 
 namespace theia {
 
@@ -21,13 +22,17 @@ public:
         float displayHz = 120;
         int thermalStatus = 0;
         double share = 1;        // of the GPU time that may be used at all
+        bool behind = false;     // physics cannot keep up with the pace asked for
+        bool hand = false;       // on the scene: pictures follow it at once, whatever that costs
+        // How fast things move over the display, in dots per second.
+        double stir = std::numeric_limits<double>::infinity();
     };
     struct Plan {
         float targetFps = 60;
         double solverMs = 8;     // GPU milliseconds per frame for physics
         float renderScale = 1.0f;  // for planets and balls
         float glowScale = 1.0f;    // for everything that is blurry
-        float duty = 1;          // share of the full solver budget that heat leaves
+        float duty = 1;          // share of the GPU time that heat leaves, for pictures and physics
         bool halt = false;       // too hot to simulate at all
     };
 
@@ -42,6 +47,8 @@ private:
     int scale_ = 5;
     double heavy_ = 0, light_ = 0;  // seconds spent over / under the drawing budget
     double sinceChange_ = 0;
+    float rate_ = 60;    // pictures per second that leave physics its share
+    double fewer_ = 0;   // seconds for which fewer would have done
 };
 
 }  // namespace theia

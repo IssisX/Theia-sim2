@@ -58,7 +58,7 @@ void main() {
     vec4 q = normalize(vec4(dice & 255u, (dice >> 8) & 255u, (dice >> 16) & 255u, dice >> 24) / 127.5 - 0.998);
     if (free > 0.5) {
         uint other = hashId(dice);
-        float half_ = 0.5 * fr.range.w * (1.0 + 5.0 * float(other & 255u) / 255.0);
+        float half_ = 3.14159265 * fr.lamps.z * float(8u + (other & 255u) % 40u);  // whole turns, so that it closes
         vec3 axis = normalize(vec3((other >> 8) & 255u, (other >> 16) & 255u, other >> 24) / 127.5 - 0.998);
         q = then(q, vec4(axis * sin(half_), cos(half_)));
     }
