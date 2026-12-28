@@ -61,7 +61,9 @@ TEST("cooling/at the real rate it does not drown in rounding") {
 
 TEST("cooling/ledger over many steps") {
     for (const bool rock : {false, true}) {
-        const Run off = run(0.0f, 15, rock), on = run(500.0f, 15, rock);
+        // Two runs sort their particles differently and so are pulled a little differently, which alone moves their
+        // energies 1e-5 apart. What is radiated has to stand well above that.
+        const Run off = run(0.0f, 15, rock), on = run(5000.0f, 15, rock);
         CHECK(off.st.radiated <= 0.0f);
         CHECK(on.st.radiated > off.st.radiated);
         // Over many steps the runs' dynamics differ (cooler gas does less work), so internal energy
