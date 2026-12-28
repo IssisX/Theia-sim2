@@ -40,6 +40,7 @@ import com.issisx.theia.model.LabResult
 import com.issisx.theia.model.LabState
 import com.issisx.theia.model.LabWait
 import com.issisx.theia.model.NightLab
+import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.holdsBack
 import kotlin.math.roundToInt
 
@@ -51,6 +52,7 @@ internal fun LabScreen(screen: Screen, modifier: Modifier, upperHalfOnly: Boolea
     val memory = screen.memory
     val safeArea = screen.safeArea
     val results = remember(lab.crashes, state.params) { NightLab.map(lab.crashes, state.params) }
+    val escapeKms = labEscapeKms(state)
     Box(modifier.background(Ink.black), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier
@@ -71,7 +73,7 @@ internal fun LabScreen(screen: Screen, modifier: Modifier, upperHalfOnly: Boolea
                 if (lab.running == null) {
                     Txt(pickText(results), size = 14.sp, weight = FontWeight.SemiBold)
                 }
-                LabMap(results, lab, memory.labCell, state.preview.escapeKms) { cell ->
+                LabMap(results, lab, memory.labCell, escapeKms) { cell ->
                     memory.labCell = if (lab.running == null) {
                         screen.actions.markLabCell(cell)
                         cell.takeIf { it !in lab.marked }
@@ -82,7 +84,11 @@ internal fun LabScreen(screen: Screen, modifier: Modifier, upperHalfOnly: Boolea
                 if (results.isNotEmpty()) Key(results.values)
                 Hairline()
                 Control(lab, results, screen)
-                Txt("Both planets are as in Setup: ${worldText(state.params)}. Other planets get a map of their own.", size = 11.sp, color = Ink.soft)
+                Txt(
+                    (if (state.params.small) "Here it is always Earth and Theia, with the shares from Setup: " else "Both planets are as in Setup: ") +
+                        "${worldText(state.params)}. Other planets get a map of their own.",
+                    size = 11.sp, color = Ink.soft,
+                )
             }
         }
     }
@@ -188,12 +194,15 @@ private fun Key(results: Collection<LabResult>) {
     }
 }
 
+/** The speeds in Setup are those of small worlds while the lab still speaks of Earth and Theia: then it is not known. */
+private fun labEscapeKms(state: SimUiState): Float = if (state.params.small) 0f else state.preview.escapeKms
+
 /** What came of one square, and the way to watch that crash with all particles. */
 @Composable
 private fun CellDetails(cell: LabCell, result: LabResult?, screen: Screen) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Txt("${angleText(cell.angleDeg)} at ${ratioText(cell.velocity, screen.state.preview.escapeKms)}", size = 13.sp, weight = FontWeight.SemiBold)
+            Txt("${angleText(cell.angleDeg)} at ${ratioText(cell.velocity, labEscapeKms(screen.state))}", size = 13.sp, weight = FontWeight.SemiBold)
             Txt(result?.let(::resultText) ?: "Not run yet", size = 12.sp, color = Ink.soft)
         }
         ReplaceButton(

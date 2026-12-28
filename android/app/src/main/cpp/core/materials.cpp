@@ -6,8 +6,8 @@ namespace theia {
 namespace {
 
 Material fromSi(double rho0, double a, double b, double A, double B, double u0, double uiv, double ucv,
-                double cv, double cvVapor, double mixSpanK, double meltT0, double meltP0, double meltExp) {
-    using namespace units;
+                double cv, double cvVapor, double mixSpanK, double meltT0, double meltP0, double meltExp, double scale) {
+    const double kDensityKgM3 = units::kDensityKgM3, kPressurePa = units::kPressurePa * scale, kEnergyJkg = units::kEnergyJkg * scale;
     Material m{};
     m.rho0 = float(rho0 / kDensityKgM3);
     m.a = float(a);
@@ -28,16 +28,17 @@ Material fromSi(double rho0, double a, double b, double A, double B, double u0, 
     return m;
 }
 
-MaterialSet build() {
+MaterialSet build(const units::Unit& unit) {
     MaterialSet s;
+    const double scale = unit.energy();
     // The vapor heat capacities are effective values: they fold in dissociation and ionization,
     // which absorb most of the energy above ~5000 K. Tillotson pressure does not depend on them.
     // Olivine: Marinova et al. (2011), Icarus 211. Melting: peridotite solidus, Monteux et al. (2016).
     s.mat[kSilicate] = fromSi(3500, 0.5, 1.4, 1.31e11, 4.9e10, 5.5e8, 4.5e6, 1.45e7,
-                              1200, 1600, 1500, 1661.2, 1.336e9, 1.0 / 7.437);
+                              1200, 1600, 1500, 1661.2, 1.336e9, 1.0 / 7.437, scale);
     // Iron: Benz & Asphaug (1999) / Tillotson (1962). Melting: Simon-Glatzel fit.
     s.mat[kIron] = fromSi(7800, 0.5, 1.5, 1.28e11, 1.05e11, 9.5e6, 2.4e6, 8.67e6,
-                          600, 800, 1200, 1811, 2.739e10, 1.0 / 2.38);
+                          600, 800, 1200, 1811, 2.739e10, 1.0 / 2.38, scale);
 
     // Cold curve: du = P(rho, u) / rho^2 drho, starting from u = 0 at the reference density.
     for (int m = 0; m < 2; ++m) {
@@ -74,9 +75,9 @@ float MaterialSet::coldEnergy(int m, float rho) const {
     return cold[m][i] + (cold[m][i + 1] - cold[m][i]) * f;
 }
 
-const MaterialSet& materials() {
-    static const MaterialSet set = build();
-    return set;
+const MaterialSet& materials(bool small) {
+    static const MaterialSet usual = build({}), inSmall = build({units::kSmallLength});
+    return small ? inSmall : usual;
 }
 
 }  // namespace theia

@@ -31,10 +31,10 @@ object NightLab {
     fun plan(marked: Set<LabCell>, done: Map<LabCell, LabResult>): List<LabCell> =
         order.filter { it in marked }.ifEmpty { order.filter { it !in done } }.ifEmpty { order }
 
-    /** Always with the same engine, so that one map holds all crashes of a world. */
+    /** Always with the same engine, so that one map holds all crashes of a world, and always of Earth and Theia. */
     fun params(world: ImpactParams, cell: LabCell, round: Int) = world.copy(
         angleDeg = cell.angleDeg, velocity = cell.velocity, custom = null, particles = PARTICLES, seed = world.seed + round,
-        shockEngine = false,
+        shockEngine = false, small = false,
     )
 
     /** The results for planets like those of [world], by cell. */
@@ -59,7 +59,7 @@ object NightLab {
 
     /** What has become of Theia, from the bodies there are after the crash. */
     fun fate(bodies: List<Body>, params: ImpactParams): Fate {
-        val theia = params.massRatio * BOTH_LUNAR
+        val theia = params.massRatio * params.bothLunar
         val rest = bodies.filter { it.kind != BodyKind.EARTH }.maxByOrNull { it.massLunar }
         return when {
             rest == null || rest.massLunar < theia / 2 -> Fate.BROKEN
@@ -68,9 +68,6 @@ object NightLab {
             else -> Fate.BROKEN  // a whole moon, and counted as one
         }
     }
-
-    /** Mass of Earth and Theia together. */
-    private const val BOTH_LUNAR = 82.9
 
     /** An orbit that comes as close as this to Earth's center, in Earth radii, ends in Earth. */
     private const val GRAZING = 2.0

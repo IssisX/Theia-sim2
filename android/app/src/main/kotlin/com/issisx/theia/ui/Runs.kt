@@ -208,7 +208,7 @@ private fun RunDetails(run: Experiment, picked: Boolean, screen: Screen) {
     Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
         Txt("${paramsSummary(run.params)}, ${particleLabel(run.particles)} particles", size = 11.sp, color = Ink.soft)
         Txt(
-            "Disk ${formatMass(run.outcome.diskMassLunar)} Moons, escaping ${formatPercent(run.outcome.escapingPct)}, " +
+            "Disk ${massWithUnit(run.outcome.diskMassLunar, run.params)}, escaping ${formatPercent(run.outcome.escapingPct)}, " +
                 "after ${formatHours(run.hours)}",
             size = 11.sp,
         )

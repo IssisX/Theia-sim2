@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.AlbumState
 import com.issisx.theia.model.Body
 import com.issisx.theia.model.BodyKind
+import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.Telemetry
 
 internal class Stat(val label: String, val value: String, val color: Color = Ink.text)
@@ -39,8 +41,8 @@ private fun drifts(t: Telemetry) = listOf("Energy drift" to t.energyDriftPct, "S
 @Composable
 internal fun DataPage(screen: Screen) {
     val t = screen.state.telemetry
-    val (seed, disk, escaping) = results(t)
-    Big(screen, "Moon seed, in Moons", seed.value, First, seed.color)
+    val (seed, disk, escaping) = results(screen.state)
+    Big(screen, if (screen.state.params.small) seed.label else "Moon seed, in Moons", seed.value, First, seed.color)
     if (screen.low) {
         Row {
             for (stat in listOf(disk, escaping)) Box(Modifier.weight(1f)) { Big(screen, stat.label, stat.value, Third, stat.color) }
@@ -74,11 +76,14 @@ internal fun albumText(album: AlbumState) = when {
 }
 
 /** The three numbers a run is about, in Moon masses and in percent of everything. */
-internal fun results(t: Telemetry) = listOf(
-    Stat("Moon seed", formatMass(t.moonSeedMassLunar), Ink.cyan),
-    Stat("Disk, in Moons", formatMass(t.diskMassLunar)),
-    Stat("Escaping", formatPercent(t.escapingPct), Ink.blue),
-)
+internal fun results(state: SimUiState): List<Stat> {
+    val (t, p) = state.telemetry to state.params
+    return listOf(
+        Stat("Moon seed", massText(t.moonSeedMassLunar, p), Ink.cyan),
+        Stat(if (p.small) "Disk" else "Disk, in Moons", massText(t.diskMassLunar, p)),
+        Stat("Escaping", formatPercent(t.escapingPct), Ink.blue),
+    )
+}
 
 private fun rock(t: Telemetry) = listOf(
     Stat("Hottest", "${formatCount(t.peakTempK.toLong())} K"),
@@ -109,14 +114,14 @@ private fun BodyList(screen: Screen) {
     val bodies = screen.state.bodies
     val trackedId = screen.state.trackedId
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Heading("Bodies, in Moons", trailing = "Tap to follow")
+        Heading(if (screen.state.params.small) "Bodies" else "Bodies, in Moons", trailing = "Tap to follow")
         OpeningList(
             bodies, 1, bodies.firstOrNull { it.id == trackedId },
             cell = { body, modifier ->
                 val tracked = body.id == trackedId
-                BodyRow(body, tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
+                BodyRow(body, massText(body.massLunar, screen.state.params), tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
             },
-            more = { Box(Modifier.padding(start = 14.dp, bottom = 4.dp)) { Facts(screen, details(it)) } },
+            more = { Box(Modifier.padding(start = 14.dp, bottom = 4.dp)) { Facts(screen, details(it, screen.state.params)) } },
         )
     }
 }
@@ -133,7 +138,7 @@ private fun HitList(screen: Screen) {
 }
 
 @Composable
-private fun BodyRow(body: Body, tracked: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun BodyRow(body: Body, mass: String, tracked: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
@@ -148,17 +153,17 @@ private fun BodyRow(body: Body, tracked: Boolean, modifier: Modifier, onClick: (
     ) {
         Canvas(Modifier.size(8.dp)) { drawCircle(kindColor(body.kind)) }
         Txt(body.name, Modifier.weight(1f).padding(horizontal = 6.dp), color = if (tracked) Ink.amber else Ink.text, maxLines = 1, shadow = true)
-        Txt(formatMass(body.massLunar), size = 13.sp, color = if (tracked) Ink.amber else Ink.text, weight = FontWeight.Medium, maxLines = 1, shadow = true)
+        Txt(mass, size = 13.sp, color = if (tracked) Ink.amber else Ink.text, weight = FontWeight.Medium, maxLines = 1, shadow = true)
     }
 }
 
-private fun details(body: Body): List<Stat> = buildList {
+private fun details(body: Body, params: ImpactParams): List<Stat> = buildList {
     add(Stat("Kind", kindName(body.kind)))
     add(Stat("Iron", formatPercent(body.ironPct), Ink.cyan))
     if (body.kind != BodyKind.EARTH) {
         val bound = body.semiMajorAxis > 0 && body.eccentricity < 1
-        add(Stat("Distance", "${fixed(body.distance, 1)} R⊕"))
-        add(Stat("Orbit size", if (bound) "${fixed(body.semiMajorAxis, 1)} R⊕" else "—"))
+        add(Stat("Distance", distanceText(body.distance, params)))
+        add(Stat("Orbit size", if (bound) distanceText(body.semiMajorAxis, params) else "—"))
         add(Stat("Eccentricity", fixed(body.eccentricity, 2)))
         add(Stat("Period", formatPeriod(body.periodHours), if (body.periodHours.isInfinite()) Ink.blue else Ink.text))
     }

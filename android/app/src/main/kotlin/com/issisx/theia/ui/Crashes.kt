@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Leaves
 import com.issisx.theia.model.PRESETS
+import com.issisx.theia.model.Preset
 import com.issisx.theia.model.moonZone
 import kotlin.math.PI
 import kotlin.math.cbrt
@@ -49,15 +50,21 @@ internal fun Crashes(screen: Screen) {
         screen.actions.setParams(it.calculatedLike(params))
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        val pick: @Composable (Preset, Modifier) -> Unit = { preset, modifier ->
+            Pick(preset.name, preset.outcome(params.realRock), preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
+        }
+        val (small, earthSize) = PRESETS.partition { it.params.small }
         Title("Pick what comes out")
-        ChoiceGrid(PRESETS + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
+        ChoiceGrid(earthSize + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
             if (preset != null) {
-                Pick(preset.name, preset.outcome(params.realRock), preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
+                pick(preset, modifier)
             } else {
                 val own = screen.state.own
                 Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let(::take) }) { HitPicture(own ?: params) }
             }
         }
+        Txt("Two small, cold worlds", size = 12.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        ChoiceGrid(small, columnsForWords(2), gap = 3.dp) { preset, modifier -> pick(preset, modifier) }
         val picked = PRESETS.find { it.fits(params) }
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(if (picked != null) "In tests" else "My own", size = 11.sp, color = Ink.amber, maxLines = 1, shadow = true)
@@ -71,6 +78,7 @@ internal fun Crashes(screen: Screen) {
 internal fun ownText(own: ImpactParams?): String = when {
     own == null -> "Move a slider"
     own.custom != null -> "Aimed by hand"
+    own.small -> "Two small, cold worlds"
     moonZone(own)?.holds(own.angleDeg, own.velocity) == true -> "In the Moon range"
     else -> "Outside the Moon range"
 }
@@ -131,11 +139,11 @@ private fun HitPicture(params: ImpactParams) = Canvas(Modifier.size(30.dp, 26.dp
     val theia = earth + Offset(cos(angle), -sin(angle)) * (r * (1 + theiaSize))
     val tail = theia + Offset(r * (theiaSize + 0.6f * params.velocity), 0f)
     drawLine(Ink.amber, theia, tail, 1.5.dp.toPx(), StrokeCap.Round)
-    drawCircle(EARTH, r, earth)
+    drawCircle(if (params.small) COLD else EARTH, r, earth)
     drawCircle(THEIA, r * theiaSize, theia)
 }
 
-/** Earth and what is left around it. Not to scale: it has to be told apart at a glance. */
+/** Earth, or the bigger of two small worlds, and what is left around it. Not to scale: it has to be told apart at a glance. */
 @Composable
 private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
     val earth = Offset(size.width * 0.42f, size.height * 0.5f)
@@ -148,7 +156,11 @@ private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
         drawOval(Ink.moon.copy(alpha = alpha), earth - Offset(r * 2f, r * 0.85f), Size(r * 4f, r * 1.7f), style = Stroke(width.dp.toPx()))
     val body = if (leaves == Leaves.NOTHING) r * 1.25f else r
     if (leaves == Leaves.RING) ring(0.9f, 2f)
-    drawCircle(EARTH, body, earth)
+    if (leaves == Leaves.TORN) {
+        val way = Size(17.dp.toPx(), 12.dp.toPx())
+        drawArc(Ink.amber, -150f, 130f, false, earth + Offset(0f, -way.height / 2), way, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
+    }
+    drawCircle(if (leaves == Leaves.STUCK || leaves == Leaves.TORN) COLD else EARTH, body, earth)
     when (leaves) {
         Leaves.MOON -> moon(28f, 12.5f, 3.8f)
         Leaves.MOONS -> for (k in 0..4) moon(72f * k + 25f, 9f + 1.2f * (k * 2 % 3), if (k % 2 == 0) 2.2f else 1.6f)
@@ -162,8 +174,14 @@ private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
         Leaves.NOTHING -> drawCircle(THEIA, r * 0.55f, earth)
         Leaves.SPRAY -> for (k in 0..5) moon(-40f + 16f * k, 8.5f + 1.8f * (k * 2 % 5), 0.9f, THEIA)
         Leaves.SWARM -> for (k in 0..6) moon(51f * k + 10f, 8.5f + 0.9f * (k * 3 % 4), if (k % 3 == 0) 1.8f else 1.1f)
+        Leaves.STUCK -> moon(35f, 7.6f, 3.6f, THEIA)
+        Leaves.TORN -> {
+            moon(18f, 14f, 3.6f, THEIA)
+            for (k in 0..2) moon(14f - 6f * k, 9.6f - 1.4f * k, 0.8f, THEIA)
+        }
     }
 }
 
 private val EARTH = Color(0xFF5E8296)
+private val COLD = Color(0xFF8E857A)
 private val THEIA = Color(0xFFC97B3C)

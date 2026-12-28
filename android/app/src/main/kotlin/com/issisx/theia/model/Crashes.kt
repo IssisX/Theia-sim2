@@ -1,7 +1,7 @@
 package com.issisx.theia.model
 
-/** What a crash leaves around Earth, for the small picture in front of its name. */
-enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM }
+/** What a crash leaves around Earth, or of two small worlds, for the small picture in front of its name. */
+enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM, STUCK, TORN }
 
 /**
  * A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, how it begins, and what
@@ -18,8 +18,8 @@ data class Preset(
 
 /**
  * Named after what comes out, so that the sliders need not be understood to get there. The words under each say what tests
- * of it came to. Few particles gather in fewer and larger lumps than many, and earlier, so what is said of moons and rings
- * comes from crashes of 40,000 particles.
+ * of it came to. Few particles gather in fewer and larger lumps than many, and earlier, so what is said of moons, rings and
+ * small worlds comes from crashes of 40,000 particles.
  */
 val PRESETS = listOf(
     Preset("One big moon", Leaves.MOON, "One, heavier than our Moon", 9, ImpactParams(), "One, lighter than our Moon"),
@@ -29,6 +29,8 @@ val PRESETS = listOf(
     Preset("Swallowed up", Leaves.NOTHING, "Next to nothing in orbit", 3, ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
     Preset("Small and fast", Leaves.SPRAY, "Rock flies off, no Moon", 3, ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
     Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", 12, ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f), "Nearly 4 Moons of rock in orbit"),
+    Preset("Stuck", Leaves.STUCK, "Two worlds turn as one", 3, ImpactParams(angleDeg = 45f, velocity = 1.0f, massRatio = 0.2f, small = true)),
+    Preset("Torn off", Leaves.TORN, "Comes back 4 hours later", 3, ImpactParams(angleDeg = 60f, velocity = 1.0f, massRatio = 0.2f, small = true)),
 )
 
 /** The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own. */
@@ -82,6 +84,7 @@ private const val HEAVY = 0.25f
  * a Moon's mass; other angles and speeds were tried for the light Theia only, so it is no forecast.
  */
 fun noRangeBecause(params: ImpactParams): String? = when {
+    params.small -> "No Moon range for small worlds"
     params.massRatio < MEASURED.first().mass -> "No Moon range at this mass"
     params.massRatio >= HEAVY -> null
     params.earthSpin <= -3f -> "No Moon range at this spin"

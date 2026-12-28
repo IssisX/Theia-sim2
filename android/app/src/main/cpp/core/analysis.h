@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 
+#include "core/materials.h"
 #include "core/orbit.h"
 
 namespace theia {
@@ -58,8 +59,8 @@ struct Analysis {
 
 class ClumpFinder {
 public:
-    // `material` and `mass` describe the particles once per run.
-    void reset(std::span<const uint32_t> material, float particleMass, bool measuredRock = false);
+    // `material` and `mass` describe the particles once per run, `small` the units they come in.
+    void reset(std::span<const uint32_t> material, float particleMass, bool measuredRock = false, bool small = false);
     void analyze(const ParticleFrame& f, Analysis& out);
     // Continues from an earlier snapshot, so clump identities survive a branch.
     void restore(std::span<const uint8_t> membership, std::span<const Clump> clumps);
@@ -69,6 +70,7 @@ private:
     void link(const ParticleFrame& f, float linkLength);
 
     std::vector<uint32_t> material_;
+    const MaterialSet* set_ = &materials();
     float mass_ = 0;
     bool measuredRock_ = false;
     bool separated_ = true;               // impactor has not touched the target yet
@@ -120,6 +122,6 @@ private:
     ImpactEvent pending_;
 };
 
-float particleTempK(uint32_t material, float rho, float u, bool measuredRock);
+float particleTempK(const MaterialSet& set, uint32_t material, float rho, float u, bool measuredRock = false);
 
 }  // namespace theia

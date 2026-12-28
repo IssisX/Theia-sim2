@@ -19,16 +19,16 @@ constexpr double kContactGap = 0.8;  // R_earth; farther out, a vanished clump d
 
 }  // namespace
 
-float particleTempK(uint32_t material, float rho, float u, bool measuredRock) {
+float particleTempK(const MaterialSet& set, uint32_t material, float rho, float u, bool measuredRock) {
     if (measuredRock) return rockStateOf(int(material & 1u), rho, u).tempK;
-    const MaterialSet& set = materials();
     const int m = int(material & 1u);
     return temperatureK(set.mat[size_t(m)], rho, u - set.coldEnergy(m, rho));
 }
 
-void ClumpFinder::reset(std::span<const uint32_t> material, float particleMass, bool measuredRock) {
+void ClumpFinder::reset(std::span<const uint32_t> material, float particleMass, bool measuredRock, bool small) {
     measuredRock_ = measuredRock;
     material_.assign(material.begin(), material.end());
+    set_ = &materials(small);
     mass_ = particleMass;
     separated_ = incoming_ = true;
     prevMembership_.clear();
@@ -60,7 +60,7 @@ uint32_t ClumpFinder::find(uint32_t i) {
 void ClumpFinder::link(const ParticleFrame& f, float linkLength) {
     constexpr uint32_t kNone = ~0u;
     const uint32_t n = uint32_t(f.size());
-    const MaterialSet& set = materials();
+    const MaterialSet& set = *set_;
     const float inv = 1.0f / linkLength, link2 = linkLength * linkLength;
 
     // Neighboring cells land next to each other in the table, which keeps them close in memory.
@@ -135,7 +135,7 @@ void ClumpFinder::link(const ParticleFrame& f, float linkLength) {
 
 void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     const uint32_t n = uint32_t(f.size());
-    const MaterialSet& set = materials();
+    const MaterialSet& set = *set_;
     link(f, 1.75f * std::cbrt(mass_ / set.mat[kSilicate].rho0));
 
     // Collect groups large enough to be meaningful.
@@ -159,7 +159,7 @@ void ClumpFinder::analyze(const ParticleFrame& f, Analysis& out) {
     temps_.resize(n);
     double totalMass = 0;
     for (uint32_t i = 0; i < n; ++i) {
-        temps_[i] = particleTempK(material_[i], f.rho[i], f.u[i], measuredRock_);
+        temps_[i] = particleTempK(set, material_[i], f.rho[i], f.u[i], measuredRock_);
         totalMass += mass_;
         const uint8_t slot = cellOf_[i] != ~0u ? slotOf[find(i)] : 0;
         out.membership[i] = slot;

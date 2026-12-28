@@ -91,6 +91,9 @@ void main() {
     EosResult e = evalTillotson(m, rho, u);
     float uTh = u - uCold;
     float tempK = temperatureK(m, rho, uTh);
+    // Sound is faster in rock that also resists a change of shape by its shear modulus, pc.v0.x, see sim_hydro.glsl.
+    if (pc.v0.x > 0.0 && mat == 0u && tempK < meltingK(m, e.pressure))
+        e.soundSpeed = sqrt(e.soundSpeed * e.soundSpeed + 4.0 / 3.0 * pc.v0.x / max(rho, m.rho0));
     uint phase = phaseOf(m, rho, uTh, tempK, e.pressure);
 #endif
     float push = e.pressure / (omega * rho * rho);

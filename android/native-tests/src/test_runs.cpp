@@ -9,6 +9,7 @@
 #include "check.h"
 #include "core/checksum.h"
 #include "core/run_file.h"
+#include "core/snapshot.h"
 
 using namespace theia;
 namespace fs = std::filesystem;
@@ -30,11 +31,12 @@ struct Folder {
 };
 
 // Every value differs from every other, so that a mix-up shows.
-SavedRun example(size_t moments) {
+SavedRun example(size_t moments, bool small = false) {
     float next = 0.123f;
     auto v = [&] { return next += 1.0f; };
     SavedRun r;
     r.params = {v(), v(), v(), v(), v(), v(), v(), v(), 0xFEDCBA9876543210u, kParticles, true, {v(), v(), v()}, {v(), v(), v()}, true, true};
+    if (small) r.params.totalMass = kSmallMass;
     r.baseEnergy = -1.0 / 3;
     r.energyScale = v();
     r.angularScale = v();
@@ -49,6 +51,7 @@ SavedRun example(size_t moments) {
                    {ImpactEvent::Type::Recollision, 1.5, v(), v(), {v(), v(), v()}}};
     for (int i = 0; i < 3; ++i) r.blasts.push_back({v(), v(), {v(), v(), v()}, v()});
     for (uint32_t i = 0; i < kParticles; ++i) r.materials.push_back(i % 4);
+    const size_t words = size_t(kParticles) * snapshotWords(small);
     for (size_t i = 0; i < moments; ++i) {
         Snapshot s;
         s.time = 0.1 * double(i) + 1e-9;
@@ -56,8 +59,8 @@ SavedRun example(size_t moments) {
         s.fronts = Fronts(i % 3);
         s.watch = {v(), v(), i % 2 == 0, uint32_t(i), {v(), v(), {v(), v(), v()}, v()}};
         s.analyzed = true;
-        s.words.reset(new uint32_t[kWords]);
-        for (size_t k = 0; k < kWords; ++k) s.words[k] = uint32_t(k * 2654435761u + i);
+        s.words.reset(new uint32_t[words]);
+        for (size_t k = 0; k < words; ++k) s.words[k] = uint32_t(k * 2654435761u + i);
         auto* state = reinterpret_cast<float*>(&s.state);
         for (size_t k = 0; k < sizeof s.state / 4; ++k) state[k] = v();
         s.state.step = 123456789 + uint32_t(i);
@@ -99,7 +102,9 @@ bool same(const Blast& a, const Blast& b) {
 bool same(const BlastWatch::Mark& a, const BlastWatch::Mark& b) {
     return a.time == b.time && a.least == b.least && a.rising == b.rising && a.count == b.count && same(a.last, b.last);
 }
-bool sameWords(const Snapshot& a, const Snapshot& b) { return std::memcmp(a.words.get(), b.words.get(), kWords * 4) == 0; }
+bool sameWords(const Snapshot& a, const Snapshot& b, size_t words = kWords) {
+    return std::memcmp(a.words.get(), b.words.get(), words * 4) == 0;
+}
 
 }  // namespace
 
@@ -156,6 +161,41 @@ TEST("runs/a file gives back every value and every particle, even after it was d
         CHECK(sameWords(r[i], a.moments[i]) && (i == 0 || r[i].serial > r[i - 1].serial));
     }
     CHECK(r[20].serial > r[19].serial && r[20].words[5] == 7);
+}
+
+TEST("runs/moments of small worlds bring the stress in their rock along") {
+    const Folder folder;
+    std::atomic<float> progress;
+    constexpr size_t kAll = size_t(kParticles) * snapshotWords(true);
+    static_assert(kAll > kWords);
+    const SavedRun a = example(5, true);
+    CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
+    SavedRun b;
+    CHECK(readRun(folder.file(), b) == RunFile::Ok);
+    CHECK(b.params.small() && b.moments.size() == 5);
+    Recorder r;
+    r.reset(kParticles, {64 * kAll * 4, folder.path.string(), 200 * kAll * 4}, b.interval, snapshotWords(true));
+    r.adopt(b.moments);
+    b.moments.clear();
+    const std::vector<uint32_t> seen(kWords, 7), stress(kAll - kWords, 9);
+    r.append(5.0, {}, seen.data(), {}, stress.data());
+    CHECK(r.size() == 6);
+    for (size_t i = 0; i < r.size(); ++i) {
+        r.rest(r[i]);
+        r.prefetch(i);
+        if (i < 5) CHECK(sameWords(r[i], a.moments[i], kAll));
+    }
+    CHECK(r[5].words[0] == 7 && r[5].words[kWords - 1] == 7 && r[5].words[kWords] == 9 && r[5].words[kAll - 1] == 9);
+
+    // Moments of the other length are no moments of these worlds, even where both fill as many pages.
+    for (const bool small : {false, true}) {
+        CHECK(writeRun(folder.file(), example(2, small), progress) == RunFile::Ok);
+        std::fstream file(folder.file(), std::ios::binary | std::ios::in | std::ios::out);
+        const uint32_t other = snapshotWords(!small);
+        file.seekp(16).write(reinterpret_cast<const char*>(&other), 4);
+        file.close();
+        CHECK(readRun(folder.file(), b) == RunFile::Unreadable);
+    }
 }
 
 TEST("runs/after a file was opened, going back into a hit counts it as before") {

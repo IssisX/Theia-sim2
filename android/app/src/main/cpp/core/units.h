@@ -15,6 +15,18 @@ constexpr double kStefanBoltzmann = 5.670374e-8;
 constexpr double kLunarMass = 0.0123;               // in M_earth
 constexpr double kEarthMoonAngMom = 0.1162946847;   // 3.5e34 kg m^2/s in code units
 
+// Small worlds are calculated in units of their own, so that they fill what is laid out for planets like Earth: the grid,
+// the camera, the shadows and all limits. Lengths and speeds shrink alike. Density, time and G stay the same with that,
+// and to the solver a small world is a planet of much stiffer matter.
+constexpr double kMile = 1609.344 / kEarthRadiusM;  // in R_earth
+constexpr double kSmallLength = 500 * kMile;
+struct Unit {
+    double length = 1;                                           // R_earth, and times kVelocityMs
+    constexpr double mass() const { return length * length * length; }  // M_earth
+    constexpr double energy() const { return length * length; }  // per mass, times kEnergyJkg. Pressures go with it
+    constexpr double spin() const { return mass() * energy(); }  // angular momentum
+};
+
 constexpr double hours(double t) { return t * kTimeS / 3600.0; }
 constexpr double fromHours(double h) { return h * 3600.0 / kTimeS; }
 constexpr double kms(double v) { return v * kVelocityMs / 1000.0; }

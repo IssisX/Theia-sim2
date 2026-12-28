@@ -12,11 +12,12 @@ internal object Legends {
     private const val RAMP_KELVIN = 16_000f
     private const val RAMP_KMS = 1.6f * 7.9098f
 
-    private val bands = ViewMode.entries.associateWith { mode -> lazy { build(mode) } }
+    private val usual = ViewMode.entries.associateWith { mode -> lazy { build(mode, small = false) } }
+    private val forSmall = ViewMode.entries.associateWith { mode -> lazy { build(mode, small = true) } }
 
-    fun of(mode: ViewMode): List<LegendBand> = bands.getValue(mode).value
+    fun of(mode: ViewMode, small: Boolean): List<LegendBand> = (if (small) forSmall else usual).getValue(mode).value
 
-    private fun build(mode: ViewMode): List<LegendBand> = when (mode) {
+    private fun build(mode: ViewMode, small: Boolean): List<LegendBand> = when (mode) {
         ViewMode.THERMAL -> {
             // Everything hotter is white as well.
             val labels = listOf("0 K", "3,000", "6,000", "9,000 K+")
@@ -25,10 +26,15 @@ internal object Legends {
                 LegendBand("Iron temperature", scale(mode, 9_000f / RAMP_KELVIN, iron = true), labels),
             )
         }
-        ViewMode.VELOCITY ->
-            listOf(LegendBand("Speed", scale(mode, 27_000f / MPH_PER_KMS / RAMP_KMS, iron = false), listOf("0", "9,000", "18,000", "27,000 mph")))
-        ViewMode.MATERIAL ->
-            listOf(LegendBand("Layer", key(mode, 4), listOf("Earth rock", "Earth iron", "Theia rock", "Theia iron")))
+        ViewMode.VELOCITY -> listOf(
+            // The unit of small worlds is 500 miles long instead of an Earth radius of 3,959, and their speeds go with it.
+            if (small) LegendBand("Speed", scale(mode, 3_000f * 3_959 / 500 / MPH_PER_KMS / RAMP_KMS, iron = false), listOf("0", "1,000", "2,000", "3,000 mph"))
+            else LegendBand("Speed", scale(mode, 27_000f / MPH_PER_KMS / RAMP_KMS, iron = false), listOf("0", "9,000", "18,000", "27,000 mph")),
+        )
+        ViewMode.MATERIAL -> {
+            val (one, other) = if (small) "Big" to "Little" else "Earth" to "Theia"
+            listOf(LegendBand("Layer", key(mode, 4), listOf("$one rock", "$one iron", "$other rock", "$other iron")))
+        }
         ViewMode.PHASE -> listOf(
             LegendBand("Phase", key(mode, 5), listOf("Solid", "Liquid", "Boiling", "Vapor", "Supercritical")),
             // The renderer darkens every phase color to 62 % at 300 K.

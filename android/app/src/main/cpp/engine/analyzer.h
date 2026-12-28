@@ -24,9 +24,9 @@ public:
     ~Analyzer();
 
     // Starts a new run. Queued work and unread results of the old one are dropped.
-    void reset(std::vector<uint32_t> material, float particleMass, bool measuredRock);
+    void reset(std::vector<uint32_t> material, float particleMass, bool measuredRock, bool small);
     // Same, but continues the identities found in `from`.
-    void resume(std::vector<uint32_t> material, float particleMass, bool measuredRock, const Snapshot& from);
+    void resume(std::vector<uint32_t> material, float particleMass, bool measuredRock, bool small, const Snapshot& from);
 
     void submit(const Snapshot& s);
     bool poll(Result& out);

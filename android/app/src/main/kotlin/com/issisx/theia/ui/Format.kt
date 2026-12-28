@@ -29,7 +29,7 @@ internal fun formatHours(hours: Double): String {
 /** A speed as "37,800 mph", with the three digits that count. */
 internal fun speedText(kms: Float): String = "${mph(kms * MPH_PER_KMS)} mph"
 
-/** The same number without its unit. */
+/** The same number without its unit, and any other with three digits that count. */
 internal fun mph(value: Float): String {
     if (!value.isFinite()) return "—"
     var step = 1
@@ -97,6 +97,19 @@ internal fun formatMass(lunar: Double): String = when {
     else -> fixed(lunar, 2)
 }
 
+/** Moon masses, but for small worlds the share of both together: next to the Moon they are nothing. */
+internal fun massText(lunar: Double, p: ImpactParams): String =
+    if (p.small) formatPercent(100 * lunar / p.bothLunar) else formatMass(lunar)
+
+/** The same with its unit: "1.62 Moons" or "17 %". */
+internal fun massWithUnit(lunar: Double, p: ImpactParams): String = if (p.small) massText(lunar, p) else "${formatMass(lunar)} Moons"
+
+/** A distance in Earth radii, but for small worlds in miles. */
+internal fun distanceText(earthRadii: Double, p: ImpactParams): String =
+    if (p.small) "${mph((earthRadii * 3958.76).toFloat())} mi" else "${fixed(earthRadii, 1)} R⊕"
+
+internal fun worldsText(p: ImpactParams): String = if (p.small) "small, cold" else "Earth size"
+
 internal fun formatPeriod(hours: Double): String = when {
     hours.isNaN() -> "—"
     hours.isInfinite() -> "unbound"
@@ -120,7 +133,7 @@ internal fun shockShareText(share: ShockShare) = when (share) {
     ShockShare.PART -> "part of it"
 }
 
-internal fun rockText(real: Boolean) = if (real) "real" else "simple"
+internal fun rockText(params: ImpactParams) = if (params.small) "strong" else if (params.realRock) "real" else "simple"
 
 internal fun shareText(fraction: Float) = "${(fraction * 100).roundToInt()} %"
 
@@ -150,12 +163,13 @@ internal fun reachedText(pace: Float): String = "${fixed(pace, if (pace < 0.095f
 
 internal fun paramsSummary(p: ImpactParams): String {
     val approach = if (p.custom != null) "Slingshot" else "${angleText(p.angleDeg)}, ${fixed(p.velocity, 2)} × escape"
-    return "$approach, Theia ${(p.massRatio * 100).roundToInt()} %"
+    return "$approach, ${if (p.small) "little world" else "Theia"} ${shareText(p.massRatio)}"
 }
 
 /** A name for a saved run that is unique among [taken]. */
 internal fun defaultRunName(p: ImpactParams, taken: Collection<String>): String {
-    val base = if (p.custom != null) "Slingshot run" else "${angleText(p.angleDeg)} at ${fixed(p.velocity, 2)}×"
+    val start = if (p.custom != null) "Slingshot run" else "${angleText(p.angleDeg)} at ${fixed(p.velocity, 2)}×"
+    val base = if (p.small) "$start, small worlds" else start
     if (base !in taken) return base
     var n = 2
     while ("$base ($n)" in taken) n++
