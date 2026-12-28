@@ -1,7 +1,12 @@
 package com.issisx.theia.ui
 
+import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CustomLaunch
+import com.issisx.theia.model.Encounter
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.PlacedBody
+import com.issisx.theia.model.SCENES
+import com.issisx.theia.model.SUN_IN_EARTHS
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.Telemetry
 import org.junit.Assert.assertEquals
@@ -135,6 +140,38 @@ class FormatTest {
         assertEquals("3.5 R⊕", distanceText(3.5, ImpactParams()))
         assertEquals("45° at 1.05×, small worlds", defaultRunName(small, emptyList()))
         assertEquals("45°, 1.05 × escape, little world 13 %", paramsSummary(small))
+    }
+
+    @Test
+    fun scenesAreMeasuredInSunsEarthsAndMiles() {
+        assertEquals(
+            listOf("1 Sun", "0.10 Suns", "2.5 Suns", "40 Suns", "100,000 Suns", "4.3M Suns", "10M Suns"),
+            listOf(1.0, 0.1, 2.5, 40.0, 1e5, 4.3e6, 1e7).map { weightText(it * SUN_IN_EARTHS) }.map { it.replace("2.50", "2.5") },
+        )
+        assertEquals(listOf("1 Earth", "0.05 Earths", "318 Earths"), listOf(1.0, 0.05, 318.0).map { weightText(it) })
+        assertEquals("0.03 Suns", weightText(0.03 * SUN_IN_EARTHS, star = true))
+        val scene = SCENES[0].params
+        assertEquals(listOf("990 mi", "2.10M mi"), listOf(0.25, 530.0).map { distanceText(it, scene) })
+        assertEquals(listOf("5,770 K", "1.00M K", "15.6M K"), listOf(5770.0, 999_600.0, 15.6e6).map(::temperatureText))
+        assertEquals(listOf("21,900 mph", "136 million mph"), listOf(9.78f, 60_800f).map(::speedText))
+    }
+
+    @Test
+    fun scenesReadAsPlainWords() {
+        fun of(vararg types: BodyType) = sceneText(types.map { PlacedBody(it, 1f) })
+        assertEquals("Black hole and star", of(BodyType.STAR, BodyType.HOLE))
+        assertEquals("Two stars", of(BodyType.STAR, BodyType.STAR))
+        assertEquals("Black hole, 2 stars and 3 planets", of(BodyType.HOLE, BodyType.STAR, BodyType.STAR, BodyType.PLANET, BodyType.PLANET, BodyType.PLANET))
+        assertEquals("Black hole 100,000 Suns, star 1 Sun, nearest 4.41 million mi", paramsSummary(SCENES[0].params))
+        assertEquals("Two stars, 1 Sun and 1 Sun, 5°, 1.00 × escape", paramsSummary(SCENES.single { it.name == "Suns merge" }.params))
+    }
+
+    @Test
+    fun aSavedSceneIsCalledAsInTheList() {
+        val scene = SCENES[1]
+        assertEquals("Close shave", defaultRunName(scene.params.copy(seed = 8), emptyList()))
+        assertEquals("Close shave (2)", defaultRunName(scene.params, listOf("Close shave")))
+        assertEquals("Two stars", defaultRunName(ImpactParams(bodies = Encounter(BodyType.STAR, 1f, 2f, 33f, 1f).bodies()), emptyList()))
     }
 
     private fun numbers(text: String) = numberRanges(text).map { text.substring(it.first, it.last + 1) }

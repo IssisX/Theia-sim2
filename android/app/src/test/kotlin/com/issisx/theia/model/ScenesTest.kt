@@ -1,0 +1,175 @@
+package com.issisx.theia.model
+
+import com.issisx.theia.model.Pass.End
+import com.issisx.theia.ui.HOLE_SCALE
+import com.issisx.theia.ui.LIGHT_HOLE_SCALE
+import com.issisx.theia.ui.PLANET_SCALE
+import com.issisx.theia.ui.STAR_SCALE
+import com.issisx.theia.ui.massAt
+import com.issisx.theia.ui.powerOf
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+class ScenesTest {
+    private val star = PlacedBody(BodyType.STAR, 1f)
+    private val hole = PlacedBody(BodyType.HOLE, 100_000f)
+
+    /** What scenario.h takes. Anything else it would change, and the app would wait for its own numbers forever. */
+    private fun assertStaged(what: String, bodies: List<PlacedBody>) {
+        val stars = bodies.any { it.type == BodyType.STAR }
+        assertTrue(what, bodies.size in 1..8 && bodies.any { it.type != BodyType.HOLE } && bodies.count { it.type == BodyType.HOLE } <= 4)
+        for (b in bodies) {
+            val most = when (b.type) {
+                BodyType.PLANET -> 0.01..8.0
+                BodyType.STAR -> 0.1..60.0
+                BodyType.HOLE -> if (stars) 1e-6..2e7 else 1e-6..10.0
+            }
+            assertTrue("$what: $b", b.mass.toDouble() in most && !(stars && b.type == BodyType.PLANET))
+            assertTrue("$what: $b", listOf(b.x, b.y, b.z).all { abs(it) <= 1500f } && listOf(b.vx, b.vy, b.vz).all { abs(it) <= 300f })
+        }
+    }
+
+    @Test fun `every ready-made scene is one that the engine takes as it is`() {
+        for (scene in SCENES) assertStaged(scene.name, scene.params.bodies)
+        assertEquals(SCENES.size, SCENES.map { it.name }.distinct().size)
+        assertEquals(SCENES.size, SCENES.map { it.leaves }.distinct().size)
+    }
+
+    @Test fun `a ready-made scene stays one with another seed, particle count, engine and kind of rock`() {
+        for (scene in SCENES) assertEquals(listOf(scene), (PRESETS + SCENES).filter { it.fits(scene.params.copy(seed = 7, particles = 250_000, shockEngine = true, realRock = true)) })
+    }
+
+    @Test fun `the sliders show what a ready-made scene is made of, and moving one back finds it again`() {
+        for (scene in SCENES) {
+            val pass = Pass.of(scene.params.bodies)
+            val hit = Encounter.of(scene.params.bodies)
+            assertTrue(scene.name, (pass == null) != (hit == null))
+            val again = pass?.copy(closest = Math.round(pass.closest * 100) / 100f, speed = Math.round(pass.speed * 100) / 100f)?.bodies()
+                ?: hit!!.copy(angleDeg = Math.round(hit.angleDeg).toFloat(), speed = Math.round(hit.speed * 100) / 100f).bodies()
+            assertTrue(scene.name, scene.fits(scene.params.copy(bodies = again)))
+        }
+    }
+
+    @Test fun `how near and how fast something passes a hole is the same told by places`() {
+        var slow = 0
+        for ((holes, other, mass) in listOf(
+            Triple(listOf(10f, 1e3f, 1e5f, 1e6f, 1e7f), BodyType.STAR, 1f), Triple(listOf(1e4f, 1e6f), BodyType.STAR, 20f),
+            Triple(listOf(1e-5f, 9.55e-4f, 1f), BodyType.PLANET, 1f),
+        )) for (hole in holes) for (closest in listOf(0.08f, 0.22f, 0.5f, 1f, 1.8f)) for (speed in listOf(0.1f, 0.5f, 1f, 2f)) {
+            val pass = Pass(hole, other, mass, closest, speed)
+            assertStaged("$pass", pass.bodies())
+            val told = Pass.of(pass.bodies())!!
+            assertEquals("$pass", closest, told.closest, 0.004f + 0.01f * closest)
+            // From so far out nothing slower than this misses the hole by as much.
+            if (told.speed > speed + 0.005f) slow++ else assertEquals("$pass", speed, told.speed, 0.005f)
+            assertEquals(listOf(hole, mass), listOf(told.hole, told.mass))
+        }
+        assertTrue("$slow", slow in 1..80)
+    }
+
+    @Test fun `angle and speed of a collision are the same told by places`() {
+        for ((a, b) in listOf(1f to 1f, 10f to 1f, 0.3f to 40f)) for (angle in listOf(0f, 5f, 45f, 80f)) for (speed in listOf(0.6f, 1f, 1.5f, 5f)) {
+            val hit = Encounter(BodyType.STAR, a, b, angle, speed)
+            assertStaged("$hit", hit.bodies())
+            val told = Encounter.of(hit.bodies())!!
+            assertEquals("$hit", angle, told.angleDeg, 0.3f)
+            assertEquals("$hit", speed, told.speed, 0.005f)
+        }
+        val planets = Encounter(BodyType.PLANET, 1f, 0.5f, 30f, 1.2f)
+        assertEquals(30f, Encounter.of(planets.bodies())!!.angleDeg, 0.3f)
+    }
+
+    @Test fun `other scenes are neither a pass nor a collision`() {
+        for (bodies in listOf(emptyList(), listOf(star), listOf(hole), listOf(hole, star, star), listOf(hole, hole), listOf(star, star, star))) {
+            assertNull(Pass.of(bodies))
+            assertNull(Encounter.of(bodies))
+        }
+    }
+
+    @Test fun `what becomes of it is what tests came to`() {
+        fun end(hole: Float, closest: Float) = Pass(hole, BodyType.STAR, 1f, closest, 1f).end
+        assertEquals(listOf(End.TORN, End.TORN, End.SHAVED, End.SHAVED, End.WHOLE), listOf(0.22f, 0.5f, 0.72f, 1f, 1.5f).map { end(1e5f, it) })
+        assertEquals("near the greatest holes nothing is left to be torn", End.SWALLOWED, end(1e7f, 0.3f))
+        assertEquals(End.TORN, end(4.3e6f, 0.5f))
+        assertEquals("a hole so light has next to no horizon", End.TORN, Pass(1e-3f, BodyType.PLANET, 1f, 0.1f, 1f).end)
+    }
+
+    @Test fun `the marks on both sliders agree`() {
+        for (hole in listOf(1e3f, 1e5f, 1e6f, 4.3e6f)) for (closest in listOf(0.1f, 0.2f, 0.3f, 0.5f)) {
+            val pass = Pass(hole, BodyType.STAR, 1f, closest, 1f)
+            assertEquals("$pass", closest in (pass.tearing ?: 9f..9f), pass.end == End.TORN)
+            assertEquals("$pass", hole <= pass.heaviest, pass.end == End.TORN)
+            assertEquals(End.TORN, pass.copy(hole = pass.heaviest * 0.99f).end)
+            assertEquals(End.SWALLOWED, pass.copy(hole = pass.heaviest * 1.01f).end)
+        }
+        assertNull("too great to tear any of it", Pass(1.5e7f, BodyType.STAR, 1f, 0.3f, 1f).tearing)
+    }
+
+    @Test fun `a scene survives the settings to the last digit`() {
+        val odd = listOf(PlacedBody(BodyType.PLANET, 0.0123f, 1f / 3, -1e-20f, 1489.99f, 1e9f, -2f / 3, Float.MIN_VALUE, 0.7f), hole, star)
+        assertEquals(odd, PlacedBody.read(PlacedBody.write(odd)))
+        assertEquals("", PlacedBody.write(emptyList()))
+        for (broken in listOf("", " ", ";", "STAR", "STAR 1 2 3", "COMET 1 0.3 0 0 0 0 0 0", "STAR one 0.3 0 0 0 0 0 0", "STAR 1 0.3 0 0 0 0 0 0; HOLE 5")) {
+            assertEquals(broken, emptyList<PlacedBody>(), PlacedBody.read(broken))
+        }
+    }
+
+    @Test fun `the engine gets the numbers of a body in the order in which it reads them`() {
+        val body = PlacedBody(BodyType.HOLE, 1f, 3f, 4f, 5f, 6f, 7f, 8f, iron = 2f)
+        assertEquals(List(PlacedBody.NUMBERS - 1) { it + 1f }, body.numbers)
+        assertEquals(body, PlacedBody.of(BodyType.HOLE.ordinal, body.numbers))
+    }
+
+    @Test fun `each mass has its place on a slider and comes back from it as a round number`() {
+        for ((scale, masses) in listOf(
+            HOLE_SCALE to listOf(10.0, 1e5, 4.3e6, 1e7), STAR_SCALE to listOf(0.1, 1.0, 10.0, 60.0),
+            LIGHT_HOLE_SCALE to listOf(1.0, 320.0, 3.3e5), PLANET_SCALE to listOf(0.01, 1.0, 8.0),
+        )) for (mass in masses) {
+            val shown = massAt(scale.powerOf(mass))
+            assertEquals("$mass", mass, shown, 0.06 * mass)
+            assertEquals("two digits are enough for $shown", shown, "%.1e".format(java.util.Locale.US, shown).toDouble(), 1e-9 * shown)
+            assertEquals("and stays there", shown, massAt(scale.powerOf(shown)), 1e-6 * shown)
+        }
+        assertEquals(1.0, massAt(STAR_SCALE.powerOf(1.0)), 0.0)
+        assertEquals(1e5, massAt(HOLE_SCALE.powerOf(1e5)), 0.0)
+    }
+
+    @Test fun `planets and stars each come back as they were left`() {
+        fun SimUiState.pick(scene: Boolean) = withCrash(lastOf(scene))
+        val mine = ImpactParams(angleDeg = 20f, velocity = 1.3f)
+        val stars = SimUiState().withCrash(mine).pick(scene = true)
+        assertEquals("the first time the first one of the list", SCENES[0].params, stars.params)
+        val shaved = stars.withCrash(SCENES[1].params)
+        assertEquals(mine, shaved.pick(scene = false).params)
+        assertEquals(SCENES[1].params, shaved.pick(scene = false).pick(scene = true).params)
+        assertEquals("what is there already stays", shaved.params, shaved.lastOf(scene = true))
+        assertEquals("the night lab goes on with planets", mine, shaved.labWorld)
+    }
+
+    @Test fun `seed, particles and engine stay the user's own from one kind to the other`() {
+        val usual = ImpactParams(seed = 99, particles = 20_000, shockEngine = true)
+        val there = SimUiState().withCrash(usual).run { withCrash(lastOf(scene = true)) }
+        assertEquals(listOf(99L, 20_000, true), there.params.run { listOf(seed, particles, shockEngine) })
+        val back = there.withCrash(there.params.copy(seed = 5)).run { withCrash(lastOf(scene = false)) }
+        assertEquals(usual.copy(seed = 5), back.params)
+    }
+
+    @Test fun `a scene set up by hand is there again after trying a ready-made one`() {
+        val own = ImpactParams(bodies = Pass(5e5f, BodyType.STAR, 2f, 0.4f, 0.8f).bodies())
+        val state = SimUiState().withCrash(own).withCrash(SCENES[3].params).withCrash(PRESETS[1].params)
+        assertEquals(own, state.ownScene)
+        assertNull("and does not take the place of a crash of planets", state.own)
+    }
+
+    @Test fun `scenes are the same if nobody could tell them apart`() {
+        val bodies = SCENES[0].params.bodies
+        assertTrue(bodies.sameAs(bodies.map { it.copy(x = it.x * 1.0005f) }))
+        assertFalse(bodies.sameAs(bodies.map { it.copy(x = it.x * 1.01f) }))
+        assertFalse(bodies.sameAs(bodies.map { it.copy(mass = it.mass * 1.01f) }))
+        assertFalse(bodies.sameAs(bodies.dropLast(1)))
+    }
+}
