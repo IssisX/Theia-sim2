@@ -5,15 +5,19 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.PRESETS
+import com.issisx.theia.model.PlacedBody
+import com.issisx.theia.model.SCENES
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
 import com.issisx.theia.model.usual
 import com.issisx.theia.model.withCrash
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SettingsStoreTest {
@@ -31,6 +35,7 @@ class SettingsStoreTest {
         shockInside = false,
         debrisRain = false,
         vaporCloud = false,
+        magmaOcean = false,
         autoParticles = 65_536,
         lastParams = ImpactParams(
             angleDeg = 12f, velocity = 2.1f, massRatio = 0.4f, coreFraction = 0.2f, coolingBoost = 0f,
@@ -38,6 +43,7 @@ class SettingsStoreTest {
             earthSpin = 7.5f, theiaSpin = -3f, shockEngine = true, realRock = true, small = true,
         ),
         own = ImpactParams(angleDeg = 5f, velocity = 1.82f, massRatio = 0.17f, coreFraction = 0.7f, particles = 150_000, theiaSpin = 9f),
+        ownScene = ImpactParams(seed = 12, bodies = listOf(PlacedBody(BodyType.HOLE, 4_300_000f), PlacedBody(BodyType.STAR, 0.7f, 200.5f, 1e-7f, -3f, -20f, 1f / 3, 0f))),
     )
 
     @Test fun `nothing stored gives the defaults`() {
@@ -47,6 +53,22 @@ class SettingsStoreTest {
     @Test fun `settings survive storage unchanged`() {
         val stored = mutablePreferencesOf().apply { write(changed, "phone") }
         assertEquals(changed, stored.toSettings("phone"))
+    }
+
+    @Test fun `a scene is what comes up again, and going back to planets clears it`() {
+        val stored = mutablePreferencesOf().apply { write(changed, "phone") }
+        for (last in SCENES.map { it.params } + ImpactParams()) {
+            val now = changed.copy(lastParams = last)
+            stored.write(now, "phone")
+            assertEquals(now, stored.toSettings("phone"))
+        }
+    }
+
+    @Test fun `a scene that cannot be read is none`() {
+        val stored = mutablePreferencesOf().apply { write(changed.copy(lastParams = SCENES[0].params), "phone") }
+        for (key in listOf("bodies", "scene_bodies")) stored[stringPreferencesKey(key)] = "COMET 1 2 3"
+        assertEquals(ImpactParams(), stored.toSettings("phone").lastParams)
+        assertNull(stored.toSettings("phone").ownScene)
     }
 
     @Test fun `going back to a normal launch clears the slingshot`() {

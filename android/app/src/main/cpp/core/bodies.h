@@ -33,6 +33,7 @@ private:
         double mass = 0, radius = 0, most = 0;
         int hole = -1;      // which one
         uint32_t bits = 0;  // which of the particles, in their materials
+        Vec3f at{};         // where its middle was last
         bool gone = false;
     };
     // How deep the matter of a body sits in its own pull, as if that were round. Kept by squares of the radius, in steps
@@ -57,6 +58,8 @@ private:
     void digWells(const ParticleFrame& f);
     void shareOut(const ParticleFrame& f);
     void join();
+    void renameEaten();
+    bool alike(size_t a, size_t b) const;  // members that began with about the same mass
     const Member& member(uint32_t id) const;
 
     std::vector<Member> members_;

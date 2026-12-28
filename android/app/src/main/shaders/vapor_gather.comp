@@ -14,13 +14,15 @@ void main() {
     if (n >= drawArgs[VAPOR_ARGS + 3u]) return;
     n = VAPOR_LIST * fr.mode.z + 2u * n;
     RenderParticle p = part[visible[n]];
+    float open_ = (p.attr.z & UNDER_SEA) != 0u ? float(p.attr.z >> 24) / 255.0 : 1.0;  // the rest the sea shows
+    if (open_ <= 0.0) return;
     Look l = unpackLook(p);
     vec3 d = p.posH.xyz - fr.planet.xyz;
     int k = min(max(vaporBox(d, 4.0), int(ceil(log2(max(0.7 * p.posH.w / VAPOR_CELL, 1.0))))), VAPOR_BOXES - 1);
     float hot = vaporShare(l.rho, l.tempK), heat = min(l.tempK / VAPOR_HOTTEST, 1.0), side = vaporCell(k);
     // Where many particles share a cell each counts less, or the sum would not fit. It is opaque either way.
     float unit = min(VAPOR_UNIT, VAPOR_FULL * fr.replay.z / max(l.rho * side * side * side, 1e-12));
-    float much = (hot + max(1.0 - condensedShare(l.rho) - hot, 0.0) * fr.vapor.z) * vaporReach(d) * unit;
+    float much = (hot + max(1.0 - condensedShare(l.rho) - hot, 0.0) * fr.vapor.z) * vaporReach(d) * unit * open_;
     vec3 at = d / side + 0.5 * vec3(VAPOR_BOX) - 0.5;  // whole numbers are the middles of cells
     ivec3 mid = ivec3(floor(at + 0.5));
     vec3 w[3];

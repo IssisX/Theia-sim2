@@ -111,18 +111,6 @@ data class Pass(
     /** What it swings by with to come as near as [r] with this [energy]. */
     private fun swingFor(r: Double, energy: Double) = r * sqrt(max(0.0, 2 * (energy - depth(r))))
 
-    /** The nearest from where anything with this [energy] still gets away. */
-    private fun brink(energy: Double): Double {
-        var low = 1.01 * horizon
-        var high = 12 * horizon
-        repeat(60) {
-            val a = low + (high - low) / 3
-            val b = high - (high - low) / 3
-            if (swingFor(a, energy) < swingFor(b, energy)) high = b else low = a
-        }
-        return low
-    }
-
     /** Between the middles at the nearest. */
     val miles: Double get() = closest * torn * if (stars) SUN_RADIUS_MILES else EARTH_RADIUS_MILES
 
@@ -147,15 +135,14 @@ data class Pass(
 
     fun bodies(): List<PlacedBody> {
         val near = min(closest * torn, 0.95 * start)
-        val away = sqrt(-2 * depth(start))
-        var v = speed * away
-        val energy = v * v / 2 + depth(start)
-        val brink = brink(energy)
-        var swing = if (near >= brink) swingFor(near, energy) else swingFor(brink, energy) * near / brink
+        val turn = max(near, NEAR * horizon)  // nearer than that nothing turns around any more
+        var v = speed * sqrt(-2 * depth(start))
+        var swing = swingFor(turn, v * v / 2 + depth(start))
         if (swing > v * start) {  // Slower than that it would come nearer. So it starts from the far end of its orbit.
-            v = sqrt(2 * (depth(near) - depth(start)) / (1 - (start / near).pow(2)))
+            v = sqrt(2 * (depth(turn) - depth(start)) / (1 - (start / turn).pow(2)))
             swing = v * start
         }
+        swing *= near / turn
         val across = swing / start
         return listOf(
             PlacedBody(BodyType.HOLE, hole),
@@ -181,17 +168,20 @@ data class Pass(
             val other = bodies.singleOrNull { it !== hole } ?: return null
             val way = Way(hole, other)
             return Pass(hole.mass, other.type, other.mass, 1f, 1f).run {
-                val energy = way.speed * way.speed / 2 + depth(way.distance)
-                val brink = brink(energy)
-                val least = swingFor(brink, energy)
-                val near = if (way.swing < least) brink * way.swing / least else {
-                    // From outside the brink on it gets the nearer, the less it swings by.
-                    var low = brink
+                val edge = max(NEAR * horizon, 1e-3 * way.distance)
+                if (way.distance <= edge) return copy(closest = (way.distance / torn).toFloat(), speed = 0f)
+                val away = sqrt(-2 * depth(way.distance))
+                val energy = (way.speed * way.speed - away * away) / 2
+                fun turnsAt(r: Double) = swingFor(r, energy) < way.swing
+                val near = if (!turnsAt(edge)) edge * way.swing / swingFor(edge, energy) else {
+                    // On the way in, the first place where it swings by too fast to come any nearer.
                     var high = way.distance
-                    repeat(60) { val r = (low + high) / 2; if (swingFor(r, energy) < way.swing) low = r else high = r }
-                    low
+                    while (0.98 * high > edge && !turnsAt(0.98 * high)) high *= 0.98
+                    var low = max(0.98 * high, edge)
+                    repeat(40) { val r = (low + high) / 2; if (turnsAt(r)) low = r else high = r }
+                    high
                 }
-                copy(closest = (near / torn).toFloat(), speed = (way.speed / sqrt(-2 * depth(way.distance))).toFloat())
+                copy(closest = (near / torn).toFloat(), speed = (way.speed / away).toFloat())
             }
         }
     }
@@ -250,8 +240,8 @@ data class Encounter(
 val SCENES = listOf(
     pass("Star torn apart", Leaves.SHREDDED, "Its gas ends up in a ring", 5, Pass(100_000f, BodyType.STAR, 1f, closest = 0.22f, speed = 0.33f)),
     pass("Close shave", Leaves.SHAVED, "Loses 40 % and flies on", 4, Pass(100_000f, BodyType.STAR, 1f, closest = 0.72f, speed = 1f)),
-    pass("Supermassive", Leaves.STREAK, "Our galaxy's own: one streak", 2, Pass(4_300_000f, BodyType.STAR, 1f, closest = 0.5f, speed = 1f)),
-    pass("One gulp", Leaves.GULP, "The hole takes the star whole", 2, Pass(10_000_000f, BodyType.STAR, 1f, closest = 0.3f, speed = 1f)),
+    pass("Supermassive", Leaves.STREAK, "Our galaxy's own: one streak", 3, Pass(4_300_000f, BodyType.STAR, 14f, closest = 0.36f, speed = 1f)),
+    pass("One gulp", Leaves.GULP, "The hole takes the star whole", 1, Pass(10_000_000f, BodyType.STAR, 1f, closest = 0.3f, speed = 1f)),
     pass("Earth torn up", Leaves.PULLED, "Drawn out like dough", 2, Pass((318 / SUN_IN_EARTHS).toFloat(), BodyType.PLANET, 1f, closest = 0.5f, speed = 1f)),
     hit("Suns merge", Leaves.MERGED, "7 % of the gas flies off", 5, Encounter(BodyType.STAR, 1f, 1f, angleDeg = 5f, speed = 1f)),
     hit("Dancing Suns", Leaves.DANCE, "Graze, come back, merge", 7, Encounter(BodyType.STAR, 1f, 1f, angleDeg = 60f, speed = 0.75f)),

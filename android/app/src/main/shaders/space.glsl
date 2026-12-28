@@ -16,27 +16,27 @@ layout(set = 1, binding = 6) uniform sampler3D grainTex;   // see space_grain.co
 #include "disc.glsl"
 
 // How gas looks that came from `home`, by how opaque it is. `size`: how far apart two dots of the picture are there, and how
-// even that is. `calm`:
-// how far a star that is whole reaches over the dot, `disc`: how much of the dot its disc takes up, and `facing`: how
-// squarely that is looked at. `belongs`: which matter of that star should be there.
-vec4 gasAt(vec4 g, vec3 home, vec2 size, float calm, float disc, float facing, vec3 belongs) {
+// even that is. `star`: what a star that is whole is like there.
+vec4 gasAt(vec4 g, vec3 home, vec2 size, Air star) {
     if (g.a < 0.002 || fr.mode.x != VIEW_THERMAL) return g;
     // Where another star has struck, or has come between, it looks like stirred gas, while the rest of the star is still whole.
-    calm *= 1.0 - smoothstep(0.28, 0.50, length(home - belongs));
+    float calm = star.calm * (1.0 - smoothstep(0.28, 0.50, length(home - star.home) * (1.0 - 0.5 * star.deep)));
+    g *= 1.0 - calm * star.bare;
+    if (g.a < 0.002) return vec4(0.0);
     // Where there is enough of it gas looks as if it had a surface. That of a star ends in a sharp rim, and the few particles
     // farther out are no more than a haze.
-    float thick = -log(max(1.0 - g.a, 5e-4)), solid = max(smoothstep(0.8, 1.9, thick), calm * disc * smoothstep(0.02, 0.15, g.a));
+    float thick = -log(max(1.0 - g.a, 5e-4)), solid = max(smoothstep(0.8, 1.9, thick), calm * star.disc * smoothstep(0.02, 0.15, g.a));
     float thin = g.a * mix(1.0, 0.35 * g.a, calm);
     vec3 color = g.rgb / g.a;
     float hot = smoothstep(0.35, 0.95, color.b / max(color.r, 1e-3));
     color *= mix(vec3(1.0), vec3(0.8, 0.45, 0.25), calm * (1.0 - solid));
     vec3 rim = vec3(0.50, 0.30, 0.16);
-    color *= mix(vec3(1.0), rim + (1.0 - rim) * sqrt(facing), calm * disc);
+    color *= mix(vec3(1.0), rim + (1.0 - rim) * sqrt(star.facing), calm * star.disc);
     // At the edge of stirred gas one looks into less of it, and so into cooler gas that lies higher: flames.
     vec3 flames = mix(vec3(0.85, 0.20, 0.15), vec3(1.0, 0.46, 0.17), smoothstep(0.02, 0.45, thick));
     color *= mix(mix(flames, vec3(1.0), smoothstep(0.1, 2.6, thick)), vec3(1.0), calm);
     vec4 swirls = swirlsAt(home, size.x, size.y, mix(2.2, 5.0, solid));
-    color *= mix(tinted(strandsAt(swirls, calm, thin), hot), tinted(surfaceAt(home, size.x, swirls, calm), hot), solid);
+    color *= mix(tinted(strandsAt(swirls, calm, thin), hot), tinted(surfaceAt(star.deep > 0.5 ? star.home : home, size.x, swirls, calm, star.deep), hot), solid);
     float share = mix(thin, 1.0, solid);
     return vec4(color * share, share);
 }
@@ -69,8 +69,8 @@ vec3 lightAt(vec2 uv, bool sky) {
     for (uint k = 0u; k <= MAX_HOLES; ++k) {
         float horizon = k < MAX_HOLES ? fr.hole[k].w : 0.0, next = horizon > 0.0 ? dot(fr.hole[k].xyz - eye, fr.camForward.xyz) : 1e9;
         // What is in front of that hole.
-        float calm = 0.0, disc = 0.0, facing = 0.0;
-        vec3 around = vec3(0.0), over = vec3(0.0), belongs = vec3(0.0);
+        Air star = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
+        vec3 around = vec3(0.0), over = vec3(0.0);
         for (uint j = 0u; glows && j < uint(fr.space.z); ++j) {
             float far = starDepth(j);
             if (far <= passed || far > next) continue;
@@ -78,16 +78,11 @@ vec3 lightAt(vec2 uv, bool sky) {
             float seen = z < far - 1.3 * fr.star[j].w ? 1.0 - g.a : 1.0;
             around += seen * air.around;
             over += seen * air.over;
-            if (air.calm > 0.0 && air.disc >= disc) {
-                calm = air.calm;
-                disc = air.disc;
-                facing = air.facing;
-                belongs = air.home;
-            }
+            if (air.calm > 0.0 && air.disc >= star.disc) star = air;
         }
         color += left * over;
         if (z > passed && z <= next) {
-            vec4 gas = gasAt(g, home, size, calm, disc, facing, belongs);
+            vec4 gas = gasAt(g, home, size, star);
             color += left * gas.rgb;
             left *= 1.0 - gas.a;
         }
@@ -113,7 +108,7 @@ vec3 lightAt(vec2 uv, bool sky) {
         from = nearest - way * along;
         passed = next;
     }
-    float blur = max(length(dFdx(way)), length(dFdy(way)));
+    float blur = max(max(length(dFdx(way)), length(dFdy(way))), 1e-7);
     if (sky && fr.space.x > 0.0 && left > 0.004) color += skyAt(way, blur, dots) * (left * fr.space.x);
     return color;
 }

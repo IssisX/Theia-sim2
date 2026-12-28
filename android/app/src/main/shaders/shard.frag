@@ -75,7 +75,8 @@ void main() {
         return;
     }
     float free = vShock.w, thermal = fr.mode.x == VIEW_THERMAL ? 1.0 : 0.0;
-    float molten = thermal * smoothstep(3200.0, 5200.0, vOwn.x);
+    // Below 2155 K rock is solid without pressure on it. Hotter, it still takes a while until the last lumps have gone.
+    float molten = thermal * smoothstep(2155.0, 3800.0, vOwn.x);
     int rocks = free > 0.5 && vBody.w > 2.5 ? 4 : 1;
     float to[FACES], along[FACES];
     for (int j = 0; j < FACES; ++j) {
@@ -130,10 +131,12 @@ void main() {
     }
     vec3 c;
     if (thermal > 0.0) {
-        float kelvin = vOwn.x * (0.86 + 0.28 * vary);
+        // Domes that rise out of a sea of lava steeper than its net can follow lose their heat as it does, see sea.frag.
+        bool dome = fr.sea.x > 0.0 && !iron && free < 0.5;
+        float kelvin = (dome ? vOwn.x / sqrt(1.0 + vOwn.x * vOwn.x / (3700.0 * 3700.0)) : vOwn.x) * (0.86 + 0.28 * vary);
         vec3 rock = iron ? vec3(0.050, 0.075, 0.090) : theia ? mix(vec3(0.055, 0.030, 0.020), vec3(0.30, 0.18, 0.105), map.r) : mix(vec3(0.030, 0.027, 0.027), vec3(0.24, 0.20, 0.165), map.r);
         // It cools from the outside: plates form on it, and in the cracks between them it goes on glowing.
-        float plates = 1.0 - smoothstep(2100.0, 4600.0, kelvin);
+        float plates = 1.0 - smoothstep(dome ? 2900.0 : 2100.0, 4600.0, dome ? vOwn.x : kelvin);
         float seam = max(smoothstep(0.10, 0.55, map.g * map.g), 0.85 * smoothstep(0.40, 0.95, map.a));
         float skin = kelvin * mix(1.0, mix(0.50, 1.12, seam), plates) * (0.88 + 0.24 * map.r);
         vec4 g = sampleRamp(iron ? RAMP_IRON : RAMP_BLACKBODY, (iron ? kelvin : skin) / RAMP_MAX_KELVIN);

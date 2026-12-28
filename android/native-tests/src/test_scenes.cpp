@@ -1,0 +1,404 @@
+// Scenes of stars, planets and black holes: what happens in them, how it is told, and that it can be taken back and kept.
+#include <unistd.h>
+
+#include <atomic>
+#include <cmath>
+#include <filesystem>
+
+#include "check.h"
+#include "core/bodies.h"
+#include "core/run_file.h"
+#include "core/scenario.h"
+#include "core/snapshot.h"
+#include "core/units.h"
+#include "engine/engine.h"
+#include "engine/scene.h"
+#include "shared/hole.h"
+
+using namespace theia;
+
+namespace {
+
+constexpr uint32_t kParticles = 4096;
+constexpr double kSun = 0.255699;  // the mass of the Sun in the units of stars, where its radius is one
+
+// An engine whose window is taken away after the first picture: from then on physics alone, as fast as it goes.
+class Unseen {
+public:
+    Engine engine;
+    double now = 1;
+    bool ok = false;
+
+    explicit Unseen(std::vector<PlacedBody> bodies = {}, bool measuredRock = false) : engine(options()) {
+        ok = engine.init({VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME}, true);
+        if (!ok) std::printf("    %s\n", engine.error().c_str());
+        CHECK(ok);
+        if (!ok) return;
+        const VkInstance instance = engine.device().instance();
+        const auto create = reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(vkGetInstanceProcAddr(instance, "vkCreateHeadlessSurfaceEXT"));
+        const VkHeadlessSurfaceCreateInfoEXT ci{VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
+        VkSurfaceKHR window = VK_NULL_HANDLE;
+        CHECK(create(instance, &ci, nullptr, &window) == VK_SUCCESS);
+        engine.setWorlds(false);  // their maps take a while, and nobody will see them
+        engine.attachSurface(window, 64, 48, 1.0f);
+        step();
+        engine.detachSurface();
+        ImpactParams p;
+        p.particleCount = kParticles;
+        p.measuredRock = measuredRock;
+        p.bodies = std::move(bodies);
+        engine.post([=](Engine& e) {
+            e.setBackground(true);
+            if (p.scene()) e.setParams(p);
+        });
+        step();
+    }
+    // Starts the run. What is told of its first moment, and what was told before it.
+    Published begin() {
+        engine.post([](Engine& e) { e.start(); });
+        for (int i = 0; i < 20000 && engine.recorder().size() == 0; ++i) step();
+        CHECK(engine.recorder().size() > 0);
+        engine.waitForAnalysis();
+        step();
+        return engine.published();
+    }
+    static Engine::Options options() {
+        Engine::Options o;
+        o.validation = true;
+        o.autoParticles = kParticles;
+        return o;
+    }
+    void step() { engine.frame(now += 0.11); }  // so that every one tells how things stand
+    double hours() const { return units::hours(engine.recorder().endTime()); }
+    bool runTo(double end) {
+        engine.post([](Engine& e) { e.resume(); });
+        for (int i = 0; i < 100000 && hours() < end; ++i) step();
+        engine.waitForAnalysis();
+        step();
+        return hours() >= end;
+    }
+    Telemetry telemetry() const { return engine.published().telemetry; }
+    double swallowed() const {
+        double sum = 0;
+        for (const gpu::Hole& h : engine.liveState().hole) sum += double(h.swallowed);
+        return sum;
+    }
+    void tell(const char* what) const {
+        const Telemetry t = telemetry();
+        std::printf("    %s at %.2f h: whole %.1f %%, swallowed %.1f %%, leaving %.1f %%, energy off %.3f %%, spin %.3f %%, hottest %.3g K\n", what,
+                    t.endHours, t.outcome.wholePercent, t.outcome.swallowedPercent, t.outcome.escapingPercent, t.energyDriftPct, t.angularMomentumDriftPct, t.outcome.peakTempK);
+    }
+    void done() { CHECK(engine.device().validationErrors() == 0); }
+};
+
+PlacedBody star(float suns, Vec3f pos = {}, Vec3f vel = {}) { return {BodyType::Star, suns, 0.3f, pos, vel}; }
+PlacedBody planet(float earths, Vec3f pos = {}, Vec3f vel = {}) { return {BodyType::Planet, earths, 0.3f, pos, vel}; }
+PlacedBody hole(float suns, Vec3f pos = {}, Vec3f vel = {}) { return {BodyType::Hole, suns, 0.3f, pos, vel}; }
+
+double radiusOf(const Published& p, uint32_t id) {
+    for (const Clump& c : p.bodies)
+        if (c.id == id) return c.radius;
+    return 0;
+}
+
+// Two recordings of the same run: how many moments they share, and how far apart their particles are at most, root of the mean square.
+std::pair<size_t, double> compared(const Recorder& a, const Recorder& b) {
+    constexpr float rhoScale = 256;  // of every scene with a star or a hole, see gpu_types.h
+    size_t moments = 0;
+    double most = 0;
+    for (size_t i = 0; i < a.size(); ++i)
+        for (size_t k = 0; k < b.size(); ++k) {
+            if (a[i].time != b[k].time) continue;
+            ++moments;
+            ParticleFrame f[2];
+            decodeSnapshot({a[i].words.get(), size_t(kParticles) * SNAPSHOT_WORDS}, f[0], rhoScale);
+            decodeSnapshot({b[k].words.get(), size_t(kParticles) * SNAPSHOT_WORDS}, f[1], rhoScale);
+            double sum = 0;
+            for (size_t n = 0; n < kParticles; ++n) {
+                const Vec3d off = toDouble(f[0].pos[n]) - toDouble(f[1].pos[n]);
+                sum += dot(off, off);
+            }
+            most = std::max(most, std::sqrt(sum / kParticles));
+        }
+    return {moments, most};
+}
+
+}  // namespace
+
+TEST("scenes/a star stays as it was built, at rest and in flight") {
+    double radius[2] = {}, hottest[2] = {};
+    for (int flying : {0, 1}) {
+        // A second star far off, or the middle of all matter would fly along and nothing would move.
+        std::vector<PlacedBody> bodies = {star(1)};
+        if (flying) bodies = {star(1, {-20, 0, 0}, {0.8f, 0.6f, 0}), star(1, {20, 0, 0}, {-0.8f, -0.6f, 0})};
+        Unseen v(bodies);
+        if (!v.ok) return;
+        const Published before = v.begin();
+        CHECK(v.runTo(1.6));
+        const Published after = v.engine.published();
+        v.tell(flying ? "in flight" : "at rest");
+        CHECK(after.telemetry.outcome.wholePercent > 99.5);
+        CHECK_LT(std::abs(after.telemetry.energyDriftPct), 0.3);
+        radius[flying] = radiusOf(after, 1);
+        hottest[flying] = after.telemetry.outcome.peakTempK;
+        const double was = radiusOf(before, 1);
+        std::printf("    radius %.1f, was %.1f Earth radii, the Sun has 109.2\n", radius[flying], was);
+        CHECK_NEAR(radius[flying] / was, 1.0, 0.05);
+        CHECK_NEAR(was, 109.2, 4.0);
+        v.done();
+    }
+    CHECK_NEAR(radius[1] / radius[0], 1.0, 0.03);
+    CHECK_NEAR(hottest[1] / hottest[0], 1.0, 0.1);
+    CHECK(hottest[0] > 9e6 && hottest[0] < 17e6);  // 15.7 million K in the middle of the Sun, which has fused some of its hydrogen
+}
+
+TEST("scenes/a giant black hole takes a star whole, keeps the books, and gives it back when time runs back") {
+    const std::vector<PlacedBody> bodies = {hole(1e7f), star(1, {430.89f, 0, 0}, {-110.78f, 38.51f, 0})};
+    Unseen v(bodies);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.begin();
+    CHECK(v.runTo(0.3));
+    const double early = v.hours();
+    CHECK(v.telemetry().outcome.swallowedPercent == 0 && v.telemetry().outcome.wholePercent > 99);
+    CHECK(v.runTo(0.75));
+    v.tell("swallowed");
+    const gpu::SimState s = e.liveState();
+    const Published p = e.published();
+    CHECK(p.telemetry.outcome.swallowedPercent > 99.9 && s.living == 0);
+    CHECK_NEAR(v.swallowed() / kSun, 1.0, 1e-3);
+    CHECK(p.bodies.size() == 1 && p.bodies[0].kind == ClumpKind::Hole);
+    CHECK_LT(std::abs(p.telemetry.energyDriftPct), 0.3);
+    // It has taken over what the star was moving with. All in all nothing moves.
+    const gpu::Hole& h = s.hole[0];
+    const double push = std::hypot(h.vx, h.vy, h.vz) * (double(h.mass) + h.swallowed) / (kSun * std::hypot(110.78, 38.51));
+    std::printf("    the hole moves with %.4f of what the star brought along\n", push);
+    CHECK_LT(push, 0.01);
+
+    // Back to before, and on from there.
+    const size_t moments = e.recorder().size();
+    e.post([=](Engine& g) { g.scrubTo(early); g.branchHere(); });
+    v.step();
+    v.step();
+    CHECK(v.hours() < early + 0.05 && e.recorder().size() < moments && v.swallowed() == 0);
+    CHECK(v.telemetry().outcome.swallowedPercent == 0);
+    CHECK(v.runTo(0.75));
+    CHECK_NEAR(v.swallowed() / kSun, 1.0, 1e-3);
+    CHECK(e.liveState().living == 0);
+    v.done();
+}
+
+TEST("scenes/a star is torn inside the ring and stays whole outside of it, when and where the forecast says") {
+    struct { float vx, vy, x; bool torn; double end; } tries[] = {
+        // Around a hole of 100,000 Suns, which tears the Sun within 46.4 of its radii: past it at a third of that, and at 1.6 times that.
+        {-21.77f, 9.34f, 92.83f, true, 1.5}, {-10.42f, 21.24f, 92.83f, false, 1.9}};
+    for (const auto& t : tries) {
+        Unseen v({hole(1e5f), star(1, {t.x, 0, 0}, {t.vx, t.vy, 0})});
+        if (!v.ok) return;
+        const Published::Encounter told = v.begin().encounter;
+        CHECK(told.a == 1 && told.b == 2 && !told.touch);
+        CHECK_NEAR(told.torn / units::kStarLength, 46.42, 0.5);
+        CHECK((told.distance < told.torn) == t.torn);
+        CHECK(v.runTo(t.end));
+        const Published p = v.engine.published();
+        v.tell(t.torn ? "inside" : "outside");
+        // The way of the star's middle, at the moment when it was closest.
+        const std::vector<ImpactEvent>& marks = v.engine.bookmarks();
+        CHECK(marks.size() == 1 && marks[0].type == ImpactEvent::Type::Flyby);
+        if (marks.empty()) continue;
+        std::printf("    closest after %.3f h, told %.3f h, at %.1f Sun radii, told %.1f, of %.1f\n", units::hours(marks[0].time), told.hours,
+                    length(marks[0].position), told.distance / units::kStarLength, told.torn / units::kStarLength);
+        CHECK_NEAR(units::hours(marks[0].time), told.hours, 0.06);
+        if (!t.torn) CHECK_NEAR(length(marks[0].position) * units::kStarLength / told.distance, 1.0, 0.03);
+        if (t.torn) CHECK(p.telemetry.outcome.wholePercent < 30 && p.telemetry.outcome.escapingPercent > 33);  // a part of the stream still holds together
+        else CHECK(p.telemetry.outcome.wholePercent > 98);
+        CHECK(p.telemetry.outcome.swallowedPercent < 1);
+        CHECK_LT(std::abs(p.telemetry.energyDriftPct), 0.3);
+        CHECK_LT(std::abs(p.telemetry.angularMomentumDriftPct), 0.1);
+        v.done();
+    }
+}
+
+TEST("scenes/two stars that hit each other head-on far faster than they would fall are blown to bits") {
+    Unseen v({star(1, {-1.9f, 0, 0}, {1.65f, 0, 0}), star(1, {1.9f, 0, 0}, {-1.65f, 0, 0})});
+    if (!v.ok) return;
+    const Published::Encounter told = v.begin().encounter;
+    CHECK(told.touch);
+    CHECK(v.runTo(0.95));
+    v.tell("two stars");
+    const Published p = v.engine.published();
+    const std::vector<ImpactEvent>& marks = v.engine.bookmarks();
+    CHECK(marks.size() == 1 && marks[0].type == ImpactEvent::Type::PeakImpact);
+    if (!marks.empty()) {
+        std::printf("    touched after %.3f h by the forecast, at %.3g mph, and it was the hardest at %.3f h\n", told.hours, told.speedKms * 2236.94, units::hours(marks[0].time));
+        CHECK(units::hours(marks[0].time) > told.hours && units::hours(marks[0].time) < told.hours + 0.3);
+        CHECK_NEAR(marks[0].massLunar * units::kLunarMass / kSun, 1.0, 0.01);  // of the lighter one
+    }
+    std::printf("    hottest of all %.3g K\n", p.result.peakTempK);
+    CHECK(p.result.peakTempK > 3e7);
+    CHECK_LT(std::abs(p.telemetry.energyDriftPct), 0.5);
+    v.done();
+}
+
+TEST("scenes/two stars that fall into each other are one star in the end") {
+    Unseen v({star(1, {-1.15f, 0, 0}, {0.34f, 0, 0}), star(1, {1.15f, 0, 0}, {-0.34f, 0, 0})});
+    if (!v.ok) return;
+    CHECK(v.begin().bodies.size() == 2);
+    CHECK(v.runTo(2.0));
+    v.tell("two stars");
+    const Published p = v.engine.published();
+    for (const Clump& c : p.bodies) std::printf("    body %u of kind %d, %.3f Suns\n", c.id, int(c.kind), c.mass / units::kSunEarths);
+    CHECK(p.bodies.size() == 1 && p.bodies[0].kind == ClumpKind::Star && p.bodies[0].id == 1);
+    if (!p.bodies.empty()) CHECK(p.bodies[0].mass / (2 * units::kSunEarths) > 0.85);
+    CHECK(p.telemetry.outcome.wholePercent > 85 && p.telemetry.outcome.escapingPercent < 12);
+    CHECK_LT(std::abs(p.telemetry.energyDriftPct), 0.5);
+    v.done();
+}
+
+TEST("scenes/a small black hole draws Earth out, with either kind of rock") {
+    for (bool measured : {false, true}) {
+        Unseen v({hole(9.551e-4f), planet(1, {14.1f, 0, 0}, {-5.825f, 3.363f, 0})}, measured);
+        if (!v.ok) return;
+        const Published before = v.begin();
+        CHECK(before.encounter.a == 1 && before.encounter.b == 2 && !before.encounter.touch);
+        CHECK_NEAR(before.encounter.torn, 7.05, 0.15);  // Earth radii
+        CHECK(before.bodies.size() == 2 && bodyName(before.bodies[1].kind, before.ordinals[1]) == "EARTH");
+        CHECK(v.runTo(0.75));
+        v.tell(measured ? "measured rock" : "simple rock");
+        const Published p = v.engine.published();
+        CHECK(p.telemetry.outcome.wholePercent < 60 && p.telemetry.outcome.escapingPercent > 10);
+        CHECK(p.telemetry.outcome.swallowedPercent < 1);
+        CHECK_LT(std::abs(p.telemetry.energyDriftPct), 0.2);
+        CHECK(v.engine.bookmarks().size() == 1);
+        v.done();
+    }
+}
+
+TEST("scenes/a run goes on from a branch and out of a file as the one that never stopped") {
+    const std::vector<PlacedBody> bodies = {hole(1e5f), star(1, {60, 0, 0}, {-28.0f, 6.0f, 0})};
+    Unseen v(bodies);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.begin();
+    CHECK(v.runTo(0.35));
+    SavedRun run;
+    e.post([&](Engine& g) { g.pause(); run = g.capture(); });
+    v.step();
+    const std::string path = (std::filesystem::temp_directory_path() / ("theia-scenes-test-" + std::to_string(getpid()) + ".run")).string();
+    std::atomic<float> progress;
+    CHECK(writeRun(path, std::move(run), progress) == RunFile::Ok);
+    const double saved = v.hours();
+    CHECK(v.runTo(1.1));
+    v.tell("never stopped");
+
+    SavedRun read;
+    CHECK(readRun(path, read) == RunFile::Ok);
+    std::filesystem::remove(path);
+    CHECK(read.params.bodies.size() == 2 && read.params.bodies[0].type == BodyType::Hole && read.params.bodies[1].vel.x == -28.0f);
+    Unseen other;
+    if (!other.ok) return;
+    other.engine.post([&](Engine& g) { g.open(std::move(read)); });
+    other.step();
+    CHECK(other.engine.mode() == RunMode::Paused && std::abs(other.hours() - saved) < 1e-6);
+    CHECK(other.runTo(1.1));
+    other.tell("out of a file");
+    const auto [moments, apart] = compared(e.recorder(), other.engine.recorder());
+    std::printf("    %zu moments compared, %.4f Sun radii apart at most\n", moments, apart);
+    CHECK(moments > 20);
+    CHECK_LT(apart, 0.05);
+    CHECK_NEAR(v.swallowed() / kSun, other.swallowed() / kSun, 1e-3);
+
+    // From a moment that was only recorded, places and speeds are a little rounded. What becomes of it is the same.
+    const Outcome was = v.telemetry().outcome;
+    e.post([](Engine& g) { g.scrubTo(0.2); g.branchHere(); });
+    v.step();
+    CHECK(v.runTo(1.1));
+    v.tell("branched");
+    const Outcome is = v.telemetry().outcome;
+    CHECK_NEAR(is.wholePercent, was.wholePercent, 3);
+    CHECK_NEAR(is.escapingPercent, was.escapingPercent, 3);
+    CHECK_NEAR(is.swallowedPercent, was.swallowedPercent, 1);
+    v.done();
+    other.done();
+}
+
+TEST("scenes/what cannot be is put right before it is calculated") {
+    const auto put = [](std::vector<PlacedBody> bodies) {
+        ImpactParams p;
+        p.bodies = std::move(bodies);
+        return sanitized(p).bodies;
+    };
+    const float nan = std::nanf("");
+    CHECK(put({hole(1e5f)}).empty() && put({}).empty());  // there must be something that is made of matter
+    CHECK(put({star(1), planet(1), hole(10)}).size() == 2);  // next to stars a planet would weigh less than a particle
+    CHECK(put({planet(1), hole(1e5f)})[1].mass == kHeaviestNearPlanets && put({star(1), hole(1e5f)})[1].mass == 1e5f);
+    CHECK(put({star(500), star(1e-4f)})[0].mass == kHeaviestStar && put({star(500), star(1e-4f)})[1].mass == kLightestStar);
+    CHECK(put(std::vector<PlacedBody>(20, star(1))).size() == kMostBodies);
+    std::vector<PlacedBody> many(7, hole(10));
+    many.push_back(star(1));
+    CHECK(put(many).size() == MAX_HOLES + 1);
+    for (const PlacedBody& b : put({star(nan, {nan, 1e9f, 0}, {nan, -1e9f, 0}), planet(nan)}))
+        CHECK(std::isfinite(b.mass) && std::isfinite(b.pos.x) && std::abs(b.pos.y) <= kSceneReach && std::isfinite(b.vel.x) && std::isfinite(b.vel.y));
+
+    // Two on the same spot are moved apart, or their matter would be in one place.
+    ScenarioBuilder builder;
+    ImpactParams p;
+    p.particleCount = 3000;
+    p.bodies = {star(1), star(1), hole(100)};
+    const Staging& s = builder.stage(p);
+    CHECK(s.bodies.size() == 3 && s.solid().size() == 2);
+    for (const BodyState& b : s.bodies) CHECK(std::isfinite(length(b.pos)) && std::isfinite(length(b.vel)));
+}
+
+TEST("scenes/bodies have names, and the heaviest comes first") {
+    ScenarioBuilder builder;
+    const auto names = [&](std::vector<PlacedBody> bodies) {
+        ImpactParams p;
+        p.particleCount = 3000;
+        p.bodies = std::move(bodies);
+        const Scene s = mixedFromStaging(builder.stage(p), 0);
+        std::string all;
+        for (const SceneBody& b : s.bodies) all += (all.empty() ? "" : ", ") + bodyName(b.kind, b.ordinal);
+        std::printf("    %s\n", all.c_str());
+        return all;
+    };
+    CHECK(names({star(1, {-3, 0, 0}), hole(1e5f, {60, 0, 0})}).find("STAR") != std::string::npos);
+    const std::string two = names({star(1, {-3, 0, 0}), star(2, {3, 0, 0})});
+    CHECK(two.find("STAR 1") != std::string::npos && two.find("STAR 2") != std::string::npos);
+    const std::string earth = names({planet(1, {-3, 0, 0}), planet(0.1f, {3, 0, 0})});
+    CHECK(earth.find("EARTH") != std::string::npos && earth.find("PLANET") != std::string::npos);
+    CHECK(names({planet(1, {-3, 0, 0}), planet(1, {3, 0, 0})}).find("EARTH") == std::string::npos);  // which one?
+}
+
+TEST("scenes/matter that gets away from a giant hole is told by its true pull") {
+    // Four particles far apart around a hole of one, so light that they are none of its concern. Two of them just as fast
+    // as matter that falls in from far away and comes out again, a little more and a little less.
+    Staging s;
+    ImpactParams p;
+    p.bodies = {hole(1e7f), star(1)};
+    ScenarioBuilder builder;
+    s = builder.stage(p);
+    const BodyState& h = s.bodies[0];
+    SceneWatch watch;
+    std::vector<uint32_t> material(4000, 0);
+    watch.reset(s, material, float(s.mass / 4000));
+    std::vector<gpu::Hole> holes(1);
+    holes[0].mass = float(h.mass);
+    holes[0].horizon = float(h.radius);
+    ParticleFrame f;
+    f.resize(4000);
+    const double r = 3 * h.radius, away = std::sqrt(-2 * h.mass * double(holeDepth(float(h.radius / r))) / r), newton = std::sqrt(2 * h.mass / r);
+    for (size_t i = 0; i < f.size(); ++i) {  // in all directions, or they would hold together
+        const double a = 2.399963 * double(i), z = 1 - 2 * (double(i) + 0.5) / 4000, side = std::sqrt(1 - z * z);
+        const Vec3d way{side * std::cos(a), side * std::sin(a), z};
+        f.pos[i] = toFloat(way * r);
+        f.vel[i] = toFloat(way * (away * (i % 4 ? 0.99 : 1.01)));
+        f.rho[i] = 1e-3f;
+        f.u[i] = 1.0f;
+    }
+    Analysis a;
+    watch.analyze(f, holes, a);
+    std::printf("    %.1f %% get away. They need %.1f, Newton asks for %.1f\n", a.outcome.escapingPercent, away, newton);
+    CHECK_NEAR(a.outcome.escapingPercent, 25, 0.1);
+    CHECK(away > 1.2 * newton);
+}

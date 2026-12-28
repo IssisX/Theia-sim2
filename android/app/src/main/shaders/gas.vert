@@ -34,6 +34,7 @@ void main() {
     vec2 seen = unpackHalf2x16(p.attr.x);  // thousand kelvin, speed
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w)), rel = p.posH.xyz - fr.camPos.xyz;
     float facing = clamp(-dot(n, normalize(rel)), 0.0, 1.0), edge = smoothstep(0.10, 0.40, surface);
+    if (onCut(p.posH.xyz, h)) edge = 0.0;  // one looks at it from above, wherever it thins out
     vec3 light;
     float clear = 1.0;
     if (fr.mode.x == VIEW_MATERIAL) {

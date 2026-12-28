@@ -16,6 +16,7 @@ constexpr int kRounds = 6;            // of sharing out the matter and looking a
 constexpr double kLeast = 0.02;       // of what a body weighed at first: with less it is torn apart
 constexpr uint32_t kFewest = 24;      // particles, the same
 constexpr double kOne = 0.3;          // bodies whose middles are this close, in radii that hold half of the wider one, are one
+constexpr double kAlike = 1.1;        // times as heavy, or less: as good as the same
 constexpr double kTouching = 0.9;     // of the sum of both radii
 constexpr double kStrongTide = 2.5;   // tearing distances: further out a black hole only bends the way of a body
 constexpr double kMostStays = 0.2;    // of the mass: with less than that left, those that leave are watched too
@@ -139,7 +140,7 @@ void SceneWatch::findCenters(const ParticleFrame& f) {
     for (size_t l = 0; l < live_.size(); ++l) {
         live_[l].count = count[l];
         if (!count[l]) continue;
-        live_[l].pos = toFloat(pos[l] / weight[l]);
+        live_[l].pos = members_[live_[l].member].at = toFloat(pos[l] / weight[l]);
         live_[l].vel = toFloat(vel[l] / weight[l]);
     }
     std::erase_if(live_, [&](const Live& l) {
@@ -175,7 +176,13 @@ void SceneWatch::shareOut(const ParticleFrame& f) {
     }
 }
 
-// Two bodies that have sunk into each other are one from then on, and the heavier one gives it its name.
+bool SceneWatch::alike(size_t a, size_t b) const {
+    const auto [less, more] = std::minmax(members_[a].mass, members_[b].mass);
+    return more < kAlike * less;
+}
+
+// Two bodies that have sunk into each other are one from then on, and the heavier one gives it its name. Of two that began
+// with about the same mass it is the first, or a few particles would decide.
 void SceneWatch::join() {
     for (size_t a = 0; a < live_.size(); ++a)
         for (size_t b = live_.size(); b-- > a + 1;) {
@@ -183,7 +190,7 @@ void SceneWatch::join() {
             const double d = double(length(x.pos - y.pos)), wide = std::max(x.well.half, y.well.half);
             const double fast = double(squared(x.vel - y.vel)), both = double(mass_) * (x.count + y.count);
             if (d > kOne * wide || 0.5 * fast > both / std::max(d, wide)) continue;
-            const size_t loses = x.count >= y.count ? b : a, wins = a + b - loses;
+            const size_t loses = x.count >= y.count || alike(x.member, y.member) ? b : a, wins = a + b - loses;
             for (uint8_t& o : of_)
                 if (o == live_[loses].member + 1) o = uint8_t(live_[wins].member + 1);
             members_[live_[loses].member].gone = true;
@@ -193,6 +200,20 @@ void SceneWatch::join() {
                 if (a >= live_.size()) return;
             }
         }
+}
+
+// The same rule where the second of two alike took all matter of the first before their middles were one.
+void SceneWatch::renameEaten() {
+    for (size_t m = 0; m < members_.size(); ++m) {
+        if (members_[m].hole >= 0 || members_[m].gone || std::any_of(live_.begin(), live_.end(), [&](const Live& l) { return l.member == m; })) continue;
+        for (Live& l : live_) {
+            if (l.member < m || !alike(m, l.member) || double(length(l.pos - members_[m].at)) > l.well.most) continue;
+            for (uint8_t& o : of_)
+                if (o == l.member + 1) o = uint8_t(m + 1);
+            l.member = m;
+            break;
+        }
+    }
 }
 
 void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> holes, Analysis& out) {
@@ -208,6 +229,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
             shareOut(f);
         }
     }
+    renameEaten();
     for (size_t m = 0; m < members_.size(); ++m)
         if (members_[m].hole < 0) members_[m].gone = std::none_of(live_.begin(), live_.end(), [&](const Live& l) { return l.member == m; });
 
