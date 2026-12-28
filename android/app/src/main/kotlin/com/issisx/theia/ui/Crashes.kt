@@ -44,18 +44,19 @@ import kotlin.math.sin
 @Composable
 internal fun Crashes(screen: Screen) {
     val params = screen.state.params
+    val usual = params.copy(realRock = screen.state.ownRock)
     fun take(it: ImpactParams) {
         if (screen.state.aiming) screen.actions.setAiming(false)
-        screen.actions.setParams(it.calculatedLike(params))
+        screen.actions.setParams(it)
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Title("Pick what comes out")
         ChoiceGrid(PRESETS + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
             if (preset != null) {
-                Pick(preset.name, preset.outcome(params.realRock), preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
+                Pick(preset.name, preset.outcome(params.realRock), preset.fits(params), modifier, { take(preset.like(usual)) }) { LeftPicture(preset.leaves) }
             } else {
                 val own = screen.state.own
-                Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let(::take) }) { HitPicture(own ?: params) }
+                Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let { take(it.calculatedLike(usual)) } }) { HitPicture(own ?: params) }
             }
         }
         val picked = PRESETS.find { it.fits(params) }
@@ -162,6 +163,9 @@ private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
         Leaves.NOTHING -> drawCircle(THEIA, r * 0.55f, earth)
         Leaves.SPRAY -> for (k in 0..5) moon(-40f + 16f * k, 8.5f + 1.8f * (k * 2 % 5), 0.9f, THEIA)
         Leaves.SWARM -> for (k in 0..6) moon(51f * k + 10f, 8.5f + 0.9f * (k * 3 % 4), if (k % 3 == 0) 1.8f else 1.1f)
+        // Nothing is left of Earth but the doughnut, flat, and thinner in the middle.
+        Leaves.CLOUD -> for ((wide, high, color) in listOf(Triple(2.1f, 1.2f, THEIA), Triple(1.65f, 0.8f, Ink.amber), Triple(0.7f, 0.28f, THEIA)))
+            drawOval(color, earth - Offset(r * wide, r * high), Size(2 * r * wide, 2 * r * high))
     }
 }
 

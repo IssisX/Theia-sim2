@@ -6,6 +6,8 @@ data class SimUiState(
     val params: ImpactParams = ImpactParams(),
     /** The last settings that are none of the ready-made crashes, to go back to. */
     val own: ImpactParams? = null,
+    /** What the box "Real rock" was set to by hand. A ready-made crash that needs real rock ticks it for itself only. */
+    val ownRock: Boolean = false,
     val preview: ApproachPreview = ApproachPreview(),
     /** Earth first, then by mass. */
     val bodies: List<Body> = emptyList(),

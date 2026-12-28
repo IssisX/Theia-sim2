@@ -1,19 +1,24 @@
 package com.issisx.theia.model
 
 /** What a crash leaves around Earth, for the small picture in front of its name. */
-enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM }
+enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM, CLOUD }
 
 /**
  * A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, how it begins, and what
- * comes of it with real rock where that is something else.
+ * comes of it with real rock where that is something else. Without words for the simple rock it only works with the real one.
  */
 data class Preset(
-    val name: String, val leaves: Leaves, private val simple: String, val hour: Int, val params: ImpactParams, private val real: String = simple,
+    val name: String, val leaves: Leaves, private val simple: String?, val hour: Int, val params: ImpactParams, private val real: String = simple.orEmpty(),
 ) {
-    fun outcome(realRock: Boolean) = if (realRock) real else simple
+    val needsRealRock get() = simple == null
+
+    fun outcome(realRock: Boolean) = if (realRock || simple == null) real else simple
+
+    /** This crash, calculated as [other] is. */
+    fun like(other: ImpactParams): ImpactParams = params.calculatedLike(other).copy(realRock = needsRealRock || other.realRock)
 
     /** Whether [other] is this crash. */
-    fun fits(other: ImpactParams): Boolean = params == other.calculatedLike(params)
+    fun fits(other: ImpactParams): Boolean = like(other) == other
 }
 
 /**
@@ -29,11 +34,14 @@ val PRESETS = listOf(
     Preset("Swallowed up", Leaves.NOTHING, "Next to nothing in orbit", 3, ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
     Preset("Small and fast", Leaves.SPRAY, "Rock flies off, no Moon", 3, ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
     Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", 12, ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f), "Nearly 4 Moons of rock in orbit"),
+    Preset("Synestia", Leaves.CLOUD, null, 5, ImpactParams(angleDeg = 15f, velocity = 1.2f, massRatio = 0.45f, earthSpin = 9f, theiaSpin = 9f), "A glowing doughnut of vapor"),
 )
 
-/** The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own. */
-fun SimUiState.withCrash(params: ImpactParams): SimUiState =
-    copy(params = params, own = if (PRESETS.any { it.fits(params) }) own else params)
+/** The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own, and so does the kind of rock. */
+fun SimUiState.withCrash(params: ImpactParams): SimUiState {
+    val ready = PRESETS.find { it.fits(params) }
+    return copy(params = params, own = if (ready == null) params else own, ownRock = if (ready?.needsRealRock == true) ownRock else params.realRock)
+}
 
 /** The Moon range: angles and speeds, over escape speed, that together left a Moon's mass in orbit when they were tried. */
 class MoonZone(private val angles: ClosedFloatingPointRange<Float>, private val speeds: ClosedFloatingPointRange<Float>, graze: Float) {
