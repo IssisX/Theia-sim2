@@ -73,8 +73,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Shock engine:** a box to tick, off at first. Artificial viscosity makes a shock by braking particles that approach each
   other, and it cannot tell a shock from matter that is gently squeezed. With the shock engine every particle also knows how
   the speed changes around it, and of a pair only the jump is braked that this does not explain (Frontiere, Raskin & Owen,
-  arXiv:1605.00725). Fronts come out half as thick, for about a fifth more work per step. It counts from the next step on, so
-  it can be switched in the middle of a run, and a saved run knows whether it was on. The night lab always runs without it, so
+  arXiv:1605.00725). Fronts come out half as thick, for about a fifth more work per step. It counts from the next cycle of
+  steps on, so it can be switched in the middle of a run. Every recorded moment notes which engines the run had until then,
+  so a saved run and the comparison tell whether it was on, off or on for a part. The night lab always runs without it, so
   that one map compares like with like.
 - **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
   Best together with "Cut open". The Look page has a box to tick for each of these, for sound and for vibration.
@@ -158,7 +159,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 111 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
+| 113 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
 | 99 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |

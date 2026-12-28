@@ -76,6 +76,7 @@ void force(uvec4 j) {
     vec4 gj = -5.0 * WENDLAND * invHj2 * invHj2 * m.invH * wj * wj * wj;
     vec4 gm = 0.5 * (gi + gj);
 #ifdef SHOCK_ENGINE
+    vec4 closing = min(vr / max(r, 1e-6), 0.0);
     vec4 approach = jump(vr, j, dx, dy, dz, r, m.invH) / max(r, 1e-6), share = vec4(1.0);
 #else
     vec4 approach = min(vr / max(r, 1e-6), 0.0), share = 0.5 * (shearI + m.shear);  // of the viscosity that this pair gets
@@ -84,6 +85,9 @@ void force(uvec4 j) {
     // What a step has to follow: sound, the approach itself, and viscosity as far as it acts. Else a few hundred
     // particles that only slide past each other where core and mantle meet would shorten everyone's step.
     vec4 pace = soundI + m.sound - approach * (1.0 + (cfg.betaVisc - 1.0) * share);
+#ifdef SHOCK_ENGINE
+    pace += approach - closing;  // the whole approach, also where it is too even for viscosity
+#endif
     pace *= vec4(lessThan(gm, vec4(0.0)));
     paceMax = max(paceMax, max(max(pace.x, pace.y), max(pace.z, pace.w)));
     vec4 visc = -cfg.alphaVisc * share * vsig * approach / (rhoI + m.rho);

@@ -257,7 +257,8 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
-    drop(a.params.impactorSpin, -1, 1);  // the engine
+    drop(a.params.impactorSpin, -1, 1);  // the shock engine, and what each moment says about it
+    for (const Snapshot& s : a.moments) drop(s.state.engines, 0, 1);
     if (version < 5) drop(a.turned[0], 0, 2);
     if (version < 4) {
         for (const Snapshot& s : a.moments) {
@@ -305,7 +306,7 @@ TEST("runs/files of every older version still open") {
         CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
-        CHECK(!b.params.shockEngine);  // 5: from before there was one
+        CHECK(!b.params.shockEngine && b.moments[2].state.engines == ENGINE_USUAL);  // 5: from before there was another
         CHECK(b.turned[0] == (version < 5 ? 0 : a.turned[0]) && b.turned[1] == (version < 5 ? 0 : a.turned[1]));  // 4: from before the crust came along
         if (version >= 4) {
             CHECK(b.blasts.size() == 3 && b.blasts[1].peak == a.blasts[1].peak && b.moments[2].state.frontX == a.moments[2].state.frontX);

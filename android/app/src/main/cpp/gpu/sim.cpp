@@ -277,6 +277,7 @@ void GpuSim::resetState(VkCommandBuffer cmd, const gpu::SimState& from, double n
     s.dissipatedLo = from.dissipatedLo;
     s.approachEnd = from.approachEnd;
     s.approachStep = from.approachStep;
+    s.engines = from.engines;
     // The snapshot counters survive: the host tracks them across launches.
     constexpr size_t kCounters = offsetof(gpu::SimState, snapCount), kAfter = offsetof(gpu::SimState, dispatchX);
     updateState(cmd, 0, &s, kCounters);
@@ -434,8 +435,6 @@ uint32_t GpuSim::withWalkers(uint32_t count) const { return (count + 63) / 64 * 
 // The first cycle after an upload or launch is a single step of length zero. It finds the forces
 // everything else starts from, and its smoothing lengths need a full search because no list exists yet.
 void GpuSim::planCycle() {
-    shockEngine_ = settings_.shockEngine;
-    if (!shockEngine_) strainKnown_ = false;
     cursor_ = 0;
     offset_ = 0;
     plan_.clear();
@@ -595,6 +594,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             adv.first = 1;
             adv.a = tops;
             adv.b = partials * 6;
+            adv.count = shockEngine_ ? ENGINE_SHOCK : ENGINE_USUAL;
             dispatch(cmd, advance_, 1, adv);
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
@@ -625,6 +625,10 @@ bool GpuSim::recordCycle(VkCommandBuffer cmd, const Admit& admit, const Mark& ma
                 vk::computeBarrier(cmd);  // the next submission may continue with a dependent pass
                 return false;
             }
+        }
+        if (cursor_ == 0 && offset_ == 0) {  // one engine for all of a cycle
+            shockEngine_ = settings_.shockEngine;
+            if (!shockEngine_) strainKnown_ = false;
         }
         recordSlice(cmd, s);
         if (mark) mark(s);

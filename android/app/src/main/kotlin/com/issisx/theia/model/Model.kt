@@ -81,6 +81,9 @@ data class ApproachPreview(
     val escapeKms: Float get() = if (impactSpeedRatio > 0) impactSpeedKms / impactSpeedRatio else 0f
 }
 
+/** How much of a run the shock engine has calculated. In the order of the engine and of the saved runs. */
+enum class ShockShare { NONE, ALL, PART }
+
 data class Telemetry(
     val mode: RunMode = RunMode.STAGED,
     /** Simulated time on screen, and the end of the recording. */
@@ -126,6 +129,7 @@ data class Telemetry(
     val recordedMb: Double = 0.0,
     /** Hours at which this run was branched from a replay, or negative. */
     val branchedAtHours: Double = -1.0,
+    val shockShare: ShockShare = ShockShare.NONE,
 )
 
 data class Bookmark(
@@ -175,6 +179,7 @@ data class Experiment(
     val hours: Double,
     val branchedAtHours: Double?,
     val outcome: OutcomeMetrics,
+    val shockShare: ShockShare = ShockShare.NONE,
     /** Size of its file; 0 when only its settings and results were kept, as in the app's first versions. */
     val fileBytes: Long = 0,
 )

@@ -10,6 +10,7 @@ import com.issisx.theia.model.EventKind
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.OutcomeMetrics
 import com.issisx.theia.model.RunMode
+import com.issisx.theia.model.ShockShare
 import com.issisx.theia.model.Telemetry
 
 /** One reading of the native engine. */
@@ -91,6 +92,7 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         duty = next(),
         recordedMb = next(),
         branchedAtHours = next(),
+        shockShare = ShockShare.entries[int()],
     )
 
     val runHours = next()

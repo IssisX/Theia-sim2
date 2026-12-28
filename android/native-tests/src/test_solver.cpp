@@ -277,6 +277,70 @@ TEST("solver/the shock engine makes thinner fronts of the same crash") {
     CHECK_VALIDATION();
 }
 
+// Planets that shrink everywhere at once: an approach without any jump. The shock engine does not brake it, but a step
+// must still be short enough for it.
+TEST("solver/a step follows the approach that the shock engine leaves alone") {
+    test::Sim s(test::Sim::defaults(4096, true));
+    s.start(6);
+    const test::Particles from = s.particles();
+    const size_t n = from.pos.size();
+    ParticleState state;
+    state.posMass = from.pos;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3d& c = (from.meta[i].bits & 2u) ? s.staging.impactor.pos : s.staging.target.pos;
+        const Vec4f& p = from.pos[i];
+        constexpr float kRate = -16.0f;
+        state.velU.push_back({kRate * (p.x - float(c.x)), kRate * (p.y - float(c.y)), kRate * (p.z - float(c.z)), from.vel[i].w});
+        state.rho.push_back(from.thermo[i].x);
+        state.material.push_back(from.meta[i].bits & 3u);
+    }
+    test::gpu().device.immediate([&](VkCommandBuffer cmd) { s.sim.recordRestore(cmd, s.upload, state, {}, 1e9); });
+    s.cycles(2);  // the first finds out how the speed changes, the second goes by it
+
+    const test::Particles p = s.particles();
+    const gpu::SimState st = s.state();
+    double limit = 1e9, withoutApproach = 1e9;
+    for (size_t i = 0; i < n; ++i) {
+        const double hi = p.pred[i].w;
+        for (size_t j = 0; j < n; ++j) {
+            const Vec3d d{double(p.pos[i].x) - p.pos[j].x, double(p.pos[i].y) - p.pos[j].y, double(p.pos[i].z) - p.pos[j].z};
+            const double distance = length(d);
+            if (i == j || distance >= 1.99 * std::max(hi, double(p.pred[j].w))) continue;
+            const Vec3d v{double(p.pred[i].x) - p.pred[j].x, double(p.pred[i].y) - p.pred[j].y, double(p.pred[i].z) - p.pred[j].z};
+            const double sound = std::abs(p.thermo[i].z) + std::abs(p.thermo[j].z), closing = std::max(-dot(v, d) / distance, 0.0);
+            limit = std::min(limit, s.sim.config().cfl * 2.0 * hi / (sound + closing));
+            withoutApproach = std::min(withoutApproach, s.sim.config().cfl * 2.0 * hi / sound);
+        }
+    }
+    std::printf("    step %.5f, limit %.5f, by sound alone %.5f\n", st.dt, limit, withoutApproach);
+    CHECK_LT(limit, 0.85 * withoutApproach);
+    CHECK_LT(st.dt, 1.02 * limit);
+    CHECK_VALIDATION();
+}
+
+// The state says what has really calculated the run, whenever the switch is touched.
+TEST("solver/another engine begins with the next cycle, and every moment knows which ones it had") {
+    test::Sim s(test::Sim::defaults(3 * GpuSim::kGrain));
+    s.start(1);
+    CHECK(s.state().engines == 0);
+    s.cycles(2);
+    CHECK(s.state().engines == ENGINE_USUAL);
+    s.sim.useShockEngine(true);  // between two cycles: at once
+    s.cycles(1);
+    CHECK(s.state().engines == (ENGINE_USUAL | ENGINE_SHOCK));
+
+    s.start(1);
+    int passes = 0;
+    auto stopHalfway = [&](const GpuSim::Slice& w) { return passes++ < 6 ? w.count : 0u; };
+    test::gpu().device.immediate([&](VkCommandBuffer cmd) { CHECK(!s.sim.recordCycle(cmd, stopHalfway)); });
+    s.sim.useShockEngine(false);  // in the middle of one: that one ends as it began
+    s.cycles(1);
+    CHECK(s.state().engines == ENGINE_SHOCK);
+    s.cycles(1);
+    CHECK(s.state().engines == (ENGINE_USUAL | ENGINE_SHOCK));
+    CHECK_VALIDATION();
+}
+
 TEST("solver/the places of the heating and of the shock fronts are told apart") {
     test::Sim s(test::Sim::defaults(8192));
     s.start(6);

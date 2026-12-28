@@ -22,7 +22,8 @@ namespace {
 // 3: when a shock last went through a particle. Before it, the heating by viscosity stood in that place.
 // 4: that shock with a longer memory, where the fronts are, and where the watch for blasts stood at each moment.
 // 5: how far the planets had turned on the setup page. Before it, their crust began where it was made.
-// 6: whether the shock engine calculated it. Before it, there was none.
+// 6: the shock engine: whether it goes on with it, and at each moment which engines had calculated the run so far.
+//    Before it, there was only the usual one.
 constexpr uint32_t kVersion = 6;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
@@ -83,6 +84,8 @@ void describe(Values& v, gpu::SimState& s) {
     v.each(s.peakTempK, s.peakDensity, s.maxSpeed, s.vaporMass, s.meltMass);
     if (v.version >= 3) v(s.frontPower);
     if (v.version >= 4) v.each(s.frontX, s.frontY, s.frontZ);
+    if (v.version >= 6) v(s.engines);
+    else s.engines = ENGINE_USUAL;
 }
 
 void describe(Values& v, Outcome& o) {

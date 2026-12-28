@@ -8,6 +8,7 @@ import com.issisx.theia.model.LabCell
 import com.issisx.theia.model.LabCrash
 import com.issisx.theia.model.NightLab
 import com.issisx.theia.model.OutcomeMetrics
+import com.issisx.theia.model.ShockShare
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -27,6 +28,7 @@ class ExperimentEntityTest {
         hours = 21.5,
         branchedAtHours = 3.25,
         outcome = OutcomeMetrics(1.1, 2.2, 3.3, 4400.0, 5.5, 6.6, 7.7, 8.8),
+        shockShare = ShockShare.PART,
     )
 
     @Test fun `a run survives storage unchanged`() {
@@ -43,16 +45,17 @@ class ExperimentEntityTest {
         assertEquals(7L, row.id)
         assertEquals("Grazing", row.name)
         assertEquals(1_800_000_000_123, row.savedAtMillis)
-        assertEquals(ParamColumns(41f, 1.2f, 0.14f, 0.31f, 450f, 1L shl 40, 16_384, 7.5f, -3f, true), row.params)
+        assertEquals(ParamColumns(41f, 1.2f, 0.14f, 0.31f, 450f, 1L shl 40, 16_384, 7.5f, -3f), row.params)
         assertEquals(LaunchColumns(1f, 2f, 3f, 4f, 5f, 6f), row.custom)
         assertEquals(32_768, row.particles)
         assertEquals(21.5, row.hours, 0.0)
         assertEquals(3.25, row.branchedAtHours!!, 0.0)
+        assertEquals(2, row.shockShare)
         assertEquals(OutcomeColumns(1.1, 2.2, 3.3, 4400.0, 5.5, 6.6, 7.7, 8.8), row.outcome)
     }
 
     @Test fun `a plain run has no launch and no branch time`() {
-        val plain = run.copy(params = ImpactParams(), branchedAtHours = null)
+        val plain = run.copy(params = ImpactParams(), branchedAtHours = null, shockShare = ShockShare.NONE)
         val row = plain.toEntity()
         assertNull(row.custom)
         assertNull(row.branchedAtHours)

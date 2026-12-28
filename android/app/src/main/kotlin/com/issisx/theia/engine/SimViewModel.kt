@@ -599,8 +599,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     override fun setShockEngine(on: Boolean) = tap {
         if (lab != null) return@tap
-        set(ui.value.params.copy(shockEngine = on))
-        save { it.copy(lastParams = it.lastParams.copy(shockEngine = on)) }
+        val goesOnLater = interrupted
+        change(sameRun = true) {
+            interrupted = goesOnLater
+            set(ui.value.params.copy(shockEngine = on))
+            save { it.copy(lastParams = it.lastParams.copy(shockEngine = on)) }
+        }
     }
 
     override fun snapCamera(snap: CameraSnap) = tap { send(Command.SNAP, snap.ordinal.toDouble()) }
@@ -652,6 +656,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     hours = s.runHours,
                     branchedAtHours = s.telemetry.branchedAtHours.takeIf { it >= 0 },
                     outcome = s.runOutcome,
+                    shockShare = s.telemetry.shockShare,
                 )
             }
             val progress = viewModelScope.launch {

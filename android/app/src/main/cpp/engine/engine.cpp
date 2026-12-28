@@ -1762,6 +1762,7 @@ void Engine::publish() {
         t.stepSeconds = st.dt * units::kTimeS;
         t.stepsPerSecond = mode_ == RunMode::Running ? stepRate_ : 0.0;
         t.rate = rate_;
+        t.shockShare = !(live_.engines & ENGINE_SHOCK) ? 0 : !(live_.engines & ENGINE_USUAL) ? 1 : 2;
         const std::vector<Clump>* bodies = &clumps_;
         t.outcome = outcome_;
         if (mode_ == RunMode::Replay) {

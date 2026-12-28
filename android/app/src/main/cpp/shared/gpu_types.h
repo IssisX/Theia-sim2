@@ -78,6 +78,8 @@ using uint = std::uint32_t;
 #define SORT_BLOCK 256u
 
 #define SNAPSHOT_WORDS 6u
+#define ENGINE_USUAL 1u
+#define ENGINE_SHOCK 2u
 #define SNAPSHOT_SLOTS 8u
 #define POS_COMPAND_A 2.0f
 #define POS_COMPAND_K 6.2383246f   // asinh(512 / 2) -> +-512 R_earth
@@ -141,6 +143,7 @@ struct SimState {
     float approachStep;
     float frontPower;     // what shock fronts give to the matter
     float frontX, frontY, frontZ;  // where they do
+    uint engines;         // what has calculated the run so far: ENGINE_USUAL, ENGINE_SHOCK or both
 };
 
 // What the renderer consumes, whether it came from the live solver or from the recorder.
@@ -152,7 +155,7 @@ struct RenderParticle {
 #ifdef __cplusplus
 static_assert(sizeof(Material) == 64);
 static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 80 + 128);
-static_assert(sizeof(SimState) == 184);
+static_assert(sizeof(SimState) == 188);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu
 #endif
