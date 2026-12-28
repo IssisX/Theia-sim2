@@ -22,8 +22,8 @@ data class Preset(
  * comes from crashes of 40,000 particles.
  */
 val PRESETS = listOf(
-    Preset("One big moon", Leaves.MOON, "One, heavier than our Moon", 9, ImpactParams(), "One, a bit lighter than ours"),
-    Preset("Moon swarm", Leaves.MOONS, "Six or more, up to 0.7 Moons", 17, ImpactParams(angleDeg = 55f, velocity = 1.0f, massRatio = 0.25f), "Three small ones, more forming"),
+    Preset("One big moon", Leaves.MOON, "One, heavier than our Moon", 9, ImpactParams(), "One, lighter than our Moon"),
+    Preset("Moon swarm", Leaves.MOONS, "Six or more, up to 0.7 Moons", 17, ImpactParams(angleDeg = 55f, velocity = 1.0f, massRatio = 0.25f), "Three, up to 0.3 Moons"),
     Preset("Just a ring", Leaves.RING, "1.5 Moons of rock, no big lump", 12, ImpactParams(angleDeg = 30f, velocity = 1.1f, massRatio = 0.45f)),
     Preset("Theia survives", Leaves.THEIA, "She flies on, a bit smaller", 2, ImpactParams(angleDeg = 60f, velocity = 1.35f, massRatio = 0.18f)),
     Preset("Swallowed up", Leaves.NOTHING, "Next to nothing in orbit", 3, ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
@@ -71,7 +71,7 @@ private val MEASURED_REAL = listOf(
     Measured(0.13f, 44f, 46f, 0.97f, 1.07f, 52f),
     Measured(0.18f, 39f, 46f, 0.97f, 1.05f, 52f),
     Measured(0.25f, 38f, 45f, 0.97f, 1.05f, 55f),
-    Measured(0.45f, 34f, 45f, 0.97f, 1.05f, 50f),
+    Measured(0.45f, 34f, 45f, 0.97f, 1.05f, 52f),
 )
 
 /** From this mass on the crashes that were tried left a Moon's mass with any spin and any share of iron. */
@@ -85,7 +85,7 @@ fun noRangeBecause(params: ImpactParams): String? = when {
     params.massRatio < MEASURED.first().mass -> "No Moon range at this mass"
     params.massRatio >= HEAVY -> null
     params.earthSpin <= -3f -> "No Moon range at this spin"
-    params.theiaSpin >= 7f -> "No Moon range at this spin"
+    params.theiaSpin >= (if (params.realRock) 6f else 7f) -> "No Moon range at this spin"
     params.coreFraction >= 0.65f -> "No Moon range at this iron share"
     else -> null
 }
