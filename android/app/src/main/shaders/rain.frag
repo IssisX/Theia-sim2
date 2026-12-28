@@ -3,6 +3,8 @@
 #include "particle.glsl"
 #include "balls.glsl"
 #include "noise.glsl"
+#include "front.glsl"
+#include "rain.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 layout(location = 0) in vec2 vUv;
@@ -26,11 +28,11 @@ void main() {
 
     // The fireball: what of it is in front of the ground.
     vec3 o = fr.camPos.xyz - vFire.xyz;
-    float b = dot(o, ray), inside = b * b - dot(o, o) + vFire.w * vFire.w;
-    if (inside > 0.0) {
-        float s = sqrt(inside), open_ = clamp((wall + b + s) / (0.8 * s), 0.0, 1.0);
+    vec2 way = throughBall(o, ray, vFire.w);
+    if (way.x > 0.0) {
+        float s = way.x, from = way.y - s, open_ = clamp((wall - from) / (0.8 * s), 0.0, 1.0);
         // Billows: hot where it wells up, darker between.
-        vec3 out_ = (o - ray * (b + s)) / vFire.w, seed = (vFire.xyz - fr.planet.xyz) * 9.0;
+        vec3 out_ = (o + ray * from) / vFire.w, seed = (vFire.xyz - fr.planet.xyz) * 9.0;
         float wells = 0.65 * noise(out_ * 2.6 + seed) + 0.35 * noise(out_ * 6.1 - seed);
         sum += vColor.rgb * (150.0 * wells * wells * wells * smoothstep(0.0, 0.55, s / vFire.w) * open_);
     }

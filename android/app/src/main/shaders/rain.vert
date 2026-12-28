@@ -17,7 +17,7 @@ void main() {
     vec2 corner = vec2(gl_VertexIndex & 1, (gl_VertexIndex >> 1) & 1) * 2.0 - 1.0;
     Look l = unpackLook(p);
     float t = shownTime(l.shock), ball = ballRadius(l.rho, l.iron), size = ball * landingSize(t);
-    float light = fr.lamps.z * exp2(shockEnergy(l.shock) / 3.0) * landingPulse(t), cool = 1.0 - exp(-max(t, 0.0) / 0.06);
+    float light = exp2(shockEnergy(l.shock) / 3.0) * landingPulse(t), cool = 1.0 - exp(-max(t, 0.0) / 0.06);
     vec3 up = normalize(p.posH.xyz - fr.planet.xyz), at = p.posH.xyz + up * (0.45 * size);
     vFire = vec4(at, size);
     vColor = vec4(mix(vec3(1.0, 0.90, 0.72), vec3(1.0, 0.34, 0.07), cool) * light, 16.0 * ball);

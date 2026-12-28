@@ -87,7 +87,7 @@ void listLanding(uint i, vec3 d, vec3 rel) {
 
 // Queues what is in a shock front, wherever in a body it is, and how it moves against Earth.
 void listFront(uint i, vec3 rel, float z, vec3 dv, float loose, uint shown) {
-    if (z < fr.range.x || frontLight(shown, loose) < 0.004 || (cutOpen() && aboveCut(rel + fr.camPos.xyz) > 0.0)) return;
+    if (z < fr.range.x || frontLight(shown, loose) < 0.004) return;
     vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;
     vec2 at = vec2(dot(rel, fr.camRight.xyz), -dot(rel, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * z;
     if (any(greaterThan(abs(at), half_ * z + 0.2))) return;
@@ -107,13 +107,13 @@ void listShadow(uint i, vec3 d, float rho, float surface, vec3 normal, bool iron
 // Fronts are noted a little before all of them has gone through. So the picture shows them this much later. A landing
 // shows as soon as the rock is there.
 const float FRONT_LAG = 0.05;
-float frontLag(vec3 p, float rho, float surface, float energy) {
-    return landed(length(p - fr.planet.xyz), rho, surface, energy) ? 0.0 : FRONT_LAG;
+float frontLag(vec3 front, vec3 p, float rho, float surface) {
+    return landed(front, length(p - fr.planet.xyz), rho, surface) ? 0.0 : FRONT_LAG;
 }
 
-// `front`: time since the last shock, and its energy. `fresh`: share of the new values to show, the rest stays what the
+// `front`: time since the last shock, its energy, and whether that is known (1) or made from the heat (0). `fresh`: share of the new values to show, the rest stays what the
 // previous frame showed.
-void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front, uint mat, uint phase, uint clump,
+void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front, uint mat, uint phase, uint clump,
              vec3 normal, float surface, float fresh) {
     // Flag matter that is leaving Earth for good.
     vec3 d = p - fr.planet.xyz;
@@ -131,7 +131,7 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front
         rim = rim > was ? ceil(mix(was, rim, fresh)) : floor(mix(was, rim, fresh));  // never stops short of it
         normal = mix(octDecodeN(unpackSnorm2x16(old.attr.w)), normal / max(length(normal), 1e-6), fresh);
     }
-    float loose = 1.0 - condensedShare(rho), lag = frontLag(p, rho, surface, front.y);
+    float loose = 1.0 - condensedShare(rho), lag = frontLag(front, p, rho, surface);
     uint shown = packShown(front.x - lag, front.y);
     bool landing = lag == 0.0 && shown != 0u, falling = false;
     if (!landing) {
@@ -148,8 +148,9 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front
     vec3 rel = p - fr.camPos.xyz;
     float z = dot(rel, fr.camForward.xyz);
     if (fr.quality.y < 1.0) listBall(i, rel, z, rho, rim / 255.0, normal, (mat & 1u) != 0u);
-    if (landing) listLanding(i, d, rel);
-    else if (fr.shock.y > 0.0 || falling) listFront(i, rel, z, dv, loose, shown);
+    bool gone = cutOpen() && aboveCut(p) > 0.0;  // with the half that is cut off
+    if (landing && !gone) listLanding(i, d, rel);
+    else if ((fr.shock.y > 0.0 || falling) && !gone) listFront(i, rel, z, dv, loose, shown);
     if (fr.quality.y > 0.0) {
         float k = clamp(log(max(z, fr.range.x) / fr.range.x) * fr.range.z, 0.0, 1.0);
         depthKey[i] = uint((1.0 - k) * 262143.0);  // ascending sort = back to front
@@ -160,8 +161,8 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec2 front
         Look l = unpackLook(outp[i]);
         // In a body only the skin shines outward. A single drop shows its whole face.
         float shown = mix(1.0, 0.3 * smoothstep(0.12, 0.32, l.surface), condensedShare(l.rho));
-        if (landing) shine(d * (1.0 + 0.12 / r), l, 1.0);  // a fireball stands above the ground
-        else if (shown > 0.0) shine(d, l, shown);
+        if (landing) shown = 1.0;
+        if (shown > 0.0 && !gone) shine(landing ? d * (1.0 + 0.12 / r) : d, l, shown);  // a fireball stands above the ground
         if (grounded()) listShadow(i, d, rho, l.surface, normal, l.iron);
     }
 }

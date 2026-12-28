@@ -1383,16 +1383,23 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
                shocks ? float(1.0 / (1.0 + 1.5 * dazzle)) : 1.0f};
     // What the first blast threw up comes down again. By then the eye is used to the dark, and the sun has gone round.
     const float ground = float(camera_.flight());
-    const double after = hit ? shownTime() - blasts_.front().time : 0;
-    const float rain = debrisRain_ ? float(smoothstep(0.3, 0.8, after)) : 0.0f, night = debrisRain_ ? float(smoothstep(0.3, 1.6, after)) * (1 - ground) : 0.0f;
-    if (u.quality.y < 1 && (ground > 0 || shocks || rain > 0))
-        u.lamps = {shocks || rain > 0 ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
-    u.lamps.z = rain;
-    u.lamps.w = night;
-    if (night > 0) {
-        const Vec3f low = normalize(m.right * -0.86f + m.up * 0.38f - m.forward * 0.20f), now = normalize(lerp(sun, low, night));
+    if (debrisRain_ && hit) {
+        // While something plunges into Earth, that is what comes down. Rock has to go up before it falls back.
+        const double first = shownTime() - blasts_.front().time;
+        double calm = smoothstep(FALLS_BACK, 2 * FALLS_BACK, first);
+        for (const Blast& b : blasts_) {
+            const double age = shownTime() - b.time, strength = std::min(frontStrength(b.power), 1.0);
+            if (age <= 0) break;
+            calm *= 1 - strength * std::min(age / 0.03, 1.0) * (1 - smoothstep(FALLS_BACK, 2 * FALLS_BACK, age));
+            if (strength > 0.3) u.rain.w = std::exchange(u.rain.y, float(age));
+        }
+        u.rain.x = float(calm);
+        u.rain.z = float(smoothstep(FALLS_BACK, 2 * FALLS_BACK, first)) * (1 - ground);
+        const Vec3f low = normalize(m.right * -0.86f + m.up * 0.38f - m.forward * 0.20f), now = normalize(lerp(sun, low, u.rain.z));
         u.sun = {now.x, now.y, now.z, u.sun.w};
     }
+    const bool flares = shocks || u.rain.x > 0;
+    if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     int shell = 0;
     if (escapeFade_ > 0) {
         u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};

@@ -27,7 +27,7 @@ constexpr VkPipelineStageFlags2 DEPTH_TESTS =
 constexpr VkImageAspectFlags DEPTH = VK_IMAGE_ASPECT_DEPTH_BIT;
 
 // Shocks and falling rock have a picture of their own, see particle.glsl.
-bool frontsDrawn(const gpu::FrameUniforms& u) { return u.shock.y > 0 || u.lamps.z > 0; }
+bool frontsDrawn(const gpu::FrameUniforms& u) { return u.shock.y > 0 || u.rain.x > 0; }
 
 void toAttachment(VkCommandBuffer cmd, const vk::Image& im, bool keep) {
     vk::transition(cmd, im.handle, keep ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
@@ -480,7 +480,7 @@ void Renderer::drawFront(VkCommandBuffer cmd, const Slot& s, bool particles) {
     const VkDescriptorSet sets[] = {s.frame, overlaySet_};
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
     const auto& shells = u->shellColor;
-    const bool rain = u->lamps.z > 0;
+    const bool rain = u->rain.x > 0;
     const bool blasts = std::any_of(std::begin(shells), std::end(shells), [](const Vec4f& c) { return c.w < 0; });
     if (particles) {
         vkCmdBindPipeline(cmd, GFX, shock_);

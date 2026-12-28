@@ -1329,9 +1329,10 @@ TEST("engine/debris rain burns where rock comes down, only when it is on, and no
     for (double hours : {0.3, 1.6, 2.2, 2.8}) {
         e.post([=](Engine& g) { g.scrubTo(hours); });
         r.frames(400);
-        const auto dry = shows(false), rain = shows(true), again = shows(false);
+        const auto dry = shows(false), rain = shows(true), again = shows(false), rainAgain = shows(true);
         std::printf("    %.1f h: light %.3f without, %.3f with\n", hours, light(dry), light(rain));
         CHECK(samePicture(dry, again));
+        CHECK(samePicture(rain, rainAgain));
         if (hours < 0.5) CHECK(samePicture(dry, rain));  // before the impact nothing falls
         else falling += !samePicture(dry, rain);
     }
