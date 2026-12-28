@@ -20,6 +20,7 @@ file(GLOB SHADERS CONFIGURE_DEPENDS "${SHADER_DIR}/*.comp" "${SHADER_DIR}/*.vert
 file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shared/*.h")
 # The NDK's compiler writes group sizes as ids of constants (LocalSizeId). The graphics driver of a Fold 6 (Adreno 750, 512.762)
 # then runs 8 x 8 as 1 x 8 and says nothing. Rows are fine.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SHADERS} ${SHADER_INCLUDES})
 foreach(src ${SHADERS} ${SHADER_INCLUDES})
     file(STRINGS ${src} square REGEX "local_size_[yz]")
     if(square)
