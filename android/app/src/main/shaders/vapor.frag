@@ -3,38 +3,31 @@
 #include "particle.glsl"
 #include "balls.glsl"
 #include "vapor.glsl"
-layout(set = 2, binding = 0) uniform sampler3D cloudTex;  // the boxes on top of each other
-layout(std430, set = 2, binding = 1) readonly buffer SumBlock { int reach[VAPOR_HEAD]; };
+layout(set = 2, binding = 0) uniform sampler3D cloudTex;  // the boxes on top of each other, see vapor_light.comp
+layout(std430, set = 2, binding = 1) readonly buffer SumBlock { int reach[6]; };
 layout(set = 2, binding = 2) uniform sampler3D swirlTex;  // see vapor_noise.comp
+layout(set = 2, binding = 3) uniform sampler3D flowTex;   // see vapor_flow.comp
+layout(std430, set = 2, binding = 4) readonly buffer RampBlock { vec4 ramp[]; };
+#include "look.glsl"
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
 
 const int STEPS = 64;
-const float SWIRL_LASTS = 3.0;  // code time
+const float SUNLIT = 0.10;  // of the light that falls on it, the cloud gives back
 
-// How fast the cloud turns at this distance from Earth's axis.
-float turning(float away) {
-    float ring = clamp(away / VAPOR_RING - 0.5, 0.0, float(VAPOR_RINGS) - 1.001);
-    int i = 6 + 2 * int(ring);
-    vec2 sum = mix(vec2(reach[i], reach[i + 1]), vec2(reach[i + 2], reach[i + 3]), fract(ring));
-    return sum.x > 0.0 ? sum.y / (16.0 * sum.x) : 0.0;
-}
-
-vec4 swirlAt(vec3 p, float turn, float round_) {
-    float s = sin(turn), c = cos(turn);
-    p.xy = mat2(c, s, -s, c) * p.xy;
-    return textureLod(swirlTex, p * 0.45 + fract(round_ * vec3(0.37, 0.61, 0.83)), 0.0);
-}
-
-// Swirls go with the cloud and are drawn out where it turns faster inside than outside. Before that goes too far, others
-// take over. 0 to 1, a half on average.
-float swirl(vec3 p) {
-    float spin = turning(length(p.xy)), a = fr.vapor.w / SWIRL_LASTS, b = a + 0.5;
-    float much = 1.0 - abs(2.0 * fract(a) - 1.0);
-    vec4 n = swirlAt(p, -spin * (fract(a) - 0.5) * SWIRL_LASTS, floor(a)) * much +
-             swirlAt(p, -spin * (fract(b) - 0.5) * SWIRL_LASTS, floor(b) + 0.5) * (1.0 - much);
-    float lumps = dot(n, vec4(0.55, 0.25, 0.13, 0.07));
-    return 0.5 + (lumps - 0.48) * 1.6 / sqrt(much * much + (1.0 - much) * (1.0 - much));
+// Swirls go with the gas: around Earth's axis, and away from Earth or toward it. Where it turns faster inside than outside
+// they are drawn out into streaks. Before that goes too far others take over. 0 to 1, a half on average.
+float swirl(vec3 p, vec3 v) {
+    float turn = (p.x * v.y - p.y * v.x) / (dot(p.xy, p.xy) + 0.02);
+    float grow = (dot(v, p)) / (dot(p, p) + 0.02);
+    float sum = 0.0;
+    for (int j = 0; j < 2; ++j) {
+        float a = -turn * fr.swirl[j].x, s = sin(a), c = cos(a);
+        vec3 q = vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z) * exp(-grow * fr.swirl[j].x);
+        vec4 n = textureLod(swirlTex, q * fr.swirl[j].z + fr.swirl[j].w * vec3(1.0, 3.7, 7.3), 0.0);
+        sum += dot(n, vec4(0.55, 0.25, 0.13, 0.07)) * fr.swirl[j].y;
+    }
+    return 0.5 + (sum - 0.48) * 2.2 / length(vec2(fr.swirl[0].y, fr.swirl[1].y));
 }
 
 void main() {
@@ -69,19 +62,25 @@ void main() {
         vec3 p = o + ray * t;
         int k = min(vaporBox(p, 1.0), VAPOR_BOXES - 1);
         float side = vaporCell(k), way = min(stride * side, until - t);
-        vec3 at = clamp((p + ray * (0.5 * way)) / side + 0.5 * vec3(VAPOR_BOX), vec3(0.5), vec3(VAPOR_BOX) - 0.5);
-        vec4 c = textureLod(cloudTex, vec3(at.xy, at.z + float(VAPOR_HIGH * k)) / vec3(VAPOR_BOX.xy, VAPOR_HIGH * VAPOR_BOXES), 0.0);
-        if (c.a > 1e-4) {
-            float s = clamp(swirl(p), 0.0, 1.0);
-            // Thin places tear into wisps. Where the cloud is dense it is also cooler, and in the gaps it shines from below.
-            float left = max(c.a * (0.35 + 1.3 * s) - 0.9 * (1.0 - s), 0.0) / c.a;
-            c *= left;
-            c.rgb *= exp((0.5 - s) * vec3(1.6, 2.4, 3.2));
-        }
-        float stopped = 1.0 - exp(-c.a * way);
-        light += c.rgb * (open_ * stopped / max(c.a, 1e-5));
-        open_ *= 1.0 - stopped;
+        p += ray * (0.5 * way);
+        vec3 at = p / side + 0.5 * vec3(VAPOR_BOX);
+        vec3 in_ = clamp(at, vec3(0.5), vec3(VAPOR_BOX) - 0.5);
+        vec4 c = textureLod(cloudTex, vec3(in_.xy, in_.z + float(VAPOR_HIGH * k)) / vec3(VAPOR_BOX.xy, VAPOR_HIGH * VAPOR_BOXES), 0.0);
         t += way;
+        if (c.a < 1e-4) continue;
+        in_ = clamp(at / float(VAPOR_FLOW), vec3(0.5), vec3(FLOW_BOX) - 0.5);
+        vec4 v = textureLod(flowTex, vec3(in_.xy, in_.z + float(FLOW_BOX.z * k)) / vec3(FLOW_BOX.xy, FLOW_BOX.z * VAPOR_BOXES), 0.0);
+        float s = clamp(swirl(p, v.xyz / max(v.w, 1e-6)), 0.0, 1.0);
+        float heat = c.r / c.a, sun = c.g / c.a;
+        // Thin places tear into wisps. Where the cloud is dense it is also cooler, and in the gaps it shines from below.
+        float dense = max(c.a * (0.35 + 1.3 * s) - 0.9 * (1.0 - s), 0.0);
+        heat *= 1.0 + 0.9 * (0.5 - s);
+        vec4 glow = sampleRamp(RAMP_BLACKBODY, heat * 1000.0 / RAMP_MAX_KELVIN);
+        vec3 shine = glow.rgb * (glow.w / (1.0 + 0.25 * glow.w));
+        shine += sun * SUNLIT / (1.0 + 6.0 * glow.w) * vec3(1.0, 0.93, 0.86);  // next to a glow of its own the sun does not count
+        float left = exp(-dense * way);
+        light += shine * (open_ * (1.0 - left));
+        open_ *= left;
     }
     outColor = vec4(light, open_);
 }

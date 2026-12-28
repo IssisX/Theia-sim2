@@ -4,13 +4,10 @@
 #include "vapor.glsl"
 layout(local_size_x = 64) in;
 layout(std430, set = 1, binding = 0) readonly buffer SumBlock { int sum[]; };
-layout(std430, set = 1, binding = 1) buffer CloudBlock { uvec2 cloud[]; };
+layout(std430, set = 1, binding = 1) buffer CloudBlock { uint cloud[]; };  // how dense, and that times how hot
 layout(push_constant) uniform Push { uint box; };
 
-vec4 cloudAt(int k, ivec3 at) {
-    uvec2 c = cloud[vaporIndex(k, clamp(at, ivec3(0), VAPOR_BOX - 1))];
-    return vec4(unpackHalf2x16(c.x), unpackHalf2x16(c.y));
-}
+vec2 cloudAt(int k, ivec3 at) { return unpackHalf2x16(cloud[vaporIndex(k, clamp(at, ivec3(0), VAPOR_BOX - 1))]); }
 
 void main() {
     uint c = gl_GlobalInvocationID.x;
@@ -18,8 +15,8 @@ void main() {
     int k = int(box);
     ivec3 at = vaporAt(c);
     uint i = vaporIndex(k, at), o = VAPOR_HEAD + i * VAPOR_WORDS;
-    float side = vaporCell(k), dense = fr.vapor.y * fr.replay.z / (side * side * side * VAPOR_UNIT);
-    vec4 all_ = vec4(4.0 * vec3(sum[o + 1u], sum[o + 2u], sum[o + 3u]), sum[o]) * dense;
+    float side = vaporCell(k);
+    vec2 all_ = vec2(sum[o], sum[o + 1u]) * (fr.vapor.y * fr.replay.z / (side * side * side * VAPOR_UNIT));
     if (k < VAPOR_BOXES - 1) {
         vec3 there = (vec3(at) + 0.5 - 0.5 * vec3(VAPOR_BOX)) * 0.5 + 0.5 * vec3(VAPOR_BOX) - 0.5;
         ivec3 a = ivec3(floor(there));
@@ -30,5 +27,5 @@ void main() {
                     mix(mix(cloudAt(k + 1, a + e.xxy), cloudAt(k + 1, a + e.yxy), f.x),
                         mix(cloudAt(k + 1, a + e.xyy), cloudAt(k + 1, a + e.yyy), f.x), f.y), f.z);
     }
-    cloud[i] = uvec2(packHalf2x16(all_.xy), packHalf2x16(all_.zw));
+    cloud[i] = packHalf2x16(all_);
 }

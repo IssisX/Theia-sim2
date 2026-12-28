@@ -159,7 +159,8 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
     float vapor = 0.0;
     if (fr.vapor.x > 0.0) {
         vapor = vaporShare(rho, a.x * 1e3);
-        if (max(vapor, loose * fr.vapor.z) > 0.004) listVapor(i, dv);
+        // Nobody sees into the depths of a body.
+        if (max(vapor, loose * fr.vapor.z) > 0.004 && (loose > 0.5 || rim > 12.0)) listVapor(i, dv);
         vapor *= fr.vapor.x;
     }
     // Drops turn into cloud one by one.

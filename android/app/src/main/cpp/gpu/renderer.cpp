@@ -164,9 +164,9 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     si.magFilter = si.minFilter = VK_FILTER_NEAREST;
     vkCreateSampler(device.handle(), &si, nullptr, &nearest_);
 
-    vapor_ = std::make_unique<Vapor>(device, publishLayout_, frameLayout_, imageLayout_, sampler_, kHdr);
     ramps_ = device.createBuffer(sizeof(Palette::ramps), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
     std::memcpy(ramps_.map, palette().ramps.data(), sizeof(Palette::ramps));
+    vapor_ = std::make_unique<Vapor>(device, publishLayout_, frameLayout_, imageLayout_, ramps_, sampler_, kHdr);
     drawArgs_ = device.createBuffer(4 * (VAPOR_ARGS + 4),
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,

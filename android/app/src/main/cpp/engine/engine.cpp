@@ -70,6 +70,22 @@ Vec3f limited(const Vec3f& v, float most) {
 }
 double ease(double rate, double dt) { return 1.0 - std::exp(-rate * dt); }
 
+// Two sets of swirls for the cloud of vapor, half a life apart, see FrameUniforms. The older the crash, the longer a set
+// lasts, because everything in it moves slower and slower.
+void swirls(double time, gpu::VEC4 (&out)[2]) {
+    constexpr double kBegins = 0.5, kShare = 0.35, kLongest = 5.0, kFine = 0.45;  // code time, of the age, code time, per Earth radius
+    constexpr double kEven = kLongest / kShare - kBegins;                         // from then on all last equally long
+    const double evenAt = std::log(kEven / kBegins + 1) / kShare;
+    const double t = std::max(time, 0.0);
+    const double lives = t < kEven ? std::log(t / kBegins + 1) / kShare : evenAt + (t - kEven) / kLongest;
+    for (int j = 0; j < 2; ++j) {
+        const double at = lives + 0.5 * j, set = std::floor(at), age = at - set, born = set - 0.5 * j;
+        const double since = born < evenAt ? kBegins * (std::exp(std::max(born, 0.0) * kShare) - 1) : kEven + (born - evenAt) * kLongest;
+        out[j] = {float((age + 0.35) * std::min((t + kBegins) * kShare, kLongest)), float(1 - std::abs(2 * age - 1)),
+                  float(kFine * (1 + 2 * std::exp(-since / 3.0))), float(std::fmod(set * 0.618 + 0.31 * j, 1.0))};
+    }
+}
+
 void beginOnce(VkCommandBuffer cmd) {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1417,7 +1433,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const bool flares = shocks || u.rain.x > 0;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     // Data views color every single particle.
-    if (vapor_ && mode_ != RunMode::Staged && viewMode_ == VIEW_THERMAL && u.quality.y < 1) u.vapor = {1.0f, kVaporDense, kVaporDust, float(shownTime())};
+    if (vapor_ && mode_ != RunMode::Staged && viewMode_ == VIEW_THERMAL && u.quality.y < 1) {
+        u.vapor = {1.0f, kVaporDense, kVaporDust, 0.0f};
+        swirls(shownTime(), u.swirl);
+    }
     int shell = 0;
     if (escapeFade_ > 0) {
         u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};

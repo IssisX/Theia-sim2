@@ -1,6 +1,5 @@
 #version 460
 // Spreads each particle of the cloud over the 27 cells around it, in a box whose cells are about as wide as the particle.
-#define RAMP_BINDING 8
 #include "particle_color.glsl"
 #include "vapor.glsl"
 #include "front.glsl"
@@ -28,28 +27,25 @@ void main() {
     vec3 w[3] = vec3[3](0.5 * (0.5 - f) * (0.5 - f), 0.75 - f * f, 0.5 * (0.5 + f) * (0.5 + f));
 
     float hot = vaporShare(l.rho, l.tempK);
-    float much = (hot + (1.0 - condensedShare(l.rho) - hot) * fr.vapor.z) * VAPOR_UNIT;
-    // What can be seen of thin vapor are the tops of its clouds. The denser, the deeper and hotter.
-    l.tempK = min(l.tempK, 3300.0 * pow(max(l.rho * 23094.0, 1.0), 0.18));
-    l.iron = false;
-    vec3 glow = thermalGlow(l).rgb;
-    vec4 word = much * vec4(1.0, glow / (4.0 + max(glow.r, max(glow.g, glow.b))));
+    float much = (hot + max(1.0 - condensedShare(l.rho) - hot, 0.0) * fr.vapor.z) * VAPOR_UNIT, heat = l.tempK / 1000.0;
     for (int c = 0; c < 27; ++c) {
         ivec3 e = ivec3(c % 3, (c / 3) % 3, c / 9);
-        ivec4 part_ = ivec4(word * (w[e.x].x * w[e.y].y * w[e.z].z) + 0.5);
+        float share = much * w[e.x].x * w[e.y].y * w[e.z].z;
         uint o = VAPOR_HEAD + vaporIndex(k, mid + e - 1) * VAPOR_WORDS;
-        for (uint j = 0u; j < VAPOR_WORDS; ++j) atomicAdd(sum[o + j], part_[j]);
+        atomicAdd(sum[o], int(share + 0.5));
+        atomicAdd(sum[o + 1u], int(share * heat + 0.5));
     }
-    // How fast it goes round Earth's axis, for the two rings next to it.
     vec3 dv = unpackMotion(visible[n + 1u]);
-    float away = max(length(d.xy), 0.05), ring = away / VAPOR_RING - 0.5, turn = (d.x * dv.y - d.y * dv.x) / (away * away);
-    int first = int(floor(ring));
-    for (int j = 0; j < 2; ++j) {
-        int r = first + j;
-        if (r < 0 || r >= VAPOR_RINGS) continue;
-        float share = (j == 0 ? 1.0 - fract(ring) : fract(ring)) * 256.0;
-        atomicAdd(sum[6 + 2 * r], int(share));
-        atomicAdd(sum[7 + 2 * r], int(share * clamp(turn, -8.0, 8.0) * 16.0));
+    at = d / (float(VAPOR_FLOW) * vaporCell(k)) + 0.5 * vec3(FLOW_BOX) - 0.5;
+    mid = ivec3(floor(at));
+    f = at - vec3(mid);
+    for (int c = 0; c < 8; ++c) {
+        ivec3 e = ivec3(c & 1, (c >> 1) & 1, c >> 2);
+        vec3 g = mix(1.0 - f, f, vec3(e));
+        float share = much * g.x * g.y * g.z;
+        uint o = 6u + flowIndex(k, clamp(mid + e, ivec3(0), FLOW_BOX - 1)) * VAPOR_FLOW_WORDS;
+        atomicAdd(sum[o], int(share));
+        for (int j = 0; j < 3; ++j) atomicAdd(sum[o + 1u + uint(j)], int(share * dv[j]));
     }
     vec3 reach = vec3(2.0 * vaporCell(k));
     ivec3 low = ivec3(floor((d - reach) * 1024.0)), high = ivec3(ceil((d + reach) * 1024.0));

@@ -66,11 +66,12 @@ namespace theia::gpu {
 #define VAPOR_SIDE 64            // cells in the plane of the orbits
 #define VAPOR_HIGH 40            // and across it
 #define VAPOR_CELL 0.083f        // of the finest box, in Earth radii
-#define VAPOR_WORDS 4u           // how dense it is and its light in three colors
-#define VAPOR_RINGS 32           // around Earth's axis, for how fast the cloud turns there
-#define VAPOR_RING 0.25f         // Earth radii
-#define VAPOR_HEAD (6u + 2u * VAPOR_RINGS)  // words before the cells: how far the cloud reaches, both ways along each axis,
-                                 // then for each ring how much is there and how fast it turns
+#define VAPOR_WORDS 2u           // how dense it is, and that times how hot
+#define VAPOR_FLOW 4             // cells along each side of a larger one, for how the cloud moves there
+#define VAPOR_FLOW_WORDS 4u      // how dense it is, and that times its speed
+#define VAPOR_FLOW_CELLS (VAPOR_BOXES * (VAPOR_SIDE / VAPOR_FLOW) * (VAPOR_SIDE / VAPOR_FLOW) * (VAPOR_HIGH / VAPOR_FLOW))
+#define VAPOR_HEAD (6u + VAPOR_FLOW_CELLS * VAPOR_FLOW_WORDS)  // words before the cells: how far the cloud reaches, both
+                                 // ways along each axis, then the larger cells
 #define VAPOR_NOISE 64           // dots along each side of a block of swirls
 #define VAPOR_UNIT 65536.0f      // units per particle
 #define VAPOR_LIST 10u           // which of the lists in publish_common.glsl names its particles
@@ -136,7 +137,9 @@ struct FrameUniforms {
     VEC4 turned[2];               // before the start: where each planet's axis stands, sine and cosine of its turn
     VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, -
     VEC4 vapor;                   // x: 1 = hot and thin matter is drawn as a cloud, y: how opaque that is, z: and the dust in
-                                  // what is cooler, w: time, for its swirls
+                                  // what is cooler, w: -
+    VEC4 swirl[2];                // two sets of swirls in the cloud: how long the gas has been drawing them out, how much
+                                  // of each is seen, how fine they are, which part of the block they come from
     VEC4 world[2];                // Earth and Theia as they were built: radius, that of the core, spacing of the particles,
                                   // how far they have turned since the run began
     UVEC4 fitFrom[2];             // particles near the surface: first of the core, how many, first of the rock, how many
