@@ -255,7 +255,9 @@ double meanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
 // shows there is up to the order the GPU lists them in, which is never the same. With its glow that is a hundred dots.
 bool samePicture(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
     size_t different = 0;
-    for (size_t i = 0; i < a.size(); i += 4) different += std::memcmp(&a[i], &b[i], 4) != 0;
+    // The last digit of a color goes with the rounding of the GPU, nobody sees it.
+    const auto apart = [&](size_t i) { return std::abs(int(a[i]) - int(b[i])) > 1; };
+    for (size_t i = 0; i + 3 < std::min(a.size(), b.size()); i += 4) different += apart(i) || apart(i + 1) || apart(i + 2) || apart(i + 3);
     return a.size() == b.size() && different < a.size() / 4 / 100;
 }
 
@@ -2021,8 +2023,14 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
         g.setSoftness(1);
     });
     const auto glow = shows(false), softCloud = shows(true);
-    std::printf("    at full softness: %.3f of fire without, %.3f with\n", red(glow), red(softCloud));
-    CHECK(red(softCloud) > 1.05 * red(glow));  // soft as well, and there
+    // The halo around a bright planet is red as well, however much it changes. A cloud covers more ground.
+    const auto fiery = [](const std::vector<uint8_t>& px) {
+        size_t n = 0;
+        for (size_t i = 0; i < px.size(); i += 4) n += int(px[i]) - int(px[i + 2]) > 60;
+        return n;
+    };
+    std::printf("    at full softness: %zu dots of fire without, %zu with\n", fiery(glow), fiery(softCloud));
+    CHECK(fiery(softCloud) * 10 > fiery(glow) * 12);  // soft as well, and there
     r.done();
 }
 
