@@ -63,15 +63,16 @@ Palette build() {
                                            {0.85f, hex(0xEC6B23)},
                                            {1.00f, hex(0xFBF1E2)}}};
     // To an eye in space the Sun is white. People know it as gold, so all of the scale is a little redder than it should be.
-    const std::array<Stop, 9> gas = {{{0.00f, {0.10f, 0.008f, 0.002f, 0.02f}},  // 1,000 K
-                                      {0.16f, {0.85f, 0.100f, 0.015f, 0.35f}},  // 3,000 K
-                                      {0.22f, {1.00f, 0.26f, 0.04f, 0.9f}},     // 4,600 K
-                                      {0.27f, {1.00f, 0.46f, 0.12f, 1.7f}},     // 6,500 K
-                                      {0.35f, {1.00f, 0.68f, 0.34f, 2.6f}},     // 11,000 K
-                                      {0.45f, {1.00f, 0.90f, 0.74f, 3.8f}},     // 22,000 K
-                                      {0.57f, {0.78f, 0.88f, 1.00f, 5.2f}},     // 51,000 K
-                                      {0.75f, {0.46f, 0.66f, 1.00f, 7.0f}},     // 180,000 K
-                                      {1.00f, {0.46f, 0.44f, 1.00f, 10.0f}}}};  // 1,000,000 K
+    const std::array<Stop, 10> gas = {{{0.00f, {0.10f, 0.008f, 0.002f, 0.02f}},  // 1,000 K
+                                       {0.16f, {0.90f, 0.070f, 0.008f, 0.38f}},  // 3,000 K
+                                       {0.22f, {1.00f, 0.18f, 0.018f, 0.62f}},   // 4,600 K
+                                       {0.27f, {1.00f, 0.31f, 0.040f, 0.80f}},   // 6,500 K
+                                       {0.33f, {1.00f, 0.47f, 0.105f, 1.00f}},   // 10,000 K
+                                       {0.39f, {1.00f, 0.76f, 0.44f, 1.25f}},    // 15,000 K
+                                       {0.46f, {0.76f, 0.88f, 1.00f, 1.6f}},     // 24,000 K
+                                       {0.57f, {0.40f, 0.64f, 1.00f, 2.2f}},     // 51,000 K
+                                       {0.75f, {0.24f, 0.44f, 1.00f, 3.1f}},     // 180,000 K
+                                       {1.00f, {0.40f, 0.30f, 1.00f, 4.8f}}}};   // 1,000,000 K
     for (int i = 0; i < RAMP_SAMPLES; ++i) {
         const float x = float(i) / (RAMP_SAMPLES - 1);
         const double kelvin = std::max(500.0, double(x) * RAMP_MAX_KELVIN);

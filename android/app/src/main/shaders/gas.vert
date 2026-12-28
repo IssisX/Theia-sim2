@@ -5,12 +5,13 @@
 layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
 layout(std430, set = 0, binding = 2) readonly buffer OrderBlock { uint order[]; };
 layout(std430, set = 0, binding = 3) readonly buffer RampBlock { vec4 ramp[]; };
+layout(std430, set = 0, binding = 7) readonly buffer HomeBlock { uint home[]; };
 #include "look.glsl"
 #include "lens.glsl"
 
 layout(location = 0) out vec2 vUv;
 layout(location = 1) flat out vec4 vGlow;    // light, optical depth through the center
-layout(location = 2) flat out vec4 vNormal;  // way out of the gas, in the view, and view depth
+layout(location = 2) flat out vec4 vHome;    // where in its star it was at first, in radii of that, and view depth
 layout(location = 3) out vec2 vShade;        // from the middle of a black hole's shadow, in radii of that
 
 void main() {
@@ -19,7 +20,7 @@ void main() {
     RenderParticle p = part[id];
     float z = dot(p.posH.xyz - fr.camPos.xyz, fr.camForward.xyz), h = p.posH.w;
     vUv = corner;
-    vGlow = vNormal = vec4(0.0);
+    vGlow = vHome = vec4(0.0);
     vShade = vec2(1e4);
 
     // Deep inside a star a fixed few stand for all others, or most of the work would go to what nobody sees.
@@ -40,7 +41,8 @@ void main() {
         light = sampleRamp(RAMP_VELOCITY, seen.y / fr.gas.z).rgb * mix(1.0, 0.5 + 0.6 * facing, edge);
     } else {
         vec4 g = sampleRamp(RAMP_GAS, log(max(seen.x * 1000.0, GAS_DULL) / GAS_DULL) / (GAS_DECADES * 2.302585));
-        light = g.rgb * (g.w * mix(1.0, 0.45 + 0.65 * facing, edge));
+        // Near the rim one looks through less of the gas, into cooler gas that lies higher.
+        light = g.rgb * g.w * mix(vec3(1.0), vec3(0.16, 0.07, 0.03) + vec3(0.98, 1.10, 1.17) * pow(vec3(facing), vec3(0.45, 0.75, 1.10)), edge);
     }
     uint clump = (p.attr.z >> 8) & 31u;
     if ((p.attr.z & (1u << 13)) != 0u && (fr.mode.y & OVERLAY_ESCAPE) != 0u) light = light * 0.5 + vec3(0.10, 0.42, 0.62);
@@ -60,6 +62,9 @@ void main() {
     vec2 off = drawn * vUv * grown;
     vShade = shade + off * shadeOf;
     vGlow = vec4(light, tau);
-    vNormal = vec4(vec3(dot(n, fr.camRight.xyz), dot(n, fr.camUp.xyz), -dot(n, fr.camForward.xyz)) * edge, z);
+    uvec2 was = uvec2(home[2u * id], home[2u * id + 1u]);
+    vHome = vec4(unpackSnorm2x16(was.x), unpackSnorm2x16(was.y & 0xFFFFu).x, 0.0) * HOME_REACH;
+    if ((p.attr.z & 2u) != 0u) vHome.xyz = -vHome.zxy;  // no two stars that meet look alike
+    vHome.w = z;
     gl_Position = fr.viewProj * vec4(at + fr.camRight.xyz * off.x + fr.camUp.xyz * off.y, 1.0);
 }

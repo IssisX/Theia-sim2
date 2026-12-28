@@ -1661,7 +1661,16 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     u.mode.y |= LOOK_SPACE;
     u.gas = {float(kGasDims * units::kEarthMassKg * unit.mass() * meter * meter), float(kGasDense * loose * loose / m),
              u.gas.z, 0};
-    u.space = {1.0f, float(shownTime()), 0, 0};
+    size_t stars = 0;
+    for (const SceneBody& b : scene_.bodies) {
+        const BodyState* was = s.find(b.id);
+        if (b.kind != ClumpKind::Star || !was || stars == MAX_STARS) continue;
+        // Its air stays as long as it keeps its shape and what it is made of.
+        const double wide = b.radius / was->radius, left = b.massLunar * units::kLunarMass / was->mass;
+        u.star[stars] = {b.pos.x, b.pos.y, b.pos.z, float(was->radius)};
+        u.starLook[stars++] = {float((1 - smoothstep(1.03, 1.35, wide)) * smoothstep(0.80, 0.98, left)), 0, 0, 0};
+    }
+    u.space = {1.0f, float(shownTime()), float(stars), 0};
     for (size_t k = 0; k < std::min(scene_.holes.size(), size_t(MAX_HOLES)); ++k) {
         const SceneHole& h = scene_.holes[k];
         const Vec3f axis = length(h.axis) > 0 ? h.axis : Vec3f{0, 0, 1};
