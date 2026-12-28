@@ -1,0 +1,52 @@
+#version 460
+// Adds up the uppermost particles of a sea in every cell of its net, and lets some of them carry a raft of crust.
+#define RAMP_BINDING 8
+#define HOME_BINDING 10
+#define FIT_BINDING 11
+#include "particle_color.glsl"
+#include "world.glsl"
+#define NET_BINDING 12
+#define KNOT_BINDING 14
+#define CORNER_BINDING 13
+#include "net.glsl"
+#include "sea.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 4) readonly buffer VisibleBlock { uint visible[]; };
+layout(std430, set = 0, binding = 5) readonly buffer DrawBlock { uint drawArgs[]; };
+
+void main() {
+    uint n = gl_GlobalInvocationID.x;
+    if (n >= drawArgs[SEA_ARGS + 3u]) return;
+    uint at = SEA_LIST * fr.mode.z + 2u * n, i = visible[at];
+    RenderParticle p = part[i];
+    vec3 d;
+    uint k = seaOf(p.posH.xyz, d);
+    float r = length(d);
+    if (r > 2.4 * seaSize(k) || r < 1e-3) return;
+    vec3 middle;
+    uint o = seaCell(k, d / r, middle) * SEA_WORDS;
+    float deep = (uintBitsToFloat(near_[o / SEA_WORDS]) - r) / seaGrain(), w = (1.0 - smoothstep(0.7, 1.9, deep)) * smoothstep(-3.8, -2.6, deep);
+    if ((visible[at + 1u] & SEA_ABOVE) != 0u) {
+        atomicAdd(sum[o + 9u], int(smoothstep(-8.0, -5.0, deep) * SUM_UNIT));
+        return;
+    }
+    // Where hot rock wells up, the uppermost lie at many heights. The sea is closed there as well.
+    atomicAdd(sum[o + 10u], int((1.0 - smoothstep(4.0, 6.0, deep)) * smoothstep(-3.8, -2.6, deep) * SUM_UNIT));
+    if (w <= 0.0) return;
+    float sound;
+    if (underSkin(i, p, sound)) sound = 1.0;
+    Look l = unpackLook(p);
+    vec3 paint = fr.mode.x == VIEW_THERMAL ? vec3(0.0) : markColor(dataColor(p, l), l);
+    atomicAdd(sum[o + 1u], int(w * SUM_UNIT));
+    atomicAdd(sum[o + 2u], int(w * r * SUM_UNIT));
+    atomicAdd(sum[o + 3u], int(w * l.tempK * 1e-3 * SUM_UNIT));
+    atomicAdd(sum[o + 4u], int(w * (1.0 - sound) * SUM_UNIT));
+    for (uint c = 0u; c < 3u; ++c) atomicAdd(sum[o + 5u + c], int(w * min(paint[c], 4.0) * SUM_UNIT));
+
+    uint dice = hashId(i ^ 0x5bd1e995u);
+    if (sound > 0.5 || float(dice >> 8) / 16777216.0 >= fr.sea.y) return;
+    uint me = atomicAdd(rafts, 1u);
+    if (me >= SEA_RAFTS) return;
+    float sunk = 2.0 * fr.sea.z * (1.0 - w);
+    raft[me] = SeaRaft(vec4(p.posH.xyz, sunk * sunk), uvec4(visible[at + 1u], hashId(dice), k, floatBitsToUint(l.tempK)));
+}

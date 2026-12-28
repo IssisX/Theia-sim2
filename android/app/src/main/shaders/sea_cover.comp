@@ -1,0 +1,40 @@
+#version 460
+// Notes which particles the net over a sea already shows.
+#define HOME_BINDING 10
+#define FIT_BINDING 11
+#include "particle.glsl"
+#include "sea.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 1) buffer ParticleBlock { RenderParticle part[]; };
+layout(std430, set = 0, binding = 4) readonly buffer VisibleBlock { uint visible[]; };
+layout(std430, set = 0, binding = 5) readonly buffer DrawBlock { uint drawArgs[]; };
+
+void main() {
+    uint n = gl_GlobalInvocationID.x;
+    if (n >= drawArgs[SEA_ARGS + 3u]) return;
+    n = SEA_LIST * fr.mode.z + 2u * n;
+    uint i = visible[n];
+    vec3 p = part[i].posH.xyz, d;
+    if (onCut(p, ballRadius(lowerHalf(part[i].attr.y), false))) return;  // what a cut lays bare is a cell in its face
+    uint k = seaOf(p, d);
+    float r = length(d);
+    if (r < 1e-3) return;
+    vec2 q;
+    uint side = k * 6u + sideOf(d / r, q);
+    q = clamp(q, 0.0, 1.0) * float(SEA_CELLS);
+    uvec2 c = min(uvec2(q), uvec2(SEA_CELLS - 1u));
+    q -= vec2(c);
+    const uint ROW = SEA_CELLS + 1u;
+    uint o = (side * ROW + c.y) * ROW + c.x;
+    vec4 a = sea[o].at, b = sea[o + 1u].at, e = sea[o + ROW].at, f = sea[o + ROW + 1u].at;
+    float closed = min(min(a.w, b.w), min(e.w, f.w));
+    float high = distance(mix(mix(a.xyz, b.xyz, q.x), mix(e.xyz, f.xyz, q.x), q.y), body[k].xyz);
+    // A layer of gas that is thinner than two particles boils off right here: the net shows that as well.
+    float over = mix(2.5, 2.2, condensedShare(lowerHalf(part[i].attr.y))), high_ = (r - high) / seaGrain();
+    float covered = smoothstep(0.4, 0.7, closed) * (1.0 - smoothstep(over - 0.7, over + 0.7, high_));
+    // Gas fades into it, a ball is there or not.
+    bool gas = over > 2.21 && fr.vapor.x > 0.0 && unpackHalf2x16(part[i].attr.x).x > 2.9;
+    if (covered > (gas ? 0.002 : 0.5)) {
+        part[i].attr.z = (part[i].attr.z & 0xffffffu) | UNDER_SEA | uint((1.0 - covered) * 255.0) << 24;
+    }
+}

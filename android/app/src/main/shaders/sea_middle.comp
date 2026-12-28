@@ -1,0 +1,37 @@
+#version 460
+// Finds the middle of the iron of each planet: what the net over its sea of lava is spanned around. One group for each.
+#include "particle.glsl"
+#include "sea.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
+
+shared vec4 part_[64];
+shared vec4 found;
+
+void main() {
+    uint who = gl_WorkGroupID.x, me = gl_LocalInvocationID.x;
+    uvec2 range = fr.fitFrom[who].xy;
+    uint stride = max(range.y / FIT_SAMPLES, 1u), samples = min(range.y, FIT_SAMPLES);
+    if (me == 0u) {
+        found = vec4(0.0);
+        if (who == 0u) rafts = 0u;
+    }
+    // What has gone far away from the rest has no say in the end.
+    for (int round = 0; round < 3; ++round) {
+        barrier();
+        vec4 s = vec4(0.0);
+        for (uint n = me; n < samples; n += 64u) {
+            RenderParticle p = part[range.x + n * stride];
+            float w = smoothstep(0.15, 0.30, lowerHalf(p.attr.y));
+            if (round > 0) w *= 1.0 - smoothstep(0.5, 0.9, distance(p.posH.xyz, found.xyz) / seaSize(who));
+            s += vec4(p.posH.xyz * w, w);
+        }
+        part_[me] = s;
+        barrier();
+        if (me == 0u) {
+            for (uint k = 1u; k < 64u; ++k) s += part_[k];
+            found = s.w > 0.5 ? vec4(s.xyz / s.w, s.w / float(max(samples, 1u))) : vec4(found.xyz, 0.0);
+        }
+    }
+    if (me == 0u) body[who] = found;
+}

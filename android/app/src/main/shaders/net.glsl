@@ -3,13 +3,13 @@ layout(std430, set = 0, binding = NET_BINDING) readonly buffer NetBlock { uint n
 layout(std430, set = 0, binding = KNOT_BINDING) readonly buffer KnotBlock { NetKnot knot[]; };
 layout(std430, set = 0, binding = CORNER_BINDING) readonly buffer CornerBlock { uint corner[]; };
 
+#include "sides.glsl"
+
 // The cell that a way from the center goes through, as its place in `corner`, and how far across it.
 uint cellOf(vec3 d, uvec4 part_, out vec2 across) {
-    vec3 a = abs(d);
-    uint side = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
-    vec2 p = side == 0u ? vec2(-d.z, -d.y) / a.x : side == 1u ? vec2(d.z, -d.y) / a.x : side == 2u ? vec2(d.x, d.z) / a.y :
-             side == 3u ? vec2(d.x, -d.z) / a.y : side == 4u ? vec2(d.x, -d.y) / a.z : vec2(-d.x, -d.y) / a.z;
-    p = (atan(p) / 0.785398 * 0.5 + 0.5) * float(part_.w);
+    vec2 p;
+    uint side = sideOf(d, p);
+    p *= float(part_.w);
     uvec2 c = min(uvec2(max(p, vec2(0.0))), uvec2(part_.w - 1u));
     across = clamp(p - vec2(c), 0.0, 1.0);
     return part_.z + ((side * part_.w + c.y) * part_.w + c.x) * 6u;

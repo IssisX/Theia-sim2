@@ -8,6 +8,7 @@
 #include "gpu/device.h"
 #include "gpu/radix_sort.h"
 #include "gpu/sim.h"
+#include "gpu/sea.h"
 #include "gpu/vapor.h"
 #include "shared/render_types.h"
 
@@ -113,6 +114,7 @@ private:
     vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_, knots_;
     std::unique_ptr<RadixSort> depthSort_;
     std::unique_ptr<Vapor> vapor_;
+    std::unique_ptr<Sea> sea_;
 
     vk::Image worlds_[4];  // paint and slopes of Earth, then of Theia
     uint32_t worldSeed_ = 0, worldSize_ = 0, wantedWorld_ = 0;  // size 0: none yet
