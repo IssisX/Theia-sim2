@@ -77,16 +77,16 @@ internal fun settings(screen: Screen): List<Setting> {
         Setting(null, "Speed", "${fixed(speed, 2)}×", "Impact speed over escape speed", VELOCITY_SCALE, speed, custom) {
             set(params.copy(velocity = it, angleDeg = ANGLE_SCALE.snap(angle), custom = null))
         },
-        Setting(Item.MASS, "Theia's mass", shareText(params.massRatio), "Theia's share of the mass", MASS_SCALE, params.massRatio) {
+        Setting(Item.MASS, "${params.impactor}'s mass", shareText(params.massRatio), "${params.impactor}'s share of the mass", MASS_SCALE, params.massRatio) {
             set(params.copy(massRatio = it))
         },
         Setting(Item.CORE, "Iron core", shareText(params.coreFraction), "Iron core share", CORE_SCALE, params.coreFraction) {
             set(params.copy(coreFraction = it))
         },
-        Setting(Item.EARTH_SPIN, "Earth's day", dayText(params.earthSpin), "Earth's spin before the impact", SPIN_SCALE, params.earthSpin) {
+        Setting(Item.EARTH_SPIN, "${params.target}'s day", dayText(params.earthSpin), "${params.target}'s spin before the impact", SPIN_SCALE, params.earthSpin) {
             set(params.copy(earthSpin = it))
         },
-        Setting(Item.THEIA_SPIN, "Theia's day", dayText(params.theiaSpin), "Theia's spin before the impact", SPIN_SCALE, params.theiaSpin) {
+        Setting(Item.THEIA_SPIN, "${params.impactor}'s day", dayText(params.theiaSpin), "${params.impactor}'s spin before the impact", SPIN_SCALE, params.theiaSpin) {
             set(params.copy(theiaSpin = it))
         },
         Setting(Item.COOLING, "Cooling", coolingValue(params.coolingBoost), "Cooling, times the real rate", COOLING_SCALE, params.coolingBoost) {
@@ -160,8 +160,22 @@ private fun Dial(screen: Screen, label: String, value: String, unit: String, col
 /** Everything else about the start, a line each. */
 @Composable
 internal fun setupLines(screen: Screen): List<Opening> =
-    settings(screen).drop(2).map { Opening(it.item!!, it.label, it.text) { Parameter(it, Modifier.fillMaxWidth(), bare = true) } } +
+    listOf(Opening(Item.WORLDS, "Worlds", worldsText(screen.state.params)) { Worlds(screen) }) +
+        settings(screen).drop(2).map { Opening(it.item!!, it.label, it.text) { Parameter(it, Modifier.fillMaxWidth(), bare = true) } } +
         Opening(Item.SEED, "Seed", screen.state.params.seed.toString()) { Seed(screen, Modifier.fillMaxWidth()) }
+
+/** Earth and Theia, or two that are so small that rock holds its shape. */
+@Composable
+private fun Worlds(screen: Screen) {
+    val params = screen.state.params
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Segments(2, Modifier.fillMaxWidth()) {
+            Segment("Earth size", !params.small, { screen.actions.setParams(params.copy(small = false)) })
+            Segment("Small, cold", params.small, { screen.actions.setParams(params.copy(small = true)) })
+        }
+        Txt("Small: like Pluto. Their rock does not flow, it breaks.", size = 11.sp, color = Ink.soft, shadow = true)
+    }
+}
 
 /** How a run that exists has begun: to be read, not to be changed. */
 @Composable
@@ -172,6 +186,7 @@ internal fun RunSetup(screen: Screen) {
     Facts(
         screen,
         buildList {
+            if (params.small) add(Stat("Worlds", worldsText(params)))
             for (s in settings(screen)) if (s.scale !== SPIN_SCALE || s.value != 0f) add(Stat(s.label, s.text))
             if (state.preview.hits) add(Stat("Hits at", speedText(state.preview.impactSpeedKms)))
             add(Stat("Seed", params.seed.toString()))
@@ -190,8 +205,8 @@ internal fun crashText(screen: Screen): String =
 internal fun meets(preview: ApproachPreview) = preview.hits && preview.impactSpeedKms != 0f
 
 /** What the course and all spins add up to. */
-internal fun meetingText(preview: ApproachPreview) =
-    "Off center ${fixed(preview.impactParameter, 2)}, spin ${fixed(preview.angularMomentum, 2)}× today's"
+internal fun meetingText(preview: ApproachPreview, small: Boolean = false) =
+    "Off center ${fixed(preview.impactParameter, 2)}" + if (small) "" else ", spin ${fixed(preview.angularMomentum, 2)}× today's"
 
 @Composable
 internal fun Parameter(setting: Setting, modifier: Modifier = Modifier, bare: Boolean = false, height: Dp = Cell, knob: Dp = 5.dp,
@@ -214,9 +229,12 @@ internal fun Parameter(setting: Setting, modifier: Modifier = Modifier, bare: Bo
     )
 }
 
-internal fun aimInstruction(tool: AimTool): String = when (tool) {
-    AimTool.PULL -> "Pull back from Theia, then let go."
-    AimTool.MOVE -> "Drag Theia to a new place."
+internal fun aimInstruction(tool: AimTool, small: Boolean = false): String {
+    val impactor = if (small) "the little world" else "Theia"
+    return when (tool) {
+        AimTool.PULL -> "Pull back from $impactor, then let go."
+        AimTool.MOVE -> "Drag $impactor to a new place."
+    }
 }
 
 /** While Theia is aimed by hand: what to do on the picture, how, and the way out. */
@@ -224,7 +242,7 @@ internal fun aimInstruction(tool: AimTool): String = when (tool) {
 internal fun AimPage(screen: Screen) {
     val (tool, plane) = screen.state.run { aimTool to aimPlane }
     val actions = screen.actions
-    Txt(aimInstruction(tool), size = 16.sp, weight = FontWeight.SemiBold, shadow = true)
+    Txt(aimInstruction(tool, screen.state.params.small), size = 16.sp, weight = FontWeight.SemiBold, shadow = true)
     Segments(2, Modifier.fillMaxWidth()) {
         Segment("Pull", tool == AimTool.PULL, { actions.setAimTool(AimTool.PULL) })
         Segment("Move", tool == AimTool.MOVE, { actions.setAimTool(AimTool.MOVE) })

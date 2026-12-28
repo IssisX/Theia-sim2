@@ -38,6 +38,8 @@ data class ParamColumns(
     // Since version 2. Before it, no planet turned.
     @ColumnInfo(defaultValue = "0") val earthSpin: Float,
     @ColumnInfo(defaultValue = "0") val theiaSpin: Float,
+    /** Since version 5. Before it, all were as big as Earth and Theia. */
+    @ColumnInfo(defaultValue = "0") val small: Boolean,
 )
 
 data class LaunchColumns(
@@ -83,7 +85,7 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
 )
 
 internal fun ImpactParams.toColumns() =
-    ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin)
+    ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin, small)
 
 internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boolean = false) = ImpactParams(
     angleDeg = angleDeg,
@@ -97,6 +99,7 @@ internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boo
     earthSpin = earthSpin,
     theiaSpin = theiaSpin,
     shockEngine = shockEngine,
+    small = small,
 )
 
 internal fun OutcomeMetrics.toColumns() = OutcomeColumns(

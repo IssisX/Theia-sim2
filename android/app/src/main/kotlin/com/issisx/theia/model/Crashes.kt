@@ -1,7 +1,7 @@
 package com.issisx.theia.model
 
-/** What a crash leaves around Earth, for the small picture in front of its name. */
-enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM }
+/** What a crash leaves around Earth, or of two small worlds, for the small picture in front of its name. */
+enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM, STUCK, TORN }
 
 /** A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, and how it begins. */
 data class Preset(val name: String, val leaves: Leaves, val outcome: String, val hour: Int, val params: ImpactParams) {
@@ -66,6 +66,7 @@ private const val HEAVY = 0.25f
  * a Moon's mass; other angles and speeds were tried for the light Theia only, so it is no forecast.
  */
 fun noRangeBecause(params: ImpactParams): String? = when {
+    params.small -> "The Moon range is for Earth's size"
     params.massRatio < MEASURED.first().mass -> "No Moon range at this mass"
     params.massRatio >= HEAVY -> null
     params.earthSpin <= -3f -> "No Moon range at this spin"

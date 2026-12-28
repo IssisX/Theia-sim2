@@ -89,7 +89,7 @@ fun SimulatorScreen(
 internal enum class Page(val title: String) { HOME("Crash"), LOOK("Look"), DATA("Data"), RUNS("Runs") }
 
 /** The lines that open to show their control or more, one at a time. */
-internal enum class Item { MASS, CORE, EARTH_SPIN, THEIA_SPIN, COOLING, SEED, PARTICLES, PACE, SETUP }
+internal enum class Item { WORLDS, MASS, CORE, EARTH_SPIN, THEIA_SPIN, COOLING, SEED, PARTICLES, PACE, SETUP }
 
 /** What the interface remembers on its own, kept across folding and unfolding. */
 internal class UiMemory {

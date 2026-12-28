@@ -122,7 +122,7 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
     val launch = CustomLaunch(float(), float(), float(), float(), float(), float())
     val params = ImpactParams(
         angle, velocity, massRatio, coreFraction, cooling, seed, particles, launch.takeIf { custom },
-        earthSpin = float(), theiaSpin = float(), shockEngine = flag(),
+        earthSpin = float(), theiaSpin = float(), shockEngine = flag(), small = flag(),
     )
 
     val autoParticles = int()
@@ -145,7 +145,7 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         Body(
             id = id,
             kind = kind,
-            name = bodyName(kind, int()),
+            name = bodyName(kind, int(), params.small),
             massLunar = next(),
             distance = next(),
             semiMajorAxis = next(),
@@ -168,9 +168,9 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
 }
 
 /** The same names as the labels in the picture (bodyName() in scene.cpp). */
-internal fun bodyName(kind: BodyKind, ordinal: Int): String = when (kind) {
-    BodyKind.EARTH -> "EARTH"
-    BodyKind.IMPACTOR -> "THEIA"
+internal fun bodyName(kind: BodyKind, ordinal: Int, small: Boolean = false): String = when (kind) {
+    BodyKind.EARTH -> if (small) "BIG WORLD" else "EARTH"
+    BodyKind.IMPACTOR -> if (small) "LITTLE WORLD" else "THEIA"
     BodyKind.CLUMP -> "CLUMP-$ordinal"
     BodyKind.MOON_SEED -> if (ordinal > 1) "MOON-SEED-$ordinal" else "MOON-SEED"
     BodyKind.ESCAPING -> "EJECTA-$ordinal"
