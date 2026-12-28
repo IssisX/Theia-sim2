@@ -13,6 +13,8 @@ struct Palette {
 };
 const Palette& palette();
 
+constexpr uint32_t kGasLegend = VIEW_PHASE + 1;  // in place of a view: how hot the gas of a star is
+
 // Tone-mapped sRGB (0xAARRGGBB) of a ramp position, for user-interface legends.
 uint32_t legendColor(uint32_t viewMode, float position, bool iron);
 

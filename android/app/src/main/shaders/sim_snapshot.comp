@@ -11,7 +11,7 @@ void main() {
     if (i >= cfg.n) return;
     uint o = (st.snapSlot * cfg.n + meta[i].x) * SNAPSHOT_WORDS;
     bool swallowed = pos[i].w == 0.0;
-    uvec2 p = swallowed ? uvec2(0xFFFFFFFFu, 0x7FFFFFFFu) : encodePosition(pos[i].xyz);  // the farthest corner
+    uvec2 p = swallowed ? uvec2(0xFFFFFFFFu, 0x7FFFFFFFu) : encodePosition(pos[i].xyz, cfg.rhoScale);  // the farthest corner
     float rho = thermo[i].x * cfg.rhoScale;
     if (cfg.rhoScale > 1.0) rho = swallowed ? 0.0 : max(rho, 6.2e-5);  // no other one is 0, and none too small for all GPUs
     vec4 v = vel[i];

@@ -1,7 +1,10 @@
 // Damped camera, z up: in orbit around a target, or standing on Earth.
 #pragma once
+#include <array>
+
 #include "core/ground.h"
 #include "core/math.h"
+#include "shared/gpu_types.h"
 
 namespace theia {
 
@@ -23,9 +26,13 @@ struct CameraMatrices {
     float freeL = 0, freeT = 0, freeR = 1, freeB = 1;
     float cornerX = 0, cornerY = 0, namesX = 0, namesY = 0;
 
+    // Black holes that bend the light, and their horizons. A point is then where it is seen: see seenAt() in lens.glsl.
+    std::array<Vec4f, MAX_HOLES> holes{};
+
     // Display-pixel position and view depth of a world point; false when behind the eye.
     bool project(const Vec3f& world, float& x, float& y, float& depth) const;
     Vec3f rayThrough(float px, float py) const;
+    Vec3f seenAt(Vec3f p) const;
     // World size of one display pixel at a view depth.
     float pixelSize(float depth) const { return 2.0f * depth / (projScale * height); }
 };
@@ -59,6 +66,7 @@ public:
     GroundView& ground() { return ground_; }
     const GroundView& ground() const { return ground_; }
     void setPlanet(const Vec3d& center);
+    void setHoles(const std::array<Vec4f, MAX_HOLES>& holes) { holes_ = holes; }
 
     void jumpTo(const CameraPose& p) { goal_ = pose_ = p; shown_ = frame_; stop(); }
     void moveTo(const CameraPose& p);
@@ -87,6 +95,7 @@ private:
     double flingYaw_ = 0, flingPitch_ = 0;
     GroundView ground_;
     Vec3d planet_{};
+    std::array<Vec4f, MAX_HOLES> holes_{};
     bool grounded_ = false;
     double flight_ = 0;  // 0 = in orbit .. 1 = on the ground
     float width_ = 1, height_ = 1;

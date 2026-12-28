@@ -63,7 +63,8 @@ constexpr uint32_t kMinParticles = 2048, kMaxParticles = 262144;
 // Bodies of a scene. Bigger holes have their tearing distance too far out for the grid of the solver.
 constexpr float kLightestPlanet = 0.01f, kHeaviestPlanet = 8.0f, kLightestStar = 0.1f, kHeaviestStar = 60.0f;
 constexpr float kLightestHole = 1e-6f, kHeaviestHole = 2e7f, kHeaviestNearPlanets = 10.0f;
-constexpr float kSceneReach = 480.0f;  // recorded places go a little further, see core/snapshot.h
+constexpr float kSceneReach = 1500.0f;  // nothing starts further out than that
+constexpr uint32_t kIsEarth = 99;      // as an ordinal: the only planet of a scene that weighs one Earth, which has a name
 
 ImpactParams sanitized(ImpactParams p);
 
@@ -77,7 +78,7 @@ struct BodyState {
     double angularMomentum = 0;  // of the turning alone, along z
     BodyType type = BodyType::Planet;
     uint32_t id = 0;             // in a scene: 1 is the heaviest body, then as they were listed
-    uint32_t ordinal = 0;        // which of its type it is, 0 = the only one
+    uint32_t ordinal = 0;        // which of its type it is, 0 = the only one, or kIsEarth
     double reach = 0;            // of a black hole: matter that comes this close is swallowed
     double most = 0;             // of the others: the radius that holds most of the particles
 };

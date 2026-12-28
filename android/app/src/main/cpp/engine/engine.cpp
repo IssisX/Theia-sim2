@@ -35,7 +35,7 @@ constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
 // Scenes reach further than the crash of two planets: how far the camera may go there, how much room it leaves around the
 // matter, from how many star radii on it takes in a black hole, and by how much code time a picture can be later than the
 // one before without being another moment.
-constexpr double kMostDistance = 3000.0, kRoom = 1.35, kClose = 18.0, kJump = 0.5;
+constexpr double kMostDistance = 20000.0, kRoom = 1.35, kClose = 18.0, kJump = 0.5;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
 constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the light a cloud stops, see render_types.h
@@ -412,7 +412,7 @@ bool Engine::frame(double now, int64_t showAt) {
     still_ = rested_ > kRest;
     const bool ready = prepareTargets();
     prepareSolver();
-    if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && !sim_->settings().stars && renderer_->wantsWorlds(seed)) {
+    if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && !params_.stars() && renderer_->wantsWorlds(seed)) {
         drain();
         renderer_->makeWorlds(seed);
     }
@@ -1467,6 +1467,13 @@ void Engine::updateGround() {
 }
 
 void Engine::updateCamera(double dt) {
+    std::array<gpu::Vec4f, MAX_HOLES> holes{};
+    if (sim_->settings().stars)  // only there the picture shows how they bend light
+        for (size_t k = 0; k < std::min(scene_.holes.size(), holes.size()); ++k) {
+            const SceneHole& h = scene_.holes[k];
+            holes[k] = {h.pos.x, h.pos.y, h.pos.z, h.horizon};
+        }
+    camera_.setHoles(holes);
     if (scene_.hasEarth()) {
         camera_.setMost(scene_.mixed ? kMostDistance : Camera::kMaxDistance);
         const std::optional<CameraSnap> asked = std::exchange(firstSnap_, std::nullopt);
@@ -1629,8 +1636,17 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const Palette& pal = palette();
     std::copy(pal.material.begin(), pal.material.end(), u.materialColor);
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
+    if (scene_.mixed) u.gas.z = float(topSpeed());
     if (stars) lookIntoSpace(u);
     *renderer_->inputs(index).uniforms = u;
+}
+
+// About the fastest that anything in a scene is going to be: the bright end of the colors for speed.
+double Engine::topSpeed() const {
+    const Staging& s = builder_.staging();
+    double top = std::max(s.escapeSpeed, s.forecast.first.a >= 0 ? s.forecast.first.speed : 0.0);
+    for (const BodyState* b : s.solid()) top = std::max({top, std::sqrt(2 * b->mass / b->radius), length(b->vel)});
+    return top;
 }
 
 // A scene with stars: how its gas lets light through, its black holes and the sky.
@@ -1644,7 +1660,7 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     u.mode.x = viewMode_ == VIEW_PHASE ? VIEW_THERMAL : viewMode_;  // all of it is plasma
     u.mode.y |= LOOK_SPACE;
     u.gas = {float(kGasDims * units::kEarthMassKg * unit.mass() * meter * meter), float(kGasDense * loose * loose / m),
-             float(std::max(s.escapeSpeed, s.forecast.first.a >= 0 ? s.forecast.first.speed : 0.0)), 0};
+             u.gas.z, 0};
     u.space = {1.0f, float(shownTime()), 0, 0};
     for (size_t k = 0; k < std::min(scene_.holes.size(), size_t(MAX_HOLES)); ++k) {
         const SceneHole& h = scene_.holes[k];
@@ -2115,6 +2131,7 @@ void Engine::publish() {
     p.impactParameter = s.impactParameter;
     p.angularMomentum = s.angularMomentum * unit.spin() / units::kEarthMoonAngMom;
     p.speedAtInfinityKms = units::kms(s.velocityAtInfinity * unit.length);
+    p.topSpeedKms = s.params.scene() ? units::kms(topSpeed() * unit.length) : 0;
     p.trackedId = trackId_;
     p.camera = snap_;
     p.bookmarks = bookmarks_;

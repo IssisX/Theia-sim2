@@ -155,7 +155,7 @@ struct FrameUniforms {
     VEC4 hole[MAX_HOLES];         // of a scene with stars: place, horizon (0 = there is none)
     VEC4 holeDisc[MAX_HOLES];     // the axis that matter goes around it by, how brightly that glows, 0 to 1
     VEC4 gas;                     // x: how opaque it is to its own light, per density and length, y: how opaque it is drawn,
-                                  // per mass and area, z: speed at the end of the ramp, w: -
+                                  // per mass and area, z: speed at the end of the ramp in any scene, 0 = the usual, w: -
     VEC4 space;                   // x: how bright the sky is (0 = black), y: shown time, for what goes around, z, w: -
 };
 

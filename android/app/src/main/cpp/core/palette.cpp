@@ -124,6 +124,10 @@ uint32_t legendColor(uint32_t viewMode, float x, bool iron) {
             c = {toneMap(c.x * c.w), toneMap(c.y * c.w), toneMap(c.z * c.w), 1};
             break;
         }
+        case kGasLegend:
+            c = at(RAMP_GAS);
+            c = {toneMap(c.x * c.w), toneMap(c.y * c.w), toneMap(c.z * c.w), 1};
+            break;
         case VIEW_VELOCITY: c = at(RAMP_VELOCITY); break;
         case VIEW_MATERIAL: c = p.material[size_t(std::clamp(int(x * 4.0f), 0, 3))]; break;
         default: c = p.phase[size_t(std::clamp(int(x * 5.0f), 0, 4))]; break;

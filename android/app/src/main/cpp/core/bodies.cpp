@@ -18,6 +18,9 @@ constexpr double kOne = 0.3;          // bodies whose middles are this close, in
 constexpr double kTouching = 0.9;     // of the sum of both radii
 constexpr double kStrongTide = 2.5;   // tearing distances: further out a black hole only bends the way of a body
 constexpr double kMostStays = 0.2;    // of the mass: with less than that left, those that leave are watched too
+constexpr double kNearlyAll = 0.98;   // of the matter: the cloud that a collision throws off reaches as far out as this
+constexpr double kCloud = 3.0;        // times as far out as what stays: up to there it is part of the picture
+constexpr double kCloudGone = 8.0;    // the same: from there on it is forgotten
 
 float squared(const Vec3f& v) { return dot(v, v); }
 
@@ -320,14 +323,20 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
     for (size_t i = 0; i < n; ++i)
         if (f.rho[i] > 0 && (all || !leaves[i])) o.middle += toDouble(f.pos[i]), drift += toDouble(f.vel[i]), ++seen;
     o.middle = o.middle / std::max(double(seen), 1.0);
-    far_.clear();
     const Vec3f middle = toFloat(o.middle);
-    for (size_t i = 0; i < n; ++i)
-        if (f.rho[i] > 0 && (all || !leaves[i])) far_.push_back(length(f.pos[i] - middle));
-    if (!far_.empty()) {
-        const size_t outer = size_t(double(far_.size() - 1) * kMostShare);
+    const auto reach = [&](double share, bool everything) {
+        far_.clear();
+        for (size_t i = 0; i < n; ++i)
+            if (f.rho[i] > 0 && (everything || !leaves[i])) far_.push_back(length(f.pos[i] - middle));
+        if (far_.empty()) return 0.0;
+        const size_t outer = size_t(double(far_.size() - 1) * share);
         std::nth_element(far_.begin(), far_.begin() + std::ptrdiff_t(outer), far_.end());
-        o.extent = far_[outer];
+        return double(far_[outer]);
+    };
+    o.extent = reach(kMostShare, all);
+    if (!all && leaving && o.extent > 0) {
+        const double cloud = reach(kNearlyAll, true) / o.extent, part = 1 - smoothstep(kCloud, kCloudGone, cloud);
+        o.extent *= std::lerp(1.0, std::clamp(cloud, 1.0, kCloud), part);
     }
     if (out.clumps.empty()) {  // nothing is left in one piece
         Clump debris;

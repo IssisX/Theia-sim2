@@ -87,7 +87,8 @@ using uint = std::uint32_t;
 #define ENGINE_SHOCK 2u
 #define SNAPSHOT_SLOTS 8u
 #define POS_COMPAND_A 2.0f
-#define POS_COMPAND_K 6.2383246f   // asinh(512 / 2) -> +-512 R_earth
+// asinh(512 / 2) -> +-512 R_earth. What a black hole flings away goes much further: asinh(100000 / 2)
+#define POS_COMPAND_K(rhoScale) ((rhoScale) > 1.0f ? 11.512925f : 6.2383246f)
 
 #define MAX_CLUMPS 16
 
@@ -128,7 +129,8 @@ struct SimConfig {
     uint holes;           // black holes
     float horizonPerMass; // of these
     float wideSteps;      // 1: how far a step may go is up to the wider kernel of a pair, 0: to each one's own
-    float rhoScale;       // recorded densities are this many times the true ones. Above 1, one of 0 is a swallowed particle
+    float rhoScale;       // recorded densities are this many times the true ones. Above 1 in scenes with stars or black
+                          // holes: there one of 0 is a swallowed particle, and places are recorded out to further away
     Material mat[2];
 };
 

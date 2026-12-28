@@ -262,13 +262,20 @@ const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
 
     // Which is which: the heaviest comes first, and those of a type are counted if there are several.
     const size_t n = s.bodies.size();
+    const auto earthly = [&](size_t i) { return p.bodies[i].type == BodyType::Planet && p.bodies[i].mass == 1; };
+    size_t earth = n, earths = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (earthly(i)) earth = i, ++earths;
+    if (earths > 1) earth = n;
     const size_t main = size_t(std::max_element(s.bodies.begin(), s.bodies.end(), [](const BodyState& a, const BodyState& b) { return a.mass < b.mass; }) - s.bodies.begin());
     uint32_t next = 2;
     for (size_t i = 0; i < n; ++i) {
         BodyState& b = s.bodies[i];
         b.id = i == main ? 1 : next++;
-        const auto alike = [&](const BodyState& o) { return o.type == b.type; };
-        if (std::count_if(s.bodies.begin(), s.bodies.end(), alike) > 1) b.ordinal = 1 + uint32_t(std::count_if(s.bodies.begin(), s.bodies.begin() + std::ptrdiff_t(i), alike));
+        uint32_t before = 0, alike = 0;
+        for (size_t k = 0; k < n; ++k)
+            if (k != earth && s.bodies[k].type == b.type) ++alike, before += k < i;
+        b.ordinal = i == earth ? kIsEarth : alike > 1 ? before + 1 : 0;
         b.pos = toDouble(p.bodies[i].pos);
         b.vel = toDouble(p.bodies[i].vel);
     }

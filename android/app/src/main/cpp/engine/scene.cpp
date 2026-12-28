@@ -515,10 +515,10 @@ std::string bodyName(ClumpKind kind, uint32_t ordinal, bool small) {
         case ClumpKind::Impactor: return small ? "LITTLE WORLD" : "THEIA";
         case ClumpKind::MoonSeed: return ordinal > 1 ? "MOON-SEED-" + std::to_string(ordinal) : "MOON-SEED";
         case ClumpKind::Escaping: return "EJECTA-" + std::to_string(ordinal);
-        case ClumpKind::Planet: return ordinal ? "PLANET " + std::to_string(ordinal) : "PLANET";
+        case ClumpKind::Planet: return ordinal == kIsEarth ? "EARTH" : ordinal ? "PLANET " + std::to_string(ordinal) : "PLANET";
         case ClumpKind::Star: return ordinal ? "STAR " + std::to_string(ordinal) : "STAR";
         case ClumpKind::Hole: return ordinal ? "BLACK HOLE " + std::to_string(ordinal) : "BLACK HOLE";
-        default: return "CLUMP-" + std::to_string(ordinal);
+        default: return ordinal ? "CLUMP-" + std::to_string(ordinal) : "DEBRIS";
     }
 }
 
@@ -528,6 +528,10 @@ std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps, const Stagi
     for (size_t i = 0; i < clumps.size(); ++i) {
         const BodyState* b = clumps[i].kind >= ClumpKind::Planet ? s.find(clumps[i].id) : nullptr;
         out[i] = b ? b->ordinal : ++next[size_t(clumps[i].kind)];
+    }
+    // All that is left of a body that was torn apart.
+    if (!s.bodies.empty() && next[size_t(ClumpKind::Clump)] == 1) {
+        for (size_t i = 0; i < clumps.size(); ++i) if (clumps[i].kind == ClumpKind::Clump) out[i] = 0;
     }
     return out;
 }
@@ -756,8 +760,15 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     // Tags lean away from Earth; Earth's own sits on the left, where the next blow does not come from.
     float x, y, depth, earthX = 0;
     d.camera().project(s.earth().pos, earthX, y, depth);
-    for (const SceneBody& b : s.bodies)
-        if (float bx, by, bz; d.camera().project(b.pos, bx, by, bz)) tags.addBody(bx, by, b.radius / d.camera().pixelSize(bz));
+    for (const SceneBody& b : s.bodies) {
+        float bx, by, bz;
+        if (!d.camera().project(b.pos, bx, by, bz)) continue;
+        const float dots = b.radius / d.camera().pixelSize(bz);
+        tags.addBody(bx, by, dots);
+        // Most black holes are too small to be seen from here. A little ring says where it is.
+        if (b.kind == ClumpKind::Hole && kShadow * dots < d.dp(3))
+            d.circle(b.pos, d.camera().right, d.camera().up, d.dp(4) * d.camera().pixelSize(bz), bodyColor(b.kind), {1.4f, 0.0f, 0.0f}, 24);
+    }
     // From the ground only what is above the horizon has a name to show.
     auto hidden = [&](const SceneBody& b) {
         if (!p.grounded) return false;

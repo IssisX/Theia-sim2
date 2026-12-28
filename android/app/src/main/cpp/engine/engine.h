@@ -74,6 +74,7 @@ struct Published {
     // Which two bodies of a scene are going to meet first, by their ids, 0 = none. `torn`: where they touch, or where a
     // black hole tears the other one.
     struct Encounter { uint32_t a = 0, b = 0; bool touch = false; double hours = 0, distance = 0, torn = 0, speedKms = 0; } encounter;
+    double topSpeedKms = 0;           // of a scene: the bright end of the colors for speed
     std::vector<Clump> bodies;        // Earth first
     std::vector<uint32_t> ordinals;   // for bodyName()
     uint32_t trackedId = 0;
@@ -224,6 +225,7 @@ private:
     void markPlanets(double targetTurned, double impactorTurned, uint64_t placement);
     void lookAtPlanets(gpu::FrameUniforms& u) const;
     void lookIntoSpace(gpu::FrameUniforms& u) const;
+    double topSpeed() const;
     void continueFrom(const Snapshot& at);
     void recordPresent();
     void prepareSolver();

@@ -36,8 +36,8 @@ void main() {
     if (i >= fr.mode.z) return;
     uint o = i * SNAPSHOT_WORDS;
     float t = fr.replay.x, dt = fr.replay.y;
-    vec3 pa = decodePosition(uvec2(snapA[o], snapA[o + 1u]));
-    vec3 pb = decodePosition(uvec2(snapB[o], snapB[o + 1u]));
+    vec3 pa = decodePosition(uvec2(snapA[o], snapA[o + 1u]), cfg.rhoScale);
+    vec3 pb = decodePosition(uvec2(snapB[o], snapB[o + 1u]), cfg.rhoScale);
     vec4 va = vec4(unpackHalf2x16(snapA[o + 2u]), unpackHalf2x16(snapA[o + 3u]));
     vec4 vb = vec4(unpackHalf2x16(snapB[o + 2u]), unpackHalf2x16(snapB[o + 3u]));
     float ra = lowerHalf(snapA[o + 4u]), rb = lowerHalf(snapB[o + 4u]);

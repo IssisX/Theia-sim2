@@ -13,7 +13,7 @@ vec3 dataColor(RenderParticle p, Look l) {
     float crust = l.crust * (l.crust < 0.0 ? 1.0 : 0.5);
     if (fr.mode.x == VIEW_MATERIAL) return fr.materialColor[l.material].rgb * (1.0 + 0.66 * crust);
     crust = 1.0 + 0.3 * crust;
-    if (fr.mode.x == VIEW_VELOCITY) return sampleRamp(RAMP_VELOCITY, unpackHalf2x16(p.attr.x).y / RAMP_MAX_SPEED).rgb * crust;
+    if (fr.mode.x == VIEW_VELOCITY) return sampleRamp(RAMP_VELOCITY, unpackHalf2x16(p.attr.x).y / (fr.gas.z > 0.0 ? fr.gas.z : RAMP_MAX_SPEED)).rgb * crust;
     return fr.phaseColor[min((p.attr.z >> 4) & 15u, 4u)].rgb * (0.62 + 0.38 * smoothstep(300.0, 9000.0, l.tempK)) * crust;
 }
 
