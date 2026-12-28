@@ -4,6 +4,7 @@
 
 #include "core/analysis.h"
 #include "core/materials.h"
+#include "core/strength.h"
 #include "core/units.h"
 #include "gpu.h"
 
@@ -120,6 +121,41 @@ TEST("small/a small world keeps a shape that is not round, one like Earth does n
         CHECK_LT(energy, 0.003);
     }
     CHECK_VALIDATION();
+}
+
+// The force between particles has their pressure in it too, but divided by a correction for uneven neighborhoods. Rock
+// knows nothing of that: it bears what the pressure in it allows.
+TEST("small/broken rock bears what the pressure in it allows, also where its neighborhood is uneven") {
+    test::Sim s(smallCrash(4096, 45));
+    s.start(6);
+    while (test::simTime(s.state()) < s.staging.approach.contactTime + units::fromHours(0.25)) s.cycles(4);
+    putBack(s, stateOf(s.particles(), [](Vec4f&, Vec4f&, uint32_t& bits) { bits |= 0xFFFF0000u; }));  // all of it broken
+    s.cycles(3);
+    const test::Particles q = s.particles();
+    const size_t n = q.pos.size();
+    const std::vector<Vec4f> rows = test::download<Vec4f>(*s.sim.arrays().stress, 3 * (n + 1));  // see sim_hydro.glsl
+    const Material rock = materials(true).mat[kSilicate];
+    const RockStrength r = rockStrength({units::kSmallLength});
+    auto bears = [&](float pressure, float tempK) {
+        const double whole = r.frictionWhole * pressure / (1 + r.frictionWhole * pressure / r.strongest);
+        return std::min(r.frictionBroken * double(pressure), whole) * std::tanh(r.softens * (meltingK(rock, pressure) / tempK - 1.0));
+    };
+    int sliding = 0, uneven = 0;
+    double most = 0;
+    for (size_t k = 0; k < n; ++k) {
+        const Vec4f &a = rows[n + 1 + 2 * k], &b = rows[n + 2 + 2 * k];
+        const double size = std::sqrt(0.5 * (a.x * a.x + a.y * a.y + a.z * a.z) + a.w * a.w + b.x * b.x + b.y * b.y);
+        if (size == 0) continue;
+        const float rho = q.thermo[k].x, tempK = q.aux[k].y, pressure = evalTillotson(rock, rho, q.aux[k].x).pressure;
+        const double share = size / bears(pressure, tempK);
+        most = std::max(most, share);
+        if (share < 0.999) continue;
+        ++sliding;
+        uneven += std::abs(q.thermo[k].y * rho * rho / pressure - 1) > 0.05;
+    }
+    std::printf("    %d particles bear all they can, of %d of them the corrected pressure is off by 5 %% or more; most %.4f\n", sliding, uneven, most);
+    CHECK(sliding > 100 && uneven > 20);
+    CHECK_LT(most, 1.002);
 }
 
 TEST("small/a crash keeps energy, momentum and spin, and what broke in it stays broken in a run that goes on from there") {

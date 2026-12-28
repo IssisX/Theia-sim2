@@ -6,6 +6,7 @@
 
 #include "core/rock.h"
 #include "core/scenario.h"
+#include "core/snapshot.h"
 #include "core/strength.h"
 #include "core/units.h"
 
@@ -82,6 +83,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     advance_ = device.createCompute("sim_advance.comp", layout_);
     front_ = device.createCompute("sim_front.comp", layout_);
     snapshot_ = device.createCompute("sim_snapshot.comp", layout_);
+    snapshotStress_ = device.createCompute("sim_snapstress.comp", layout_);
     launch_ = device.createCompute("sim_launch.comp", layout_);
     path_ = device.createCompute("sim_path.comp", layout_);
 }
@@ -89,7 +91,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
 GpuSim::~GpuSim() {
     release();
     for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, gravity_,
-                         hydro_, hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, diag_, diagRock_, advance_, front_, snapshot_, launch_, path_})
+                         hydro_, hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, diag_, diagRock_, advance_, front_, snapshot_, snapshotStress_, launch_, path_})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
     vkDestroyDescriptorSetLayout(device_.handle(), setLayout_, nullptr);
@@ -101,7 +103,7 @@ void GpuSim::release() {
     if (pool_) vkDestroyDescriptorPool(device_.handle(), pool_, nullptr);
     pool_ = VK_NULL_HANDLE;
     for (vk::Buffer* b : {&config_, &state_, &pos_, &vel_, &acc_, &pred_, &thermo_, &aux_, &grav_, &surf_, &meta_,
-                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &fronts_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &strain_, &strainOf_, &stress_, &stressOf_, &snapData_,
+                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &fronts_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &strain_, &strainOf_, &stress_, &stressOf_, &snapData_, &snapStress_,
                           &snapHeaders_})
         device_.destroy(*b);
 }
@@ -195,7 +197,7 @@ void GpuSim::configure(const SimSettings& s) {
         snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
         sort_ = std::make_unique<RadixSort>(device_, sortPipelines_, n, 30);
 
-        pool_ = device_.createPool(8, kSharedBuffers + 7 * kOwnBuffers, 1, 0);
+        pool_ = device_.createPool(9, kSharedBuffers + 8 * kOwnBuffers, 1, 0);
         set_ = device_.allocateSet(pool_, setLayout_);
         constexpr auto S = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         const vk::Buffer* order = &sort_->outputValues();
@@ -237,18 +239,24 @@ void GpuSim::makeStress() {
     for (vk::Buffer* b : {&stress_, &stressOf_})
         *b = device_.createBuffer((VkDeviceSize(cfg_.n) + 1) * kStressBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Device);
-    stressSet_ = device_.allocateSet(pool_, auxLayout_);
+    snapStress_ = device_.createBuffer(VkDeviceSize(cfg_.n) * STRESS_WORDS * 4 * SNAPSHOT_SLOTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                       vk::Memory::Readback);
     constexpr auto S = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    stressSet_ = device_.allocateSet(pool_, auxLayout_);
     const vk::Binding b[] = {{0, S, &stress_}, {1, S, &stressOf_}};
     device_.write(stressSet_, b);
+    snapStressSet_ = device_.allocateSet(pool_, auxLayout_);
+    const vk::Binding sb[] = {{0, S, &stress_}, {1, S, &snapStress_}};
+    device_.write(snapStressSet_, sb);
 }
 
 GpuSim::View GpuSim::view() const {
     return {&config_, &paths_, &cold_};
 }
 
-// Staging layout per particle: pos+mass (16), vel+u (16), pred v+h (16), aux (16), meta (8), and if seen: thermo (16), surf (16).
-void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen) {
+// Staging layout per particle: pos+mass (16), vel+u (16), pred v+h (16), aux (16), meta (8), if seen thermo (16) and
+// surf (16), and behind these in small worlds the stress (32).
+void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen, bool stressed) {
     const VkDeviceSize n = cfg_.n;
     struct Copy { const vk::Buffer* dst; VkDeviceSize offset, size; };
     std::vector<Copy> copies = {{&pos_, 0, 16 * n}, {&vel_, 16 * n, 16 * n}, {&pred_, 32 * n, 16 * n},
@@ -266,7 +274,14 @@ void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool 
     vkCmdFillBuffer(cmd, grav_.handle, 0, VK_WHOLE_SIZE, 0);
     vkCmdFillBuffer(cmd, listHead_.handle, 0, VK_WHOLE_SIZE, 0);
     vkCmdFillBuffer(cmd, mates_.handle, 0, VK_WHOLE_SIZE, 0);
-    strainKnown_ = stressKnown_ = false;
+    strainKnown_ = false;
+    stressKnown_ = stressTaken_ = stressed;
+    if (stressed) {  // everybody's own, behind what neighbors see of it. The void has none
+        vkCmdFillBuffer(cmd, stress_.handle, 0, 16 * (n + 1), 0);
+        vkCmdFillBuffer(cmd, stressOf_.handle, 16 * n, 16, 0);
+        const VkBufferCopy own{104 * n, 16 * (n + 1), 32 * n};
+        vkCmdCopyBuffer(cmd, staging.handle, stress_.handle, 1, &own);
+    }
     // The void particle: massless and far from everything.
     const Vec4f away{1e6f, 1e6f, 1e6f, 0};
     vkCmdUpdateBuffer(cmd, pos_.handle, 16 * n, 16, &away);
@@ -350,7 +365,16 @@ void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const
         meta[2 * i] = uint32_t(i);
         meta[2 * i + 1] = s.material[i];
     }
-    copyParticles(cmd, staging, false);
+    const bool stressed = settings_.small && s.stress.size() == n * STRESS_WORDS;
+    if (stressed) {
+        auto* own = reinterpret_cast<Vec4f*>(base + 104 * n);  // as in sim_hydro.glsl
+        for (size_t i = 0; i < n; ++i) {
+            const std::array<float, 6> t = decodeStress(s.stress[i * STRESS_WORDS], s.stress[i * STRESS_WORDS + 1]);
+            own[2 * i] = {t[0], t[1], t[2], t[3]};
+            own[2 * i + 1] = {t[4], t[5], 0, 0};
+        }
+    }
+    copyParticles(cmd, staging, false, stressed);
     resetState(cmd, at, nextSnapshot, 1.0f);
 }
 
@@ -411,6 +435,10 @@ void GpuSim::recordSnapshot(VkCommandBuffer cmd, uint32_t taken) {
     const VkDescriptorSet sets[] = {set_, snapSet_};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, sets, 0, nullptr);
     dispatch(cmd, snapshot_, cfg_.n);
+    if (settings_.small) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapStressSet_, 0, nullptr);
+        dispatch(cmd, snapshotStress_, cfg_.n);
+    }
     vk::computeBarrier(cmd);
 }
 
@@ -596,12 +624,20 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
                 const RockStrength r = rockStrength({units::kSmallLength});
                 push.v0 = {r.shearModulus, r.strongest, r.frictionWhole, r.frictionBroken};
                 push.v1 = {r.softens, r.breaksLater, r.breaksLaterFrom, 0};
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &stressSet_, 0, nullptr);
                 if (s.first == 0) {
                     if (!stressKnown_) copyOver(cmd, nullptr, stress_, 0);
                     copyOver(cmd, &stress_, stressOf_, VkDeviceSize(n + 1) * 16);
+                    if (stressTaken_) {
+                        SimPush show = push;
+                        show.count = n;
+                        show.b = 2;
+                        dispatch(cmd, hydroStrength_, withWalkers(n), show);
+                        copyOver(cmd, &stress_, stressOf_, VkDeviceSize(n + 1) * 16);
+                    }
                 }
                 stressKnown_ = true;
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &stressSet_, 0, nullptr);
+                stressTaken_ = false;
             }
             dispatch(cmd, settings_.small ? hydroStrength_ : shockEngine_ ? hydroShock_ : hydro_, last ? withWalkers(s.count) : s.count, push);
             if (last) vk::computeBarrier(cmd);
@@ -648,6 +684,11 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapSet_, 0, nullptr);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshot_);
             vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
+            if (settings_.small) {
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapStressSet_, 0, nullptr);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshotStress_);
+                vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
+            }
             vk::computeBarrier(cmd);
             break;
         }

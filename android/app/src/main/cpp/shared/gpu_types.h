@@ -78,6 +78,7 @@ using uint = std::uint32_t;
 #define SORT_BLOCK 256u
 
 #define SNAPSHOT_WORDS 6u
+#define STRESS_WORDS 2u  // behind them, in moments of small worlds
 #define ENGINE_USUAL 1u
 #define ENGINE_SHOCK 2u
 #define SNAPSHOT_SLOTS 8u

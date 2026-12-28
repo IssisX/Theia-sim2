@@ -56,8 +56,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   and Ivanov (2004) with the numbers of Denton and others (2026). Such a world can come off in one piece, or stick to the
   other and turn with it. At Earth's size the same strength changed nothing that could be seen, because what flies there
   is molten. So only small worlds have it, and Earth and Theia crash as before, to the last bit. An hour of small worlds
-  takes about four times as long to calculate, because the steps are that much shorter. They have no air, no lava and no
-  shock engine.
+  takes about four times as long to calculate, because the steps are that much shorter. Every recorded moment holds the
+  stress in the rock and how broken it is, so a branch or a loaded run goes on under the same load. They have no air, no
+  lava, no shock engine and no "Real rock".
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
@@ -136,7 +137,7 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   ground. The view turns by itself with what there is to see: Theia, the impact, later the largest piece.
 - **Nothing hidden:** glow only brightens what is there, apart from flash and vapor of an impact, see "Shock waves". Loose debris that is too thin to act as a fluid is drawn as
   the ball of rock or iron each particle stands for.
-- **Replay:** the GPU writes 24 bytes per particle at regular simulated times. The recording is a nameless file in the
+- **Replay:** the GPU writes 24 bytes per particle at regular simulated times, 32 in small worlds. The recording is a nameless file in the
   app's cache, at most 4 GB and a quarter of the free storage, so 24 simulated hours of 250,000 particles fit with a
   frame every 2.7 minutes. It ends with the app, but not without a copy, see "Nothing to lose". With little free
   storage it uses 384 MB of memory instead. "Branch from here" loads a frame back into the solver and drops the later ones.
@@ -180,8 +181,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 113 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
-| 100 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 134 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
+| 104 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -193,6 +194,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Small worlds, "Stuck", 40,000 particles, 6 simulated hours, one run | from hour 2 on the two turn as one body with a hump; energy drift 0.18 %, angular momentum drift 0.17 % |
 | Both with 10,000 particles, 16 simulated hours | after its second hit the torn one crumbles and joins the other, the stuck ones stay a lump that is not round; nothing in orbit, energy drift at most 0.6 %, angular momentum drift at most 0.3 % |
 | A world 1.4 times as long as wide left alone for an hour, 4,096 particles | small and cold it keeps its shape, 1.36 to 1.40; with the mass of Earth it swings between 1.40 and 0.75 |
+| Small worlds that go on from a recorded moment a quarter of an hour after the hit, 4,096 particles, against the run that never stopped | ten minutes later speeds are off by 1.3 mph; without the recorded stress it would be 25 mph |
 | Crash of Earth and Theia in the app with and without small worlds, 10,000 particles, 1.1 simulated hours, shock engine off and on | the recorded runs are equal byte for byte |
 | Impacts at the ends of the sliders, 10,000 particles, 4 simulated hours | energy drift at most 0.07 %, during the hardest impacts up to 0.4 %; angular momentum drift at most 0.54 % |
 | Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |

@@ -1,6 +1,7 @@
 // The engine as the app drives it: launch, recording, replay, branching, slingshot and windows.
 #include <filesystem>
 
+#include "core/snapshot.h"
 #include "core/units.h"
 #include "engine/engine.h"
 
@@ -685,6 +686,62 @@ TEST("engine/a run of small worlds opens among usual ones and the other way arou
         CHECK(q.bodies.size() == 2);
     }
     r.done();
+}
+
+// Without the stress in their rock they would first give way, and be tens of times farther off within minutes.
+TEST("engine/small worlds go on from a branch and from a file as the run that never stopped") {
+    Rig r;
+    r.engine.post([](Engine& e) {
+        ImpactParams p = angled(45);
+        p.totalMass = kSmallMass;
+        p.velocity = 1.0f;
+        e.setParams(p);
+    });
+    r.launch();
+    CHECK(r.runTo(1.5));
+    const SavedRun saved = throughFile(r);
+    const double from = r.engine.recorder().endTime();
+    r.engine.post([](Engine& e) { e.resume(); });
+    CHECK(r.runTo(1.7));
+    const SavedRun whole = throughFile(r);
+    CHECK(whole.moments.back().time > from && whole.params.small());
+
+    // How far particles are from where they were in the whole run, root of the mean square.
+    auto apart = [&](Rig& of) {
+        const Recorder& now = of.engine.recorder();
+        const Snapshot& at = now[now.size() - 1];
+        size_t b = 1;
+        while (b + 1 < whole.moments.size() && whole.moments[b].time < at.time) ++b;
+        const Snapshot *ends[] = {&whole.moments[b - 1], &whole.moments[b]};
+        ParticleFrame f[2], here;
+        for (int k = 0; k < 2; ++k) decodeSnapshot({ends[k]->words.get(), size_t(kParticles) * SNAPSHOT_WORDS}, f[k]);
+        decodeSnapshot({at.words.get(), size_t(kParticles) * SNAPSHOT_WORDS}, here);
+        const double span = ends[1]->time - ends[0]->time, t = (at.time - ends[0]->time) / span, t2 = t * t, t3 = t2 * t;
+        double sum = 0;
+        for (size_t i = 0; i < kParticles; ++i) {
+            const Vec3d was = toDouble(f[0].pos[i]) * (2 * t3 - 3 * t2 + 1) + toDouble(f[0].vel[i]) * ((t3 - 2 * t2 + t) * span) +
+                              toDouble(f[1].pos[i]) * (3 * t2 - 2 * t3) + toDouble(f[1].vel[i]) * ((t3 - t2) * span);
+            const Vec3d off = toDouble(here.pos[i]) - was;
+            sum += dot(off, off);
+        }
+        std::printf("    %.2f h after %.2f h: %.1e of 500 miles off\n", units::hours(at.time - from), units::hours(from), std::sqrt(sum / kParticles));
+        return std::sqrt(sum / kParticles);
+    };
+    r.engine.post([=](Engine& e) { e.scrubTo(units::hours(from)); });
+    r.frames(2);
+    r.engine.post([](Engine& e) { e.branchHere(); });
+    r.step();
+    CHECK(r.engine.recorder().endTime() < from + 1e-6);
+    CHECK(r.runTo(1.65));
+    CHECK_LT(apart(r), 1e-3);
+
+    Rig other;
+    open(other, saved);
+    other.engine.post([](Engine& e) { e.resume(); });
+    CHECK(other.runTo(1.65));
+    CHECK_LT(apart(other), 1e-3);
+    r.done();
+    other.done();
 }
 
 TEST("engine/saving does not change the run, and there is nothing to save before the start") {

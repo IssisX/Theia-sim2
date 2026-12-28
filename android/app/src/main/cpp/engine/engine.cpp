@@ -597,12 +597,16 @@ void Engine::takeSnapshots(const gpu::SimState& st) {
     if (snapshotsTaken_ == st.snapCount) return;
     device_.invalidate(sim_->snapshotHeaders());
     device_.invalidate(sim_->snapshotData());
+    const bool small = sim_->settings().small;
+    if (small) device_.invalidate(sim_->snapshotStress());
     const auto* headers = sim_->snapshotHeaders().as<gpu::SimState>();
     for (; snapshotsTaken_ != st.snapCount; ++snapshotsTaken_) {
         const uint32_t k = snapshotsTaken_ % SNAPSHOT_SLOTS;
-        const uint32_t* words = sim_->snapshotData().as<uint32_t>() + size_t(k) * sim_->particles() * SNAPSHOT_WORDS;
+        const size_t before = size_t(k) * sim_->particles();
+        const uint32_t* words = sim_->snapshotData().as<uint32_t>() + before * SNAPSHOT_WORDS;
+        const uint32_t* stress = small ? sim_->snapshotStress().as<uint32_t>() + before * STRESS_WORDS : nullptr;
         watchBlasts(headers[k]);  // a picture can take several cycles, and the strongest need not be the last
-        intervalPending_ |= recorder_.append(clockOf(headers[k]), headers[k], words, blastWatch_.mark(blasts_));
+        intervalPending_ |= recorder_.append(clockOf(headers[k]), headers[k], words, blastWatch_.mark(blasts_), stress);
         if (!blasts_.empty() && recorder_.endTime() < blasts_.back().time + kBlastTail) recorder_.pinSince(blasts_.back().time - kBlastLead);
         analyzer_.submit(recorder_.back());
     }
@@ -691,7 +695,7 @@ void Engine::applyParticleCount(uint32_t n) {
         s.staging = device_.createBuffer(sim_->stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
         s.snapA = s.snapB = s.membership = s.crust = 0;
     }
-    recorder_.reset(n, options_.recorder, kFirstInterval);
+    recorder_.reset(n, options_.recorder, kFirstInterval, snapshotWords(sim_->settings().small));
     membership_.clear();
     if (renderer_) renderer_->bindSim(*sim_);
     rebuild_ = true;
@@ -762,7 +766,7 @@ void Engine::beginRun() {
     if (turned_[0] != 0 || turned_[1] != 0) markPlanets(turned_[0], turned_[1], 0);
     std::copy_n(turned_, 2, launched_);
     turned_[0] = turned_[1] = 0;
-    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
+    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval, snapshotWords(sim_->settings().small));
     analyzer_.reset(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small);
     bookmarks_.clear();
     blasts_.clear();
@@ -957,7 +961,7 @@ void Engine::reset() {
     mode_ = RunMode::Staged;
     ++runId_;
     launchPending_ = launchNow_ = playing_ = false;
-    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
+    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval, snapshotWords(sim_->settings().small));
     analyzer_.reset(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small);
     bookmarks_.clear();
     blasts_.clear();
@@ -1054,6 +1058,8 @@ void Engine::continueFrom(const Snapshot& at) {
         membership_[i] = uint8_t(at.words[i * SNAPSHOT_WORDS + 5] >> 24);
     }
     restoreState_.rho = std::move(f.rho);
+    const uint32_t* stress = at.words.get() + n * SNAPSHOT_WORDS;
+    restoreState_.stress.assign(stress, stress + (sim_->settings().small ? n * STRESS_WORDS : 0));
     restoreAt_ = at.state;
     work_ = Work::Restore;
 
@@ -1146,7 +1152,7 @@ void Engine::open(SavedRun run) {
     aiming_ = grabbing_ = dragged_ = false;
     settleLeft_ = 0;
 
-    recorder_.reset(n, options_.recorder, run.interval);
+    recorder_.reset(n, options_.recorder, run.interval, snapshotWords(params_.small()));
     recorder_.adopt(std::move(run.moments));
     bookmarks_ = std::move(run.bookmarks);
     blasts_ = std::move(run.blasts);
@@ -1174,7 +1180,7 @@ void Engine::loadReplayFrame(Slot& s, uint32_t index) {
     auto load = [&](const Snapshot& snap, uint64_t& held, uint32_t* out) {
         const uint64_t key = snap.serial * 2 + snap.analyzed;  // the analysis adds the clump bytes
         if (held == key) return;
-        std::memcpy(out, snap.words.get(), recorder_.bytesPerSnapshot());
+        std::memcpy(out, snap.words.get(), size_t(sim_->particles()) * SNAPSHOT_WORDS * 4);
         held = key;
     };
     if (recorder_[k.a].serial * 2 + 1 != s.snapA) recorder_.prefetch(k.a);  // both at once, and as a whole

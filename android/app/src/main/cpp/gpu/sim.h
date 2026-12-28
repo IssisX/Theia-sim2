@@ -47,6 +47,7 @@ struct ParticleState {
     std::vector<Vec4f> velU;
     std::vector<float> rho;
     std::vector<uint32_t> material;  // and the last shock in the upper half, see front.glsl
+    std::vector<uint32_t> stress;    // of small worlds, STRESS_WORDS each, see core/snapshot.h
 };
 
 class GpuSim {
@@ -73,7 +74,7 @@ public:
 
     // Fills a caller-owned upload buffer of stagingBytes() and records the copy to the GPU. The picture has the
     // particles at once, before the solver's first cycle.
-    VkDeviceSize stagingBytes() const { return VkDeviceSize(cfg_.n) * 104; }
+    VkDeviceSize stagingBytes() const { return VkDeviceSize(cfg_.n) * (settings_.small ? 136 : 104); }
     void recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const std::vector<ParticleInit>& particles);
     // Resumes from a recorded moment; `at` supplies the clock and the energy ledger.
     void recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& state,
@@ -120,6 +121,7 @@ public:
 
     const vk::Buffer& stateBuffer() const { return state_; }
     const vk::Buffer& snapshotData() const { return snapData_; }
+    const vk::Buffer& snapshotStress() const { return snapStress_; }  // only of small worlds
     const vk::Buffer& snapshotHeaders() const { return snapHeaders_; }
 
     // Buffers the renderer reads.
@@ -129,10 +131,10 @@ public:
     View view() const;
     // Solver state in its own order, for tests.
     struct Arrays {
-        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *surf, *meta, *listHead, *group, *leafLists;
+        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *surf, *meta, *listHead, *group, *leafLists, *stress;
     };
     Arrays arrays() const {
-        return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &surf_, &meta_, &listHead_, &group_, &leafLists_};
+        return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &surf_, &meta_, &listHead_, &group_, &leafLists_, &stress_};
     }
 
 private:
@@ -147,7 +149,8 @@ private:
     uint32_t withWalkers(uint32_t count) const;
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
     void resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float velocityKeep);
-    void copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen);  // seen: density and surface are known
+    // seen: density and surface are known. stressed: so is the stress in small worlds
+    void copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen, bool stressed = false);
 
     vk::Device& device_;
     const RadixSortPipelines& sortPipelines_;
@@ -158,14 +161,14 @@ private:
     VkDescriptorSetLayout setLayout_, auxLayout_;
     VkPipelineLayout layout_;
     VkPipeline kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, gravity_, hydro_,
-        hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, diag_, diagRock_, advance_, front_, snapshot_, launch_, path_;
+        hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, diag_, diagRock_, advance_, front_, snapshot_, snapshotStress_, launch_, path_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
                     pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, stressSet_ = VK_NULL_HANDLE,
-                    snapSet_ = VK_NULL_HANDLE;
+                    snapSet_ = VK_NULL_HANDLE, snapStressSet_ = VK_NULL_HANDLE;
 
     vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, ledger_,
-        ledgerTmp_, paths_, fronts_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, strain_, strainOf_, stress_, stressOf_, snapData_, snapHeaders_;
+        ledgerTmp_, paths_, fronts_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, strain_, strainOf_, stress_, stressOf_, snapData_, snapStress_, snapHeaders_;
 
     std::vector<Slice> plan_;  // the passes of the next cycle
     size_t cursor_ = 0;        // the pass at hand
@@ -173,7 +176,8 @@ private:
     uint64_t cycles_ = 0;      // since the last upload or launch
     bool shockEngine_ = false; // calculates the cycle at hand
     bool strainKnown_ = false; // from the step before
-    bool stressKnown_ = false;   // the stress in it, likewise
+    bool stressKnown_ = false; // the stress in it, likewise
+    bool stressTaken_ = false; // from a recording, and neighbors have yet to see it
 };
 
 }  // namespace theia

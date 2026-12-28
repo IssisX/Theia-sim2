@@ -12,6 +12,7 @@
 
 #include "core/checksum.h"
 #include "core/log.h"
+#include "core/snapshot.h"
 
 namespace theia {
 namespace {
@@ -25,6 +26,7 @@ namespace {
 // 6: the shock engine: whether it goes on with it, and at each moment which engines had calculated the run so far.
 //    Before it, there was only the usual one.
 // 7: whether rock and iron are the measured ones. Before it, they never were.
+// Moments of small worlds are longer, see core/snapshot.h. No version had them shorter, and the header says how long.
 constexpr uint32_t kVersion = 7;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
@@ -202,8 +204,8 @@ RunFile write(File& file, SavedRun& run, std::atomic<float>& progress, uint64_t 
     std::memcpy(h.magic, kMagic, sizeof kMagic);
     h.version = kVersion;
     h.particles = uint32_t(run.materials.size());
-    h.words = SNAPSHOT_WORDS;
-    const size_t bytes = size_t(h.particles) * SNAPSHOT_WORDS * 4;
+    h.words = snapshotWords(run.params.small());
+    const size_t bytes = size_t(h.particles) * h.words * 4;
     h.blockBytes = aligned(bytes);
     const uint64_t room = std::min(most, uint64_t(disk.f_bavail) * disk.f_frsize / 2);
     if (!thin(run.moments, size_t(room / h.blockBytes))) return RunFile::NoRoom;
@@ -262,9 +264,10 @@ RunFile readRun(const std::string& path, SavedRun& run) {
     Header h{};
     if (file.handle < 0 || fstat(file.handle, &st) != 0 || !file.read(&h, sizeof h, 0)) return RunFile::Unreadable;
     const uint64_t info = h.values * sizeof(double) + h.particles;
-    if (std::memcmp(h.magic, kMagic, sizeof kMagic) != 0 || h.version < 1 || h.version > kVersion || h.words != SNAPSHOT_WORDS ||
+    if (std::memcmp(h.magic, kMagic, sizeof kMagic) != 0 || h.version < 1 || h.version > kVersion ||
+        (h.words != snapshotWords(false) && h.words != snapshotWords(true)) ||
         h.particles < kMinParticles || h.particles > kMaxParticles || !h.moments || h.values > kMostInfo / sizeof(double) ||
-        h.firstBlock != aligned(sizeof h + info) || h.blockBytes != aligned(uint64_t(h.particles) * SNAPSHOT_WORDS * 4) ||
+        h.firstBlock != aligned(sizeof h + info) || h.blockBytes != aligned(uint64_t(h.particles) * h.words * 4) ||
         uint64_t(st.st_size) != h.firstBlock + h.blockBytes * h.moments) {
         THEIA_LOGE("%s is not a complete run of version 1 to %u", path.c_str(), kVersion);
         return RunFile::Unreadable;
@@ -282,7 +285,7 @@ RunFile readRun(const std::string& path, SavedRun& run) {
     SavedRun r;
     r.moments.resize(h.moments);
     describe(v, r);
-    if (!v.complete() || r.params.particleCount != h.particles) return RunFile::Unreadable;
+    if (!v.complete() || r.params.particleCount != h.particles || h.words != snapshotWords(r.params.small())) return RunFile::Unreadable;
     const auto* material = reinterpret_cast<const uint8_t*>(data.data()) + h.values * sizeof(double);
     r.materials.assign(material, material + h.particles);
 

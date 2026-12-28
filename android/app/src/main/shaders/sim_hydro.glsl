@@ -10,8 +10,8 @@
 // STRENGTH: solid rock also resists a change of shape. Its stress grows with that change and turns along with the rock,
 // up to what rock can bear under the pressure around it. What goes beyond breaks it, and broken rock only holds by
 // friction, see core/strength.h. Neighbors feel the stress of the step before. How broken it is also stands where other
-// worlds note their last shock, and is recorded there, so that a run that goes on from a recording has not healed. Its
-// stress is there again after a few steps.
+// worlds note their last shock, and is recorded there. The stress is recorded too, see sim_snapstress.comp, so a run that
+// goes on from a recording has neither healed nor lost its hold.
 #define POS_ACCESS readonly
 #include "sim_common.glsl"
 #include "sim_mates.glsl"
@@ -123,7 +123,8 @@ void noteBroken(uint i, float broken) {
 // The stress that the next step begins with. `volume`: of this particle.
 void noteStress(uint i, float volume) {
     vec4 own = uintBitsToFloat(stress[OWN + 2u * i]), rest = uintBitsToFloat(stress[OWN + 2u * i + 1u]);
-    float pressure = max(thermo[i].y, 0.0) * rhoI * rhoI, tempK = aux[i].y;
+    // Not from thermo.y, which has the correction for an uneven neighborhood in it.
+    float pressure = max(evalTillotson(cfg.mat[0], thermo[i].x, aux[i].x).pressure, 0.0), tempK = aux[i].y;
     float broken = max(rest.z, float(meta[i].y >> 16) / 65535.0);
     float melts = meltingK(cfg.mat[0], pressure);
     // On one side of a surface particle there are none. Undoing what that does to the sums, a body that turns as a whole
@@ -290,6 +291,10 @@ void main() {
 
     float work = heat - pushI * div;
 #ifdef STRENGTH
+    if (pc.b == 2u) {  // in a run that goes on, neighbors have to see the recorded stress before anything moves by it
+        noteStress(i, m / rhoI);
+        return;
+    }
     a += vec3(dot(stressX, slopes), dot(stressY, slopes), dot(stressZ, slopes));
     work += dot(stressX, changeX) + dot(stressY, changeY) + dot(stressZ, changeZ);
 #endif
