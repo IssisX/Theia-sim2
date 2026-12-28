@@ -134,8 +134,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   works with balls, glow and liquid skin, live and in replay.
 - **Camera:** Auto frames what matters and moves by itself. The first turn or pinch switches to Manual, and from then on
   nothing but your fingers moves the view: not the debris, not START, not the next crash, until another button is tapped.
-  It stays beside Earth, which the impact pushes along. Only if neither planet of a new crash can be seen from there, it
-  looks for them once. Around a body that you track one finger turns the view, and the camera goes on following it.
+  It stands still in space, whatever merges or flies apart there. Only if neither planet of a new crash can be seen from
+  there, or the planet has drifted out of the picture while you were out of the app, it looks for them once. Around a body that you track one finger turns the view, and the camera goes on following it.
 - **Ground:** a camera button that puts you on Earth, near the place Theia hits, looking up. One finger looks around, two
   fingers walk, a pinch narrows the view. The rock under you is the simulated one and carries you along: it turns with a
   spinning Earth, forward and backward, and is torn away with it. The sun stands still in space there, planets throw
@@ -159,8 +159,11 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   app's own controls, which Android draws, need not wait until a portion of physics is through.
 - **Out of sight:** a run goes on when you leave the app or turn the screen off, as fast as the GPU can and without
   drawing. A silent notification shows how far it is and has a Stop button. **Swiping the app away from the recent apps
-  stops the run and closes the app.** At every full 24 simulated hours the run pauses by itself. Heat protection stays
-  on. The run also survives Android closing the app's window.
+  stops the run and closes the app.** "Auto-pause" on the run page says where it pauses, so that a forgotten run ends
+  somewhere: at every 24 or 48 simulated hours (48 at first) or never. The phone then alerts you, and Continue in that
+  message goes on without opening the app. However long a run gets, the recording stays as large as it is: when full, it
+  keeps every second moment. Heat protection stays on, and off the charger the run waits below 15 %
+  battery until there is power again. It also survives Android closing the app's window.
 - **Night lab:** crash after crash without you, 20,000 particles each, over 8 angles and 7 speeds, with the planets you
   have in Setup. In the morning a map shows how many Moon masses each crash left in orbit, or that Theia flew off or is
   still circling. Tap the squares you want: they stay marked, and Start runs only those. With nothing marked it runs all
@@ -241,7 +244,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | A stand-in for a phone's display and the way Android feeds it, 60 and 120 Hz, six settings, physics at full speed | 60 pictures per second, at most 2 % of them off the beat; before, 46 to 60 per second and 14 to 58 % off |
 | Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
 | Same run with and without a window, leaving twice, through the impact | all 27 recorded frames identical, 0 validation errors |
-| Background run: heat, Stop, pause at the set hour | as described above |
+| Background run: heat, low battery, Stop, pause at the set hour, Continue | as described above, on a computer with stand-ins for Android |
 | Android 16 emulator: app left for the home screen, screen off, window closed by Android, Stop in the notification | the run goes on in each case, its picture is back on return, Stop pauses it |
 | Android 16 emulator: app closed from the home screen or taken out of the recent apps in the middle of a run | the run stops at once and the process ends |
 | Android 16 emulator: after that, after Android ended the app out of sight, after a crash while the run stood paused, and after a restart of the phone in the middle of a run | at the next start the run that was never saved is there again, paused where it was |

@@ -178,7 +178,7 @@ void main() {
     }
 
     vec3 color = vec3(0.0);
-    float ballZ = 1e6, volumeZ = 1e6, opacity = 0.0;
+    float ballZ = 1e6, volumeZ = 1e6, hard = 1.0, veil = 0.0;  // how much there is to see of the balls and of the glow
     if (soft < 1.0) {
         vec4 balls = (fr.mode.y & LOOK_LIQUID) != 0u ? skinLayers() : ballLayers(at);
         color = balls.rgb;
@@ -186,14 +186,15 @@ void main() {
     }
     if (soft > 0.0) {
         vec4 scene = textureLod(sceneTex, at, 0.0);
-        opacity = scene.a;
+        float opacity = scene.a;
         if (opacity > 1e-3) volumeZ = textureLod(depthTex, at, 0.0).r / opacity;
         // From the ground no glow comes through the rock, until the balls are nearly gone.
         float through = grounded() && opacity > 1e-3 ? smoothstep(0.1, 0.3, volumeZ - ballZ) * (1.0 - smoothstep(0.7, 1.0, soft)) : 0.0;
         soft *= 1.0 - through;
-        color = color * (1.0 - soft * opacity) + litVolume(scene, ray, cosView) * soft;
+        hard = hardShare(soft, opacity);
+        veil = soft * opacity;
+        color = color * hard + litVolume(scene, ray, cosView) * soft;
     }
-    float veil = soft * opacity;
     if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && fr.mode.x == VIEW_THERMAL)
         for (uint who = 0u; who < 2u; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
     color = color * fr.shock.w + front;
@@ -213,7 +214,7 @@ void main() {
             float facing = s / R;  // |cos| between the ray and the shell normal at both crossings
             float glow = pow(max(1.0 - facing, 0.0), rim);
             float z = t * cosView;
-            float hidden = mix(z > ballZ ? 1.0 : 0.0, z > volumeZ ? 1.0 : 0.0, veil);
+            float hidden = (z > ballZ ? hard : 0.0) + (z > volumeZ ? veil : 0.0);
             color += fr.shellColor[k].rgb * glow * (1.0 - 0.96 * hidden);
         }
     }

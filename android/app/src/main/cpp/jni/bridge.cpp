@@ -139,7 +139,7 @@ void execute(Engine& e, Command c, double v) {
         case Command::AimTool: e.setAimTool(AimTool(int(v))); break;
         case Command::AimPlane: e.setAimPlane(AimPlane(int(v))); break;
         case Command::Softness: e.setSoftness(float(v)); break;
-        case Command::Background: e.setBackground(v != 0); break;
+        case Command::Background: e.setBackground(v != 0, v); break;
         case Command::LiquidSkin: e.setLiquidSkin(v != 0); break;
         case Command::CutOpen: e.setCutOpen(v != 0); break;
         case Command::Share: e.setShare(float(v)); break;

@@ -292,6 +292,10 @@ bool Engine::frame(double now, int64_t showAt) {
     takeAnalysis();
     runCommands();
     if (device_.lost()) return giveUp();
+    if (background_ && mode_ == RunMode::Running && shownTime() >= backgroundEnd_) {
+        THEIA_LOGI("Out of sight the run pauses at %.2f h", units::hours(liveTime_));
+        mode_ = RunMode::Paused;
+    }
     if (!renderer_ || hidden()) {
         const bool more = renderer_ && workHidden(s, dt);
         if (device_.lost()) return giveUp();
@@ -471,10 +475,6 @@ bool Engine::giveUp() {
 // Physics without a picture, one portion per call. False when there is nothing left to do.
 bool Engine::workHidden(Slot& s, double dt) {
     rest_ = 0;
-    if (background_ && mode_ == RunMode::Running && liveTime_ >= backgroundEnd_) {
-        THEIA_LOGI("Background run paused at %.2f h", units::hours(liveTime_));
-        mode_ = RunMode::Paused;
-    }
     if (!background_ || held() || (mode_ != RunMode::Running && !launchPending_)) {
         drain();
         takeAnalysis();
@@ -508,12 +508,13 @@ bool Engine::workHidden(Slot& s, double dt) {
     return true;
 }
 
-void Engine::setBackground(bool on) {
-    if (on && !background_) {
-        const double day = options_.backgroundHours;
-        backgroundEnd_ = units::fromHours((std::floor(units::hours(liveTime_) / day + 0.01) + 1) * day);
-    }
+void Engine::setBackground(bool on, double pauseEvery) {
+    if (on && !background_) lostSight_ = !planetInSight();
+    // What went on meanwhile may have pushed the planet out of a picture that stands still.
+    if (!on && background_ && !lostSight_) newScene_ = true;
     background_ = on;
+    // One that is as good as reached is left behind.
+    backgroundEnd_ = pauseEvery > 0 ? units::fromHours((std::floor(units::hours(liveTime_) / pauseEvery + 0.01) + 1) * pauseEvery) : 1e30;
 }
 
 bool Engine::turning() const {
@@ -1317,19 +1318,28 @@ void Engine::updateCamera(double dt) {
         const std::optional<CameraSnap> asked = std::exchange(firstSnap_, std::nullopt);
         if (asked && asked != CameraSnap::Manual) snap(*asked);
         updateGround();
+        const double t = shownTime(), passed = t - std::exchange(followTime_, t);
         const SceneBody& earth = scene_.earth();
         if (autoFrame_ && !grabbing_) {
             frameAll(cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0);
         } else if (!autoFrame_) {
             const SceneBody* b = scene_.find(followId_);
             if (!b) {  // merged or torn apart: stay with Earth
+                if (snap_ == CameraSnap::Track) takeOver();
                 follow(1);
-                trackId_ = 0;
-                if (snap_ == CameraSnap::Track) snap_ = CameraSnap::Manual;
                 b = &earth;
             }
-            camera_.carry(toDouble(b->pos - followPos_));
-            followPos_ = b->pos;
+            if (snap_ == CameraSnap::Manual) {
+                const Vec3f place = toFloat(builder_.staging().target.pos);
+                camera_.carry(toDouble(place - stagedPos_));
+                stagedPos_ = place;
+            } else {
+                // The middle of a body jumps as soon as another one touches it or tears off, while the matter does not.
+                const Vec3f was = followPos_;
+                followPos_ += b->vel * float(std::abs(passed) < 0.25 ? passed : 0.0);
+                followPos_ += (b->pos - followPos_) * float(ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt));
+                camera_.carry(toDouble(followPos_ - was));
+            }
             if (newScene_ && snap_ == CameraSnap::Manual && !planetInSight()) {  // else the start would be a black screen
                 frameAll(1.0);
                 cameraReady_ = false;
@@ -1527,13 +1537,14 @@ void Engine::follow(uint32_t id) {
     if (const SceneBody* b = scene_.find(id)) followPos_ = b->pos;
 }
 
-// From here on only fingers move the camera. It stays where it is beside Earth, which the impact pushes along.
+// From here on only fingers move the camera. It stands still in space, whatever falls together or flies apart there. Only
+// before a start it stays beside Earth, which the sliders move.
 void Engine::takeOver() {
     if (snap_ == CameraSnap::Manual) return;
     snap_ = CameraSnap::Manual;
     trackId_ = 0;
     autoFrame_ = false;
-    follow(1);
+    stagedPos_ = toFloat(builder_.staging().target.pos);
     camera_.leaveGround();
     camera_.hold();
 }

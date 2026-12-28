@@ -16,7 +16,7 @@ object NightLab {
     /** The phone's battery is never run down further, in percent. */
     const val RESERVE = 15
 
-    /** Simulated hours: a crash is judged after the first, at the latest after the last. Out of sight runs pause at 24. */
+    /** Simulated hours: a crash is judged after the first, at the latest after the last. */
     const val ENOUGH = 12.0
     const val LAST = 23.5
     /** So long after a big piece has fallen back, what is left has found its orbits. */
@@ -109,7 +109,10 @@ data class LabResult(
     val fate: Fate,
 )
 
-data class Power(val plugged: Boolean, val percent: Int)
+data class Power(val plugged: Boolean, val percent: Int) {
+    /** What is left is for the phone, not for a run that nobody watches. */
+    val short: Boolean get() = !plugged && percent < NightLab.RESERVE
+}
 
 /** Why the lab stands still. */
 enum class LabWait { CHARGER, BATTERY }

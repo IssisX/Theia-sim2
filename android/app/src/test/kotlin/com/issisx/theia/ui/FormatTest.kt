@@ -2,6 +2,8 @@ package com.issisx.theia.ui
 
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.SimUiState
+import com.issisx.theia.model.Telemetry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,9 +32,21 @@ class FormatTest {
 
     @Test
     fun progressOutOfSightHasOneDecimal() {
-        assertEquals("0.0 h simulated", awayText(0.0))
-        assertEquals("3.2 h simulated", awayText(3.21))
-        assertEquals("24.0 h simulated", awayText(24.004))
+        fun at(hours: Double, waiting: Boolean = false) = awayText(SimUiState(telemetry = Telemetry(hours = hours), waiting = waiting))
+        assertEquals("0.0 h simulated", at(0.0))
+        assertEquals("3.2 h simulated", at(3.21))
+        assertEquals("124.0 h simulated", at(124.004))
+        assertEquals("3.2 h simulated. Waiting for the charger: battery below 15 %", at(3.21, waiting = true))
+    }
+
+    @Test
+    fun aPausedRunSaysHowFarContinueGoes() {
+        assertEquals("Paused at 48 hours", pausedTitle(48.02))
+        assertEquals("Continue goes on to 96 hours.", pausedText(48.02, 48))
+        assertEquals("Continue goes on to 96 hours.", pausedText(47.99, 48))
+        assertEquals("Continue goes on to 72 hours.", pausedText(48.0, 24))
+        assertEquals("Continue lets it go on.", pausedText(48.0, 0))
+        assertEquals(listOf("24 h", "48 h", "never"), SimUiState.PAUSE_CHOICES.map(::pauseText))
     }
 
     @Test

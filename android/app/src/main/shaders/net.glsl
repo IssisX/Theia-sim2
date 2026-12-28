@@ -38,8 +38,10 @@ vec3 strayed(uint kind, vec3 p, vec3 home_, out float closed) {
 }
 
 // Whether the skin over its planet already shows this particle: cold enough, and as far below skin without a hole as it was
-// at home. `sound`: how much it still is a piece of crust, if not.
+// at home. `sound`: how much it still is a piece of crust, if not. What a cut lays bare is neither.
 bool underSkin(uint i, RenderParticle p, out float sound) {
+    sound = 0.0;
+    if (onCut(p.posH.xyz, ballRadius(lowerHalf(p.attr.y), (p.attr.z & 1u) != 0u))) return false;
     uint kind = p.attr.z & 3u, f = fitOf(kind);
     uvec2 w = home[i];
     vec3 h = homeOf(w);

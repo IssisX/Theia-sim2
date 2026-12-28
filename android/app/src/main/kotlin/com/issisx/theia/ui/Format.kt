@@ -5,6 +5,7 @@ import com.issisx.theia.model.LabState
 import com.issisx.theia.model.LabWait
 import com.issisx.theia.model.NightLab
 import com.issisx.theia.model.ShockShare
+import com.issisx.theia.model.SimUiState
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -44,7 +45,15 @@ internal fun ratioText(ratio: Float, escapeKms: Float): String =
     if (escapeKms > 0) speedText(ratio * escapeKms) else "${fixed(ratio, 2)}×"
 
 /** How far a run has come while nobody was watching: "3.2 h simulated". */
-internal fun awayText(hours: Double): String = "${fixed(hours, 1)} h simulated"
+/** How far a run is that nobody watches. */
+internal fun awayText(state: SimUiState): String = "${fixed(state.telemetry.hours, 1)} h simulated" +
+    if (state.waiting) ". Waiting for the charger: battery below ${NightLab.RESERVE} %" else ""
+
+/** What the phone says when a run has paused out of sight, at one of the hours the user wants to be asked at. */
+internal fun pausedTitle(hours: Double): String = "Paused at ${hours.roundToInt()} hours"
+internal fun pausedText(hours: Double, every: Int): String =
+    if (every > 0) "Continue goes on to ${((hours / every + 0.01).toInt() + 1) * every} hours." else "Continue lets it go on."
+internal fun pauseText(every: Int): String = if (every > 0) "$every h" else "never"
 
 internal fun savingText(progress: Float): String = "Saving ${shareText(progress)}"
 

@@ -16,6 +16,9 @@ vec4 ballLayers(vec2 uv) {
     float cover = fr.range.x / d - fr.range.x / rock.a;  // rock in front, in Earth radii
     return vec4(mix(rock.rgb, iron, fr.quality.w * exp(-0.35 * cover)), rock.a);
 }
+// What the balls still add where a share `glow` of the picture is glow. That covers them only by its own opacity, so whole
+// crust stays sharp. Towards the end they go altogether.
+float hardShare(float glow, float opacity) { return mix(1.0 - glow * opacity, 1.0 - glow, smoothstep(0.5, 1.0, glow)); }
 float ballDepth(vec2 uv) {
     float d = textureLod(rockDepthTex, uv, 0.0).r;
     return fr.quality.w > 0.0 ? max(d, textureLod(ironDepthTex, uv, 0.0).r) : d;

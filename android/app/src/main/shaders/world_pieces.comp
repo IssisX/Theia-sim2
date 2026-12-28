@@ -19,9 +19,8 @@ void main() {
     if (k >= drawArgs[layer * 5u] / 6u) return;
     uint i = visible[layer * fr.mode.z + k];
     RenderParticle p = part[i];
-    bool face = onCut(p.posH.xyz, ballRadius(lowerHalf(p.attr.y), (p.attr.z & 1u) != 0u));
-    float sound = 0.0;
-    if (!face && underSkin(i, p, sound)) return;
-    uint list = 5u + layer + (sound > 0.5 && !face ? 0u : 2u), n = atomicAdd(drawArgs[list * 5u], 6u) / 6u;
+    float sound;
+    if (underSkin(i, p, sound)) return;
+    uint list = 5u + layer + (sound > 0.5 ? 0u : 2u), n = atomicAdd(drawArgs[list * 5u], 6u) / 6u;
     visible[(list + 1u) * fr.mode.z + n] = i;
 }

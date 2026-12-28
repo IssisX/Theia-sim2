@@ -13,7 +13,7 @@ vec3 fetch(vec2 uv) {
         if (fr.quality.y < 1.0) c = ballLayers(uv).rgb;
         if (fr.quality.y > 0.0) {
             vec4 scene = textureLod(sceneTex, uv, 0.0);
-            c = c * (1.0 - fr.quality.y * scene.a) + scene.rgb * fr.quality.y;
+            c = c * hardShare(fr.quality.y, scene.a) + scene.rgb * fr.quality.y;
         }
         float l = max(c.r, max(c.g, c.b));
         c *= l * l / (l * l + 1.21) / (1.0 + 0.35 * max(l - 4.0, 0.0)) * fr.quality.z;

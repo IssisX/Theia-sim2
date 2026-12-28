@@ -16,9 +16,12 @@ import com.issisx.theia.engine.NativeEngine
 import com.issisx.theia.engine.SimViewModel
 import com.issisx.theia.engine.saves
 import com.issisx.theia.model.Filing
+import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.ui.awayText
 import com.issisx.theia.ui.labText
+import com.issisx.theia.ui.pausedText
+import com.issisx.theia.ui.pausedTitle
 import com.issisx.theia.ui.savingText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -57,6 +60,8 @@ class RunService : Service() {
         channel.enableVibration(false)
         channel.setShowBadge(false)
         notices.createNotificationChannel(channel)
+        // This one is heard and seen: whoever has forgotten a run is told that it is there.
+        notices.createNotificationChannel(NotificationChannel(ASKING, "A run has paused", NotificationManager.IMPORTANCE_HIGH))
         notices.deleteNotificationChannel(EARLIER_CHANNEL)
     }
 
@@ -69,6 +74,10 @@ class RunService : Service() {
                 finish()
             }
             WIPED -> if (!following) finish()
+            CONTINUE -> if (model?.away?.value == true) {
+                model.goOnAway()
+                if (!following) follow(model)
+            } else finish()
             else -> {
                 val away = model?.takeIf { it.away.value }
                 // Android insists on this for every start, also when there is nothing left to do.
@@ -97,9 +106,9 @@ class RunService : Service() {
             }
             var shown = ""
             model.followAway { state ->
-                // Renewed every second, so a mishap cannot keep the phone awake. Nor does a lab that waits: the charger
-                // wakes the phone.
-                if (state.lab.waiting == null) awake.acquire(60_000) else if (awake.isHeld) awake.release()
+                // Renewed every second, so a mishap cannot keep the phone awake. Nor does what waits for the charger:
+                // that wakes the phone.
+                if (state.lab.waiting == null && !state.waiting) awake.acquire(60_000) else if (awake.isHeld) awake.release()
                 val news = "${titleOf(state, going = true)}, ${textOf(state)}"
                 if (news != shown) {
                     notices.notify(NOTICE, notice(state, going = true))
@@ -110,7 +119,11 @@ class RunService : Service() {
             following = false
             if (awake.isHeld) awake.release()
             val state = model.state.value
-            if (state.fatalError == null) notices.notify(NOTICE, notice(state, going = false)) else finish()
+            when {
+                state.fatalError != null -> finish()
+                state.telemetry.mode == RunMode.PAUSED -> notices.notify(NOTICE, pausedNotice(state))
+                else -> notices.notify(NOTICE, notice(state, going = false))
+            }
         }
     }
 
@@ -136,7 +149,7 @@ class RunService : Service() {
         else if (going) "Simulating" else "Simulation done"
     }
 
-    private fun textOf(state: SimUiState) = if (state.lab.running != null) labText(state.lab, state.preview.escapeKms) else awayText(state.telemetry.hours)
+    private fun textOf(state: SimUiState) = if (state.lab.running != null) labText(state.lab, state.preview.escapeKms) else awayText(state)
 
     override fun onDestroy() {
         super.onDestroy()
@@ -152,28 +165,34 @@ class RunService : Service() {
     private fun notice(state: SimUiState, going: Boolean) = notice(
         titleOf(state, going),
         textOf(state) + if (going) ". Swipe the app away to end it." else ". Tap to watch.",
-        going, stoppable = going,
+        going, if (going) "Stop" to STOP else null,
+    )
+
+    /** The run is at an hour where the user wants to be asked. */
+    private fun pausedNotice(state: SimUiState) = notice(
+        pausedTitle(state.telemetry.hours), pausedText(state.telemetry.hours, state.pauseEvery),
+        going = false, "Continue" to CONTINUE, ASKING,
     )
 
     private fun savingNotice() = notice(
         savingText(NativeEngine.writeProgress()), if (app.running == null) "Then the app is closed." else null,
-        going = true, stoppable = false,
+        going = true, button = null,
     )
 
-    private fun notice(title: String, text: String?, going: Boolean, stoppable: Boolean): Notification {
+    private fun notice(title: String, text: String?, going: Boolean, button: Pair<String, String>?, channel: String = CHANNEL): Notification {
         val open = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val builder = Notification.Builder(this, CHANNEL)
+        val builder = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_run)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setDeleteIntent(toSelf(WIPED))
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(channel == CHANNEL)
             .setOngoing(going)
             .setShowWhen(false)
             .setCategory(if (going) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
-        if (stoppable) builder.addAction(Notification.Action.Builder(null as Icon?, "Stop", toSelf(STOP)).build())
+        if (button != null) builder.addAction(Notification.Action.Builder(null as Icon?, button.first, toSelf(button.second)).build())
         return builder.build()
     }
 
@@ -182,9 +201,11 @@ class RunService : Service() {
 
     companion object {
         private const val CHANNEL = "running"
+        private const val ASKING = "asking"
         private const val EARLIER_CHANNEL = "run"
         private const val NOTICE = 1
         private const val STOP = "stop"
+        private const val CONTINUE = "continue"
         private const val WIPED = "wiped"
 
         /** Call while the app is just leaving the screen; Android does not allow it later. */
