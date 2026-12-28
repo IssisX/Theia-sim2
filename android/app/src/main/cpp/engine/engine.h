@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,7 @@ namespace theia {
 
 // Enum order is shared with the Kotlin model.
 enum class RunMode : uint8_t { Staged, Running, Paused, Replay };
-enum class CameraSnap : uint8_t { Auto, Top, Edge, Tilt, Impact, Disk, Track, Ground, Free };  // Free: moved by hand
+enum class CameraSnap : uint8_t { Auto, Manual, Top, Edge, Tilt, Impact, Disk, Track, Ground };  // Manual: only fingers move it
 enum class AimTool : uint8_t { Pull, Move };
 enum class AimPlane : uint8_t { Orbital, Screen };
 
@@ -261,6 +262,9 @@ private:
     float escapeRadius() const;
     bool aimPoint(float x, float y, Vec3f& out) const;
     void follow(uint32_t id);
+    void takeOver();
+    void frameAll(double k);
+    bool planetInSight() const;
     void touch() { drawFrames_ = int(kFrameSlots) + 1; }
 
     Options options_;
@@ -354,8 +358,9 @@ private:
     Scene scene_;
     Camera camera_;
     CameraSnap snap_ = CameraSnap::Auto;
-    CameraSnap firstSnap_ = CameraSnap::Free;  // asked for before there was anything to look at
+    std::optional<CameraSnap> firstSnap_;    // asked for before there was anything to look at
     bool autoFrame_ = true;
+    bool newScene_ = false;                  // since the camera was last looked after
     bool cameraReady_ = false;               // before, nobody can see what a finger would move, nor does the camera know
     double autoRadius_ = 0;
     Vec3d autoCenter_{};

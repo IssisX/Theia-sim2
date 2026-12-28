@@ -979,7 +979,8 @@ void Engine::reset() {
     sky_ = {};
     ++landing_;
     stageDirty_ = rebuild_ = true;
-    if (snap_ == CameraSnap::Track || snap_ == CameraSnap::Free) snap(CameraSnap::Auto);
+    newScene_ = true;
+    if (snap_ == CameraSnap::Track) snap(CameraSnap::Auto);
     if (snap_ == CameraSnap::Ground) snap(CameraSnap::Ground);  // another Earth, before the impact
 }
 
@@ -1167,7 +1168,8 @@ void Engine::open(SavedRun run) {
     if (run.playhead >= 0) scrubTo(units::hours(run.playhead));
 
     trackId_ = 0;
-    if (snap_ != CameraSnap::Top && snap_ != CameraSnap::Edge && snap_ != CameraSnap::Tilt) snap(CameraSnap::Auto);
+    newScene_ = true;
+    if (!autoFrame_ && snap_ != CameraSnap::Manual) snap(CameraSnap::Auto);  // what it looked at is not there any more
     sky_ = {};
     cameraReady_ = false;  // another world: no sliding there from the old one
     THEIA_LOGI("Opened a run of %u particles at %.2f h", n, units::hours(recorder_.endTime()));
@@ -1306,48 +1308,33 @@ void Engine::updateGround() {
 
 void Engine::updateCamera(double dt) {
     if (scene_.hasEarth()) {
-        snap(std::exchange(firstSnap_, CameraSnap::Free));
+        const std::optional<CameraSnap> asked = std::exchange(firstSnap_, std::nullopt);
+        if (asked && asked != CameraSnap::Manual) snap(*asked);
         updateGround();
         const SceneBody& earth = scene_.earth();
         if (autoFrame_ && !grabbing_) {
-            // A sphere around Earth and Theia while they are apart, later around the debris that matters.
-            Vec3d center = toDouble(earth.pos);
-            double radius = earth.radius;
-            const SceneBody* theia = nullptr;
-            for (const SceneBody& b : scene_.bodies) {
-                if (b.kind == ClumpKind::Impactor && b.distance < 16.0) theia = &b;
-                if (b.kind != ClumpKind::Earth && b.massLunar > 0.25 && b.distance < 12.0)
-                    radius = std::max(radius, b.distance + b.radius);
-            }
-            if (theia && radius > earth.radius) {
-                const Vec3d to = toDouble(theia->pos - earth.pos);
-                const double d = length(to);
-                radius = 0.5 * (d + earth.radius + theia->radius);
-                center += to * ((radius - earth.radius) / std::max(d, 1e-9));
-            } else {
-                radius = std::max(radius, double(scene_.extent));
-            }
-            radius = std::clamp(radius * 1.08, 2.4, 13.0);
-            const double k = cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0;
-            autoCenter_ += (center - autoCenter_) * k;
-            autoRadius_ += (radius - autoRadius_) * k;
-            camera_.setGoalTarget(autoCenter_);
-            camera_.setGoalDistance(camera_.framingDistance(autoRadius_));
+            frameAll(cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0);
         } else if (!autoFrame_) {
             const SceneBody* b = scene_.find(followId_);
             if (!b) {  // merged or torn apart: stay with Earth
                 follow(1);
                 trackId_ = 0;
-                if (snap_ == CameraSnap::Track) snap_ = CameraSnap::Free;
+                if (snap_ == CameraSnap::Track) snap_ = CameraSnap::Manual;
                 b = &earth;
             }
             camera_.carry(toDouble(b->pos - followPos_));
             followPos_ = b->pos;
+            if (newScene_ && snap_ == CameraSnap::Manual && !planetInSight()) {  // else the start would be a black screen
+                frameAll(1.0);
+                cameraReady_ = false;
+            }
         }
+        newScene_ = false;
         if (!cameraReady_) {
             camera_.jumpTo(camera_.goal());
             cameraReady_ = true;
         }
+        if (asked == CameraSnap::Manual) takeOver();
     }
     camera_.update(dt);
 }
@@ -1533,12 +1520,60 @@ void Engine::follow(uint32_t id) {
     if (const SceneBody* b = scene_.find(id)) followPos_ = b->pos;
 }
 
+// From here on only fingers move the camera. It stays where it is beside Earth, which the impact pushes along.
+void Engine::takeOver() {
+    if (snap_ == CameraSnap::Manual) return;
+    snap_ = CameraSnap::Manual;
+    trackId_ = 0;
+    autoFrame_ = false;
+    follow(1);
+    camera_.leaveGround();
+    camera_.hold();
+}
+
+// Aims at a sphere around Earth and Theia while they are apart, later around the debris that matters.
+void Engine::frameAll(double k) {
+    const SceneBody& earth = scene_.earth();
+    Vec3d center = toDouble(earth.pos);
+    double radius = earth.radius;
+    const SceneBody* theia = nullptr;
+    for (const SceneBody& b : scene_.bodies) {
+        if (b.kind == ClumpKind::Impactor && b.distance < 16.0) theia = &b;
+        if (b.kind != ClumpKind::Earth && b.massLunar > 0.25 && b.distance < 12.0)
+            radius = std::max(radius, b.distance + b.radius);
+    }
+    if (theia && radius > earth.radius) {
+        const Vec3d to = toDouble(theia->pos - earth.pos);
+        const double d = length(to);
+        radius = 0.5 * (d + earth.radius + theia->radius);
+        center += to * ((radius - earth.radius) / std::max(d, 1e-9));
+    } else {
+        radius = std::max(radius, double(scene_.extent));
+    }
+    radius = std::clamp(radius * 1.08, 2.4, 13.0);
+    autoCenter_ += (center - autoCenter_) * k;
+    autoRadius_ += (radius - autoRadius_) * k;
+    camera_.setGoalTarget(autoCenter_);
+    camera_.setGoalDistance(camera_.framingDistance(autoRadius_));
+}
+
+bool Engine::planetInSight() const {
+    const CameraMatrices m = camera_.matrices();
+    for (const SceneBody& b : scene_.bodies) {
+        float x, y, depth;
+        if ((b.kind != ClumpKind::Earth && b.kind != ClumpKind::Impactor) || !m.project(b.pos, x, y, depth)) continue;
+        const float reach = b.radius / m.pixelSize(depth);
+        if (x > -reach && x < m.width + reach && y > -reach && y < m.height + reach) return true;
+    }
+    return false;
+}
+
 void Engine::snap(CameraSnap s) {
-    if (s == CameraSnap::Free) return;
     if (!scene_.hasEarth()) {
         firstSnap_ = s;
         return;
     }
+    if (s == CameraSnap::Manual) return takeOver();
     if (s == CameraSnap::Track) {
         uint32_t id = trackId_;
         if (!scene_.find(id) || id <= 1) {
@@ -1596,7 +1631,7 @@ void Engine::track(uint32_t id) {
     const SceneBody* b = scene_.find(id);
     if (!id || !b) {
         trackId_ = 0;
-        if (snap_ == CameraSnap::Track) snap(CameraSnap::Auto);
+        if (snap_ == CameraSnap::Track) takeOver();
         return;
     }
     trackId_ = id;
@@ -1612,14 +1647,9 @@ void Engine::track(uint32_t id) {
 
 void Engine::pinch(float scale, float dx, float dy) {
     if (grabbing_ || !cameraReady_) return;
-    if (autoFrame_) {
-        autoFrame_ = false;
-        follow(1);
-    }
+    if (snap_ != CameraSnap::Track && snap_ != CameraSnap::Ground) takeOver();
     camera_.zoom(scale);
     camera_.pan(dx, dy);
-    if (camera_.grounded()) return;
-    if (snap_ != CameraSnap::Track) snap_ = CameraSnap::Free;
 }
 
 void Engine::setAiming(bool on) {
@@ -1658,10 +1688,12 @@ void Engine::touchDown(float x, float y) {
 
 void Engine::touchMove(float x, float y) {
     if (!grabbing_) {
-        if (cameraReady_) camera_.orbit(x - touchX_, y - touchY_);
+        if (cameraReady_) {
+            if (snap_ != CameraSnap::Track && snap_ != CameraSnap::Ground) takeOver();
+            camera_.orbit(x - touchX_, y - touchY_);
+        }
         touchX_ = x;
         touchY_ = y;
-        if (snap_ == CameraSnap::Top || snap_ == CameraSnap::Edge || snap_ == CameraSnap::Tilt) snap_ = CameraSnap::Auto;
         return;
     }
     dragged_ |= std::hypot(x - touchX_, y - touchY_) > 6.0f * pxPerDp_;

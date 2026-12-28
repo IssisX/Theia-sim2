@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.AlbumState
 import com.issisx.theia.model.Body
 import com.issisx.theia.model.BodyKind
 import com.issisx.theia.model.ImpactParams
@@ -60,6 +61,18 @@ internal fun DataPage(screen: Screen) {
         Facts(screen, drifts(t) + listOf(Stat("Frames/s", fixed(t.fps, 0)), Stat("Steps/s", fixed(t.stepsPerSecond, 0))))
     }
     Button("Copy report", screen.actions::copyReport, Modifier.fillMaxWidth())
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val album = screen.state.album
+        Tick("Let Claude see this app", album.on, { screen.actions.setAlbum(!album.on) })
+        Txt(albumText(album), size = 11.sp, color = if (album.lost) Ink.red else Ink.soft, shadow = true)
+    }
+}
+
+internal fun albumText(album: AlbumState) = when {
+    album.lost -> "The file cannot be written. Switch this off and on again to pick a new place."
+    !album.on -> "Keeps the report and pictures of the screen in one file. You pick its place once, like your Google Drive."
+    album.saved == null -> "Saves the first pictures in a moment."
+    else -> "Last saved at ${album.saved}."
 }
 
 /** The three numbers a run is about, in Moon masses and in percent of everything. */

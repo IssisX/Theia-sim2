@@ -1,13 +1,19 @@
 package com.issisx.theia.engine
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** The picture. The native render thread draws straight into this view's surface. */
 @SuppressLint("ViewConstructor")
@@ -25,7 +31,7 @@ internal class SimSurface(context: Context, private val model: SimViewModel) : S
     override fun surfaceCreated(holder: SurfaceHolder) = Unit  // surfaceChanged always follows
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        model.attach(holder.surface, width, height, resources.displayMetrics.density)
+        model.attach(holder.surface, width, height, resources.displayMetrics.density, ::screen)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -34,6 +40,32 @@ internal class SimSurface(context: Context, private val model: SimViewModel) : S
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) = model.detach(holder.surface)
+
+    /** What is on the screen now: the picture and all that lies over it. Null when one of the two is not there yet. */
+    private suspend fun screen(): Bitmap? {
+        val window = (context as Activity).window
+        if (!isAttachedToWindow || width == 0 || height == 0) return null
+        val picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val controls = Bitmap.createBitmap(window.decorView.width, window.decorView.height, Bitmap.Config.ARGB_8888)
+        if (!copied { PixelCopy.request(this, picture, it, handler) } || !copied { PixelCopy.request(window, controls, it, handler) }) return null
+        val at = IntArray(2).also(::getLocationInWindow)
+        val both = Bitmap.createBitmap(controls.width, controls.height, Bitmap.Config.ARGB_8888)
+        Canvas(both).run {
+            drawBitmap(picture, at[0].toFloat(), at[1].toFloat(), null)
+            drawBitmap(controls, 0f, 0f, null)
+        }
+        picture.recycle()
+        controls.recycle()
+        return both
+    }
+
+    private suspend fun copied(request: (PixelCopy.OnPixelCopyFinishedListener) -> Unit): Boolean = suspendCancellableCoroutine { going ->
+        try {
+            request { result -> going.resume(result == PixelCopy.SUCCESS) }
+        } catch (e: IllegalArgumentException) {
+            going.resume(false)  // nothing has been drawn yet
+        }
+    }
 
     override fun performClick(): Boolean {
         super.performClick()

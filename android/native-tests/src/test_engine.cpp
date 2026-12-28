@@ -1192,6 +1192,82 @@ TEST("engine/fingers on the screen before there is a picture change nothing") {
     b.done();
 }
 
+TEST("engine/a camera steered by hand is moved by nothing but fingers") {
+    Rig r;
+    Engine& e = r.engine;
+    struct Seen { Vec3d beside; double distance, yaw, pitch; };
+    auto earth = [&] { return toDouble(e.scene().earth().pos); };
+    auto look = [&] {
+        const CameraPose p = e.camera().pose();
+        return Seen{p.target - earth(), p.distance, p.yaw, p.pitch};
+    };
+    auto same = [](const Seen& a, const Seen& b, double off) {
+        std::printf("    %.4f R beside where it was, %.4f and %.4f R away, turned by %.4f and %.4f\n", length(a.beside - b.beside), a.distance,
+                    b.distance, b.yaw - a.yaw, b.pitch - a.pitch);
+        return length(a.beside - b.beside) < off && std::abs(a.distance - b.distance) < 1e-3 && std::abs(a.yaw - b.yaw) < 1e-3 &&
+               std::abs(a.pitch - b.pitch) < 1e-3;
+    };
+    auto turn = [](Engine& g) {
+        g.touchDown(100, 100);
+        g.touchMove(130, 90);
+        g.touchUp(0, 0);
+    };
+    e.post([](Engine& g) { g.setParams(angled(45)); g.setSpeed(2); });
+    r.launch();
+    CHECK(e.published().camera == CameraSnap::Auto);
+    e.post(turn);
+    r.frames(60);
+    CHECK(e.published().camera == CameraSnap::Manual);
+    const Seen mine = look();
+    // Through the impact and as the debris flies apart, which Auto would follow.
+    for (int i = 0; i < 4000 && e.frameClock().hours < 2.5; ++i) r.frames(1);
+    CHECK(e.frameClock().hours >= 2.5);
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(60);
+    CHECK(e.published().camera == CameraSnap::Manual && same(mine, look(), 0.02));
+    // The next crash is looked at from there, too.
+    e.post([](Engine& g) { g.reset(); });
+    r.frames(60);
+    CHECK(e.published().telemetry.mode == RunMode::Staged && e.published().camera == CameraSnap::Manual && same(mine, look(), 0.02));
+
+    // Auto takes it back, and the button stops it on its way, right where it is.
+    e.post([](Engine& g) { g.pinch(0.3f, 0, 0); });
+    r.frames(60);
+    e.post([](Engine& g) { g.snap(CameraSnap::Auto); });
+    r.frames(4);
+    const double under = e.camera().pose().distance;
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    r.frames(1);
+    const Seen stopped = look();
+    r.frames(60);
+    CHECK(e.published().camera == CameraSnap::Manual && same(stopped, look(), 1e-3) && std::abs(under / stopped.distance - 1) < 0.2);
+
+    // From a place where nothing of a new crash can be seen it does look for the planets, once, and still is in his hands.
+    e.post([](Engine& g) { g.pinch(4, 0, 0); });
+    r.frames(60);
+    e.post([](Engine& g) { g.pinch(1, 4000, 0); });
+    r.frames(60);
+    CHECK(length(look().beside) > 8);
+    e.post([](Engine& g) { g.reset(); });
+    r.frames(60);
+    float x, y, depth;
+    CHECK(e.published().camera == CameraSnap::Manual && e.camera().matrices().project(toFloat(earth()), x, y, depth) && x > 0 && y > 0);
+
+    // Around a body one has picked, one finger turns the view, and the camera goes on following it.
+    e.post([=](Engine& g) { g.track(2); });
+    r.frames(60);
+    CHECK(e.published().camera == CameraSnap::Track);
+    e.post(turn);
+    r.frames(60);
+    CHECK(e.published().camera == CameraSnap::Track && e.published().trackedId == 2);
+    e.post([](Engine& g) { g.track(0); });
+    r.frames(2);
+    const Seen left = look();
+    r.frames(60);
+    CHECK(e.published().camera == CameraSnap::Manual && same(left, look(), 1e-3));
+    r.done();
+}
+
 TEST("engine/a camera button pressed before there is a picture counts as soon as there is one") {
     for (const CameraSnap s : {CameraSnap::Impact, CameraSnap::Disk, CameraSnap::Edge}) {
         Rig early, late;
