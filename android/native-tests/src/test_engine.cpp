@@ -1311,7 +1311,7 @@ TEST("engine/two big worlds that merge and part again pull at no camera") {
         last = now;
     }
     std::printf("    following: at most %.4f R from picture to picture\n", most);
-    CHECK(most < 0.1);
+    CHECK(most < 0.15 * jump);
     r.done();
 }
 
