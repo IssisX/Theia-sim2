@@ -497,11 +497,11 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
         s.membership = membershipVersion_;
     }
     if (s.crust != crustVersion_ && !crust_.empty()) {
-        std::memcpy(renderer_->inputs(index).crust, crust_.data(), crust_.size());
         const Renderer::SlotInputs in = renderer_->inputs(index);
-        std::memcpy(in.homes, homes_.data(), homes_.size() * 4);
-        std::memcpy(in.knots, net_.knots.data(), net_.knots.size() * 4);
-        std::memcpy(in.corners, net_.corners.data(), net_.corners.size() * 4);
+        std::ranges::copy(crust_, in.crust);
+        std::ranges::copy(homes_, in.homes);  // stars have none, nor a net
+        std::ranges::copy(net_.knots, in.knots);
+        std::ranges::copy(net_.corners, in.corners);
         s.crust = crustVersion_;
     }
     fillUniforms(index, view);
@@ -1577,12 +1577,12 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
 
     // Nothing before the first blast is a front.
     const bool hit = mode_ != RunMode::Staged && !blasts_.empty() && blasts_.front().time < shownTime(), stars = sim_->settings().stars;
-    const bool shocks = hit && overlays_ & OVERLAY_SHOCKS;
+    const bool shocks = hit && !stars && overlays_ & OVERLAY_SHOCKS;  // gas shows its own: it lights up where it is hit
     double dazzle = 0;
     for (const Blast& b : blasts_)
         if (const double age = shownTime() - b.time; age > 0)
             dazzle += frontStrength(b.power) * std::min(age / 0.03, 1.0) * std::exp(-age / kDazzled);
-    u.shock = {shocks ? 1.0f : 0.0f, hit && shockInside_ ? 0.9f : shocks ? 9.0f : 0.0f, 0.02f,
+    u.shock = {shocks ? 1.0f : 0.0f, hit && !stars && shockInside_ ? 0.9f : shocks ? 9.0f : 0.0f, 0.02f,
                shocks ? float(1.0 / (1.0 + 1.5 * dazzle)) : 1.0f};
     // What the first blast threw up comes down again. By then the eye is used to the dark, and the sun has gone round.
     if (debrisRain_ && hit && !stars) {
@@ -1607,7 +1607,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const bool clouds = vapor_ && !untouched && !sim_->settings().small && !stars && viewMode_ == VIEW_THERMAL;
     // The way through the cloud ends at the balls, so they are drawn even where nothing of them is left to see.
     if (clouds) u.quality.y = std::min(u.quality.y, 0.999f);
-    const bool flares = (shocks && !stars) || u.rain.x > 0 || clouds;
+    const bool flares = shocks || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     u.lamps.z = float(tumble_);
     // It is spanned around the middle of a planet: what a black hole has drawn out into a string is no such thing.
