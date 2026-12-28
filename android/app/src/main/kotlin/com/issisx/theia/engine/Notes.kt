@@ -20,6 +20,9 @@ import java.util.Locale
 
 private val Context.notes get() = File(noBackupFilesDir, "notes.txt")
 
+/** Changes with every line that is noted. */
+internal fun Context.notedLast(): Any = notes.lastModified() to notes.length()
+
 private val Context.version: String
     get() = packageManager.getPackageInfo(packageName, 0).run { "version $versionName, installed ${Date(lastUpdateTime)}" }
 

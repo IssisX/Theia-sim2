@@ -185,6 +185,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal val left: Long get() = ui.value.currentExperimentId ?: KEPT
 
     override fun onCleared() {
+        MainScope().launch(start = CoroutineStart.UNDISPATCHED) { album.write(ui.value) }
         val closing = engine
         engine = 0
         awayNow.value = false
@@ -999,12 +1000,15 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         }
     }
 
-    override fun setAlbum(on: Boolean) = tap { if (on) placeWanted.trySend(Unit) else album.close() }
+    override fun setAlbum(on: Boolean) = tap { if (on) placeWanted.trySend(Unit) else viewModelScope.launch { album.close() } }
 
     /** Null when the user has not picked any. */
     internal fun placeAlbum(place: Uri?) {
-        album.moveTo(place)
-        viewModelScope.launch { album.write(ui.value) }
+        if (place == null) return
+        viewModelScope.launch {
+            album.moveTo(place)
+            album.write(ui.value)
+        }
     }
 
     override fun setCovered(area: Covered) {

@@ -11,9 +11,8 @@ import com.issisx.theia.model.Telemetry
 import java.util.zip.ZipInputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class AlbumTest {
@@ -43,12 +42,12 @@ class AlbumTest {
     }
 
     @Test fun `the planets before the hit stay in, and the latest of the rest`() {
-        val pages = Pages()
-        assertTrue(pages.add(Page.BEFORE, "a", byteArrayOf(1)))
-        assertFalse(pages.add(Page.BEFORE, "b", byteArrayOf(1)))  // the same picture again
-        assertTrue(pages.add(Page.BEFORE, "c", byteArrayOf(2)))
-        for (i in 3..9) assertTrue(pages.add(Page.LATER, "later $i", byteArrayOf(i.toByte())))
-        val inside = namesIn(pages.zip(mapOf("report.txt" to "All is well")))
+        val first = listOf<Picture>().with(Picture(Page.BEFORE, "a", byteArrayOf(1)))
+        assertSame(first, first.with(Picture(Page.BEFORE, "b", byteArrayOf(1))))  // the same picture again
+        var all = first.with(Picture(Page.BEFORE, "c", byteArrayOf(2)))
+        for (i in 3..9) all = all.with(Picture(Page.LATER, "later $i", byteArrayOf(i.toByte())))
+        assertEquals(listOf("a"), first.map { it.name })  // a write that is under way keeps what it was given
+        val inside = namesIn(zip(mapOf("report.txt" to "All is well"), all))
         assertEquals(listOf("report.txt", "c", "later 8", "later 9"), inside.keys.toList())
         assertEquals("All is well", inside.getValue("report.txt").decodeToString())
         assertArrayEquals(byteArrayOf(9), inside["later 9"])

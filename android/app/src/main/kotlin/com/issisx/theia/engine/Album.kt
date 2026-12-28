@@ -1,7 +1,6 @@
 package com.issisx.theia.engine
 
 import android.app.Application
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -9,20 +8,27 @@ import android.os.SystemClock
 import com.issisx.theia.model.AlbumState
 import com.issisx.theia.model.EventKind
 import com.issisx.theia.model.Filing
+import com.issisx.theia.model.LabState
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimUiState
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -34,10 +40,14 @@ import kotlinx.coroutines.withContext
  */
 
 private const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+private const val LOOK_EVERY = 15_000L  // ms
+private const val WRITE_EVERY = 120_000L
 
-/** Where the file is. Android keeps that for the app; on another phone and after a new installation there is none. */
-private val Context.place: Uri?
-    get() = contentResolver.persistedUriPermissions.firstOrNull { it.isWritePermission }?.uri
+/**
+ * Held while the file is open. A place is only let go of when nothing writes there any more. One for the whole process:
+ * a simulator that was closed may still be writing when the next one opens.
+ */
+private val writing = Mutex()
 
 /** What a picture shows, and how many of the latest ones are kept. */
 internal enum class Page(val most: Int) { BEFORE(1), HIT(2), LATER(2) }
@@ -54,105 +64,149 @@ internal fun pageOf(state: SimUiState): Page? {
     }
 }
 
-/** The latest pictures of each kind, so that the planets before the hit stay in however long a run goes on. */
-internal class Pages {
-    private class Picture(val page: Page, val name: String, val jpeg: ByteArray)
+internal class Picture(val page: Page, val name: String, val jpeg: ByteArray)
 
-    private val all = ArrayList<Picture>()
-
-    /** False when nothing has changed since the last one. */
-    fun add(page: Page, name: String, jpeg: ByteArray): Boolean {
-        if (all.lastOrNull()?.jpeg.contentEquals(jpeg)) return false
-        all += Picture(page, name, jpeg)
-        if (all.count { it.page == page } > page.most) all.remove(all.first { it.page == page })
-        return true
-    }
-
-    fun zip(texts: Map<String, String>): ByteArray {
-        val bytes = ByteArrayOutputStream()
-        ZipOutputStream(bytes).use { zip ->
-            for ((name, content) in texts.mapValues { it.value.encodeToByteArray() } + all.associate { it.name to it.jpeg }) {
-                zip.putNextEntry(ZipEntry(name))
-                zip.write(content)
-                zip.closeEntry()
-            }
-        }
-        return bytes.toByteArray()
-    }
+/** The latest of each kind, so that the planets before the hit stay in however long a run goes on. */
+internal fun List<Picture>.with(new: Picture): List<Picture> {
+    if (lastOrNull()?.jpeg.contentEquals(new.jpeg)) return this  // nothing has changed since
+    val same = count { it.page == new.page }
+    val oldest = if (same >= new.page.most) first { it.page == new.page } else null
+    return this - setOfNotNull(oldest) + new
 }
 
-/** Main thread only. */
+internal fun zip(texts: Map<String, String>, pictures: List<Picture>): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    ZipOutputStream(bytes).use { zip ->
+        for ((name, content) in texts.mapValues { it.value.encodeToByteArray() } + pictures.associate { it.name to it.jpeg }) {
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(content)
+            zip.closeEntry()
+        }
+    }
+    return bytes.toByteArray()
+}
+
+/** Main thread only, except for what a write does with what it was given. */
 internal class Album(private val app: Application) {
-    private val now = MutableStateFlow(AlbumState(on = app.place != null))
+    /** Where the file is, null when switched off. Android keeps that for the app, until it is installed anew. */
+    private var place: Uri? = app.contentResolver.persistedUriPermissions.firstOrNull { it.isWritePermission }?.uri
+    private val now = MutableStateFlow(AlbumState(on = place != null))
     val state: StateFlow<AlbumState> = now.asStateFlow()
 
-    private val pages = Pages()
-    private val writing = Mutex()
-    private var news = false  // since the file was written
-    private var writtenAt = 0L
+    private var pictures = emptyList<Picture>()
+    private var held: List<Any>? = null  // what the file at [place] holds, null before it was written to its end
+    private var due = 0L
+    private var took = 0L
 
-    /** The user has picked a place, or none. */
-    fun moveTo(place: Uri?) {
-        if (place == null) return
-        val kept = runCatching { app.contentResolver.takePersistableUriPermission(place, READ_WRITE) }
-        kept.exceptionOrNull()?.let { NativeEngine.note("Album: $it") } ?: forgetAllBut(place)
-        now.value = AlbumState(on = app.place != null, lost = kept.isFailure)
-        news = true
+    /** The user has picked a place. */
+    suspend fun moveTo(new: Uri) {
+        val refused = runCatching { app.contentResolver.takePersistableUriPermission(new, READ_WRITE) }.exceptionOrNull()
+        if (app.contentResolver.persistedUriPermissions.none { it.uri == new && it.isWritePermission }) {
+            NativeEngine.note("Album: no lasting access, ${refused ?: "nothing said"}")
+            return now.update { it.copy(lost = true) }
+        }
+        place = new
+        held = null
+        now.value = AlbumState(on = true)
+        forgetTheRest()
     }
 
-    /** No more writing. The file stays where it is. */
-    fun close() {
-        forgetAllBut(null)
+    /** From here on nothing new is looked at or written. The file stays where it is. */
+    suspend fun close() {
+        place = null
+        pictures = emptyList()
         now.value = AlbumState()
+        forgetTheRest()
     }
 
-    private fun forgetAllBut(place: Uri?) = app.contentResolver.run {
-        for (old in persistedUriPermissions) if (old.uri != place) releasePersistableUriPermission(old.uri, READ_WRITE)
+    private suspend fun forgetTheRest() = withContext(NonCancellable) {
+        writing.withLock {
+            for (old in app.contentResolver.persistedUriPermissions)
+                if (old.uri != place) app.contentResolver.releasePersistableUriPermission(old.uri, READ_WRITE)
+        }
     }
 
-    /** Runs while the app is on screen. A picture that shows nothing new costs nothing but the look. */
-    suspend fun follow(state: StateFlow<SimUiState>, look: suspend () -> Bitmap?) {
+    /** Runs while the app is on screen. A slow place holds up no picture. */
+    suspend fun follow(state: StateFlow<SimUiState>, look: suspend () -> Bitmap?) = coroutineScope {
+        if (held == null) due = SystemClock.elapsedRealtime() + 2 * LOOK_EVERY  // sooner with the first picture
+        launch {
+            while (true) {
+                delay(2_000)
+                if (SystemClock.elapsedRealtime() >= due) write(state.value)
+            }
+        }
         var last: Page? = null
-        var takenAt = 0L
+        var lookedAt = 0L
         while (true) {
             delay(2_000)
-            val page = if (now.value.on) pageOf(state.value) else null
-            if (page == null || page == last && SystemClock.elapsedRealtime() - takenAt < 15_000) continue
-            val screen = look() ?: continue
-            last = page
-            takenAt = SystemClock.elapsedRealtime()
-            val seen = state.value
-            val name = String.format(
-                Locale.US, "%s %s, %.2f h, %s.jpg", page, LocalTime.now().format(DateTimeFormatter.ofPattern("HHmmss")),
-                seen.telemetry.hours, seen.viewMode,
-            )
-            val jpeg = withContext(Dispatchers.Default) {
-                ByteArrayOutputStream().also { screen.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+            val page = if (place != null) pageOf(state.value) else null
+            if (page != null && (page != last || SystemClock.elapsedRealtime() - lookedAt >= LOOK_EVERY)) {
+                val seen = state.value
+                val jpeg = look()?.let { jpeg(it) }
+                if (jpeg != null && place != null) {
+                    last = page
+                    lookedAt = SystemClock.elapsedRealtime()
+                    if (pictures.isEmpty()) due = lookedAt
+                    val time = LocalTime.now().format(DateTimeFormatter.ofPattern("HHmmss"))
+                    val name = String.format(Locale.US, "%s %s, %.2f h, %s.jpg", page, time, seen.telemetry.hours, seen.viewMode)
+                    pictures = pictures.with(Picture(page, name, jpeg))
+                }
             }
-            screen.recycle()
-            if (pages.add(page, name, jpeg)) news = true
-            if (writtenAt == 0L || SystemClock.elapsedRealtime() - writtenAt > 120_000) write(seen)
         }
     }
 
-    /** Replaces the file if there is something new. */
+    private suspend fun jpeg(screen: Bitmap): ByteArray = withContext(Dispatchers.Default) {
+        val bytes = ByteArrayOutputStream()
+        screen.compress(Bitmap.CompressFormat.JPEG, 85, bytes)
+        screen.recycle()
+        bytes.toByteArray()
+    }
+
+    /**
+     * Replaces the file if there is something new. Once begun it goes on to its end, even if the app is left meanwhile.
+     * What could not be written stays new, and the next time tries again.
+     */
     suspend fun write(seen: SimUiState) = writing.withLock {
-        val place = app.place
-        if (place == null || !news && seen.fatalError == null) return@withLock
-        news = false
-        val began = SystemClock.elapsedRealtime()
-        val failure = withContext(Dispatchers.IO) {
-            runCatching {
-                val what = seen.copy(experiments = emptyList(), shockCurve = emptyList()).toString()
-                val zip = pages.zip(mapOf("report.txt" to app.report(), "state.txt" to what))
-                app.contentResolver.openOutputStream(place, "wt")!!.use { it.write(zip) }
-            }.exceptionOrNull()
+        withContext(NonCancellable) {
+            val to = place ?: return@withContext
+            val began = SystemClock.elapsedRealtime()
+            val shown = pictures
+            val before = held
+            val last = took
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val new = shown + app.notedLast()
+                    if (new != before) {
+                        val what = seen.copy(experiments = emptyList(), shockCurve = emptyList(), lab = LabState())
+                        val texts = mapOf(
+                            "report.txt" to app.report(),
+                            "state.txt" to "Written ${LocalDateTime.now()}, the one before took $last ms\n$what",
+                        )
+                        open(to).use { it.write(zip(texts, shown)) }
+                    }
+                    new
+                }
+            }
+            if (to != place) return@withContext  // it was moved or switched off meanwhile
+            if (before != null && result.getOrNull() == before) return@withContext  // nothing new
+            due = began + WRITE_EVERY
+            result.onSuccess {
+                held = it
+                took = SystemClock.elapsedRealtime() - began
+                now.value = AlbumState(on = true, saved = LocalTime.now().format(DateTimeFormatter.ofPattern("H:mm")))
+            }.onFailure { failure ->
+                held = null
+                if (!now.value.lost) NativeEngine.note("Album: $failure")
+                now.update { it.copy(lost = true) }
+            }
         }
-        writtenAt = SystemClock.elapsedRealtime()
-        NativeEngine.note("Album: ${failure ?: "written"} after ${writtenAt - began} ms")
-        now.update {
-            if (failure != null) it.copy(lost = true)
-            else it.copy(saved = LocalTime.now().format(DateTimeFormatter.ofPattern("H:mm")), lost = false)
-        }
+    }
+
+    /** Not every provider knows each of these ways to replace what a file holds. */
+    private fun open(place: Uri): OutputStream {
+        var why: Throwable? = null
+        for (mode in listOf("wt", "rwt", "w"))
+            runCatching { app.contentResolver.openOutputStream(place, mode) }.onSuccess { if (it != null) return it }.onFailure { why = why ?: it }
+        throw why ?: IOException("no way to write there")
     }
 }
