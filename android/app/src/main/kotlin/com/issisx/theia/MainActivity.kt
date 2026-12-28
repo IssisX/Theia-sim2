@@ -61,6 +61,10 @@ class MainActivity : ComponentActivity() {
     private val model by lazy { app.model }
     private var asking = false
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { asking = false }
+    private val albumPlace = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
+        asking = false
+        model.placeAlbum(it)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -73,6 +77,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             LaunchedEffect(Unit) {
                 repeatOnLifecycle(Lifecycle.State.STARTED) { model.follow { display?.fastestHz() ?: 60f } }
+            }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    model.placeWanted.receive()
+                    asking = true
+                    albumPlace.launch("Theia Impact 3D.zip")
+                }
             }
             val state by model.state.collectAsStateWithLifecycle()
             val posture = posture()

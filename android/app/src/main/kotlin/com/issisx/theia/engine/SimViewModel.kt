@@ -3,6 +3,8 @@ package com.issisx.theia.engine
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.SystemClock
 import android.view.Surface
 import androidx.compose.runtime.getValue
@@ -44,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,13 +91,17 @@ private const val FULL_SPEED = 1000.0
  * Main thread only.
  */
 class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
-    private class Window(val surface: Surface, val width: Int, val height: Int, val pxPerDp: Float)
+    private class Window(val surface: Surface, val width: Int, val height: Int, val pxPerDp: Float, val screen: suspend () -> Bitmap?)
 
     private val store = SettingsStore(app)
     private val runs = ExperimentRepository(app)
     private val labRuns = LabRepository(app)
     private val haptics = Haptics(app)
     private val sound = Sound()
+    private val album = Album(app)
+
+    /** The user wants to pick the place of the album. The window that is there asks for it and answers with [placeAlbum]. */
+    internal val placeWanted = Channel<Unit>(Channel.CONFLATED)
 
     private var engine = 0L
     private val ready = CompletableDeferred<Unit>()
@@ -152,6 +159,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch(quietly) {
             labRuns.crashes.collect { list -> ui.update { it.copy(lab = it.lab.copy(crashes = list)) } }
         }
+        viewModelScope.launch { album.state.collect { state -> ui.update { it.copy(album = state) } } }
     }
 
     /**
@@ -177,6 +185,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal val left: Long get() = ui.value.currentExperimentId ?: KEPT
 
     override fun onCleared() {
+        MainScope().launch(start = CoroutineStart.UNDISPATCHED) { album.write(ui.value) }
         val closing = engine
         engine = 0
         awayNow.value = false
@@ -204,8 +213,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     // --- The picture ----------------------------------------------------------------------------
 
-    internal fun attach(surface: Surface, width: Int, height: Int, pxPerDp: Float) {
-        window = Window(surface, width, height, pxPerDp)
+    /** `screen` takes a picture of what the user sees. */
+    internal fun attach(surface: Surface, width: Int, height: Int, pxPerDp: Float, screen: suspend () -> Bitmap? = { null }) {
+        window = Window(surface, width, height, pxPerDp, screen)
         if (engine != 0L) NativeEngine.setSurface(engine, surface, width, height, pxPerDp)
     }
 
@@ -213,7 +223,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal fun rescale(pxPerDp: Float) {
         val now = window ?: return
         if (now.pxPerDp == pxPerDp) return
-        window = Window(now.surface, now.width, now.height, pxPerDp)
+        window = Window(now.surface, now.width, now.height, pxPerDp, now.screen)
         if (engine != 0L) NativeEngine.setPxPerDp(engine, pxPerDp)
     }
 
@@ -246,6 +256,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             coroutineScope {
                 launch { followHeat(displayHz) }
                 launch { followPower() }
+                launch { album.follow(ui) { window?.screen?.invoke() } }
                 launch {
                     while (true) {
                         read()
@@ -278,6 +289,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     /** Something else comes in front of the app. False when nothing goes on that Android would have to know of. */
     internal fun leave(): Boolean {
+        viewModelScope.launch { album.write(ui.value) }
         lookedAt = if (interrupted) ui.value.telemetry.hours else null
         if (interrupted) goOn()
         if (!goesOn()) {
@@ -985,6 +997,17 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             val text = io { app.report() }
             app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Theia Impact 3D", text))
             NativeEngine.note("Report copied, ${text.length} characters")
+        }
+    }
+
+    override fun setAlbum(on: Boolean) = tap { if (on) placeWanted.trySend(Unit) else viewModelScope.launch { album.close() } }
+
+    /** Null when the user has not picked any. */
+    internal fun placeAlbum(place: Uri?) {
+        if (place == null) return
+        viewModelScope.launch {
+            album.moveTo(place)
+            album.write(ui.value)
         }
     }
 

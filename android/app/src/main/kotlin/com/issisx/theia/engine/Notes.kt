@@ -15,10 +15,13 @@ import java.util.Locale
 
 /*
  * What the app notes about itself while it is used: runs and their speed, heat, how it was left and why it ended. It
- * stays on the phone, in a file that never grows large, until someone taps "Copy report".
+ * stays on the phone, in a file that never grows large, until someone taps "Copy report" or lets the app keep an album.
  */
 
 private val Context.notes get() = File(noBackupFilesDir, "notes.txt")
+
+/** Changes with every line that is noted. */
+internal fun Context.notedLast(): Any = notes.lastModified() to notes.length()
 
 private val Context.version: String
     get() = packageManager.getPackageInfo(packageName, 0).run { "version $versionName, installed ${Date(lastUpdateTime)}" }
