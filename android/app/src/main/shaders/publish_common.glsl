@@ -147,10 +147,18 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
         normal = mix(octDecodeN(unpackSnorm2x16(old.attr.w)), normal / max(length(normal), 1e-6), fresh);
     }
     float loose = 1.0 - condensedShare(rho), lag = frontLag(front, p, rho, surface);
+    float vapor = 0.0;
+    if (fr.vapor.x > 0.0) {
+        float reach = vaporReach(d);
+        vapor = vaporShare(rho, a.x * 1e3) * reach;
+        // Nobody sees into the depths of a body.
+        if (max(vapor, loose * reach * fr.vapor.z) > 0.004 && (loose > 0.5 || rim > 12.0)) listVapor(i, dv);
+        vapor *= fr.vapor.x;
+    }
     uint shown = packShown(front.x - lag, front.y);
     bool landing = lag == 0.0 && shown != 0u, falling = false;
     if (!landing) {
-        uint burning = packBurn(burn(r, -dot(d, dv) / max(r, 1e-3)) * loose);
+        uint burning = packBurn(burn(r, -dot(d, dv) / max(r, 1e-3)) * loose * (1.0 - vapor));  // gas falls without a flame
         falling = burning > 255u && frontLight(burning, loose) > fr.shock.x * frontLight(shown, loose);
         if (falling) shown = burning;
     }
@@ -162,14 +170,6 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
                          packSnorm2x16(octEncodeN(normal)));
     vec3 rel = p - fr.camPos.xyz;
     float z = dot(rel, fr.camForward.xyz);
-    float vapor = 0.0;
-    if (fr.vapor.x > 0.0) {
-        float reach = vaporReach(d);
-        vapor = vaporShare(rho, a.x * 1e3) * reach;
-        // Nobody sees into the depths of a body.
-        if (max(vapor, loose * reach * fr.vapor.z) > 0.004 && (loose > 0.5 || rim > 12.0)) listVapor(i, dv);
-        vapor *= fr.vapor.x;
-    }
     // Drops turn into cloud one by one.
     if (fr.quality.y < 1.0 && vapor < 0.25 + 0.5 * float(hashId(i) >> 24) / 255.0) listBall(i, rel, z, rho, rim / 255.0, normal, (mat & 1u) != 0u);
     bool gone = cutOpen() && aboveCut(p) > 0.0;  // with the half that is cut off

@@ -79,7 +79,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   falls, and lands as a fireball that lights the ground around it and drives a ring of vapor over it. Which rock falls and
   how fast is the simulation's own, and a landing is a shock that the solver noted at the surface, later than eleven minutes
   after a strong hit: before that it is the hit's own. The thin vapor that rock burns in is not simulated, and the fireball
-  is smaller than a particle, so these are drawn. While rock rains the sun stands lower, so that the glow lights the scene.
+  is smaller than a particle, so these are drawn. Gas that falls as part of the vapor cloud has no flame. While rock rains
+  the sun stands lower, so that the glow lights the scene.
 - **Vapor cloud:** rock too hot and too thin for drops is a glowing cloud that one can look into, not a heap of balls. Its
   particles are summed up in three boxes of 64 x 64 x 40 cells around Earth, the finest cells 330 miles wide, and the
   picture looks through them at a quarter of its size. They end ten Earth radii out, six above and below: what flies on
