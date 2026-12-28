@@ -174,6 +174,7 @@ internal fun RunSetup(screen: Screen) {
             for (s in settings(screen)) if (s.scale !== SPIN_SCALE || s.value != 0f) add(Stat(s.label, s.text))
             if (state.preview.hits) add(Stat("Hits at", speedText(state.preview.impactSpeedKms)))
             add(Stat("Seed", params.seed.toString()))
+            if (params.shockEngine) add(Stat("Shock engine", onOff(true)))
             if (branchedAt >= 0) add(Stat("Branched at", formatHours(branchedAt)))
             if (params.custom != null) add(Stat("Aimed", "by hand"))
         },

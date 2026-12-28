@@ -7,8 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CrashesTest {
-    @Test fun `a ready-made crash stays one with another seed and particle count`() {
-        for (preset in PRESETS) assertEquals(listOf(preset), PRESETS.filter { it.fits(preset.params.copy(seed = 7, particles = 250_000)) })
+    @Test fun `a ready-made crash stays one with another seed, particle count and engine`() {
+        for (preset in PRESETS) assertEquals(listOf(preset), PRESETS.filter { it.fits(preset.params.copy(seed = 7, particles = 250_000, shockEngine = true)) })
     }
 
     @Test fun `what the sliders were set to is there again after trying a ready-made crash`() {

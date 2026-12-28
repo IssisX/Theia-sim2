@@ -41,7 +41,12 @@ data class ImpactParams(
     /** Turns in 24 hours before the impact: above 0 with the orbit, below against it. */
     val earthSpin: Float = 0f,
     val theiaSpin: Float = 0f,
+    /** Shock fronts half as thick, for about a fifth more work. */
+    val shockEngine: Boolean = false,
 ) {
+    /** This crash, calculated as [other] is: seed, particles and engine are the user's own, not part of a crash. */
+    fun calculatedLike(other: ImpactParams) = copy(seed = other.seed, particles = other.particles, shockEngine = other.shockEngine)
+
     companion object {
         val ANGLE = 0f..85f
         val VELOCITY = 0.8f..3.0f

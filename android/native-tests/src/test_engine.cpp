@@ -106,6 +106,31 @@ TEST("engine/a run repeats bit for bit, however it was set up and however fast f
     b.done();
 }
 
+TEST("engine/the shock engine can take over in the middle of a run, and what is saved knows it") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(0.85));  // in the hit
+    const double before = r.telemetry().energyDriftPct, at = units::hours(e.recorder().endTime());
+    ImpactParams p = angled(12);  // of all this only the engine counts now
+    p.shockEngine = true;
+    e.post([=](Engine& g) { g.setParams(p); });
+    CHECK(r.runTo(at + 0.6));
+    const double after = r.telemetry().energyDriftPct;
+    CHECK(e.published().params.shockEngine && e.published().params.angleDeg == 45);
+    std::printf("    energy drift %.4f %%, then %.4f %%\n", before, after);
+    CHECK_LT(std::abs(after - before), 0.1);
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    CHECK(e.capture().params.shockEngine);
+    e.post([](Engine& g) { g.setParams(angled(45)); });  // and back
+    e.post([](Engine& g) { g.resume(); });
+    CHECK(r.runTo(at + 0.9));
+    CHECK(!e.published().params.shockEngine);
+    CHECK_LT(std::abs(r.telemetry().energyDriftPct - after), 0.1);
+    r.done();
+}
+
 TEST("engine/replay, scrubbing and branching") {
     Rig r;
     Engine& e = r.engine;

@@ -86,8 +86,9 @@ public:
     theia::GpuSim sim;
     theia::vk::Buffer upload;
 
-    static theia::ImpactParams defaults(uint32_t particles) {
+    static theia::ImpactParams defaults(uint32_t particles, bool shockEngine = false) {
         theia::ImpactParams p;
+        p.shockEngine = shockEngine;
         p.angleDeg = 45.0f;
         p.velocity = 1.05f;
         p.particleCount = particles;
@@ -100,6 +101,7 @@ public:
         s.particles = p.particleCount;
         s.totalMass = p.totalMass;
         s.coolingBoost = p.coolingBoost;
+        s.shockEngine = p.shockEngine;
         s.snapshotInterval = snapshotInterval;
         theia::ScenarioBuilder builder;
         staging = builder.stage(params);

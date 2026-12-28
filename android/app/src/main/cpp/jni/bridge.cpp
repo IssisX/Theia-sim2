@@ -83,7 +83,7 @@ void write(Writer& w, const Published& p) {
     const ImpactParams& q = p.params;
     w << q.angleDeg << q.velocity << q.massRatio << q.coreFraction << q.coolingBoost << double(q.seed) << q.particleCount
       << q.custom << q.customPos.x << q.customPos.y << q.customPos.z << q.customVel.x << q.customVel.y << q.customVel.z
-      << q.targetSpin << q.impactorSpin;
+      << q.targetSpin << q.impactorSpin << q.shockEngine;
     w << p.autoParticles << p.hits << p.impactAngleDeg << p.impactSpeedKms << p.impactSpeedRatio << p.missDistance
       << p.impactParameter << p.angularMomentum << p.speedAtInfinityKms << p.trackedId << double(p.camera);
 
@@ -194,7 +194,7 @@ NATIVE(void, readClock)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
 
 NATIVE(void, setParams)(JNIEnv*, jobject, jlong handle, jfloat angle, jfloat velocity, jfloat massRatio, jfloat coreFraction,
                         jfloat cooling, jlong seed, jint particles, jboolean custom, jfloat x, jfloat y, jfloat z, jfloat vx,
-                        jfloat vy, jfloat vz, jfloat targetSpin, jfloat impactorSpin) {
+                        jfloat vy, jfloat vz, jfloat targetSpin, jfloat impactorSpin, jboolean shockEngine) {
     ImpactParams p;
     p.angleDeg = angle;
     p.velocity = velocity;
@@ -208,6 +208,7 @@ NATIVE(void, setParams)(JNIEnv*, jobject, jlong handle, jfloat angle, jfloat vel
     p.customVel = {vx, vy, vz};
     p.targetSpin = targetSpin;
     p.impactorSpin = impactorSpin;
+    p.shockEngine = shockEngine;
     host(handle).engine().post([p](Engine& e) { e.setParams(p); });
 }
 

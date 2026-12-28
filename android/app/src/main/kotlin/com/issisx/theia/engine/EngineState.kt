@@ -120,7 +120,7 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
     val launch = CustomLaunch(float(), float(), float(), float(), float(), float())
     val params = ImpactParams(
         angle, velocity, massRatio, coreFraction, cooling, seed, particles, launch.takeIf { custom },
-        earthSpin = float(), theiaSpin = float(),
+        earthSpin = float(), theiaSpin = float(), shockEngine = flag(),
     )
 
     val autoParticles = int()

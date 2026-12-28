@@ -84,75 +84,78 @@ void checkSame(const test::Particles& a, const test::Particles& b) {
 // One impact serves both the force comparison and the conservation budget. It takes this many particles
 // for some lists to run over once matter has spread out, which must cost time and nothing else.
 TEST("solver/conservation and brute force through a 45 degree impact") {
-    test::Sim s(test::Sim::defaults(8192));
-    s.start(6);
-    s.cycles(1);
-    const gpu::SimState first = s.state();
-    const double e0 = test::totalEnergy(first);
-    const Vec3d l0{first.angX, first.angY, first.angZ};
-    const double impactorMomentum = s.staging.impactor.mass * length(s.staging.impactor.vel);
-    compareForces(s, s.particles(), "at launch");
+    for (const bool shockEngine : {false, true}) {
+        std::printf("    %s engine\n", shockEngine ? "shock" : "normal");
+        test::Sim s(test::Sim::defaults(8192, shockEngine));
+        s.start(6);
+        s.cycles(1);
+        const gpu::SimState first = s.state();
+        const double e0 = test::totalEnergy(first);
+        const Vec3d l0{first.angX, first.angY, first.angZ};
+        const double impactorMomentum = s.staging.impactor.mass * length(s.staging.impactor.vel);
+        compareForces(s, s.particles(), "at launch");
 
-    const double contact = s.staging.approach.contactTime;
-    const double end = contact + units::fromHours(1.5);
-    double worstE = 0, worstL = 0, worstP = 0, peakDensity = 0, minDt = 1e9;
-    int cycles = 0, pinned = 0, pinnedRun = 0, longestPinned = 0;
-    bool compared = false;
-    gpu::SimState st = first;
-    vk::Device& dev = test::gpu().device;
-    vk::Buffer readback =
-        dev.createBuffer(sizeof st, VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
-    while (test::simTime(st) < end && cycles < 1000) {
-        dev.immediate([&](VkCommandBuffer cmd) {
-            s.sim.recordFullCycle(cmd);
-            vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-            const VkBufferCopy region{0, 0, sizeof st};
-            vkCmdCopyBuffer(cmd, s.sim.stateBuffer().handle, readback.handle, 1, &region);
-        });
-        dev.invalidate(readback);
-        st = *readback.as<gpu::SimState>();
-        ++cycles;
-        minDt = std::min(minDt, double(st.dt));
-        const bool atMin = st.dt <= 1.01f * s.sim.config().dtMin;
-        pinned += atMin;
-        pinnedRun = atMin ? pinnedRun + 1 : 0;
-        longestPinned = std::max(longestPinned, pinnedRun);
-        const double e = test::totalEnergy(st);
-        worstE = std::max(worstE, std::abs(e - e0) / std::abs(e0));
-        worstL = std::max(worstL, length(Vec3d{st.angX, st.angY, st.angZ} - l0) / length(l0));
-        worstP = std::max(worstP, length(Vec3d{st.momX, st.momY, st.momZ}) / impactorMomentum);
-        peakDensity = std::max(peakDensity, double(st.peakDensity));
-        if (!std::isfinite(e) || !std::isfinite(st.dt)) break;
-        if (!compared && test::simTime(st) > contact + 0.6) {
-            compareForces(s, s.particles(), "during impact");
-            compared = true;
+        const double contact = s.staging.approach.contactTime;
+        const double end = contact + units::fromHours(1.5);
+        double worstE = 0, worstL = 0, worstP = 0, peakDensity = 0, minDt = 1e9;
+        int cycles = 0, pinned = 0, pinnedRun = 0, longestPinned = 0;
+        bool compared = false;
+        gpu::SimState st = first;
+        vk::Device& dev = test::gpu().device;
+        vk::Buffer readback =
+            dev.createBuffer(sizeof st, VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
+        while (test::simTime(st) < end && cycles < 1000) {
+            dev.immediate([&](VkCommandBuffer cmd) {
+                s.sim.recordFullCycle(cmd);
+                vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+                const VkBufferCopy region{0, 0, sizeof st};
+                vkCmdCopyBuffer(cmd, s.sim.stateBuffer().handle, readback.handle, 1, &region);
+            });
+            dev.invalidate(readback);
+            st = *readback.as<gpu::SimState>();
+            ++cycles;
+            minDt = std::min(minDt, double(st.dt));
+            const bool atMin = st.dt <= 1.01f * s.sim.config().dtMin;
+            pinned += atMin;
+            pinnedRun = atMin ? pinnedRun + 1 : 0;
+            longestPinned = std::max(longestPinned, pinnedRun);
+            const double e = test::totalEnergy(st);
+            worstE = std::max(worstE, std::abs(e - e0) / std::abs(e0));
+            worstL = std::max(worstL, length(Vec3d{st.angX, st.angY, st.angZ} - l0) / length(l0));
+            worstP = std::max(worstP, length(Vec3d{st.momX, st.momY, st.momZ}) / impactorMomentum);
+            peakDensity = std::max(peakDensity, double(st.peakDensity));
+            if (!std::isfinite(e) || !std::isfinite(st.dt)) break;
+            if (!compared && test::simTime(st) > contact + 0.6) {
+                compareForces(s, s.particles(), "during impact");
+                compared = true;
+            }
         }
+        dev.destroy(readback);
+        const test::Particles p = s.particles();
+        std::printf("    %d cycles to t=%.2f (contact %.2f), min dt %.4f, at dtMin %d\n", cycles, test::simTime(st), contact,
+                    minDt, pinned);
+        std::printf("    drift: energy %.4f%%, angular momentum %.4f%%, momentum %.2e of the impactor's\n", 100 * worstE,
+                    100 * worstL, worstP);
+        std::printf("    E0=%.5f radiated=%.5f internal %.5f -> %.5f, peak density %.0f kg/m3\n", e0,
+                    double(st.radiated), double(first.internal), double(st.internal),
+                    peakDensity * units::kDensityKgM3);
+        CHECK(test::simTime(st) >= end);
+        CHECK(compared);
+        compareForces(s, p, "after impact");
+        CHECK(st.internal > first.internal);  // the impact really happened
+        CHECK_LT(worstE, 0.002);
+        CHECK_LT(worstL, 0.005);
+        CHECK_LT(worstP, 5e-3);
+        CHECK_LT(longestPinned, 5);
+        CHECK(finite(p.pos) && finite(p.vel) && finite(p.thermo));
+        int crushed = 0;
+        for (size_t i = 0; i < p.pos.size(); ++i)
+            crushed += p.thermo[i].x > 4.0f * materials().mat[p.meta[i].bits & 1u].rho0;
+        CHECK(crushed == 0);
+        CHECK_LT(peakDensity, 4.0 * materials().mat[kIron].rho0);
+        CHECK_VALIDATION();
     }
-    dev.destroy(readback);
-    const test::Particles p = s.particles();
-    std::printf("    %d cycles to t=%.2f (contact %.2f), min dt %.4f, at dtMin %d\n", cycles, test::simTime(st), contact,
-                minDt, pinned);
-    std::printf("    drift: energy %.4f%%, angular momentum %.4f%%, momentum %.2e of the impactor's\n", 100 * worstE,
-                100 * worstL, worstP);
-    std::printf("    E0=%.5f radiated=%.5f internal %.5f -> %.5f, peak density %.0f kg/m3\n", e0,
-                double(st.radiated), double(first.internal), double(st.internal),
-                peakDensity * units::kDensityKgM3);
-    CHECK(test::simTime(st) >= end);
-    CHECK(compared);
-    compareForces(s, p, "after impact");
-    CHECK(st.internal > first.internal);  // the impact really happened
-    CHECK_LT(worstE, 0.002);
-    CHECK_LT(worstL, 0.005);
-    CHECK_LT(worstP, 5e-3);
-    CHECK_LT(longestPinned, 5);
-    CHECK(finite(p.pos) && finite(p.vel) && finite(p.thermo));
-    int crushed = 0;
-    for (size_t i = 0; i < p.pos.size(); ++i)
-        crushed += p.thermo[i].x > 4.0f * materials().mat[p.meta[i].bits & 1u].rho0;
-    CHECK(crushed == 0);
-    CHECK_LT(peakDensity, 4.0 * materials().mat[kIron].rho0);
-    CHECK_VALIDATION();
 }
 
 TEST("solver/particles note the shock front when it comes through, one after the other") {
@@ -227,6 +230,53 @@ TEST("solver/particles note the shock front when it comes through, one after the
     CHECK_VALIDATION();
 }
 
+TEST("solver/the shock engine makes thinner fronts of the same crash") {
+    // Head on, so that a front runs along one line into each planet. The steeper the speed changes there, the thinner it is.
+    double steepest[2] = {};
+    for (const bool shockEngine : {false, true}) {
+        ImpactParams params = test::Sim::defaults(16384, shockEngine);
+        params.angleDeg = 0;
+        params.velocity = 1.3f;
+        params.massRatio = 0.45f;
+        params.coreFraction = 0.1f;
+        test::Sim s(params);
+        s.start(10);
+        const double contact = s.staging.approach.contactTime;
+        int looks = 0;
+        while (test::simTime(s.state()) < contact + 0.15) s.cycles(1);
+        for (; test::simTime(s.state()) < contact + 0.45; s.cycles(1), ++looks) {
+            const test::Particles p = s.particles();
+            Vec3d axis{};
+            for (size_t i = 0; i < p.vel.size(); ++i) {
+                const Vec3d v{p.vel[i].x, p.vel[i].y, p.vel[i].z};
+                axis += v * (dot(v, axis) < 0 ? -1.0 : 1.0);
+            }
+            axis = normalize(axis);
+            constexpr double kBin = 0.08, kFrom = -1.6;
+            std::array<double, 40> count{}, speed{};
+            for (size_t i = 0; i < p.pos.size(); ++i) {
+                const Vec3d x{p.pos[i].x, p.pos[i].y, p.pos[i].z}, v{p.vel[i].x, p.vel[i].y, p.vel[i].z};
+                const double along = dot(x, axis), bin = (along - kFrom) / kBin;
+                if (length(x - axis * along) > 0.5 || bin < 0 || bin >= double(count.size())) continue;
+                ++count[size_t(bin)];
+                speed[size_t(bin)] += dot(v, axis);
+            }
+            double steep[2] = {};  // on either side of the middle
+            for (size_t k = 1; k < count.size(); ++k)
+                if (count[k] >= 8 && count[k - 1] >= 8) {
+                    double& most = steep[k > count.size() / 2];
+                    most = std::max(most, std::abs(speed[k] / count[k] - speed[k - 1] / count[k - 1]) / kBin);
+                }
+            steepest[shockEngine] += (steep[0] + steep[1]) / 2;
+        }
+        CHECK(looks >= 3);
+        steepest[shockEngine] /= looks;
+    }
+    std::printf("    speed changes by %.2f per Earth radius in a front, with the shock engine by %.2f\n", steepest[0], steepest[1]);
+    CHECK(steepest[1] > 1.15 * steepest[0]);
+    CHECK_VALIDATION();
+}
+
 TEST("solver/the places of the heating and of the shock fronts are told apart") {
     test::Sim s(test::Sim::defaults(8192));
     s.start(6);
@@ -264,50 +314,55 @@ TEST("solver/the places of the heating and of the shock fronts are told apart") 
 }
 
 TEST("solver/same seed gives the same bits") {
-    test::Particles runs[2];
-    for (test::Particles& r : runs) {
-        test::Sim s(test::Sim::defaults(4096));
-        s.start(2);
-        s.cycles(60);  // well past first contact, many re-sorts
-        CHECK(test::simTime(s.state()) > s.staging.approach.contactTime);
-        r = s.particles();
+    for (const bool shockEngine : {false, true}) {
+        test::Particles runs[2];
+        for (test::Particles& r : runs) {
+            test::Sim s(test::Sim::defaults(4096, shockEngine));
+            s.start(2);
+            s.cycles(60);  // well past first contact, many re-sorts
+            CHECK(test::simTime(s.state()) > s.staging.approach.contactTime);
+            r = s.particles();
+        }
+        checkSame(runs[0], runs[1]);
     }
-    checkSame(runs[0], runs[1]);
     CHECK_VALIDATION();
 }
 
 TEST("solver/sliced cycles give the same bits as full cycles") {
-    // Several slices to a pass, so a cycle can stop inside one, and an odd rest at its end.
-    constexpr int kCycles = 5;
-    constexpr uint32_t kParticles = 3 * GpuSim::kGrain + 77;
-    test::Sim whole(test::Sim::defaults(kParticles)), sliced(test::Sim::defaults(kParticles));
-    whole.start(1);
-    sliced.start(1);
-    whole.cycles(kCycles);
-    Prng rng(99);
-    int done = 0, submissions = 0, stops = 0, cuts = 0, midCycle = 0;
-    while (done < kCycles && submissions < 2000) {
-        test::gpu().device.immediate([&](VkCommandBuffer cmd) {
-            const bool complete = sliced.sim.recordCycle(
-                cmd,
-                [&](const GpuSim::Slice& s) -> uint32_t {
-                    const double luck = rng.uniform();
-                    stops += luck < 0.2;
-                    cuts += luck >= 0.2 && luck < 0.7;
-                    return luck < 0.2 ? 0 : luck < 0.7 ? uint32_t(rng.uniform() * s.count) : s.count;
-                });
-            if (complete) sliced.sim.recordHandover(cmd);
-            done += complete;
-        });
-        midCycle += sliced.sim.cycleInProgress();
-        ++submissions;
+    for (const bool shockEngine : {false, true}) {
+        std::printf("    %s engine\n", shockEngine ? "shock" : "normal");
+        // Several slices to a pass, so a cycle can stop inside one, and an odd rest at its end.
+        constexpr int kCycles = 5;
+        constexpr uint32_t kParticles = 3 * GpuSim::kGrain + 77;
+        test::Sim whole(test::Sim::defaults(kParticles, shockEngine)), sliced(test::Sim::defaults(kParticles, shockEngine));
+        whole.start(1);
+        sliced.start(1);
+        whole.cycles(kCycles);
+        Prng rng(99);
+        int done = 0, submissions = 0, stops = 0, cuts = 0, midCycle = 0;
+        while (done < kCycles && submissions < 2000) {
+            test::gpu().device.immediate([&](VkCommandBuffer cmd) {
+                const bool complete = sliced.sim.recordCycle(
+                    cmd,
+                    [&](const GpuSim::Slice& s) -> uint32_t {
+                        const double luck = rng.uniform();
+                        stops += luck < 0.2;
+                        cuts += luck >= 0.2 && luck < 0.7;
+                        return luck < 0.2 ? 0 : luck < 0.7 ? uint32_t(rng.uniform() * s.count) : s.count;
+                    });
+                if (complete) sliced.sim.recordHandover(cmd);
+                done += complete;
+            });
+            midCycle += sliced.sim.cycleInProgress();
+            ++submissions;
+        }
+        std::printf("    %d submissions, %d stops, %d cuts, %d left a cycle in progress\n", submissions, stops, cuts, midCycle);
+        CHECK(done == kCycles);
+        CHECK(midCycle > kCycles);
+        checkSame(whole.particles(), sliced.particles());
+        CHECK(whole.state().step == sliced.state().step);
+        CHECK_VALIDATION();
     }
-    std::printf("    %d submissions, %d stops, %d cuts, %d left a cycle in progress\n", submissions, stops, cuts, midCycle);
-    CHECK(done == kCycles);
-    CHECK(midCycle > kCycles);
-    checkSame(whole.particles(), sliced.particles());
-    CHECK(whole.state().step == sliced.state().step);
-    CHECK_VALIDATION();
 }
 
 // The picture shows new planets before the solver has looked at them.
@@ -356,69 +411,72 @@ TEST("solver/new planets come with what the solver is going to find") {
 
 // At START a planet must already have the shape its spin gives it, or it would swing and shed matter before the impact.
 TEST("solver/a planet at the highest spin keeps its shape, spin and energy") {
-    ImpactParams p = test::Sim::defaults(8192);
-    p.targetSpin = kMostSpin;
-    p.impactorSpin = -kMostSpin;
-    p.coolingBoost = 0;
-    p.custom = true;  // so far apart that each is alone
-    p.customPos = {60, 0, 0};
-    test::Sim s(p);
-    struct Shape {
-        double equator = 0, pole = 0, spin = 0, far = 0;
-    };
-    auto shapes = [&] {
-        const test::Particles q = s.particles();
-        std::array<Shape, 2> out;
-        for (uint32_t body : {0u, 1u}) {
-            Vec3d at{}, vel{};
-            double mass = 0;
-            for (int round = 0; round < 2; ++round)
-                for (size_t i = 0; i < q.pos.size(); ++i) {
-                    if ((q.meta[i].bits >> 1 & 1u) != body) continue;
-                    const double m = q.pos[i].w;
-                    const Vec3d x{q.pos[i].x, q.pos[i].y, q.pos[i].z}, v{q.vel[i].x, q.vel[i].y, q.vel[i].z};
-                    if (round == 0) {
-                        mass += m;
-                        at += x * m;
-                        vel += v * m;
-                        continue;
+    for (const bool shockEngine : {false, true}) {
+        std::printf("    %s engine\n", shockEngine ? "shock" : "normal");
+        ImpactParams p = test::Sim::defaults(8192, shockEngine);
+        p.targetSpin = kMostSpin;
+        p.impactorSpin = -kMostSpin;
+        p.coolingBoost = 0;
+        p.custom = true;  // so far apart that each is alone
+        p.customPos = {60, 0, 0};
+        test::Sim s(p);
+        struct Shape {
+            double equator = 0, pole = 0, spin = 0, far = 0;
+        };
+        auto shapes = [&] {
+            const test::Particles q = s.particles();
+            std::array<Shape, 2> out;
+            for (uint32_t body : {0u, 1u}) {
+                Vec3d at{}, vel{};
+                double mass = 0;
+                for (int round = 0; round < 2; ++round)
+                    for (size_t i = 0; i < q.pos.size(); ++i) {
+                        if ((q.meta[i].bits >> 1 & 1u) != body) continue;
+                        const double m = q.pos[i].w;
+                        const Vec3d x{q.pos[i].x, q.pos[i].y, q.pos[i].z}, v{q.vel[i].x, q.vel[i].y, q.vel[i].z};
+                        if (round == 0) {
+                            mass += m;
+                            at += x * m;
+                            vel += v * m;
+                            continue;
+                        }
+                        const Vec3d r = x - at / mass, u = v - vel / mass;
+                        out[body].equator += m * (r.x * r.x + r.y * r.y) / 2;
+                        out[body].pole += m * r.z * r.z;
+                        out[body].spin += m * (r.x * u.y - r.y * u.x);
+                        out[body].far = std::max(out[body].far, length(r));
                     }
-                    const Vec3d r = x - at / mass, u = v - vel / mass;
-                    out[body].equator += m * (r.x * r.x + r.y * r.y) / 2;
-                    out[body].pole += m * r.z * r.z;
-                    out[body].spin += m * (r.x * u.y - r.y * u.x);
-                    out[body].far = std::max(out[body].far, length(r));
-                }
+            }
+            return out;
+        };
+        s.start(15);
+        s.cycles(1);
+        const auto before = shapes();
+        const gpu::SimState first = s.state();
+        CHECK_NEAR(before[0].spin / s.staging.target.angularMomentum, 1.0, 0.07);
+        CHECK_NEAR(before[1].spin / s.staging.impactor.angularMomentum, 1.0, 0.12);
+        double swing[2] = {}, farthest[2] = {}, lost[2] = {};
+        while (test::simTime(s.state()) < units::fromHours(3.0)) {
+            s.cycles(12);
+            const auto now = shapes();
+            for (int b : {0, 1}) {
+                swing[b] = std::max(swing[b], std::abs(std::sqrt(now[b].equator / before[b].equator) - 1));
+                farthest[b] = std::max(farthest[b], now[b].far / before[b].far);
+                lost[b] = std::max(lost[b], std::abs(now[b].spin / before[b].spin - 1));
+            }
         }
-        return out;
-    };
-    s.start(15);
-    s.cycles(1);
-    const auto before = shapes();
-    const gpu::SimState first = s.state();
-    CHECK_NEAR(before[0].spin / s.staging.target.angularMomentum, 1.0, 0.07);
-    CHECK_NEAR(before[1].spin / s.staging.impactor.angularMomentum, 1.0, 0.12);
-    double swing[2] = {}, farthest[2] = {}, lost[2] = {};
-    while (test::simTime(s.state()) < units::fromHours(3.0)) {
-        s.cycles(12);
-        const auto now = shapes();
+        const double energy = std::abs(test::totalEnergy(s.state()) / test::totalEnergy(first) - 1);
+        std::printf("    in 3 h, Earth and Theia: equator changes by %.1f and %.1f %%, farthest particle by %.2f and %.2f, "
+                    "spin by %.2f and %.2f %%; energy by %.3f %%\n",
+                    100 * swing[0], 100 * swing[1], farthest[0], farthest[1], 100 * lost[0], 100 * lost[1], 100 * energy);
         for (int b : {0, 1}) {
-            swing[b] = std::max(swing[b], std::abs(std::sqrt(now[b].equator / before[b].equator) - 1));
-            farthest[b] = std::max(farthest[b], now[b].far / before[b].far);
-            lost[b] = std::max(lost[b], std::abs(now[b].spin / before[b].spin - 1));
+            CHECK_LT(swing[b], 0.08);
+            CHECK_LT(farthest[b], 1.15);
+            CHECK_LT(lost[b], 0.01);
         }
+        CHECK_LT(energy, 0.003);
+        CHECK_VALIDATION();
     }
-    const double energy = std::abs(test::totalEnergy(s.state()) / test::totalEnergy(first) - 1);
-    std::printf("    in 3 h, Earth and Theia: equator changes by %.1f and %.1f %%, farthest particle by %.2f and %.2f, "
-                "spin by %.2f and %.2f %%; energy by %.3f %%\n",
-                100 * swing[0], 100 * swing[1], farthest[0], farthest[1], 100 * lost[0], 100 * lost[1], 100 * energy);
-    for (int b : {0, 1}) {
-        CHECK_LT(swing[b], 0.08);
-        CHECK_LT(farthest[b], 1.15);
-        CHECK_LT(lost[b], 0.01);
-    }
-    CHECK_LT(energy, 0.003);
-    CHECK_VALIDATION();
 }
 
 TEST("solver/translate and settle mode move nothing but what they say") {

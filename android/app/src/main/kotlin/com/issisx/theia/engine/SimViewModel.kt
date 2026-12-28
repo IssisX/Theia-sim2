@@ -436,7 +436,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.setParams(
             engine, p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.coolingBoost, p.seed, p.particles,
             c != null, c?.x ?: 0f, c?.y ?: 0f, c?.z ?: 0f, c?.vx ?: 0f, c?.vy ?: 0f, c?.vz ?: 0f,
-            p.earthSpin, p.theiaSpin,
+            p.earthSpin, p.theiaSpin, p.shockEngine,
         )
         watch()
     }
@@ -595,6 +595,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         ui.update { it.copy(debrisRain = on) }
         send(Command.DEBRIS_RAIN, if (on) 1.0 else 0.0)
         save { it.copy(debrisRain = on) }
+    }
+
+    override fun setShockEngine(on: Boolean) = tap {
+        if (lab != null) return@tap
+        set(ui.value.params.copy(shockEngine = on))
+        save { it.copy(lastParams = it.lastParams.copy(shockEngine = on)) }
     }
 
     override fun snapCamera(snap: CameraSnap) = tap { send(Command.SNAP, snap.ordinal.toDouble()) }

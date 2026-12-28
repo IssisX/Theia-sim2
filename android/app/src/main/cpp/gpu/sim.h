@@ -30,6 +30,7 @@ struct SimSettings {
     double snapshotInterval = 0.1;  // code time
     float theta = 0.55f;
     float cfl = 0.5f;
+    bool shockEngine = false;  // sharper shocks, see sim_hydro.glsl
     BodySpin target, impactor;  // from launch on. Settling gives the bodies the shape for it
 };
 
@@ -62,6 +63,7 @@ public:
     // Takes effect with the next upload or restore. The device must be idle when the particle
     // count changes, because that reallocates everything.
     void configure(const SimSettings& settings);
+    void useShockEngine(bool on) { settings_.shockEngine = on; }  // from the next cycle on
     const SimSettings& settings() const { return settings_; }
     uint32_t particles() const { return cfg_.n; }
     const gpu::SimConfig& config() const { return cfg_; }
@@ -135,6 +137,7 @@ private:
     void planCycle();
     void recordPath(VkCommandBuffer cmd, bool still);  // where the particles are, for the picture
     void recordSlice(VkCommandBuffer cmd, const Slice& s);
+    void copyStrain(VkCommandBuffer cmd, const vk::Buffer* from, const vk::Buffer& to);
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
     uint32_t withWalkers(uint32_t count) const;
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
@@ -149,19 +152,21 @@ private:
 
     VkDescriptorSetLayout setLayout_, auxLayout_;
     VkPipelineLayout layout_;
-    VkPipeline kickdrift_, keys_, gather_, gatherMeta_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, gravity_, hydro_,
-        kick_, diag_, advance_, front_, snapshot_, launch_, path_;
+    VkPipeline kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, gravity_, hydro_,
+        hydroShock_, kick_, diag_, advance_, front_, snapshot_, launch_, path_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
-                    pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, snapSet_ = VK_NULL_HANDLE;
+                    pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, snapSet_ = VK_NULL_HANDLE;
 
     vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, ledger_,
-        ledgerTmp_, paths_, fronts_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, snapData_, snapHeaders_;
+        ledgerTmp_, paths_, fronts_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, strain_, strainOf_, snapData_, snapHeaders_;
 
     std::vector<Slice> plan_;  // the passes of the next cycle
     size_t cursor_ = 0;        // the pass at hand
     uint32_t offset_ = 0;      // particles of it that are done
     uint64_t cycles_ = 0;      // since the last upload or launch
+    bool shockEngine_ = false; // calculates the cycle at hand
+    bool strainKnown_ = false; // from the step before
 };
 
 }  // namespace theia

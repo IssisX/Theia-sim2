@@ -84,6 +84,7 @@ private class ParamKeys(prefix: String) {
     val particles = intPreferencesKey("${prefix}particles")
     val earthSpin = floatPreferencesKey("${prefix}earth_spin")
     val theiaSpin = floatPreferencesKey("${prefix}theia_spin")
+    val shockEngine = booleanPreferencesKey("${prefix}shock_engine")
     val custom = listOf("x", "y", "z", "vx", "vy", "vz").map { floatPreferencesKey("${prefix}custom_$it") }
 }
 
@@ -132,6 +133,7 @@ private fun Preferences.params(keys: ParamKeys): ImpactParams {
         },
         earthSpin = this[keys.earthSpin] ?: fallback.earthSpin,
         theiaSpin = this[keys.theiaSpin] ?: fallback.theiaSpin,
+        shockEngine = this[keys.shockEngine] ?: fallback.shockEngine,
     )
 }
 
@@ -161,6 +163,7 @@ private fun MutablePreferences.write(params: ImpactParams, keys: ParamKeys) {
     this[keys.particles] = params.particles
     this[keys.earthSpin] = params.earthSpin
     this[keys.theiaSpin] = params.theiaSpin
+    this[keys.shockEngine] = params.shockEngine
     val launch = params.custom?.run { listOf(x, y, z, vx, vy, vz) }
     keys.custom.forEachIndexed { i, key -> if (launch != null) this[key] = launch[i] else remove(key) }
 }

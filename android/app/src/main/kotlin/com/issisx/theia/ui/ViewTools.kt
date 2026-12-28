@@ -92,9 +92,12 @@ private fun Effects(screen: Screen) {
         Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
         Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
         Tick("Debris rain", state.debrisRain, { actions.setDebrisRain(!state.debrisRain) })
+        // It is part of how a run is calculated, but this is where one looks for sharper shocks.
+        if (state.lab.running == null) Tick("Shock engine", state.params.shockEngine, { actions.setShockEngine(!state.params.shockEngine) })
         Tick("Sound", state.sound, { actions.setSound(!state.sound) })
         Tick("Vibration", state.haptics, { actions.setHaptics(!state.haptics) })
     }
+    Txt("Shock engine: sharper shocks, a fifth slower", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
 }
 
 /** What is drawn besides the particles. */

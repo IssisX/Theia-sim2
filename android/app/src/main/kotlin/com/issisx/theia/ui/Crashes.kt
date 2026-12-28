@@ -46,7 +46,7 @@ internal fun Crashes(screen: Screen) {
     val params = screen.state.params
     fun take(it: ImpactParams) {
         if (screen.state.aiming) screen.actions.setAiming(false)
-        screen.actions.setParams(it.copy(seed = params.seed, particles = params.particles))
+        screen.actions.setParams(it.calculatedLike(params))
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Title("Pick what comes out")

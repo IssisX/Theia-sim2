@@ -35,6 +35,8 @@ data class ParamColumns(
     // Since version 2. Before it, no planet turned.
     @ColumnInfo(defaultValue = "0") val earthSpin: Float,
     @ColumnInfo(defaultValue = "0") val theiaSpin: Float,
+    // Since version 4. Before it, there was only the one engine.
+    @ColumnInfo(defaultValue = "0") val shockEngine: Boolean,
 )
 
 data class LaunchColumns(
@@ -78,7 +80,7 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
 )
 
 internal fun ImpactParams.toColumns() =
-    ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin)
+    ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin, shockEngine)
 
 internal fun ParamColumns.toModel(custom: CustomLaunch? = null) = ImpactParams(
     angleDeg = angleDeg,
@@ -91,6 +93,7 @@ internal fun ParamColumns.toModel(custom: CustomLaunch? = null) = ImpactParams(
     custom = custom,
     earthSpin = earthSpin,
     theiaSpin = theiaSpin,
+    shockEngine = shockEngine,
 )
 
 internal fun OutcomeMetrics.toColumns() = OutcomeColumns(

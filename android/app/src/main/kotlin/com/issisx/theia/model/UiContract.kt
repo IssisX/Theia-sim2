@@ -80,6 +80,8 @@ interface SimActions {
     fun setCutOpen(on: Boolean)
     fun setShockInside(on: Boolean)
     fun setDebrisRain(on: Boolean)
+    /** Calculates sharper shocks from now on, in a run on its way too. Not while the lab runs, which has an engine of its own. */
+    fun setShockEngine(on: Boolean)
     fun snapCamera(snap: CameraSnap)
     /** Follows one body with the camera; 0 stops following. */
     fun track(bodyId: Int)

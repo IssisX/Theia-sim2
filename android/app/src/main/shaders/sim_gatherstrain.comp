@@ -1,0 +1,11 @@
+#version 460
+// What the shock engine keeps of each particle, see sim_hydro.glsl and sim_gather.comp.
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 0) readonly buffer StrainBlock { uvec4 strain[]; };
+layout(std430, set = 1, binding = 1) writeonly buffer StrainsBlock { uvec4 strainOf[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < cfg.n) strainOf[i] = strain[order[i]];
+}

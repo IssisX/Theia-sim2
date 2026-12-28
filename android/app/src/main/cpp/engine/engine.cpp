@@ -50,6 +50,7 @@ SimSettings settingsFor(const Staging& staging) {
     s.particles = p.particleCount;
     s.totalMass = p.totalMass;
     s.coolingBoost = p.coolingBoost;
+    s.shockEngine = p.shockEngine;
     s.snapshotInterval = kFirstInterval;
     return s;
 }
@@ -623,7 +624,11 @@ void Engine::waitForAnalysis() {
 // --- Staging --------------------------------------------------------------------------------------
 
 void Engine::setParams(const ImpactParams& p) {
-    if (mode_ != RunMode::Staged) return;
+    if (mode_ != RunMode::Staged) {  // all of a crash is settled by now, but not how the rest of it is calculated
+        params_.shockEngine = p.shockEngine;
+        sim_->useShockEngine(p.shockEngine);
+        return;
+    }
     params_ = p;
     stageDirty_ = true;
     lastEdit_ = now_;
@@ -640,7 +645,7 @@ void Engine::applyStaging() {
     if (p.particleCount != sim_->particles()) applyParticleCount(p.particleCount);
     rebuild_ |= p.massRatio != old.massRatio || p.coreFraction != old.coreFraction || p.totalMass != old.totalMass ||
                 p.seed != old.seed || s.target.spin != targetSpin || s.impactor.spin != impactorSpin ||
-                p.coolingBoost != old.coolingBoost;
+                p.coolingBoost != old.coolingBoost || p.shockEngine != old.shockEngine;
     if (rebuild_) work_ = Work::Upload;
     else if (work_ == Work::None && length(s.target.pos - placedTarget_) + length(s.impactor.pos - placedImpactor_) > 1e-9)
         work_ = Work::Translate;
@@ -756,9 +761,9 @@ void Engine::beginRun() {
     mode_ = RunMode::Running;
     const ImpactParams& p = s.params;
     THEIA_LOGI("Start with %u particles: %.0f degrees, speed %.2f, Theia %.2f, iron %.2f, turning %.1f and %.1f times in 24 h, "
-               "cooling %.0f, seed %llu%s", p.particleCount,
+               "cooling %.0f, seed %llu%s%s", p.particleCount,
                p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.targetSpin, p.impactorSpin, p.coolingBoost, static_cast<unsigned long long>(p.seed),
-               p.custom ? ", aimed by hand" : "");
+               p.custom ? ", aimed by hand" : "", p.shockEngine ? ", shock engine" : "");
 }
 
 // --- Solver ---------------------------------------------------------------------------------------

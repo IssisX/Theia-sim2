@@ -5,8 +5,8 @@ enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM }
 
 /** A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, and how it begins. */
 data class Preset(val name: String, val leaves: Leaves, val outcome: String, val hour: Int, val params: ImpactParams) {
-    /** Whether [other] is this crash. The seed and the particle count are the user's own, not part of it. */
-    fun fits(other: ImpactParams): Boolean = params == other.copy(seed = params.seed, particles = params.particles)
+    /** Whether [other] is this crash. */
+    fun fits(other: ImpactParams): Boolean = params == other.calculatedLike(params)
 }
 
 /**

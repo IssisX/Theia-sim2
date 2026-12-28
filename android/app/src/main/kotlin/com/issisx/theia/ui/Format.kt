@@ -113,6 +113,8 @@ internal fun particleLabel(count: Int): String = when {
 /** Cooling as a multiple of the real rate. */
 internal fun coolingValue(boost: Float) = if (boost <= 0f) "off" else "×${formatCount(boost.roundToInt().toLong())}"
 
+internal fun onOff(on: Boolean) = if (on) "on" else "off"
+
 internal fun shareText(fraction: Float) = "${(fraction * 100).roundToInt()} %"
 
 /** Length of a day for so many turns in 24 hours: "2.7 h", "−24 h" when turning against the orbit, or "none". */
