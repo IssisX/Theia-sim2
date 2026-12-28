@@ -81,8 +81,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   is smaller than a particle, so these are drawn. While rock rains the sun stands lower, so that the glow lights the scene.
 - **Vapor cloud:** rock too hot and too thin for drops is a glowing cloud that one can look into, not a heap of balls. Its
   particles are summed up in three boxes of 64 x 64 x 40 cells around Earth, the finest cells 330 miles wide, and the
-  picture looks through them at a quarter of its size. Where the cloud is, how dense and how hot, and how it moves are the
-  simulation's own. The wisps in it are finer than a cell, so these are drawn, but they drift and wind up at the speed that
+  picture looks through them at a quarter of its size. They end ten Earth radii out, six above and below: what flies on
+  from there is balls again. Where the cloud is, how dense and how hot, and how it moves are the simulation's own. The wisps in it are finer than a cell, so these are drawn, but they drift and wind up at the speed that
   the gas has. Of hot gas one sees the tops of its clouds, where rock condenses, at 2300 K and more the denser it is. Above
   the critical point of rock, about 6200 K, nothing has a surface, so there it is cloud at any density, unless the planets
   are cut open. The sun shines into it, a planet throws its shadow through it, and its light falls on the rocks around.
@@ -239,6 +239,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Cost of real rock, counted for the Adreno 750 with Mesa's compiler | 932 instead of 1,142 instructions for the pass that uses it most, half the reads there, 2 % more steps; not measured on the phone yet |
 | "Synestia" with 40,000 particles, to hour 9 | the halves meet again at hour 3.8. At hour 6 the inside turns as one, at 0.4 to 0.5 of the speed of an orbit, from 1.6 Earth radii on it orbits, and 13 Moon masses lie further out than 1.2 Earth radii, up to 1 to 2 Earth radii above the middle. It still glows at hour 9. With the simple rock and 12,000 particles it is one molten body at hour 7 |
 | Vapor cloud on and off, live and in the replay, thermal and data views, at full softness | on, there is 1.7 to 2.4 times as much fire in the picture while rock boils, and nothing changes before the impact, in data views and at full softness; off, the picture is what it was |
+| Hot debris beyond the cloud, 2.5 hours after the start of a crash at 2.5 times escape speed | with the cloud on it is as visible as with the cloud off |
 | Cost of the vapor cloud, counted for the Adreno 750 with Mesa's compiler | 519 instructions and 31 atomic additions for each particle in it, 364 instructions for each step of the look into it, at most 64 steps for one of 16 pixels; not measured on the phone yet |
 | Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
 | Sound of a usual impact at normal pace, made on a computer | half a second at its loudest, 10 dB quieter after two seconds, over after six; never beyond full scale; a second of it takes 17 ms of work. Not heard on a phone yet |
