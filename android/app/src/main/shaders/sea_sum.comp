@@ -39,7 +39,7 @@ void main() {
     vec3 paint = fr.mode.x == VIEW_THERMAL ? vec3(0.0) : markColor(dataColor(p, l), l);
     atomicAdd(sum[o + 1u], int(w * SUM_UNIT));
     atomicAdd(sum[o + 2u], int(w * r * SUM_UNIT));
-    atomicAdd(sum[o + 3u], int(w * l.tempK * 1e-3 * SUM_UNIT));
+    atomicAdd(sum[o + 3u], int(w * min(l.tempK * 1e-3, 60.0) * SUM_UNIT));
     atomicAdd(sum[o + 4u], int(w * (1.0 - sound) * SUM_UNIT));
     for (uint c = 0u; c < 3u; ++c) atomicAdd(sum[o + 5u + c], int(w * min(paint[c], 4.0) * SUM_UNIT));
 

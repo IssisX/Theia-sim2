@@ -17,7 +17,9 @@ layout(std430, set = SEA_SET, binding = 1) SEA_ACCESS buffer SeaRaftBlock {
 layout(std430, set = SEA_SET, binding = 2) SEA_ACCESS buffer SeaKnotBlock { SeaKnot sea[]; };
 layout(std430, set = SEA_SET, binding = 3) SEA_ACCESS buffer SeaNearBlock { uint near_[]; };
 
-const float SUM_UNIT = 16384.0;
+// Fine enough for heights to 3 km, and 16,000 of the hottest or farthest particles fit into a cell of whole numbers. Rock
+// piled up as high as a sea is looked for has some hundreds there.
+const float SUM_UNIT = 2048.0;
 
 float seaSize(uint k) { return max(fr.world[k].x, 0.05); }
 // Theia is a body of its own until her core has reached Earth's.

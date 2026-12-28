@@ -77,9 +77,13 @@ void main() {
         opening = dot(unpackDrift(raft[other].own.x) - unpackDrift(raft[mine.who].own.x), between / apart) * SPEED;
     }
 
-    // Rock and its bumps from a place of the baked maps that belongs to the raft.
-    uint dice = raft[mine.who].own.y;
-    vec3 base = normalize(vec3(ivec3(dice & 1023u, (dice >> 10) & 1023u, (dice >> 20) & 1023u)) - 511.3), ea, eb;
+    // Rock and its bumps from a place of the baked maps that belongs to the raft. Where no raft is near, from right here.
+    vec3 base = out_ / max(length(out_), 1e-6), own = base, ea, eb;
+    if (count > 0u) {
+        uint dice = raft[mine.who].own.y;
+        base = normalize(vec3(ivec3(dice & 1023u, (dice >> 10) & 1023u, (dice >> 20) & 1023u)) - 511.3);
+        own = normalize(raft[mine.who].at.xyz - body[vBody].xyz);
+    }
     alongGround(base, ea, eb);
     vec3 q = base + (ea * mine.at.x + eb * mine.at.y) * (1.6 / edge);
     float dot_ = max(length(vec3(fwidth(vAt.x), fwidth(vAt.y), fwidth(vAt.z))), 1e-6);
@@ -108,7 +112,7 @@ void main() {
 
     bool hot = fr.mode.x == VIEW_THERMAL;
     vec3 a, b;
-    alongGround(normalize(raft[mine.who].at.xyz - body[vBody].xyz), a, b);
+    alongGround(own, a, b);
     float rough = mix(0.25, 1.0, skin);
     n = normalize(n + (a * dot(lean, ea) + b * dot(lean, eb)) * rough);
     float up = dot(flat_, fr.sun.xyz), day = max(dot(n, fr.sun.xyz), 0.0) * smoothstep(-0.08, 0.10, up);
