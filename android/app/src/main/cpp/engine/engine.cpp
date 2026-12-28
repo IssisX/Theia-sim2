@@ -241,7 +241,8 @@ std::vector<uint8_t> Engine::readPixels() {
 bool Engine::prepareTargets() {
     const float scale = options_.renderScale > 0 ? options_.renderScale : still_ ? 1.0f : governor_.plan().renderScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
-    const bool worlds = worlds_ && camera_.flight() <= 0;
+    // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
+    const bool worlds = worlds_ && renderer_->surfaces().good() && camera_.flight() <= 0;
     if (!reconfigure_ && scale == scale_ && liquid == skinReady_ && worlds == tiled_) return true;
     drain();
     if (device_.lost()) return false;

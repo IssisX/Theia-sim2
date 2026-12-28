@@ -1,0 +1,26 @@
+#version 460
+// Last step of a planet's surface: whether the maps give back what was worked out for them, as the picture will ask for
+// it. On one phone most of a map once stayed empty, and nothing but the picture showed it.
+#extension GL_GOOGLE_include_directive : require
+#include "render_types.h"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, set = 0, binding = 1) readonly buffer PaintBlock { uint paint[]; };
+layout(std430, set = 0, binding = 2) readonly buffer SlopesBlock { uint slopes[]; };
+layout(std430, set = 0, binding = 3) buffer FoundBlock { uint looked, empty, byLevel[MAP_LEVELS], byColumn[8]; } found;
+layout(set = 0, binding = 4) uniform samplerCube paintMap;
+layout(set = 0, binding = 5) uniform samplerCube slopesMap;
+#include "box.glsl"
+
+bool same(vec4 is, uint should) { return all(lessThan(abs(is - unpackUnorm4x8(should)), vec4(0.1))); }
+
+void main() {
+    uvec2 at = gl_GlobalInvocationID.xy * 4u + (gl_GlobalInvocationID.yx & 3u);  // one in 16 is enough
+    if (at.x >= pc.size || at.y >= pc.size) return;
+    uint i = pc.to + at.y * pc.size + at.x;
+    vec3 d = wayOf(ivec2(at), pc.size);
+    atomicAdd(found.looked, 1u);
+    if (paint[i] == 0u) atomicAdd(found.empty, 1u);
+    if (same(textureLod(paintMap, d, float(pc.level)), paint[i]) && same(textureLod(slopesMap, d, float(pc.level)), slopes[i])) return;
+    atomicAdd(found.byLevel[pc.level], 1u);
+    atomicAdd(found.byColumn[at.x * 8u / pc.size], 1u);
+}

@@ -387,39 +387,32 @@ Image Device::createBox(uint32_t size, VkFormat format) {
     ici.arrayLayers = 6;
     ici.samples = VK_SAMPLE_COUNT_1_BIT;
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ici.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     allocate(im, ici);
     im.view = viewOf(im, VK_IMAGE_VIEW_TYPE_CUBE, {VK_IMAGE_ASPECT_COLOR_BIT, 0, im.levels, 0, 6});
-    im.sides = viewOf(im, VK_IMAGE_VIEW_TYPE_2D_ARRAY, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 6});
     return im;
 }
 
-void Device::coarsen(VkCommandBuffer cmd, const Image& box) {
-    constexpr VkPipelineStageFlags2 kCopy = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    const auto level = [&](uint32_t k, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 after, VkAccessFlags2 wrote,
-                           VkPipelineStageFlags2 before, VkAccessFlags2 needs) {
-        transition(cmd, box.handle, from, to, after, wrote, before, needs, VK_IMAGE_ASPECT_COLOR_BIT, k, 1);
-    };
-    level(0, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-          VK_ACCESS_2_SHADER_WRITE_BIT, kCopy, VK_ACCESS_2_TRANSFER_READ_BIT);
-    for (uint32_t k = 1; k < box.levels; ++k) {
-        level(k, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0, kCopy, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        const int32_t from = int32_t(box.width >> (k - 1)), to = int32_t(box.width >> k);
-        VkImageBlit b{};
-        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, k - 1, 0, 6};
-        b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, k, 0, 6};
-        b.srcOffsets[1] = {from, from, 1};
-        b.dstOffsets[1] = {to, to, 1};
-        vkCmdBlitImage(cmd, box.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, box.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
-        level(k, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kCopy, VK_ACCESS_2_TRANSFER_WRITE_BIT, kCopy,
-              VK_ACCESS_2_TRANSFER_READ_BIT);
-    }
-    transition(cmd, box.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kCopy, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+void Device::fillBox(VkCommandBuffer cmd, const Image& box, const Buffer& from, VkPipelineStageFlags2 readers) {
+    std::vector<VkBufferImageCopy> parts;
+    VkDeviceSize at = 0;
+    for (uint32_t side = 0; side < 6; ++side)
+        for (uint32_t k = 0; k < box.levels; ++k) {
+            const uint32_t size = box.width >> k;
+            VkBufferImageCopy& c = parts.emplace_back();
+            c.bufferOffset = at;
+            c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, k, side, 1};
+            c.imageExtent = {size, size, 1};
+            at += VkDeviceSize(4) * size * size;
+        }
+    transition(cmd, box.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdCopyBufferToImage(cmd, from.handle, box.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(parts.size()), parts.data());
+    transition(cmd, box.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, readers, VK_ACCESS_2_SHADER_READ_BIT);
 }
 
 void Device::destroy(Image& i) {
-    if (i.sides) vkDestroyImageView(device_, i.sides, nullptr);
     if (i.view) vkDestroyImageView(device_, i.view, nullptr);
     if (i.handle) vkDestroyImage(device_, i.handle, nullptr);
     if (i.memory) vkFreeMemory(device_, i.memory, nullptr);
@@ -435,11 +428,10 @@ VkDescriptorSetLayout Device::createSetLayout(std::span<const VkDescriptorSetLay
     return l;
 }
 
-VkDescriptorPool Device::createPool(uint32_t sets, uint32_t storage, uint32_t uniform, uint32_t sampled, uint32_t written) {
+VkDescriptorPool Device::createPool(uint32_t sets, uint32_t storage, uint32_t uniform, uint32_t sampled) {
     const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, std::max(storage, 1u)},
                                           {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, std::max(uniform, 1u)},
-                                          {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(sampled, 1u)},
-                                          {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, std::max(written, 1u)}};
+                                          {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(sampled, 1u)}};
     VkDescriptorPoolCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     ci.maxSets = sets;
     ci.poolSizeCount = uint32_t(std::size(sizes));
@@ -474,8 +466,7 @@ void Device::write(VkDescriptorSet set, std::span<const Binding> bindings) {
             buffers[i] = {b.buffer->handle, b.offset, b.range};
             writes[i].pBufferInfo = &buffers[i];
         } else {
-            const bool written = b.type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-            images[i] = {b.sampler, written ? b.image->sides : b.image->view, written ? VK_IMAGE_LAYOUT_GENERAL : b.layout};
+            images[i] = {b.sampler, b.image->view, b.layout};
             writes[i].pImageInfo = &images[i];
         }
     }
@@ -678,7 +669,7 @@ void computeBarrier(VkCommandBuffer cmd) {
 
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
                 VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
-                VkAccessFlags2 dstAccess, VkImageAspectFlags aspect, uint32_t level, uint32_t levels) {
+                VkAccessFlags2 dstAccess, VkImageAspectFlags aspect) {
     VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     ib.srcStageMask = srcStage;
     ib.srcAccessMask = srcAccess;
@@ -688,7 +679,7 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
     ib.newLayout = to;
     ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     ib.image = image;
-    ib.subresourceRange = {aspect, level, levels, 0, VK_REMAINING_ARRAY_LAYERS};
+    ib.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1;
     di.pImageMemoryBarriers = &ib;

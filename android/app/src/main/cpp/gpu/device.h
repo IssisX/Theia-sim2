@@ -36,7 +36,6 @@ struct Image {
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
     uint32_t levels = 1;
-    VkImageView sides = VK_NULL_HANDLE;  // of a box: all six at the finest level, for a shader to write
 };
 
 struct Binding {
@@ -86,13 +85,14 @@ public:
     void invalidate(const Buffer& b) const;  // make GPU writes visible to the CPU
     bool supports(VkFormat format, VkFormatFeatureFlags features) const;  // for optimally tiled images
     Image createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage);
-    // A cube map to be written by a shader, with all coarser levels.
+    // A cube map with all coarser levels, four bytes a dot. To be filled from a buffer that holds one side after the other,
+    // each with its levels from fine to coarse. Shaders of `readers` can sample it then.
     Image createBox(uint32_t size, VkFormat format);
-    void coarsen(VkCommandBuffer cmd, const Image& box);  // fills them from what was written, then all can be sampled
+    void fillBox(VkCommandBuffer cmd, const Image& box, const Buffer& from, VkPipelineStageFlags2 readers);
     void destroy(Image& i);
 
     VkDescriptorSetLayout createSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
-    VkDescriptorPool createPool(uint32_t sets, uint32_t storage, uint32_t uniform, uint32_t sampled, uint32_t written = 0);
+    VkDescriptorPool createPool(uint32_t sets, uint32_t storage, uint32_t uniform, uint32_t sampled);
     VkDescriptorSet allocateSet(VkDescriptorPool pool, VkDescriptorSetLayout layout);
     void write(VkDescriptorSet set, std::span<const Binding> bindings);
     VkPipelineLayout createPipelineLayout(std::span<const VkDescriptorSetLayout> sets, uint32_t pushBytes,
@@ -168,8 +168,7 @@ void barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2
 void computeBarrier(VkCommandBuffer cmd);
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
                 VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
-                VkAccessFlags2 dstAccess, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT, uint32_t level = 0,
-                uint32_t levels = VK_REMAINING_MIP_LEVELS);
+                VkAccessFlags2 dstAccess, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
 
 // SPIR-V compiled at build time and linked into the library: optimized, or word for word as in the source.
 std::span<const uint32_t> embeddedShader(std::string_view name, bool literal);

@@ -1,12 +1,10 @@
 #version 460
 // Paints the surface of a planet on the six sides of a box around it, once when the planet is made. Out come height, how
-// light the rock is, how open the crust is to the lava below, and its hue. world_relief.comp makes the maps of it that
-// tile.frag reads.
+// light the rock is, how open the crust is to the lava below, and its hue. world_relief.comp makes the maps of it.
 #extension GL_GOOGLE_include_directive : require
 #include "rock.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(set = 0, binding = 0, rgba16f) writeonly uniform image2DArray rough;
-layout(push_constant) uniform Push { uint seed; uint theia; uint side; } pc;
+layout(std430, set = 0, binding = 0) writeonly buffer RoughBlock { vec4 rough[]; };  // one side, with a dot more all around
 #include "box.glsl"
 
 // A canyon from its middle out: a flat floor, steep walls, 1 at the rim. `x`: distance as a share of half its width.
@@ -14,10 +12,10 @@ float canyon(float x) { return smoothstep(0.42, 1.0, x); }
 float flow(float x) { return x < 0.46 ? 1.0 - 0.5 * x / 0.46 : 0.5 * (1.0 - smoothstep(0.46, 0.95, x)); }
 
 void main() {
-    ivec3 at = ivec3(gl_GlobalInvocationID.xy, pc.side);
-    int size = imageSize(rough).x;
-    if (at.x >= size || at.y >= size) return;
-    vec3 d = wayOf(at, size);
+    uvec2 at = gl_GlobalInvocationID.xy;
+    uint across = pc.size + 2u;
+    if (at.x >= across || at.y >= across) return;
+    vec3 d = wayOf(ivec2(at) - 1, pc.size);
     uint s = pc.seed;
     bool earth = pc.theia == 0u;
 
@@ -84,5 +82,5 @@ void main() {
     next = mix(next, tear, lava);  // it is open there already, and what tears is its skin
     // Two in one: 32 steps of the hue, and between them this.
     float both = floor(clamp(hue, 0.0, 1.0) * 31.0 + 0.5) + 0.96 * clamp(next, 0.0, 1.0);
-    imageStore(rough, at, vec4(high, clamp(tone, 0.0, 1.0), clamp(heat, 0.0, 1.0), both));
+    rough[at.y * across + at.x] = vec4(high, clamp(tone, 0.0, 1.0), clamp(heat, 0.0, 1.0), both);
 }

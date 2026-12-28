@@ -74,6 +74,7 @@ namespace theia::gpu {
 #define FIT_SAMPLES 2048u
 
 // The net over the outermost particles of each layer, see core/net.h.
+#define MAP_LEVELS 11           // at most, of a planet's surface maps: 1024 dots along a side of the box down to 1
 #define NET_NEAR 8u              // particles that hold a knot
 #define NET_WORDS 16u            // for a knot: the way to its home (3), -, its neighbors (4), the particles, their say above
                                  // bit 24

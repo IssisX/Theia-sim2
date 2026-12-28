@@ -1,8 +1,14 @@
 #include "gpu/renderer.h"
 
 #include <bit>
+#include <chrono>
 #include <cstring>
+#include <iterator>
+#include <numeric>
+#include <string>
+#include <vector>
 
+#include "core/log.h"
 #include "core/palette.h"
 
 namespace theia {
@@ -23,12 +29,19 @@ constexpr uint32_t kTorusVertices = 160 * 14 * 6;
 constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto UNIFORM = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 constexpr auto IMAGE = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-constexpr auto WRITTEN = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 constexpr VkPipelineStageFlags2 FRAGMENT = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 constexpr VkPipelineStageFlags2 COLOR_OUT = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 constexpr VkPipelineStageFlags2 DEPTH_TESTS =
     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 constexpr VkImageAspectFlags DEPTH = VK_IMAGE_ASPECT_DEPTH_BIT;
+
+struct Bake { uint32_t seed, theia, side, size, from, to, level; };  // see box.glsl
+struct Found { uint32_t looked, empty, byLevel[MAP_LEVELS], byColumn[8]; };  // see world_check.comp
+std::string listed(std::span<const uint32_t> numbers) {
+    std::string s;
+    for (uint32_t n : numbers) s += (s.empty() ? "" : " ") + std::to_string(n);
+    return s;
+}
 
 // Shocks and falling rock have a picture of their own, see particle.glsl.
 bool frontsDrawn(const gpu::FrameUniforms& u) { return u.shock.y > 0 || u.rain.x > 0; }
@@ -72,7 +85,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     bloomLayout_ = layout({IMAGE}, FS);
     worldLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE}, FS);
     coreLayout_ = layout({IMAGE, IMAGE}, FS);
-    bakeLayout_ = layout({WRITTEN, WRITTEN, WRITTEN, IMAGE}, CS);
+    bakeLayout_ = layout({STORAGE, STORAGE, STORAGE, STORAGE, IMAGE, IMAGE}, CS);
     const VkDescriptorSetLayout live[] = {publishLayout_, liveLayout_}, replay[] = {publishLayout_, replayLayout_};
     const VkDescriptorSetLayout draw[] = {frameLayout_, imageLayout_, storageLayout_}, tiles[] = {frameLayout_, worldLayout_, coreLayout_};
     publishLivePL_ = device.createPipelineLayout(live, 0, CS);
@@ -80,7 +93,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     drawPL_ = device.createPipelineLayout(draw, 0, VS | FS);
     bloomPL_ = device.createPipelineLayout({&bloomLayout_, 1}, 16, FS);
     tilePL_ = device.createPipelineLayout(tiles, 0, VS | FS);
-    bakePL_ = device.createPipelineLayout({&bakeLayout_, 1}, 12, CS);
+    bakePL_ = device.createPipelineLayout({&bakeLayout_, 1}, sizeof(Bake), CS);
 
     publishLive_ = device.createCompute("publish_live.comp", publishLivePL_);
     publishReplay_ = device.createCompute("publish_replay.comp", publishReplayPL_);
@@ -90,6 +103,8 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     worldPieces_ = device.createCompute("world_pieces.comp", publishLivePL_);
     worldBake_ = device.createCompute("world_bake.comp", bakePL_);
     worldRelief_ = device.createCompute("world_relief.comp", bakePL_);
+    worldCoarsen_ = device.createCompute("world_coarsen.comp", bakePL_);
+    worldCheck_ = device.createCompute("world_check.comp", bakePL_);
     using Blend = vk::Device::GraphicsDesc::Blend;
     vk::Device::GraphicsDesc shadow{"shadow.vert", "shadow.frag", drawPL_, {}, Blend::None};
     shadow.depthFormat = kShadow;
@@ -212,7 +227,7 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -490,42 +505,73 @@ void Renderer::makeWorlds(uint32_t seed) {
         device_.write(worldSet_, b);
     }
     worldSeed_ = seed;
-    constexpr VkPipelineStageFlags2 CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    constexpr VkAccessFlags2 WRITE = VK_ACCESS_2_SHADER_WRITE_BIT;
+    surfaces_ = {};
+    // Worked out in plain buffers and then copied like any other texture. As images that a shader writes, with coarser levels
+    // made by blits, seven eighths of every side stayed empty on a Fold 6 (Adreno 750, driver 512.762).
+    constexpr VkPipelineStageFlags2 CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, COPY = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    constexpr VkBufferUsageFlags KEPT = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     for (uint32_t who = 0; who < 2; ++who) {
+        const auto began = std::chrono::steady_clock::now();
         const vk::Image *paint = &worlds_[2 * who], *slopes = paint + 1;
-        vk::Image rough = device_.createBox(paint->width, kHdr);
-        const VkDescriptorPool pool = device_.createPool(1, 0, 0, 1, 3);
+        const uint32_t size = paint->width, levels = paint->levels;
+        std::vector<uint32_t> start(levels + 1);  // of each level, within a side
+        for (uint32_t k = 0; k < levels; ++k) start[k + 1] = start[k] + (size >> k) * (size >> k);
+        vk::Buffer rough = device_.createBuffer(16ull * (size + 2) * (size + 2), KEPT, vk::Memory::Device);
+        vk::Buffer maps[2];
+        for (vk::Buffer& b : maps) b = device_.createBuffer(24ull * start[levels], KEPT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Device);
+        vk::Buffer found = device_.createBuffer(sizeof(Found), KEPT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
+        const VkDescriptorPool pool = device_.createPool(1, 4, 0, 2);
         const VkDescriptorSet set = device_.allocateSet(pool, bakeLayout_);
-        vk::Binding b[4] = {{0, WRITTEN}, {1, WRITTEN}, {2, WRITTEN}, {3, IMAGE}};
-        b[0].image = b[3].image = &rough;
-        b[1].image = paint;
-        b[2].image = slopes;
-        b[3].sampler = sampler_;
+        vk::Binding b[6] = {{0, STORAGE, &rough}, {1, STORAGE, &maps[0]}, {2, STORAGE, &maps[1]}, {3, STORAGE, &found}, {4, IMAGE}, {5, IMAGE}};
+        b[4].image = paint;
+        b[5].image = slopes;
+        b[4].sampler = b[5].sampler = boxSampler_;
         device_.write(set, b);
         device_.immediate([&](VkCommandBuffer cmd) {
-            for (const vk::Image* im : {static_cast<const vk::Image*>(&rough), paint, slopes})
-                vk::transition(cmd, im->handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_NONE, 0, CS, WRITE);
-            const uint32_t groups = (paint->width + 7) / 8;
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakePL_, 0, 1, &set, 0, nullptr);
-            // One side at a time, so that other apps get their turn.
-            const auto sides = [&](VkPipeline pipeline) {
+            const auto run = [&](VkPipeline pipeline, const Bake& push, uint32_t dots) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-                for (uint32_t side = 0; side < 6; ++side) {
-                    const uint32_t push[3] = {seed + 77 * who, who, side};
-                    vkCmdPushConstants(cmd, bakePL_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, push);
-                    vkCmdDispatch(cmd, groups, groups, 1);
-                }
+                vkCmdPushConstants(cmd, bakePL_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push);
+                vkCmdDispatch(cmd, (dots + 7) / 8, (dots + 7) / 8, 1);
             };
-            sides(worldBake_);
-            vk::transition(cmd, rough.handle, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, CS, WRITE, CS,
-                           VK_ACCESS_2_SHADER_READ_BIT);
-            sides(worldRelief_);
-            device_.coarsen(cmd, *paint);
-            device_.coarsen(cmd, *slopes);
+            vkCmdFillBuffer(cmd, found.handle, 0, VK_WHOLE_SIZE, 0);
+            // One side at a time, so that other apps get their turn.
+            for (uint32_t side = 0; side < 6; ++side) {
+                Bake push{seed + 77 * who, who, side, size, 0, side * start[levels], 0};
+                run(worldBake_, push, size + 2);
+                vk::computeBarrier(cmd);
+                run(worldRelief_, push, size);
+                for (uint32_t k = 1; k < levels; ++k) {
+                    vk::computeBarrier(cmd);
+                    push.size = size >> k;
+                    push.from = push.to;
+                    push.to = side * start[levels] + start[k];
+                    run(worldCoarsen_, push, push.size);
+                }
+                vk::computeBarrier(cmd);
+            }
+            vk::barrier(cmd, CS, VK_ACCESS_2_SHADER_WRITE_BIT, COPY, VK_ACCESS_2_TRANSFER_READ_BIT);
+            device_.fillBox(cmd, *paint, maps[0], CS | FRAGMENT);
+            device_.fillBox(cmd, *slopes, maps[1], CS | FRAGMENT);
+            vk::barrier(cmd, COPY, VK_ACCESS_2_TRANSFER_WRITE_BIT, CS, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+            for (uint32_t side = 0; side < 6; ++side)
+                for (uint32_t k = 0; k < levels && size >> k >= 16; ++k)
+                    run(worldCheck_, {seed, who, side, size >> k, 0, side * start[levels] + start[k], k}, ((size >> k) + 3) / 4);
+            vk::barrier(cmd, CS, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
         });
+        if (!device_.lost()) {
+            device_.invalidate(found);
+            const Found& f = *found.as<Found>();
+            const uint32_t wrong = std::accumulate(std::begin(f.byLevel), std::end(f.byLevel), 0u);
+            surfaces_.looked += f.looked;
+            surfaces_.wrong += wrong;
+            surfaces_.empty += f.empty;
+            THEIA_LOGI("Surface of %s: %u dots wide, made in %.0f ms, %u of %u places wrong, %u empty", who ? "Theia" : "Earth", size,
+                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(), wrong, f.looked, f.empty);
+            if (wrong) THEIA_LOGE("Wrong by level: %s. By column: %s", listed(f.byLevel).c_str(), listed(f.byColumn).c_str());
+        }
         vkDestroyDescriptorPool(device_.handle(), pool, nullptr);
-        device_.destroy(rough);
+        for (vk::Buffer* buffer : {&rough, &maps[0], &maps[1], &found}) device_.destroy(*buffer);
     }
 }
 
