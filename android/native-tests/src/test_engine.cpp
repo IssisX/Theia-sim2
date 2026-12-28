@@ -509,6 +509,63 @@ TEST("engine/a saved run opens as it was left, whatever the app was doing, and g
     b.done();
 }
 
+TEST("engine/measured rock is settled with the start, and replay and saved runs go by it") {
+    Rig r;
+    Engine& e = r.engine;
+    ImpactParams usual = angled(20), measured = usual;
+    usual.velocity = measured.velocity = 2.5f;  // fast enough for some of it to boil
+    measured.measuredRock = true;
+    e.post([=](Engine& g) { g.setParams(measured); });
+    r.launch();
+    CHECK(r.runTo(0.3));
+    e.post([=](Engine& g) { g.setParams(usual); });  // too late for this one
+    CHECK(r.runTo(0.8));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    const Telemetry t = r.telemetry();
+    std::printf("    %.1f %% vapor, %.0f %% melt, energy drift %.3f %%\n", t.vaporPct, t.meltPct, t.energyDriftPct);
+    CHECK(e.published().params.measuredRock && t.vaporPct > 0.1 && t.meltPct > 20 && std::abs(t.energyDriftPct) < 1);
+
+    // The solver and the recording say the same about a moment, so the picture does not change with where it comes from.
+    const SavedRun run = throughFile(r);
+    CHECK(run.params.measuredRock);
+    SavedRun mistaken = run;
+    mistaken.params.measuredRock = false;
+    Rig b;
+    for (const uint32_t mode : {0u, 3u}) {  // by temperature, then by phase
+        const auto seen = [=](Rig& q, bool live) {
+            q.engine.post([=](Engine& g) {
+                g.setViewMode(mode);
+                g.snap(CameraSnap::Top);
+                if (live) g.goLive();
+                else g.scrubTo(1e6);
+            });
+            q.frames(120);
+            return q.engine.readPixels();
+        };
+        const auto live = seen(r, true), recorded = seen(r, false);
+        open(b, run);
+        const auto saved = seen(b, false);
+        open(b, mistaken);
+        const auto wrong = seen(b, false);
+        std::printf("    against the solver's picture: recorded %.3f, saved %.3f, as if it was the usual rock %.3f\n",
+                    meanDifference(live, recorded), meanDifference(live, saved), meanDifference(live, wrong));
+        CHECK_LT(meanDifference(recorded, saved), 0.05);
+        CHECK_LT(3 * meanDifference(live, recorded), meanDifference(live, wrong));
+    }
+
+    // And it goes on with it.
+    open(b, run);
+    const double at = units::hours(b.engine.recorder().endTime()), before = b.telemetry().energyDriftPct;
+    b.engine.post([](Engine& g) { g.resume(); });
+    CHECK(b.runTo(at + 0.3));
+    std::printf("    energy drift %.3f %% then %.3f %%\n", before, b.telemetry().energyDriftPct);
+    CHECK(b.engine.published().params.measuredRock && std::abs(b.telemetry().energyDriftPct - before) < 0.1);
+    r.done();
+    b.done();
+}
+
 TEST("engine/saving does not change the run, and there is nothing to save before the start") {
     Rig a;
     a.launch();

@@ -34,7 +34,7 @@ SavedRun example(size_t moments) {
     float next = 0.123f;
     auto v = [&] { return next += 1.0f; };
     SavedRun r;
-    r.params = {v(), v(), v(), v(), v(), v(), v(), v(), 0xFEDCBA9876543210u, kParticles, true, {v(), v(), v()}, {v(), v(), v()}, true};
+    r.params = {v(), v(), v(), v(), v(), v(), v(), v(), 0xFEDCBA9876543210u, kParticles, true, {v(), v(), v()}, {v(), v(), v()}, true, true};
     r.baseEnergy = -1.0 / 3;
     r.energyScale = v();
     r.angularScale = v();
@@ -116,7 +116,7 @@ TEST("runs/a file gives back every value and every particle, even after it was d
     const ImpactParams &p = a.params, &q = b.params;
     CHECK(p.angleDeg == q.angleDeg && p.velocity == q.velocity && p.massRatio == q.massRatio && p.coreFraction == q.coreFraction);
     CHECK(p.totalMass == q.totalMass && p.coolingBoost == q.coolingBoost && p.seed == q.seed && p.particleCount == q.particleCount);
-    CHECK(p.targetSpin == q.targetSpin && p.impactorSpin == q.impactorSpin && p.shockEngine == q.shockEngine);
+    CHECK(p.targetSpin == q.targetSpin && p.impactorSpin == q.impactorSpin && p.shockEngine == q.shockEngine && p.measuredRock == q.measuredRock);
     CHECK(p.custom == q.custom && same(p.customPos, q.customPos) && same(p.customVel, q.customVel));
     CHECK(a.baseEnergy == b.baseEnergy && a.energyScale == b.energyScale && a.angularScale == b.angularScale);
     CHECK(a.shockScale == b.shockScale && same(a.baseAngular, b.baseAngular) && a.branchedAtHours == b.branchedAtHours);
@@ -257,8 +257,11 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
-    drop(a.params.impactorSpin, -1, 1);  // the shock engine, and what each moment says about it
-    for (const Snapshot& s : a.moments) drop(s.state.engines, 0, 1);
+    drop(a.params.impactorSpin, -2, 1);  // the measured rock
+    if (version < 6) {
+        drop(a.params.impactorSpin, -1, 1);  // the shock engine, and what each moment says about it
+        for (const Snapshot& s : a.moments) drop(s.state.engines, 0, 1);
+    }
     if (version < 5) drop(a.turned[0], 0, 2);
     if (version < 4) {
         for (const Snapshot& s : a.moments) {
@@ -296,7 +299,7 @@ TEST("runs/files of every older version still open") {
     CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
     std::ifstream in(folder.file(), std::ios::binary);
     const std::string file((std::istreambuf_iterator<char>(in)), {});
-    for (const uint32_t version : {1u, 2u, 3u, 4u, 5u}) {
+    for (const uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u}) {
         std::ofstream(folder.file("old"), std::ios::binary) << olderFile(file, version, a);
         SavedRun b;
         CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
@@ -306,7 +309,8 @@ TEST("runs/files of every older version still open") {
         CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
-        CHECK(!b.params.shockEngine && b.moments[2].state.engines == ENGINE_USUAL);  // 5: from before there was another
+        CHECK(!b.params.measuredRock);  // 6: from before there was any
+        CHECK(b.params.shockEngine == (version >= 6) && b.moments[2].state.engines == (version < 6 ? ENGINE_USUAL : a.moments[2].state.engines));  // 5: from before there was another
         CHECK(b.turned[0] == (version < 5 ? 0 : a.turned[0]) && b.turned[1] == (version < 5 ? 0 : a.turned[1]));  // 4: from before the crust came along
         if (version >= 4) {
             CHECK(b.blasts.size() == 3 && b.blasts[1].peak == a.blasts[1].peak && b.moments[2].state.frontX == a.moments[2].state.frontX);

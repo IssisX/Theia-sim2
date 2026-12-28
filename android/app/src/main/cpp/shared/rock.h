@@ -78,7 +78,7 @@ EOS_FN RockState rockState(uint material, RockRow r, float rho, float u) {
     s.pressure = v.x * rho;
     s.tempK = 1000.0f * v.y;
     s.soundSpeed = v.z;
-    s.vapor = v.w;
+    s.vapor = clamp(v.w, 0.0f, 1.0f);
     s.perK = wide / max(1000.0f * (b.y - a.y), 1e-3f);
     return s;
 }
