@@ -15,6 +15,7 @@ layout(set = 1, binding = 9) uniform sampler2D rockGlowTex;
 layout(set = 1, binding = 10) uniform sampler2D ironShapeTex;
 layout(set = 1, binding = 11) uniform sampler2D ironGlowTex;
 layout(set = 1, binding = 12) uniform sampler2D frontTex;
+layout(set = 1, binding = 13) uniform sampler2D vaporTex;
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
 
@@ -179,6 +180,10 @@ void main() {
         vec4 balls = (fr.mode.y & LOOK_LIQUID) != 0u ? skinLayers() : ballLayers(at);
         color = balls.rgb;
         if (balls.a > 0.0) ballZ = fr.range.x / balls.a;
+        if (fr.vapor.x > 0.0) {
+            vec4 vapor = textureLod(vaporTex, at, 0.0);
+            color = color * vapor.a + vapor.rgb;
+        }
     }
     if (soft > 0.0) {
         vec4 scene = textureLod(sceneTex, at, 0.0);

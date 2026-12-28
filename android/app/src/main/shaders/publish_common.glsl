@@ -5,12 +5,13 @@ layout(std430, set = 0, binding = 8) readonly buffer RampBlock { vec4 ramp[]; };
 #include "look.glsl"
 #include "shock.glsl"
 #include "rain.glsl"
+#include "vapor.glsl"
 layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer KeyBlock { uint depthKey[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer IndexBlock { uint depthIndex[]; };
 
 // Draw lists: [0, n) hard balls of rock, [n, 2n) of iron when the core is a layer of its own, [2n, 3n) what may throw
-// a shadow, [3n, 5n) what shines in a shock, with how it moves, [5n, 6n) where rock lands.
+// a shadow, [3n, 5n) what shines in a shock, with how it moves, [5n, 6n) where rock lands. From 10 n on what is cloud.
 layout(std430, set = 0, binding = 4) writeonly buffer VisibleBlock { uint visible[]; };
 layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };  // an indexed indirect command each
 layout(std430, set = 0, binding = 6) buffer GroundBlock { int groundBin[]; };
@@ -85,6 +86,14 @@ void listLanding(uint i, vec3 d, vec3 rel) {
     if (dot(d, rel) < 0.5 * length(d) * length(rel)) visible[5u * fr.mode.z + atomicAdd(drawArgs[20], 6u) / 6u] = i;
 }
 
+// Queues what is part of the cloud, and how it moves against Earth.
+void listVapor(uint i, vec3 dv) {
+    uint n = atomicAdd(drawArgs[VAPOR_ARGS + 3u], 1u), k = VAPOR_LIST * fr.mode.z + 2u * n;
+    if ((n & 63u) == 0u) atomicAdd(drawArgs[VAPOR_ARGS], 1u);
+    visible[k] = i;
+    visible[k + 1u] = packMotion(dv);
+}
+
 // Queues what is in a shock front, wherever in a body it is, and how it moves against Earth.
 void listFront(uint i, vec3 rel, float z, vec3 dv, float loose, uint shown) {
     if (z < fr.range.x || frontLight(shown, loose) < 0.004) return;
@@ -147,7 +156,14 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
                          packSnorm2x16(octEncodeN(normal)));
     vec3 rel = p - fr.camPos.xyz;
     float z = dot(rel, fr.camForward.xyz);
-    if (fr.quality.y < 1.0) listBall(i, rel, z, rho, rim / 255.0, normal, (mat & 1u) != 0u);
+    float vapor = 0.0;
+    if (fr.vapor.x > 0.0) {
+        vapor = vaporShare(rho, a.x * 1e3);
+        if (max(vapor, loose * fr.vapor.z) > 0.004) listVapor(i, dv);
+        vapor *= fr.vapor.x;
+    }
+    // Drops turn into cloud one by one.
+    if (fr.quality.y < 1.0 && vapor < 0.25 + 0.5 * float(hashId(i) >> 24) / 255.0) listBall(i, rel, z, rho, rim / 255.0, normal, (mat & 1u) != 0u);
     bool gone = cutOpen() && aboveCut(p) > 0.0;  // with the half that is cut off
     if (landing && !gone) listLanding(i, d, rel);
     else if ((fr.shock.y > 0.0 || falling) && !gone) listFront(i, rel, z, dv, loose, shown);

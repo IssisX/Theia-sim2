@@ -1,0 +1,43 @@
+#version 460
+// The light of every cell: its own glow, and what the cloud and the planet let through of the sun.
+#include "particle.glsl"
+#include "vapor.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 1) readonly buffer CloudBlock { uvec2 cloud[]; };
+layout(std430, set = 1, binding = 2) writeonly buffer LitBlock { uvec2 lit[]; };
+
+const int WAYS = 7;
+const float SUNLIT = 0.10;  // of the light that falls on it, the cloud gives back
+
+void main() {
+    uint c = gl_GlobalInvocationID.x;
+    if (c >= VAPOR_CELLS * uint(VAPOR_BOXES)) return;
+    uvec2 own = cloud[c];
+    float dense = unpackHalf2x16(own.y).y;
+    if (dense <= 0.0) {
+        lit[c] = uvec2(0u);
+        return;
+    }
+    int k = int(c / VAPOR_CELLS);
+    ivec3 at = vaporAt(c % VAPOR_CELLS);
+    vec3 d = (vec3(at) + 0.5 - 0.5 * vec3(VAPOR_BOX)) * vaporCell(k);
+    // Toward the sun in longer and longer steps, always whole cells, so that neighbors see the same shifted by one.
+    float thick = 0.0, gone = 0.5, before = 0.0;
+    int box = k;
+    for (int j = 0; j < WAYS; ++j) {
+        gone += 1.0 + 0.5 * float(j);
+        vec3 p = d + fr.sun.xyz * (gone * vaporCell(k));
+        box = max(box, vaporBox(p, 0.5));
+        if (box >= VAPOR_BOXES) break;
+        ivec3 q = ivec3(floor(p / vaporCell(box) + 0.5 * vec3(VAPOR_BOX)));
+        thick += unpackHalf2x16(cloud[vaporIndex(box, clamp(q, ivec3(0), VAPOR_BOX - 1))].y).y * (gone - before) * vaporCell(k);
+        before = gone;
+    }
+    float along = -dot(d, fr.sun.xyz), past = length(d + fr.sun.xyz * along);
+    float shade = along > 0.0 ? smoothstep(0.93, 1.04, past / fr.planet.w) : 1.0;
+    float light = SUNLIT * (fr.light.x * shade * exp(-0.6 * thick) + fr.light.y);
+    vec3 sum = vec3(unpackHalf2x16(own.x), unpackHalf2x16(own.y).x);
+    // Next to a glow of its own the sun does not count.
+    sum += dense * light / (1.0 + 6.0 * (sum.r + sum.g) / dense) * vec3(1.0, 0.93, 0.86);
+    lit[c] = uvec2(packHalf2x16(sum.xy), packHalf2x16(vec2(sum.z, dense)));
+}

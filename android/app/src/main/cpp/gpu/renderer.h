@@ -8,6 +8,7 @@
 #include "gpu/device.h"
 #include "gpu/radix_sort.h"
 #include "gpu/sim.h"
+#include "gpu/vapor.h"
 #include "shared/render_types.h"
 
 namespace theia {
@@ -84,6 +85,7 @@ private:
     void drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool particles);
     void drawSkin(VkCommandBuffer cmd, const Slot& s, int layer);
     void drawFront(VkCommandBuffer cmd, const Slot& s, bool particles);
+    void drawVapor(VkCommandBuffer cmd, const Slot& s, bool particles);
 
     vk::Device& device_;
     const RadixSortPipelines& sortPipelines_;
@@ -105,6 +107,7 @@ private:
     VkDescriptorPool particlePool_ = VK_NULL_HANDLE, targetPool_ = VK_NULL_HANDLE;
     vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_, knots_;
     std::unique_ptr<RadixSort> depthSort_;
+    std::unique_ptr<Vapor> vapor_;
 
     vk::Image worlds_[4];  // paint and slopes of Earth, then of Theia
     uint32_t worldSeed_ = 0, worldSize_ = 0, wantedWorld_ = 0;  // size 0: none yet
@@ -121,6 +124,7 @@ private:
     vk::Image ballGlow_[2], skinShape_[3], skinGlow_[3];
     vk::Image scene_, depth_, normal_, bloom_[kBloomLevels];  // the soft volume, at most half the display size
     vk::Image front_;  // light of shock fronts, half of that
+    vk::Image cloud_;  // light of the vapor and how much of the rest it lets through, as large
     VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE, ldrSet_ = VK_NULL_HANDLE, skinSet_[3]{};
     VkDescriptorSet bloomSet_[kBloomLevels + 1]{};  // 0 samples the scene, k samples bloom level k - 1
 };

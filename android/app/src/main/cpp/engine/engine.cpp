@@ -33,6 +33,7 @@ constexpr uint32_t kTiers[] = {10000, 20000, 50000, 100000, 150000, 200000, 2500
 constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
+constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the light a cloud stops, see render_types.h
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
@@ -1415,6 +1416,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
     const bool flares = shocks || u.rain.x > 0;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
+    // Data views color every single particle.
+    if (vapor_ && mode_ != RunMode::Staged && viewMode_ == VIEW_THERMAL && u.quality.y < 1) u.vapor = {1.0f, kVaporDense, kVaporDust, float(shownTime())};
     int shell = 0;
     if (escapeFade_ > 0) {
         u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};
@@ -1494,6 +1497,7 @@ void Engine::setShockInside(bool on) { shockInside_ = on; }
 void Engine::setDebrisRain(bool on) { debrisRain_ = on; }
 void Engine::setWorlds(bool on) { worlds_ = on; }
 void Engine::setSunlight(bool on) { sunlight_ = on; }
+void Engine::setVapor(bool on) { vapor_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }

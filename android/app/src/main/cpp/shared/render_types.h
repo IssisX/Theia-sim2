@@ -60,6 +60,22 @@ namespace theia::gpu {
 #define LAMP_UNIT 1.0e6f        // units per light of one Earth radius squared
 #define LAMP_WEIGHT 1024.0f
 
+// Hot and thin matter is drawn as a cloud: summed in boxes of cells around Earth, each box twice as wide as the one inside
+// it, see vapor.glsl.
+#define VAPOR_BOXES 3
+#define VAPOR_SIDE 64            // cells in the plane of the orbits
+#define VAPOR_HIGH 40            // and across it
+#define VAPOR_CELL 0.083f        // of the finest box, in Earth radii
+#define VAPOR_WORDS 4u           // how dense it is and its light in three colors
+#define VAPOR_RINGS 32           // around Earth's axis, for how fast the cloud turns there
+#define VAPOR_RING 0.25f         // Earth radii
+#define VAPOR_HEAD (6u + 2u * VAPOR_RINGS)  // words before the cells: how far the cloud reaches, both ways along each axis,
+                                 // then for each ring how much is there and how fast it turns
+#define VAPOR_NOISE 64           // dots along each side of a block of swirls
+#define VAPOR_UNIT 65536.0f      // units per particle
+#define VAPOR_LIST 10u           // which of the lists in publish_common.glsl names its particles
+#define VAPOR_ARGS 45u           // where the size of the work stands behind the draw commands, then how many there are
+
 #define SHADOW_SIZE 1024
 #define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
 #define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
@@ -119,6 +135,8 @@ struct FrameUniforms {
     VEC4 phaseColor[5];
     VEC4 turned[2];               // before the start: where each planet's axis stands, sine and cosine of its turn
     VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, -
+    VEC4 vapor;                   // x: 1 = hot and thin matter is drawn as a cloud, y: how opaque that is, z: and the dust in
+                                  // what is cooler, w: time, for its swirls
     VEC4 world[2];                // Earth and Theia as they were built: radius, that of the core, spacing of the particles,
                                   // how far they have turned since the run began
     UVEC4 fitFrom[2];             // particles near the surface: first of the core, how many, first of the rock, how many

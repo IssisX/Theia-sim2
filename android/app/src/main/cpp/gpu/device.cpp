@@ -412,6 +412,36 @@ void Device::fillBox(VkCommandBuffer cmd, const Image& box, const Buffer& from, 
                VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, readers, VK_ACCESS_2_SHADER_READ_BIT);
 }
 
+Image Device::createBlock(uint32_t w, uint32_t h, uint32_t d, VkFormat format) {
+    Image im;
+    im.format = format;
+    im.width = w;
+    im.height = h;
+    im.depth = d;
+    VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ici.imageType = VK_IMAGE_TYPE_3D;
+    ici.format = im.format;
+    ici.extent = {w, h, d};
+    ici.mipLevels = ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    allocate(im, ici);
+    im.view = viewOf(im, VK_IMAGE_VIEW_TYPE_3D, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1});
+    return im;
+}
+
+void Device::fillBlock(VkCommandBuffer cmd, const Image& block, const Buffer& from, VkPipelineStageFlags2 readers) {
+    transition(cmd, block.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, readers, VK_ACCESS_2_SHADER_READ_BIT,
+               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageExtent = {block.width, block.height, block.depth};
+    vkCmdCopyBufferToImage(cmd, from.handle, block.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    transition(cmd, block.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, readers, VK_ACCESS_2_SHADER_READ_BIT);
+}
+
 void Device::destroy(Image& i) {
     if (i.view) vkDestroyImageView(device_, i.view, nullptr);
     if (i.handle) vkDestroyImage(device_, i.handle, nullptr);

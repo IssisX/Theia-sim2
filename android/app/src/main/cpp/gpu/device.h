@@ -34,7 +34,7 @@ struct Image {
     VkImageView view = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, depth = 1;
     uint32_t levels = 1;
 };
 
@@ -89,6 +89,10 @@ public:
     // each with its levels from fine to coarse. Shaders of `readers` can sample it then.
     Image createBox(uint32_t size, VkFormat format);
     void fillBox(VkCommandBuffer cmd, const Image& box, const Buffer& from, VkPipelineStageFlags2 readers);
+    // A block of dots, to be filled from a buffer again and again. `readers` have looked at the
+    // last filling and will look at this one.
+    Image createBlock(uint32_t w, uint32_t h, uint32_t d, VkFormat format);
+    void fillBlock(VkCommandBuffer cmd, const Image& block, const Buffer& from, VkPipelineStageFlags2 readers);
     void destroy(Image& i);
 
     VkDescriptorSetLayout createSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);

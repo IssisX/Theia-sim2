@@ -1,0 +1,51 @@
+#version 460
+// Once: swirls for the cloud that are finer than its cells, a block that repeats itself on every side. Red: soft lumps in
+// three sizes. Green, blue, alpha: round billows, each half as large as the one before.
+#include "render_types.h"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 2) writeonly buffer OutBlock { uint dots[]; };
+
+uvec3 mixed(uvec3 v) {  // pcg3d, Jarzynski and Olano 2020
+    v = v * 1664525u + 1013904223u;
+    v += v.yzx * v.zxy;
+    v ^= v >> 16u;
+    v += v.yzx * v.zxy;
+    return v;
+}
+vec3 random(ivec3 cell, int cells, uint seed) {
+    uvec3 c = uvec3((cell + cells) % cells) + uvec3(seed * 131u, seed * 17u, seed);
+    return vec3(mixed(c) >> 8) / 16777215.0;
+}
+float slope(ivec3 cell, vec3 to, int cells, uint seed) { return dot(random(cell, cells, seed) * 2.0 - 1.0, to); }
+float lumps(vec3 p, int cells, uint seed) {
+    p *= float(cells);
+    ivec3 i = ivec3(floor(p)), e = ivec3(0, 1, 0);
+    vec3 f = p - vec3(i), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float sum[2];
+    for (int z = 0; z < 2; ++z) {
+        float a = mix(slope(i + ivec3(0, 0, z), f - vec3(0, 0, z), cells, seed), slope(i + ivec3(1, 0, z), f - vec3(1, 0, z), cells, seed), u.x);
+        float b = mix(slope(i + ivec3(0, 1, z), f - vec3(0, 1, z), cells, seed), slope(i + ivec3(1, 1, z), f - vec3(1, 1, z), cells, seed), u.x);
+        sum[z] = mix(a, b, u.y);
+    }
+    return mix(sum[0], sum[1], u.z);
+}
+float billows(vec3 p, int cells, uint seed) {
+    p *= float(cells);
+    ivec3 i = ivec3(floor(p));
+    float near = 4.0;
+    for (int k = 0; k < 27; ++k) {
+        ivec3 c = i + ivec3(k % 3, (k / 3) % 3, k / 9) - 1;
+        vec3 to = vec3(c) + random(c, cells, seed) - p;
+        near = min(near, dot(to, to));
+    }
+    return 1.0 - min(sqrt(near), 1.0);
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    const uint N = uint(VAPOR_NOISE);
+    if (i >= N * N * N) return;
+    vec3 p = (vec3(i % N, (i / N) % N, i / (N * N)) + 0.5) / float(N);
+    float soft = 0.5 + 0.95 * (0.57 * lumps(p, 3, 1u) + 0.29 * lumps(p, 6, 2u) + 0.14 * lumps(p, 12, 3u)) / 0.57;
+    dots[i] = packUnorm4x8(vec4(soft, billows(p, 4, 4u), billows(p, 8, 5u), billows(p, 16, 6u)));
+}
