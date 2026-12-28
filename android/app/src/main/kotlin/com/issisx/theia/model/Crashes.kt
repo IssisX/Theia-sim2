@@ -65,6 +65,15 @@ private val MEASURED = listOf(
     Measured(0.45f, 34f, 45f, 0.97f, 1.05f, 55f),
 )
 
+/** The same with real rock, which leaves less in orbit after a steep hit. */
+private val MEASURED_REAL = listOf(
+    Measured(0.10f, 45f, 46f, 1.03f, 1.08f, 46f),
+    Measured(0.13f, 44f, 46f, 0.97f, 1.07f, 52f),
+    Measured(0.18f, 39f, 46f, 0.97f, 1.05f, 52f),
+    Measured(0.25f, 38f, 45f, 0.97f, 1.05f, 55f),
+    Measured(0.45f, 34f, 45f, 0.97f, 1.05f, 50f),
+)
+
 /** From this mass on the crashes that were tried left a Moon's mass with any spin and any share of iron. */
 private const val HEAVY = 0.25f
 
@@ -84,10 +93,11 @@ fun noRangeBecause(params: ImpactParams): String? = when {
 /** The Moon range for a Theia as heavy as in [params], or null if there is none. Outside of it nothing is claimed. */
 fun moonZone(params: ImpactParams): MoonZone? {
     if (noRangeBecause(params) != null) return null
-    val mass = params.massRatio.coerceAtMost(MEASURED.last().mass)
-    val next = MEASURED.indexOfFirst { it.mass >= mass }
-    val b = MEASURED[next]
-    val a = MEASURED[(next - 1).coerceAtLeast(0)]
+    val measured = if (params.realRock) MEASURED_REAL else MEASURED
+    val mass = params.massRatio.coerceAtMost(measured.last().mass)
+    val next = measured.indexOfFirst { it.mass >= mass }
+    val b = measured[next]
+    val a = measured[(next - 1).coerceAtLeast(0)]
     val share = if (a === b) 1f else (mass - a.mass) / (b.mass - a.mass)
     fun between(value: (Measured) -> Float) = value(a) + (value(b) - value(a)) * share
     return MoonZone(between { it.angle }..between { it.toAngle }, between { it.speed }..between { it.toSpeed }, between { it.graze })
