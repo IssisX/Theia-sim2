@@ -364,15 +364,16 @@ void SceneWatch::track(double time, const Analysis& a, const Vec3f& shockCenter,
             const Clump* left = x ? x : y;
             if (quietly || !have_ || !left) continue;
             if (!hole && p.apart < 1.6 * (mx.radius + my.radius) && !p.touching) collide(lighter);
-            if (hole && p.closing < 0 && p.apart < tide) ready_.push_back({ImpactEvent::Type::Flyby, time, 0, lighter / units::kLunarMass, toFloat(left->pos)});
+            if (hole && p.closing < 0 && p.apart < tide) ready_.push_back({ImpactEvent::Type::Flyby, time, 0, lighter / units::kLunarMass, p.at});
             continue;
         }
         const Vec3d way = y->pos - x->pos;
         const double apart = length(way), closing = dot(way, y->vel - x->vel), was = std::exchange(p.closing, closing);
         const double before = std::exchange(p.apart, apart);
+        p.at = toFloat((hole == &mx ? y : x)->pos);
         if (hole) {
             if (!quietly && was < 0 && closing >= 0 && std::min(apart, before) < tide)
-                ready_.push_back({ImpactEvent::Type::Flyby, std::lerp(lastTime_, time, was / (was - closing)), 0, lighter / units::kLunarMass, toFloat((hole == &mx ? y : x)->pos)});
+                ready_.push_back({ImpactEvent::Type::Flyby, std::lerp(lastTime_, time, was / (was - closing)), 0, lighter / units::kLunarMass, p.at});
         } else {
             const bool touches = apart < kTouching * (x->radius + y->radius);
             if (touches && !p.touching) collide(lighter);

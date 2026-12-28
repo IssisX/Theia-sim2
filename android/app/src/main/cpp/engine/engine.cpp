@@ -104,6 +104,16 @@ Clump inEarths(Clump c, const units::Unit& u) {
     return c;
 }
 
+// What a body has at its fastest when it falls past a black hole. All in all that is next to nothing, for the hole pulls it
+// in as deep. But it is what a step can get wrong.
+double energyAtPlay(const Staging& s) {
+    const Meeting& m = s.forecast.first;
+    if (m.a < 0) return 0;
+    const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
+    if (a.type != BodyType::Hole && b.type != BodyType::Hole) return 0;
+    return 0.5 * (a.type == BodyType::Hole ? b.mass : a.mass) * m.speed * m.speed;
+}
+
 // What a run is measured against: the angular momentum that there is to get wrong, and about what a usual impact of its
 // bodies peaks at, in heat per time.
 struct Measure { double spin, power; };
@@ -680,7 +690,7 @@ void Engine::collect(Slot& s) {
     liveTime_ = clockOf(st) - st.cycleTime - (s.ready ? st.lastCycle : 0.0f) + double(cyclesDone_ - s.cyclesDone) * cycleTime();
     if (s.launched) {
         baseEnergy_ = totalEnergy(st);
-        energyScale_ = std::max(std::abs(baseEnergy_), 0.1 * std::abs(double(st.potential)));
+        energyScale_ = std::max({std::abs(baseEnergy_), 0.1 * std::abs(double(st.potential)), energyAtPlay(builder_.staging())});
         baseAngular_ = angularMomentum(st);
         angularScale_ = std::max(angularScale_, length(baseAngular_));
     }

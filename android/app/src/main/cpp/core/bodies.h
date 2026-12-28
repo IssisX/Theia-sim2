@@ -72,6 +72,7 @@ private:
         uint32_t a, b;                  // ids
         double apart = 0, closing = 0;  // the latter: way times speed, below 0 while they come closer
         bool touching = false, lost = false;
+        Vec3f at{};                     // beside a black hole: where the other one was last
     };
     void track(double time, const Analysis& a, const Vec3f& shockCenter, bool quietly);
     std::vector<Pair> pairs_;
