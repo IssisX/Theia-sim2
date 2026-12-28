@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include "core/rock.h"
 #include "core/scenario.h"
 #include "core/units.h"
 
@@ -66,10 +67,12 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     lists_ = device.createCompute("sim_lists.comp", layout_);
     fit_ = device.createCompute("sim_fit.comp", layout_);
     density_ = device.createCompute("sim_density.comp", layout_);
+    densityRock_ = device.createCompute("sim_density_rock.comp", layout_);
     gravity_ = device.createCompute("sim_gravity.comp", layout_);
     hydro_ = device.createCompute("sim_hydro.comp", layout_);
     hydroShock_ = device.createCompute("sim_hydro_shock.comp", layout_);
     kick_ = device.createCompute("sim_kick.comp", layout_);
+    kickRock_ = device.createCompute("sim_kick_rock.comp", layout_);
     diag_ = device.createCompute("sim_diag.comp", layout_);
     advance_ = device.createCompute("sim_advance.comp", layout_);
     front_ = device.createCompute("sim_front.comp", layout_);
@@ -80,8 +83,8 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
 
 GpuSim::~GpuSim() {
     release();
-    for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, gravity_,
-                         hydro_, hydroShock_, kick_, diag_, advance_, front_, snapshot_, launch_, path_})
+    for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, gravity_,
+                         hydro_, hydroShock_, kick_, kickRock_, diag_, advance_, front_, snapshot_, launch_, path_})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
     vkDestroyDescriptorSetLayout(device_.handle(), setLayout_, nullptr);
@@ -176,9 +179,10 @@ void GpuSim::configure(const SimSettings& s) {
                                       vk::Memory::Device);
         leafLists_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * TREE_ARITY * LEAF_ROWS * 16, kStorage | kCopy,
                                           vk::Memory::Device);
-        cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4, kStorage, vk::Memory::Upload);
+        cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4 + kRockTableVec4s * 16, kStorage, vk::Memory::Upload);
         for (int k = 0; k < 2; ++k)
             std::memcpy(cold_.as<float>() + k * COLD_SAMPLES, materials().cold[size_t(k)].data(), COLD_SAMPLES * 4);
+        std::memcpy(cold_.as<float>() + 2 * COLD_SAMPLES, rockTable(), kRockTableVec4s * 16);
         snapData_ = device_.createBuffer(VkDeviceSize(n) * SNAPSHOT_WORDS * 4 * SNAPSHOT_SLOTS, kStorage,
                                          vk::Memory::Readback);
         snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
@@ -539,7 +543,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
         case Pass::Search:
         case Pass::Density:
             push.a = s.pass == Pass::Search;
-            dispatch(cmd, density_, last && s.pass == Pass::Density ? withWalkers(s.count) : s.count, push);
+            dispatch(cmd, settings_.measuredRock ? densityRock_ : density_, last && s.pass == Pass::Density ? withWalkers(s.count) : s.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Reach:
@@ -567,7 +571,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Kick:
-            dispatch(cmd, kick_, n, push);
+            dispatch(cmd, settings_.measuredRock ? kickRock_ : kick_, n, push);
             vk::computeBarrier(cmd);
             break;
         case Pass::Clock:

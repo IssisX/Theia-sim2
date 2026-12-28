@@ -102,6 +102,7 @@ public:
         s.totalMass = p.totalMass;
         s.coolingBoost = p.coolingBoost;
         s.shockEngine = p.shockEngine;
+        s.measuredRock = p.measuredRock;
         s.snapshotInterval = snapshotInterval;
         theia::ScenarioBuilder builder;
         staging = builder.stage(params);

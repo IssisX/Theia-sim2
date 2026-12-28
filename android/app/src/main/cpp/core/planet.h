@@ -10,11 +10,13 @@ namespace theia {
 struct ProfileSample {
     double r, m, rho, tempK, pressure;
     int material;
+    double u = 0;  // of measured rock
 };
 
 struct PlanetProfile {
     std::vector<ProfileSample> samples;  // center to surface
     double mass = 0, radius = 0, coreRadius = 0, coreMass = 0, centralPressure = 0;
+    bool measuredRock = false;  // shared/rock.h instead of eos.h
 };
 
 constexpr double kSmoothing = 1.25;  // smoothing length in particle spacings: ~65 neighbors
@@ -31,7 +33,7 @@ struct ParticleInit {
 };
 
 // Solves dP/dr = -rho G m / r^2 for an iron core of mass fraction `coreFraction` under a silicate mantle.
-PlanetProfile solveProfile(double mass, double coreFraction);
+PlanetProfile solveProfile(double mass, double coreFraction, bool measuredRock = false);
 
 // Places exactly `count` equal-mass particles on spherical shells that follow the profile
 // (after Kegerreis et al. 2019), with deterministic per-shell rotations drawn from `seed`.

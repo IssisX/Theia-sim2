@@ -85,11 +85,12 @@ ImpactParams sanitized(ImpactParams p) {
 
 const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
     const ImpactParams p = sanitized(raw);
-    const bool bodies = p.massRatio != builtRatio_ || p.coreFraction != builtCore_ || p.totalMass != builtMass_;
+    const bool bodies = p.massRatio != builtRatio_ || p.coreFraction != builtCore_ || p.totalMass != builtMass_ ||
+                        p.measuredRock != builtMeasured_;
     const bool placement = bodies || p.seed != builtSeed_ || p.particleCount != builtCount_;
     if (bodies) {
-        target_ = solveProfile(double(p.totalMass) * (1.0 - p.massRatio), p.coreFraction);
-        impactor_ = solveProfile(double(p.totalMass) * p.massRatio, p.coreFraction);
+        target_ = solveProfile(double(p.totalMass) * (1.0 - p.massRatio), p.coreFraction, p.measuredRock);
+        impactor_ = solveProfile(double(p.totalMass) * p.massRatio, p.coreFraction, p.measuredRock);
     }
     if (placement) {
         const uint32_t n2 = uint32_t(std::lround(double(p.particleCount) * p.massRatio));
@@ -98,6 +99,7 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
         builtRatio_ = p.massRatio;
         builtCore_ = p.coreFraction;
         builtMass_ = p.totalMass;
+        builtMeasured_ = p.measuredRock;
         builtSeed_ = p.seed;
         builtCount_ = p.particleCount;
         ++placement_;
