@@ -1,4 +1,5 @@
 // The engine as the app drives it: launch, recording, replay, branching, slingshot and windows.
+#include <bit>
 #include <filesystem>
 
 #include "core/snapshot.h"
@@ -1883,5 +1884,32 @@ TEST("engine/debris rain burns where rock comes down, only when it is on, and no
         else falling += !samePicture(dry, rain);
     }
     CHECK(falling == 3);
+
+    // Gas falls without a flame: the same crash with all that flies boiled and on its way down, seen as a cloud and as balls.
+    SavedRun run = throughFile(r);
+    auto half = [](float x) {
+        const uint32_t b = std::bit_cast<uint32_t>(x);
+        return std::abs(x) < 1e-4f ? 0u : (((b & 0x7FFFFFFFu) >> 13) - (112u << 10)) | (b >> 31 << 15);
+    };
+    for (Snapshot& m : run.moments)
+        for (const Clump& c : m.clumps) {
+            if (c.kind != ClumpKind::Earth) continue;
+            for (uint32_t* w = m.words.get(); w < m.words.get() + size_t(kParticles) * SNAPSHOT_WORDS; w += SNAPSHOT_WORDS) {
+                w[4] &= 0xFFFFu;  // no landings
+                if (halfToFloat(w[4]) > 0.03f) continue;
+                const Vec3f v = toFloat(c.vel) - normalize(decodePosition(w[0], w[1]) - toFloat(c.pos)) * 1.4f;
+                w[2] = half(v.x) | half(v.y) << 16;
+                w[3] = half(v.z) | half(0.5f) << 16;
+            }
+        }
+    open(r, run);
+    e.post([](Engine& g) { g.scrubTo(2.2); });
+    for (bool cloud : {false, true}) {
+        e.post([=](Engine& g) { g.setVapor(cloud); });
+        r.frames(400);
+        const auto dry = shows(false), rain = shows(true);
+        std::printf("    boiled, as %s: light %.3f without, %.3f with\n", cloud ? "a cloud" : "balls", light(dry), light(rain));
+        CHECK(samePicture(dry, rain) == cloud);
+    }
     r.done();
 }
