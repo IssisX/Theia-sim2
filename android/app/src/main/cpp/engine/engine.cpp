@@ -1381,9 +1381,18 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
             dazzle += frontStrength(b.power) * std::min(age / 0.03, 1.0) * std::exp(-age / kDazzled);
     u.shock = {shocks ? 1.0f : 0.0f, hit && shockInside_ ? 0.9f : shocks ? 9.0f : 0.0f, 0.02f,
                shocks ? float(1.0 / (1.0 + 1.5 * dazzle)) : 1.0f};
+    // What the first blast threw up comes down again. By then the eye is used to the dark, and the sun has gone round.
     const float ground = float(camera_.flight());
-    if (u.quality.y < 1 && (ground > 0 || shocks))
-        u.lamps = {shocks ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
+    const double after = hit ? shownTime() - blasts_.front().time : 0;
+    const float rain = debrisRain_ ? float(smoothstep(0.3, 0.8, after)) : 0.0f, night = debrisRain_ ? float(smoothstep(0.3, 1.6, after)) * (1 - ground) : 0.0f;
+    if (u.quality.y < 1 && (ground > 0 || shocks || rain > 0))
+        u.lamps = {shocks || rain > 0 ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
+    u.lamps.z = rain;
+    u.lamps.w = night;
+    if (night > 0) {
+        const Vec3f low = normalize(m.right * -0.86f + m.up * 0.38f - m.forward * 0.20f), now = normalize(lerp(sun, low, night));
+        u.sun = {now.x, now.y, now.z, u.sun.w};
+    }
     int shell = 0;
     if (escapeFade_ > 0) {
         u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};
@@ -1440,6 +1449,7 @@ void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f
 void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
 void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setShockInside(bool on) { shockInside_ = on; }
+void Engine::setDebrisRain(bool on) { debrisRain_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }

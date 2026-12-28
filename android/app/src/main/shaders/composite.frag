@@ -74,7 +74,7 @@ Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D d
     vec3 glow = textureLod(glows, at, 0.0).rgb / s.w;
     vec3 n = normalize(vec3(s.yz / s.w / (2.6 * ballRadius(0.0, false)), 1.0));
     vec3 sun = vec3(dot(fr.sun.xyz, fr.camRight.xyz), dot(fr.sun.xyz, fr.camUp.xyz), -dot(fr.sun.xyz, fr.camForward.xyz));
-    float lit = max(dot(n, sun), 0.0), even = 0.18;
+    float lit = max(dot(n, sun), 0.0), even = 0.18 * nightLight();
     if (skin > 0.5) l.z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
     if (grounded()) {
         vec3 ray = viewRay(vUv * 2.0 - 1.0);
@@ -124,7 +124,7 @@ void main() {
     float soft = fr.quality.y;  // 0 = only balls, 1 = only glow
     at = vUv;
     vec3 front = vec3(0.0);
-    if (fr.shock.y > 0.0) {
+    if (frontsDrawn()) {
         front = textureLod(frontTex, vUv, 0.0).rgb;
         vec2 e = 4.0 * fr.target.zw;
         vec2 slope = vec2(textureLod(frontTex, vUv + vec2(e.x, 0.0), 0.0).a - textureLod(frontTex, vUv - vec2(e.x, 0.0), 0.0).a,
@@ -154,7 +154,7 @@ void main() {
         color = mix(color, litVolume(scene, ray, cosView), soft * (1.0 - through));
     }
     color = color * fr.shock.w + front;
-    if (fr.quality.z > 0.0 || fr.shock.y > 0.0) color += textureLod(bloomTex, vUv, 0.0).rgb * fr.output_.w;
+    if (fr.quality.z > 0.0 || frontsDrawn()) color += textureLod(bloomTex, vUv, 0.0).rgb * fr.output_.w;
     for (int k = 0; k < MAX_SHELLS; ++k) {
         float rim = fr.shellColor[k].w;
         if (rim <= 0.0) continue;

@@ -4,23 +4,11 @@
 #include "particle.glsl"
 #include "balls.glsl"
 #include "blast.glsl"
+#include "noise.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
-
-float hash(vec3 p) {
-    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return fract((p.x + p.y) * p.z);
-}
-float noise(vec3 p) {
-    vec3 i = floor(p), f = p - i;
-    f = f * f * (3.0 - 2.0 * f);
-    vec2 e = vec2(0.0, 1.0);
-    return mix(mix(mix(hash(i), hash(i + e.yxx), f.x), mix(hash(i + e.xyx), hash(i + e.yyx), f.x), f.y),
-               mix(mix(hash(i + e.xxy), hash(i + e.yxy), f.x), mix(hash(i + e.xyy), hash(i + e.yyy), f.x), f.y), f.z);
-}
 
 const int STEPS = 14;
 

@@ -65,6 +65,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   first touch and the hot vapor between the drops are thinner than a particle, so these two are drawn. Place, moment,
   direction and strength come from the power that the solver finds in the fronts. A long run thins out its recording, but
   not around a hit.
+- **Debris rain:** rock that an impact threw up and that comes back burns on its way down, the brighter the faster it
+  falls, and lands as a fireball that lights the ground around it and drives a ring of vapor over it. Which rock falls, how
+  fast and when it lands is the simulation's own; the thin vapor it burns in is not simulated, and the fireball is smaller
+  than a particle, so these are drawn. While rock rains the sun stands lower, so that the glow lights the scene.
 - **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
   Best together with "Cut open". The Look page has a box to tick for each of these, for sound and for vibration.
 - **Sound and vibration:** the app makes the sound itself from what the solver measures, nothing of it is recorded. A hit
@@ -147,7 +151,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 104 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
+| 106 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
 | 99 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |

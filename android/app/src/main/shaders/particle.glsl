@@ -26,6 +26,9 @@ bool cutOpen() { return (fr.mode.y & LOOK_CUT) != 0u; }
 float aboveCut(vec3 p) { return p.z - fr.planet.z; }
 
 bool grounded() { return fr.groundLook.y > 0.0; }
+// Shocks, or rock that falls back, are in a picture of their own.
+bool frontsDrawn() { return fr.shock.y > 0.0 || fr.lamps.z > 0.0; }
+float nightLight() { return 1.0 - 0.7 * fr.lamps.w; }  // what is left of the light that comes from everywhere
 // On the ground the balls of a body lie flat in its surface, `flat_` times thinner than wide, and a little wider.
 float plateSize(float r, float flat_) { return r * mix(1.0, 1.2, min(flat_ - 1.0, 1.0)); }
 

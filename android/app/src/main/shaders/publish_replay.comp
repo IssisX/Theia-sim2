@@ -55,7 +55,7 @@ void main() {
     uint clump = (t < 0.5 ? snapA[o + 5u] : snapB[o + 5u]) >> 24;
     // The later moment knows the front that comes through in between, the earlier one what went before it.
     vec2 front = frontOf(snapB[o + 4u], SHOWN_FRONTS_B, (t - 1.0) * dt);
-    if (front.x < FRONT_LAG - FRONT_RISE) front = frontOf(snapA[o + 4u], SHOWN_FRONTS_A, t * dt);
+    if (front.x < frontLag(p, rho, mix(sa.z, sb.z, t), front.y) - FRONT_RISE) front = frontOf(snapA[o + 4u], SHOWN_FRONTS_A, t * dt);
     publish(i, p, h, v.xyz, rho, tempK, front, mat, phaseOf(m, rho, uth, tempK, pressure), clump, n, mix(sa.z, sb.z, t),
             1.0);
 }

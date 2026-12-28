@@ -92,6 +92,7 @@ struct FrameUniforms {
                         // y: how fast rock swallows the light of a front, per Earth radius (0 = fronts are not drawn)
                         // z: how far they bend the picture behind them, w: light left for all that is not in a shock
     VEC4 lamps;         // hot matter and shocks light what is near them: x: how much (0 = not at all), y: most lamps
+                        // z: how much falling rock burns and flashes where it lands, w: how dark the night side is
     VEC4 shell[MAX_SHELLS];       // center, radius
     VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused). Negative: a blast, strength and axis instead of rgb
     VEC4 flash[2];                // of each blast

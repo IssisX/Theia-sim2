@@ -43,7 +43,7 @@ void main() {
     float gap = mix(1.0, smoothstep(-0.25, 0.85, dot(n, vBody.xyz)), 0.72 * vBody.w);
     float lit = max(dot(n, sun), 0.0) * mix(1.0, smoothstep(-0.25, 0.45, dot(vBody.xyz, sun)), vBody.w);
     gap *= mix(1.0, 0.62 + 0.42 * max(vBody.z, 0.0), vBody.w);  // rounds the body as a whole
-    float even = 0.22, open_ = 1.0;
+    float even = 0.22 * nightLight(), open_ = 1.0;
     if (grounded()) {
         if (lit > 0.0) open_ = sunAt(fr.camPos.xyz + fr.camRight.xyz * at.x + fr.camUp.xyz * at.y - fr.camForward.xyz * at.z);
         even *= fr.groundLook.z;

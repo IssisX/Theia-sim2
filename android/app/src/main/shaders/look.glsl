@@ -10,7 +10,7 @@ struct Look {
     uint shock;  // see packShown()
     uint material, clump;
     float crust;  // -1 the darkest, 0 plain matter, 1 a seam, see core/crust.h
-    bool iron, escaping;
+    bool iron, escaping, rain;  // rain: its shock comes from falling back to Earth
 };
 Look unpackLook(RenderParticle p) {
     vec2 a = unpackHalf2x16(p.attr.x);
@@ -24,6 +24,7 @@ Look unpackLook(RenderParticle p) {
     l.crust = (float(p.attr.z >> 24) - 128.0) / 127.0;
     l.iron = (p.attr.z & 1u) != 0u;
     l.escaping = (p.attr.z & (1u << 13)) != 0u;
+    l.rain = (p.attr.z & (1u << 14)) != 0u;
     return l;
 }
 
