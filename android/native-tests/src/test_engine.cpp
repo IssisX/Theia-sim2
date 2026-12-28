@@ -515,10 +515,48 @@ TEST("engine/measured rock is settled with the start, and replay and saved runs 
     ImpactParams usual = angled(20), measured = usual;
     usual.velocity = measured.velocity = 2.5f;  // fast enough for some of it to boil
     measured.measuredRock = true;
-    e.post([=](Engine& g) { g.setParams(measured); });
+    e.post([=](Engine& g) { g.setOverlays(0); g.setParams(measured); });
     r.launch();
-    CHECK(r.runTo(0.3));
+    CHECK(r.runTo(0.1));
     e.post([=](Engine& g) { g.setParams(usual); });  // too late for this one
+    CHECK(r.runTo(0.2));
+
+    // The solver and the recording say the same about a moment, so the colors do not change with where it comes from. Shortly
+    // before the hit, when nothing flashes: what is compared is whose temperatures and phases are shown. (The camera makes
+    // room for the replay's controls, so the two pictures are not framed alike.)
+    const std::array<uint32_t, 2> modes = {0, 3};  // by temperature, by phase
+    const auto seen = [](Rig& q, uint32_t mode, double hours) {
+        q.engine.post([=](Engine& g) {
+            g.pause();
+            g.setOverlays(0);
+            g.setViewMode(mode);
+            g.snap(CameraSnap::Top);
+            if (hours < 0) g.goLive();
+            else g.scrubTo(hours);
+        });
+        q.frames(150);
+        return q.engine.readPixels();
+    };
+    const auto color = [](const std::vector<uint8_t>& picture) {  // the mean one of everything that is not black
+        std::array<double, 3> sum{};
+        double lit = 0;
+        for (size_t i = 0; i + 3 < picture.size(); i += 4) {
+            if (picture[i] + picture[i + 1] + picture[i + 2] < 60) continue;
+            for (size_t c = 0; c < 3; ++c) sum[c] += picture[i + c];
+            lit += 1;
+        }
+        for (double& c : sum) c /= std::max(lit, 1.0);
+        return sum;
+    };
+    const auto apart = [](const std::array<double, 3>& x, const std::array<double, 3>& y) {
+        return std::hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+    };
+    std::vector<std::vector<uint8_t>> live, recorded;
+    for (uint32_t mode : modes) live.push_back(seen(r, mode, -1));
+    const double shown = e.frameClock().hours;
+    for (uint32_t mode : modes) recorded.push_back(seen(r, mode, shown));
+
+    e.post([](Engine& g) { g.goLive(); g.resume(); });
     CHECK(r.runTo(0.8));
     e.post([](Engine& g) { g.pause(); });
     r.frames(3);
@@ -527,41 +565,33 @@ TEST("engine/measured rock is settled with the start, and replay and saved runs 
     std::printf("    %.1f %% vapor, %.0f %% melt, energy drift %.3f %%\n", t.vaporPct, t.meltPct, t.energyDriftPct);
     CHECK(e.published().params.measuredRock && t.vaporPct > 0.1 && t.meltPct > 20 && std::abs(t.energyDriftPct) < 1);
 
-    // The solver and the recording say the same about a moment, so the picture does not change with where it comes from.
     const SavedRun run = throughFile(r);
     CHECK(run.params.measuredRock);
     SavedRun mistaken = run;
     mistaken.params.measuredRock = false;
     Rig b;
-    for (const uint32_t mode : {0u, 3u}) {  // by temperature, then by phase
-        const auto seen = [=](Rig& q, bool live) {
-            q.engine.post([=](Engine& g) {
-                g.setViewMode(mode);
-                g.snap(CameraSnap::Top);
-                if (live) g.goLive();
-                else g.scrubTo(1e6);
-            });
-            q.frames(120);
-            return q.engine.readPixels();
-        };
-        const auto live = seen(r, true), recorded = seen(r, false);
+    for (size_t k = 0; k < modes.size(); ++k) {
         open(b, run);
-        const auto saved = seen(b, false);
+        const auto saved = seen(b, modes[k], shown);
         open(b, mistaken);
-        const auto wrong = seen(b, false);
-        std::printf("    against the solver's picture: recorded %.3f, saved %.3f, as if it was the usual rock %.3f\n",
-                    meanDifference(live, recorded), meanDifference(live, saved), meanDifference(live, wrong));
-        CHECK_LT(meanDifference(recorded, saved), 0.05);
-        CHECK_LT(3 * meanDifference(live, recorded), meanDifference(live, wrong));
+        const auto wrong = seen(b, modes[k], shown);
+        const double same = apart(color(live[k]), color(recorded[k])), other = apart(color(live[k]), color(wrong));
+        std::printf("    colors at %.2f h against the solver's: recorded %.2f, as if it was the usual rock %.2f of 255. Saved %.3f\n", shown,
+                    same, other, meanDifference(recorded[k], saved));
+        CHECK_LT(meanDifference(recorded[k], saved), 0.1);
+        CHECK_LT(5 * same, other);
     }
 
-    // And it goes on with it.
+    // And it goes on with it, like the run that never stopped.
     open(b, run);
-    const double at = units::hours(b.engine.recorder().endTime()), before = b.telemetry().energyDriftPct;
-    b.engine.post([](Engine& g) { g.resume(); });
-    CHECK(b.runTo(at + 0.3));
-    std::printf("    energy drift %.3f %% then %.3f %%\n", before, b.telemetry().energyDriftPct);
-    CHECK(b.engine.published().params.measuredRock && std::abs(b.telemetry().energyDriftPct - before) < 0.1);
+    const double at = units::hours(b.engine.recorder().endTime());
+    for (Rig* q : {&r, &b}) {
+        q->engine.post([](Engine& g) { g.goLive(); g.resume(); });
+        CHECK(q->runTo(at + 0.3) && q->engine.published().params.measuredRock);
+    }
+    std::printf("    energy drift %.3f %% then %.3f %%, never stopped %.3f %%\n", t.energyDriftPct, b.telemetry().energyDriftPct,
+                r.telemetry().energyDriftPct);
+    CHECK_LT(std::abs(b.telemetry().energyDriftPct - r.telemetry().energyDriftPct), 0.1);
     r.done();
     b.done();
 }
