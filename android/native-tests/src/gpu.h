@@ -78,6 +78,13 @@ struct Particles {
     std::vector<Meta> meta;
 };
 
+// A way to calculate a crash.
+struct Way {
+    bool shockEngine = false, measuredRock = false;
+    const char* name() const { return shockEngine ? measuredRock ? "shock engine, measured rock" : "shock engine" : measuredRock ? "measured rock" : "usual"; }
+};
+inline constexpr Way kUsual{}, kShockEngine{true, false}, kMeasuredRock{false, true}, kBoth{true, true};
+
 // A launched impact built exactly as the app builds it: stage, upload, settle, launch.
 class Sim {
 public:
@@ -86,9 +93,10 @@ public:
     theia::GpuSim sim;
     theia::vk::Buffer upload;
 
-    static theia::ImpactParams defaults(uint32_t particles, bool shockEngine = false) {
+    static theia::ImpactParams defaults(uint32_t particles, Way way = {}) {
         theia::ImpactParams p;
-        p.shockEngine = shockEngine;
+        p.shockEngine = way.shockEngine;
+        p.measuredRock = way.measuredRock;
         p.angleDeg = 45.0f;
         p.velocity = 1.05f;
         p.particleCount = particles;
@@ -102,6 +110,7 @@ public:
         s.totalMass = p.totalMass;
         s.coolingBoost = p.coolingBoost;
         s.shockEngine = p.shockEngine;
+        s.measuredRock = p.measuredRock;
         s.snapshotInterval = snapshotInterval;
         theia::ScenarioBuilder builder;
         staging = builder.stage(params);

@@ -59,7 +59,7 @@ struct Analysis {
 class ClumpFinder {
 public:
     // `material` and `mass` describe the particles once per run.
-    void reset(std::span<const uint32_t> material, float particleMass);
+    void reset(std::span<const uint32_t> material, float particleMass, bool measuredRock = false);
     void analyze(const ParticleFrame& f, Analysis& out);
     // Continues from an earlier snapshot, so clump identities survive a branch.
     void restore(std::span<const uint8_t> membership, std::span<const Clump> clumps);
@@ -70,6 +70,7 @@ private:
 
     std::vector<uint32_t> material_;
     float mass_ = 0;
+    bool measuredRock_ = false;
     bool separated_ = true;               // impactor has not touched the target yet
     bool incoming_ = true;                // and has not missed it either
     struct Cell {
@@ -119,6 +120,6 @@ private:
     ImpactEvent pending_;
 };
 
-float particleTempK(uint32_t material, float rho, float u);
+float particleTempK(uint32_t material, float rho, float u, bool measuredRock);
 
 }  // namespace theia

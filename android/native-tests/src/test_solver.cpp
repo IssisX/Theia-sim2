@@ -84,9 +84,9 @@ void checkSame(const test::Particles& a, const test::Particles& b) {
 // One impact serves both the force comparison and the conservation budget. It takes this many particles
 // for some lists to run over once matter has spread out, which must cost time and nothing else.
 TEST("solver/conservation and brute force through a 45 degree impact") {
-    for (const bool shockEngine : {false, true}) {
-        std::printf("    %s engine\n", shockEngine ? "shock" : "normal");
-        test::Sim s(test::Sim::defaults(8192, shockEngine));
+    for (const test::Way way : {test::kUsual, test::kShockEngine, test::kMeasuredRock}) {
+        std::printf("    %s\n", way.name());
+        test::Sim s(test::Sim::defaults(8192, way));
         s.start(6);
         s.cycles(1);
         const gpu::SimState first = s.state();
@@ -234,7 +234,7 @@ TEST("solver/the shock engine makes thinner fronts of the same crash") {
     // Head on, so that a front runs along one line into each planet. The steeper the speed changes there, the thinner it is.
     double steepest[2] = {};
     for (const bool shockEngine : {false, true}) {
-        ImpactParams params = test::Sim::defaults(16384, shockEngine);
+        ImpactParams params = test::Sim::defaults(16384, {shockEngine});
         params.angleDeg = 0;
         params.velocity = 1.3f;
         params.massRatio = 0.45f;
@@ -280,7 +280,7 @@ TEST("solver/the shock engine makes thinner fronts of the same crash") {
 // Planets that shrink everywhere at once: an approach without any jump. The shock engine does not brake it, but a step
 // must still be short enough for it.
 TEST("solver/a step follows the approach that the shock engine leaves alone") {
-    test::Sim s(test::Sim::defaults(4096, true));
+    test::Sim s(test::Sim::defaults(4096, test::kShockEngine));
     s.start(6);
     const test::Particles from = s.particles();
     const size_t n = from.pos.size();
@@ -378,10 +378,10 @@ TEST("solver/the places of the heating and of the shock fronts are told apart") 
 }
 
 TEST("solver/same seed gives the same bits") {
-    for (const bool shockEngine : {false, true}) {
+    for (const test::Way way : {test::kUsual, test::kShockEngine, test::kBoth}) {
         test::Particles runs[2];
         for (test::Particles& r : runs) {
-            test::Sim s(test::Sim::defaults(4096, shockEngine));
+            test::Sim s(test::Sim::defaults(4096, way));
             s.start(2);
             s.cycles(60);  // well past first contact, many re-sorts
             CHECK(test::simTime(s.state()) > s.staging.approach.contactTime);
@@ -393,12 +393,12 @@ TEST("solver/same seed gives the same bits") {
 }
 
 TEST("solver/sliced cycles give the same bits as full cycles") {
-    for (const bool shockEngine : {false, true}) {
-        std::printf("    %s engine\n", shockEngine ? "shock" : "normal");
+    for (const test::Way way : {test::kUsual, test::kBoth}) {
+        std::printf("    %s\n", way.name());
         // Several slices to a pass, so a cycle can stop inside one, and an odd rest at its end.
         constexpr int kCycles = 5;
         constexpr uint32_t kParticles = 3 * GpuSim::kGrain + 77;
-        test::Sim whole(test::Sim::defaults(kParticles, shockEngine)), sliced(test::Sim::defaults(kParticles, shockEngine));
+        test::Sim whole(test::Sim::defaults(kParticles, way)), sliced(test::Sim::defaults(kParticles, way));
         whole.start(1);
         sliced.start(1);
         whole.cycles(kCycles);
@@ -431,53 +431,55 @@ TEST("solver/sliced cycles give the same bits as full cycles") {
 
 // The picture shows new planets before the solver has looked at them.
 TEST("solver/new planets come with what the solver is going to find") {
-    test::Sim s(test::Sim::defaults(50000));
-    s.place();
-    const test::Particles told = s.particles();
-    s.cycles(1);  // of length zero: it only looks
-    const test::Particles found = s.particles();
-    const size_t n = told.meta.size();
-    std::vector<size_t> at(n);
-    for (size_t i = 0; i < n; ++i) at[found.meta[i].id] = i;
-    struct Off {
-        std::vector<double> density, heat, surface;
-        double phases = 0;
-    } off[2];
-    size_t moved = 0;
-    for (size_t i = 0; i < n; ++i) {
-        const size_t k = at[told.meta[i].id];
-        const Vec4f a = told.surf[i], b = found.surf[k];
-        Off& o = off[told.meta[i].bits & 1u];
-        o.density.push_back(std::abs(told.thermo[i].x / found.thermo[k].x - 1));
-        o.heat.push_back(std::abs(told.aux[i].y / found.aux[k].y - 1));
-        o.surface.push_back(length(Vec3f{a.x - b.x, a.y - b.y, a.z - b.z}));
-        o.phases += told.meta[i].bits != found.meta[k].bits;
-        moved += std::memcmp(&told.pos[i], &found.pos[k], sizeof(Vec4f)) != 0;
+    for (const test::Way way : {test::kUsual, test::kMeasuredRock}) {
+        test::Sim s(test::Sim::defaults(50000, way));
+        s.place();
+        const test::Particles told = s.particles();
+        s.cycles(1);  // of length zero: it only looks
+        const test::Particles found = s.particles();
+        const size_t n = told.meta.size();
+        std::vector<size_t> at(n);
+        for (size_t i = 0; i < n; ++i) at[found.meta[i].id] = i;
+        struct Off {
+            std::vector<double> density, heat, surface;
+            double phases = 0;
+        } off[2];
+        size_t moved = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const size_t k = at[told.meta[i].id];
+            const Vec4f a = told.surf[i], b = found.surf[k];
+            Off& o = off[told.meta[i].bits & 1u];
+            o.density.push_back(std::abs(told.thermo[i].x / found.thermo[k].x - 1));
+            o.heat.push_back(std::abs(told.aux[i].y / found.aux[k].y - 1));
+            o.surface.push_back(length(Vec3f{a.x - b.x, a.y - b.y, a.z - b.z}));
+            o.phases += told.meta[i].bits != found.meta[k].bits;
+            moved += std::memcmp(&told.pos[i], &found.pos[k], sizeof(Vec4f)) != 0;
+        }
+        CHECK(moved == 0);
+        for (Off& o : off) {
+            auto most = [](std::vector<double>& v) {
+                std::sort(v.begin(), v.end());
+                return v[v.size() * 99 / 100];
+            };
+            const double density = most(o.density), heat = most(o.heat), surface = most(o.surface);
+            o.phases /= double(o.density.size());
+            std::printf("    %s: 99 of 100 are off by less than %.1f %% in density, %.1f %% in temperature and %.3f in surface; "
+                        "%.2f %% have another phase\n",
+                        &o == off ? "rock" : "iron", 100 * density, 100 * heat, surface, 100 * o.phases);
+            CHECK_LT(density, 0.03);
+            CHECK_LT(heat, 0.15);
+            CHECK_LT(surface, 0.06);
+            CHECK_LT(o.phases, 0.015);
+        }
+        CHECK_VALIDATION();
     }
-    CHECK(moved == 0);
-    for (Off& o : off) {
-        auto most = [](std::vector<double>& v) {
-            std::sort(v.begin(), v.end());
-            return v[v.size() * 99 / 100];
-        };
-        const double density = most(o.density), heat = most(o.heat), surface = most(o.surface);
-        o.phases /= double(o.density.size());
-        std::printf("    %s: 99 of 100 are off by less than %.1f %% in density, %.1f %% in temperature and %.3f in surface; "
-                    "%.2f %% have another phase\n",
-                    &o == off ? "rock" : "iron", 100 * density, 100 * heat, surface, 100 * o.phases);
-        CHECK_LT(density, 0.03);
-        CHECK_LT(heat, 0.15);
-        CHECK_LT(surface, 0.06);
-        CHECK_LT(o.phases, 0.015);
-    }
-    CHECK_VALIDATION();
 }
 
 // At START a planet must already have the shape its spin gives it, or it would swing and shed matter before the impact.
 TEST("solver/a planet at the highest spin keeps its shape, spin and energy") {
-    for (const bool shockEngine : {false, true}) {
-        std::printf("    %s engine\n", shockEngine ? "shock" : "normal");
-        ImpactParams p = test::Sim::defaults(8192, shockEngine);
+    for (const test::Way way : {test::kUsual, test::kShockEngine, test::kMeasuredRock}) {
+        std::printf("    %s\n", way.name());
+        ImpactParams p = test::Sim::defaults(8192, way);
         p.targetSpin = kMostSpin;
         p.impactorSpin = -kMostSpin;
         p.coolingBoost = 0;

@@ -1,13 +1,16 @@
 // Hydrostatic profile and particle placement.
 #include "check.h"
 #include "core/planet.h"
+#include "core/rock.h"
+#include "core/units.h"
 
 using namespace theia;
 
 TEST("planet/mass, core fraction and particle count") {
     for (double mass : {0.02, 0.13, 0.5, 0.89, 1.0, 2.0})
-        for (double core : {0.05, 0.3, 0.7}) {
-            const PlanetProfile p = solveProfile(mass, core);
+        for (double core : {0.05, 0.3, 0.7, -0.05, -0.3, -0.7}) {  // the latter of measured rock
+            const PlanetProfile p = solveProfile(mass, std::abs(core), core < 0);
+            core = std::abs(core);
             CHECK_NEAR(p.mass / mass, 1.0, 1e-3);
             CHECK_NEAR(p.coreMass / p.mass, core, 2e-3);
             CHECK(p.radius > p.coreRadius && p.coreRadius > 0);
@@ -23,8 +26,8 @@ TEST("planet/mass, core fraction and particle count") {
 }
 
 TEST("planet/hydrostatic balance and monotonic pressure") {
-    for (double mass : {0.13, 1.0, 2.0}) {
-        const PlanetProfile p = solveProfile(mass, 0.3);
+    for (double mass : {0.13, 1.0, 2.0, -0.13, -1.0, -2.0}) {  // the latter of measured rock
+        const PlanetProfile p = solveProfile(std::abs(mass), 0.3, mass < 0);
         double worst = 0, sum = 0;
         int count = 0, rising = 0;
         for (size_t i = 1; i < p.samples.size(); ++i) rising += p.samples[i].pressure > p.samples[i - 1].pressure;
@@ -52,6 +55,23 @@ TEST("planet/one Earth mass has one Earth radius") {
         const PlanetProfile p = solveProfile(1.0, core);
         std::printf("    core %.3f radius %.4f\n", core, p.radius);
         CHECK_NEAR(p.radius, 1.0, 0.04);
+    }
+    // Measured rock and iron also get the inside right, as far as earthquakes have shown it.
+    const PlanetProfile p = solveProfile(1.0, 0.325, true);
+    const auto core = std::find_if(p.samples.begin(), p.samples.end(), [](const ProfileSample& s) { return s.material == kSilicate; });
+    const double edge = (core - 1)->rho * units::kDensityKgM3, pressure = core->pressure * units::kPressurePa * 1e-9,
+                 middle = p.centralPressure * units::kPressurePa * 1e-9;
+    std::printf("    measured: radius %.4f, core up to %.3f, %.0f kg/m3 at its edge, %.0f GPa there and %.0f in the middle\n", p.radius,
+                p.coreRadius, edge, pressure, middle);
+    CHECK_NEAR(p.radius, 1.0, 0.03);
+    CHECK_NEAR(p.coreRadius, 0.546, 0.02);
+    CHECK_NEAR(edge, 9900, 300);
+    CHECK_NEAR(pressure, 136, 12);  // the mantle here is without iron and so a little too light
+    CHECK_NEAR(middle, 364, 25);
+    for (const ProfileSample& s : p.samples) {
+        const RockRow row = rockRow(uint(s.material), float(s.rho));
+        const RockState state = rockState(uint(s.material), row, float(s.rho), float(s.u));
+        CHECK(rockPhase(row, state, float(s.u)) == PHASE_SOLID && std::abs(state.tempK / s.tempK - 1) < 0.02);
     }
 }
 

@@ -217,6 +217,7 @@ private:
     void recordPresent();
     void prepareSolver();
     bool editing() const;
+    bool measuredRock() const { return builder_.staging().params.measuredRock; }  // of the planets on screen
     bool hidden() const { return !swapchain_ && !offscreen_.handle; }
     bool workHidden(Slot& s, double dt);
     bool submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapchain::Frame* output, int64_t showAt, VkFence done);

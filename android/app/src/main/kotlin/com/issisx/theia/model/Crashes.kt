@@ -3,8 +3,15 @@ package com.issisx.theia.model
 /** What a crash leaves around Earth, for the small picture in front of its name. */
 enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM }
 
-/** A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, and how it begins. */
-data class Preset(val name: String, val leaves: Leaves, val outcome: String, val hour: Int, val params: ImpactParams) {
+/**
+ * A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, how it begins, and what
+ * comes of it with real rock where that is something else.
+ */
+data class Preset(
+    val name: String, val leaves: Leaves, private val simple: String, val hour: Int, val params: ImpactParams, private val real: String = simple,
+) {
+    fun outcome(realRock: Boolean) = if (realRock) real else simple
+
     /** Whether [other] is this crash. */
     fun fits(other: ImpactParams): Boolean = params == other.calculatedLike(params)
 }
@@ -15,13 +22,13 @@ data class Preset(val name: String, val leaves: Leaves, val outcome: String, val
  * comes from crashes of 40,000 particles.
  */
 val PRESETS = listOf(
-    Preset("One big moon", Leaves.MOON, "One, heavier than our Moon", 9, ImpactParams()),
-    Preset("Moon swarm", Leaves.MOONS, "Six or more, up to 0.7 Moons", 17, ImpactParams(angleDeg = 55f, velocity = 1.0f, massRatio = 0.25f)),
+    Preset("One big moon", Leaves.MOON, "One, heavier than our Moon", 9, ImpactParams(), "One, lighter than our Moon"),
+    Preset("Moon swarm", Leaves.MOONS, "Six or more, up to 0.7 Moons", 17, ImpactParams(angleDeg = 55f, velocity = 1.0f, massRatio = 0.25f), "Three, up to 0.3 Moons"),
     Preset("Just a ring", Leaves.RING, "1.5 Moons of rock, no big lump", 12, ImpactParams(angleDeg = 30f, velocity = 1.1f, massRatio = 0.45f)),
     Preset("Theia survives", Leaves.THEIA, "She flies on, a bit smaller", 2, ImpactParams(angleDeg = 60f, velocity = 1.35f, massRatio = 0.18f)),
     Preset("Swallowed up", Leaves.NOTHING, "Next to nothing in orbit", 3, ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
     Preset("Small and fast", Leaves.SPRAY, "Rock flies off, no Moon", 3, ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
-    Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", 12, ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f)),
+    Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", 12, ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f), "Nearly 4 Moons of rock in orbit"),
 )
 
 /** The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own. */
@@ -58,6 +65,15 @@ private val MEASURED = listOf(
     Measured(0.45f, 34f, 45f, 0.97f, 1.05f, 55f),
 )
 
+/** The same with real rock, which leaves less in orbit after a steep hit. */
+private val MEASURED_REAL = listOf(
+    Measured(0.10f, 45f, 46f, 1.03f, 1.08f, 46f),
+    Measured(0.13f, 44f, 46f, 0.97f, 1.07f, 52f),
+    Measured(0.18f, 39f, 46f, 0.97f, 1.05f, 52f),
+    Measured(0.25f, 38f, 45f, 0.97f, 1.05f, 55f),
+    Measured(0.45f, 34f, 45f, 0.97f, 1.05f, 52f),
+)
+
 /** From this mass on the crashes that were tried left a Moon's mass with any spin and any share of iron. */
 private const val HEAVY = 0.25f
 
@@ -69,7 +85,7 @@ fun noRangeBecause(params: ImpactParams): String? = when {
     params.massRatio < MEASURED.first().mass -> "No Moon range at this mass"
     params.massRatio >= HEAVY -> null
     params.earthSpin <= -3f -> "No Moon range at this spin"
-    params.theiaSpin >= 7f -> "No Moon range at this spin"
+    params.theiaSpin >= (if (params.realRock) 6f else 7f) -> "No Moon range at this spin"
     params.coreFraction >= 0.65f -> "No Moon range at this iron share"
     else -> null
 }
@@ -77,10 +93,11 @@ fun noRangeBecause(params: ImpactParams): String? = when {
 /** The Moon range for a Theia as heavy as in [params], or null if there is none. Outside of it nothing is claimed. */
 fun moonZone(params: ImpactParams): MoonZone? {
     if (noRangeBecause(params) != null) return null
-    val mass = params.massRatio.coerceAtMost(MEASURED.last().mass)
-    val next = MEASURED.indexOfFirst { it.mass >= mass }
-    val b = MEASURED[next]
-    val a = MEASURED[(next - 1).coerceAtLeast(0)]
+    val measured = if (params.realRock) MEASURED_REAL else MEASURED
+    val mass = params.massRatio.coerceAtMost(measured.last().mass)
+    val next = measured.indexOfFirst { it.mass >= mass }
+    val b = measured[next]
+    val a = measured[(next - 1).coerceAtLeast(0)]
     val share = if (a === b) 1f else (mass - a.mass) / (b.mass - a.mass)
     fun between(value: (Measured) -> Float) = value(a) + (value(b) - value(a)) * share
     return MoonZone(between { it.angle }..between { it.toAngle }, between { it.speed }..between { it.toSpeed }, between { it.graze })

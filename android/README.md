@@ -77,6 +77,17 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   steps on, so it can be switched in the middle of a run. Every recorded moment notes which engines the run had until then,
   so a saved run and the comparison tell whether it was on, off or on for a part. The night lab always runs without it, so
   that one map compares like with like.
+- **Real rock:** a box to tick on the start page, off at first. The usual rock and iron are formulas that know no latent heat:
+  they warm up evenly, and whether something is molten or vapor is read off the temperature. Real rock comes from measured
+  tables instead. Melting takes up 1.04 MJ/kg at 2155 K and boiling much more, both depend on the pressure, liquid and vapor
+  mix in one particle, and vapor that cools condenses again, loses its pressure and falls back. The mantle is forsterite
+  (Stewart et al. 2019, doi:10.5281/zenodo.3478631), the core an iron alloy as light as Earth's (Fe85Si15, Stewart 2020,
+  doi:10.5281/zenodo.3866550), both equations of state of the ANEOS kind that were fitted to experiments. `tools/make_rock.py`
+  samples them down to 199 densities by 136 energies, 0.4 MB, which every step reads instead of the formula. Planets are
+  built from the same tables, so it counts from the start of a run and stays as it was then. Hot rock shines no brighter than
+  the tops of its clouds, at 2300 K: without that all vapor would be gone within minutes. Angle and speed that leave a moon
+  are not quite the same as with the simple rock, so the start page has other marks and other words for it, and the
+  night lab a map of its own.
 - **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
   Best together with "Cut open". The Look page has a box to tick for each of these, for sound and for vibration.
 - **Sound and vibration:** the app makes the sound itself from what the solver measures, nothing of it is recorded. A hit
@@ -160,7 +171,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Checked | Result |
 | --- | --- |
 | 113 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
-| 99 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 100 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -190,6 +201,10 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Shock front through Earth, 16,384 particles | deep inside, the time noted grows with the way from the place of the impact (correlation 0.92), neighbors differ by 19 simulated seconds in the median. Before the impact 8 particles have noted something strong enough to show; nothing is drawn before the first blast. 27 minutes later all that it went through still note one |
 | Shock engine, head-on hit of two equal planets, 60,000 particles: thickness of the four fronts in two moments before they reach the far side | 0.15, 0.18, 0.21 and 0.23 Earth radii without it, 0.08, 0.10, 0.12 and 0.11 with it; energy drift 0.03 % and 0.10 % through a 45 degree hit; "One big moon" with 40,000 particles leaves one of 1.2 Moon masses with either |
+| Real rock against the simple one, the default crash four times with 8,000 particles | 74 to 77 % of the disk is from Theia instead of 69 to 70 %, all vapor 1.4 instead of 6 %, energy drift 0.04 instead of 0.10 %; the ready-made crashes with 40,000 particles: one moon of 0.74 Moon masses instead of 1.2, a swarm of 3 instead of 7, the others as before |
+| Real rock off, against the version before it: three crashes, one with the shock engine | every recorded moment has the same bits |
+| Real rock without the limit of 2300 K for its glow | 0.2 instead of 5 % of all matter is vapor 8 hours after two equal halves met: it freezes out at once |
+| Cost of real rock, counted for the Adreno 750 with Mesa's compiler | 932 instead of 1,142 instructions for the pass that uses it most, half the reads there, 2 % more steps; not measured on the phone yet |
 | Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
 | Sound of a usual impact at normal pace, made on a computer | half a second at its loudest, 10 dB quieter after two seconds, over after six; never beyond full scale; a second of it takes 17 ms of work. Not heard on a phone yet |
 | Going on from a moment in the middle of a hit | what came later is forgotten, the hit counts once and with its new strength |

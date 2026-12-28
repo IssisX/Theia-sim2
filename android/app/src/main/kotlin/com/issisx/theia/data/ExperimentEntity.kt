@@ -24,6 +24,8 @@ data class ExperimentEntity(
     val branchedAtHours: Double?,
     /** One of [ShockShare]. Since version 4. Before it, there was only the usual engine. */
     @ColumnInfo(defaultValue = "0") val shockShare: Int,
+    /** Since version 5. Before it, there were only the simple formulas. */
+    @ColumnInfo(defaultValue = "0") val realRock: Boolean,
     @Embedded(prefix = "out_") val outcome: OutcomeColumns,
 )
 
@@ -66,6 +68,7 @@ internal fun Experiment.toEntity() = ExperimentEntity(
     hours = hours,
     branchedAtHours = branchedAtHours,
     shockShare = shockShare.ordinal,
+    realRock = params.realRock,
     outcome = outcome.toColumns(),
 )
 
@@ -73,7 +76,7 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
     id = id,
     name = name,
     savedAtMillis = savedAtMillis,
-    params = params.toModel(custom?.run { CustomLaunch(x, y, z, vx, vy, vz) }, shockEngine = shockShare != ShockShare.NONE.ordinal),
+    params = params.toModel(custom?.run { CustomLaunch(x, y, z, vx, vy, vz) }, shockEngine = shockShare != ShockShare.NONE.ordinal, realRock = realRock),
     particles = particles,
     hours = hours,
     branchedAtHours = branchedAtHours,
@@ -85,7 +88,7 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
 internal fun ImpactParams.toColumns() =
     ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin)
 
-internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boolean = false) = ImpactParams(
+internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boolean = false, realRock: Boolean = false) = ImpactParams(
     angleDeg = angleDeg,
     velocity = velocity,
     massRatio = massRatio,
@@ -97,6 +100,7 @@ internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boo
     earthSpin = earthSpin,
     theiaSpin = theiaSpin,
     shockEngine = shockEngine,
+    realRock = realRock,
 )
 
 internal fun OutcomeMetrics.toColumns() = OutcomeColumns(

@@ -50,6 +50,16 @@ class NightLabTest {
         assertFalse(NightLab.params(world.copy(shockEngine = true), cell, 0).shockEngine)
     }
 
+    @Test fun `runs with the rock of the setup, and each kind has a map of its own`() {
+        val cell = LabCell(3, 1)
+        val real = world.copy(realRock = true)
+        assertTrue(NightLab.params(real, cell, 0).realRock)
+        assertFalse(NightLab.params(world, cell, 0).realRock)
+        val crashes = listOf(crash(cell, disk = 1.2), crash(cell, disk = 0.7, of = real))
+        assertEquals(1.2, NightLab.map(crashes, world).getValue(cell).diskMassLunar, 1e-9)
+        assertEquals(0.7, NightLab.map(crashes, real).getValue(cell).diskMassLunar, 1e-9)
+    }
+
     @Test fun `knows what has become of Theia`() {
         val earth = body(BodyKind.EARTH, 75.0, 0.0)
         fun fate(vararg others: Body) = NightLab.fate(listOf(earth, *others), world)

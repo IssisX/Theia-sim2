@@ -25,6 +25,7 @@ struct ImpactParams {
     Vec3f customPos{};            // impactor relative to target, R_earth
     Vec3f customVel{};            // impactor relative to target, code velocity
     bool shockEngine = false;     // shock fronts half as thick, for about a fifth more work
+    bool measuredRock = false;    // rock and iron melt and boil as measured, see shared/rock.h
 };
 
 constexpr float kMinAngle = 0.0f, kMaxAngle = 85.0f;
@@ -82,6 +83,7 @@ private:
     PlanetProfile target_, impactor_;
     std::vector<ParticleInit> targetParticles_, impactorParticles_;
     float builtRatio_ = -1, builtCore_ = -1, builtMass_ = -1;
+    bool builtMeasured_ = false;
     uint64_t builtSeed_ = 0;
     uint32_t builtCount_ = 0;
     uint64_t placement_ = 0;
