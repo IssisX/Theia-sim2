@@ -8,6 +8,10 @@ void main() {
     uint n = gl_GlobalInvocationID.x;
     if (n >= SEA_BODIES * 6u * SEA_REGIONS * SEA_REGIONS) return;
     uint row = n / SEA_REGIONS, side = row / SEA_REGIONS, k = side / 6u, count = min(rafts, SEA_RAFTS);
+    if (!seaThere(k)) {
+        near_[n * SEA_NEAR] = 0u;
+        return;
+    }
     uvec2 c = (uvec2(n % SEA_REGIONS, row % SEA_REGIONS) * 2u + 1u) * (SEA_CELLS / SEA_REGIONS / 2u);
     vec3 at = sea[(side * (SEA_CELLS + 1u) + c.y) * (SEA_CELLS + 1u) + c.x].at.xyz;
     const uint MOST = SEA_NEAR - 1u;
