@@ -99,9 +99,10 @@ public:
         : params(p), sim(gpu().device, *gpu().sort) {
         theia::SimSettings s;
         s.particles = p.particleCount;
-        s.totalMass = p.totalMass;
+        s.totalMass = double(p.totalMass) / p.unit().mass();
         s.coolingBoost = p.coolingBoost;
         s.shockEngine = p.shockEngine;
+        s.small = p.small();
         s.snapshotInterval = snapshotInterval;
         theia::ScenarioBuilder builder;
         staging = builder.stage(params);

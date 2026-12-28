@@ -7,6 +7,7 @@ import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.ShockShare
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -16,13 +17,14 @@ class EngineStateTest {
     private val shown = listOf(0.98, 1.09, 2.91, 1.5, 4.0, 0.25, 1.01, 21_000.0)
     private val whole = listOf(0.97, 1.08, 2.90, 1.6, 5.0, 0.30, 1.02, 19_000.0)
 
-    private fun state(custom: Boolean = false, camera: Int = 0) = buildList<Double> {
+    private fun state(custom: Boolean = false, camera: Int = 0, small: Boolean = false) = buildList<Double> {
         addAll(listOf(3.0, 1.5, 12.0, 1.0, 0.0, 1.0, -0.02, 0.11, 1.2, 14.5, 3.0, 40.0))
         addAll(shown)
         addAll(listOf(9.5, 30.0, 0.2, 1.4, -2.0, 60.0, 11.0, 0.55, 32_768.0, 2.0, 0.6, 210.0, -1.0, 2.0))
         addAll(listOf(12.5, 0.03, 0.12, 24_000.0))
         addAll(whole)
         addAll(listOf(45.0, 1.05, 0.13, 0.30, 500.0, 999_999_999_999.0, 0.0, if (custom) 1.0 else 0.0, 3.0, 2.0, 0.0, -0.5, 0.0, 0.0, 8.5, -2.0, 1.0))
+        add(if (small) 1.0 else 0.0)
         addAll(listOf(65_536.0, 1.0, 45.0, 9.5, 1.05, 0.0, 0.71, 1.18, 2.4, 4.0, camera.toDouble()))
         add(2.0)
         addAll(listOf(1.0, 0.0, 1.0, 80.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 31.0, 4662.0))
@@ -65,6 +67,7 @@ class EngineStateTest {
         assertEquals(8.5f, s.params.earthSpin)
         assertEquals(-2f, s.params.theiaSpin)
         assertTrue(s.params.shockEngine)
+        assertFalse(s.params.small)
         assertEquals(65_536, s.autoParticles)
         assertEquals(1.18f, s.preview.angularMomentum)
         assertEquals(4, s.trackedId)
@@ -83,6 +86,14 @@ class EngineStateTest {
         val launch = decodeState(values, values.size).params.custom!!
         assertEquals(3f, launch.x)
         assertEquals(-0.5f, launch.vx)
+    }
+
+    @Test fun `two small worlds are not called Earth and Theia`() {
+        val values = state(small = true)
+        val s = decodeState(values, values.size)
+        assertTrue(s.params.small)
+        assertEquals(listOf("BIG WORLD", "MOON-SEED"), s.bodies.map { it.name })
+        assertEquals("LITTLE WORLD", bodyName(BodyKind.IMPACTOR, 0, small = true))
     }
 
     @Test fun `a camera moved by hand matches no snap`() {

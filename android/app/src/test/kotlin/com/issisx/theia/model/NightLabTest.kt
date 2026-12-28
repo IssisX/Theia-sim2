@@ -48,6 +48,8 @@ class NightLabTest {
         assertTrue(NightLab.map(crashes, world.copy(coreFraction = 0.4f)).isEmpty())
         assertNull(NightLab.params(world.copy(custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f)), cell, 0).custom)
         assertFalse(NightLab.params(world.copy(shockEngine = true), cell, 0).shockEngine)
+        // It always crashes Earth and Theia, also while two small worlds stand on the start page.
+        assertEquals(NightLab.params(world, cell, 0), NightLab.params(world.copy(small = true), cell, 0))
     }
 
     @Test fun `knows what has become of Theia`() {

@@ -9,7 +9,9 @@
 //
 // STRENGTH: solid rock also resists a change of shape. Its stress grows with that change and turns along with the rock,
 // up to what rock can bear under the pressure around it. What goes beyond breaks it, and broken rock only holds by
-// friction, see core/strength.h. Neighbors feel the stress of the step before.
+// friction, see core/strength.h. Neighbors feel the stress of the step before. How broken it is also stands where other
+// worlds note their last shock, and is recorded there, so that a run that goes on from a recording has not healed. Its
+// stress is there again after a few steps.
 #define POS_ACCESS readonly
 #include "sim_common.glsl"
 #include "sim_mates.glsl"
@@ -113,10 +115,16 @@ void pull(uvec4 j, vec4 dx, vec4 dy, vec4 dz, vec4 vx, vec4 vy, vec4 vz, vec4 gi
     plainO -= vec3(dot(dy, gz), dot(dx, gz), dot(dx, gy));
 }
 
+// For the recording, once a cycle. Rounded down, so that it never says more than what the solver keeps itself.
+void noteBroken(uint i, float broken) {
+    if (pc.b == 1u) meta[i].y = (meta[i].y & 0xFFFFu) | uint(broken * 65535.0) << 16;
+}
+
 // The stress that the next step begins with. `volume`: of this particle.
 void noteStress(uint i, float volume) {
     vec4 own = uintBitsToFloat(stress[OWN + 2u * i]), rest = uintBitsToFloat(stress[OWN + 2u * i + 1u]);
-    float pressure = max(thermo[i].y, 0.0) * rhoI * rhoI, tempK = aux[i].y, broken = rest.z;
+    float pressure = max(thermo[i].y, 0.0) * rhoI * rhoI, tempK = aux[i].y;
+    float broken = max(rest.z, float(meta[i].y >> 16) / 65535.0);
     float melts = meltingK(cfg.mat[0], pressure);
     // On one side of a surface particle there are none. Undoing what that does to the sums, a body that turns as a whole
     // strains nothing.
@@ -124,9 +132,11 @@ void noteStress(uint i, float volume) {
     mat3 plain = mat3(d.x, o.z, o.y, o.z, d.y, o.x, o.y, o.x, d.z);
     bool solid = ironI == 0.0 && tempK < melts;
     if (!solid || determinant(plain) < 0.05 || d.x + d.y + d.z < 1.2 || st.velocityKeep < 1.0) {
+        if (!solid) broken = 0.0;
         stress[i] = uvec4(0u);  // iron, melt, a few loose neighbors, or planets that still settle
         stress[OWN + 2u * i] = uvec4(0u);
-        stress[OWN + 2u * i + 1u] = floatBitsToUint(vec4(0.0, 0.0, solid ? broken : 0.0, 0.0));
+        stress[OWN + 2u * i + 1u] = floatBitsToUint(vec4(0.0, 0.0, broken, 0.0));
+        noteBroken(i, broken);
         return;
     }
     mat3 undo = inverse(plain);  // the same as its transpose
@@ -140,7 +150,7 @@ void noteStress(uint i, float volume) {
     vec3 growD = 2.0 * SHEAR_MODULUS * (stretchD - (stretchD.x + stretchD.y + stretchD.z) / 3.0) + turnD;
     vec3 growO = 2.0 * SHEAR_MODULUS * stretchO + turnO;
 
-    float soft = tanh(SOFTENS * (melts / max(tempK, 1.0) - 1.0));
+    float soft = tanh(min(SOFTENS * (melts / max(tempK, 1.0) - 1.0), 10.0));  // some GPUs know no tanh of a large number
     float whole = FRICTION_WHOLE * pressure / (1.0 + FRICTION_WHOLE * pressure / STRONGEST);
     float bears = mix(whole, min(FRICTION_BROKEN * pressure, whole), broken) * soft;
     // Once for now, then as far ahead as the next step is going to look back. That damps what would else ring.
@@ -157,6 +167,7 @@ void noteStress(uint i, float volume) {
             stress[OWN + 2u * i + 1u] = floatBitsToUint(vec4(sO.yz, broken, 0.0));
         }
     }
+    noteBroken(i, broken);
     mat3 seen = mat3(sD.x, sO.z, sO.y, sO.z, sD.y, sO.x, sO.y, sO.x, sD.z) * undo / (rhoI * rhoI);  // seen[column][row]
     vec3 most3 = max(max(abs(seen[0]), abs(seen[1])), abs(seen[2]));
     float most = max(max(most3.x, most3.y), max(most3.z, 1e-20)), to = SHARES / most;

@@ -103,6 +103,18 @@ class FormatTest {
         assertEquals("1.05×", ratioText(1.05f, escapeKms = 0f))
     }
 
+    @Test
+    fun smallWorldsAreMeasuredByThemselves() {
+        val small = ImpactParams(small = true)
+        assertEquals("17 %", massText(0.0284, small))
+        assertEquals("0.03", massText(0.0284, ImpactParams()))
+        assertEquals("1.62 Moons", massWithUnit(1.62, ImpactParams()))
+        assertEquals("990 mi", distanceText(0.25, small))
+        assertEquals("3.5 R⊕", distanceText(3.5, ImpactParams()))
+        assertEquals("45° at 1.05×, small worlds", defaultRunName(small, emptyList()))
+        assertEquals("45°, 1.05 × escape, little world 13 %", paramsSummary(small))
+    }
+
     private fun numbers(text: String) = numberRanges(text).map { text.substring(it.first, it.last + 1) }
 
     @Test

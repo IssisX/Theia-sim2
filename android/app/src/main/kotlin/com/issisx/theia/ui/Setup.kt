@@ -67,6 +67,8 @@ internal fun settings(screen: Screen): List<Setting> {
     val preview = screen.state.preview
     val set = screen.actions::setParams
     val custom = params.custom != null
+    // Short enough for two of them in a row.
+    val (big, little) = if (params.small) "Big" to "Little" else params.target to params.impactor
     // The slingshot overrides both; moving either slider takes over from it.
     val angle = if (custom) preview.impactAngleDeg else params.angleDeg
     val speed = if (custom) preview.impactSpeedRatio else params.velocity
@@ -77,16 +79,16 @@ internal fun settings(screen: Screen): List<Setting> {
         Setting(null, "Speed", "${fixed(speed, 2)}×", "Impact speed over escape speed", VELOCITY_SCALE, speed, custom) {
             set(params.copy(velocity = it, angleDeg = ANGLE_SCALE.snap(angle), custom = null))
         },
-        Setting(Item.MASS, "${params.impactor}'s mass", shareText(params.massRatio), "${params.impactor}'s share of the mass", MASS_SCALE, params.massRatio) {
+        Setting(Item.MASS, "$little's mass", shareText(params.massRatio), "${params.impactor}'s share of the mass", MASS_SCALE, params.massRatio) {
             set(params.copy(massRatio = it))
         },
         Setting(Item.CORE, "Iron core", shareText(params.coreFraction), "Iron core share", CORE_SCALE, params.coreFraction) {
             set(params.copy(coreFraction = it))
         },
-        Setting(Item.EARTH_SPIN, "${params.target}'s day", dayText(params.earthSpin), "${params.target}'s spin before the impact", SPIN_SCALE, params.earthSpin) {
+        Setting(Item.EARTH_SPIN, "$big's day", dayText(params.earthSpin), "${params.target}'s spin before the impact", SPIN_SCALE, params.earthSpin) {
             set(params.copy(earthSpin = it))
         },
-        Setting(Item.THEIA_SPIN, "${params.impactor}'s day", dayText(params.theiaSpin), "${params.impactor}'s spin before the impact", SPIN_SCALE, params.theiaSpin) {
+        Setting(Item.THEIA_SPIN, "$little's day", dayText(params.theiaSpin), "${params.impactor}'s spin before the impact", SPIN_SCALE, params.theiaSpin) {
             set(params.copy(theiaSpin = it))
         },
         Setting(Item.COOLING, "Cooling", coolingValue(params.coolingBoost), "Cooling, times the real rate", COOLING_SCALE, params.coolingBoost) {
@@ -198,8 +200,11 @@ internal fun RunSetup(screen: Screen) {
 }
 
 /** The start of the run on screen in a few signs. */
-internal fun crashText(screen: Screen): String =
-    PRESETS.find { it.fits(screen.state.params) && !screen.low }?.name ?: settings(screen).let { "${it[0].text}, ${it[1].text}" }
+internal fun crashText(screen: Screen): String {
+    val params = screen.state.params
+    val name = PRESETS.find { it.fits(params) && !screen.low }?.name ?: return settings(screen).let { "${it[0].text}, ${it[1].text}" }
+    return if (params.small) "Small worlds, ${name.lowercase()}" else name
+}
 
 /** Whether Theia hits. At first the planets are not there yet. */
 internal fun meets(preview: ApproachPreview) = preview.hits && preview.impactSpeedKms != 0f

@@ -635,9 +635,11 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
                         VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &frontSet_, 0, nullptr);
-            dispatch(cmd, front_, n);
-            vk::computeBarrier(cmd);
+            if (!settings_.small) {  // nothing there is hit faster than sound, and the room for it says how broken rock is
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &frontSet_, 0, nullptr);
+                dispatch(cmd, front_, n);
+                vk::computeBarrier(cmd);
+            }
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapSet_, 0, nullptr);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshot_);
             vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
