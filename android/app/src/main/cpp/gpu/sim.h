@@ -154,7 +154,7 @@ private:
     VkDescriptorSetLayout setLayout_, auxLayout_;
     VkPipelineLayout layout_;
     VkPipeline kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, gravity_, hydro_,
-        hydroShock_, kick_, kickRock_, diag_, advance_, front_, snapshot_, launch_, path_;
+        hydroShock_, kick_, kickRock_, diag_, diagRock_, advance_, front_, snapshot_, launch_, path_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
                     pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, snapSet_ = VK_NULL_HANDLE;

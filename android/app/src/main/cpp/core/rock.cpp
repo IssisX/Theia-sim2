@@ -1,17 +1,27 @@
 #include "core/rock.h"
 
-#include <cstdio>
-#include <cstdlib>
+#include <vector>
+
+#include "core/snapshot.h"
 
 namespace theia {
+namespace {
+
+constexpr uint32_t kWords[] = {
+#include "rock_table.inc"
+};
+static_assert(std::size(kWords) == 2 * 2 * ROCK_CELLS);
+
+}  // namespace
+
+std::span<const uint32_t> rockWords() { return kWords; }
 
 const Vec4f* rockTable() {
     static const std::vector<Vec4f> table = [] {
-        std::vector<Vec4f> t(kRockTableVec4s);
-        const char* path = std::getenv("THEIA_ROCK");
-        if (std::FILE* f = std::fopen(path ? path : "/tmp/proto/rock.bin", "rb")) {
-            if (std::fread(t.data(), sizeof(Vec4f), t.size(), f) != t.size()) std::abort();
-            std::fclose(f);
+        std::vector<Vec4f> t(std::size(kWords) / 2);
+        for (size_t i = 0; i < t.size(); ++i) {
+            const uint32_t a = kWords[2 * i], b = kWords[2 * i + 1];
+            t[i] = {halfToFloat(a & 0xFFFFu), halfToFloat(a >> 16), halfToFloat(b & 0xFFFFu), halfToFloat(b >> 16)};
         }
         return t;
     }();

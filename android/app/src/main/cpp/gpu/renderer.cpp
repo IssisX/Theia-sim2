@@ -75,6 +75,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
 
     publishLive_ = device.createCompute("publish_live.comp", publishLivePL_);
     publishReplay_ = device.createCompute("publish_replay.comp", publishReplayPL_);
+    publishReplayRock_ = device.createCompute("publish_replay_rock.comp", publishReplayPL_);
     lamps_ = device.createCompute("lamps.comp", publishLivePL_);
     using Blend = vk::Device::GraphicsDesc::Blend;
     vk::Device::GraphicsDesc shadow{"shadow.vert", "shadow.frag", drawPL_, {}, Blend::None};
@@ -163,7 +164,7 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, shadow_, ball_, ballGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, lamps_, shadow_, ball_, ballGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -180,7 +181,8 @@ void Renderer::releaseParticles() {
         for (vk::Buffer* b : {&s.clumps, &s.crust, &s.snapA, &s.snapB}) device_.destroy(*b);
 }
 
-void Renderer::setMaterials(std::span<const uint32_t> materialById) {
+void Renderer::setMaterials(std::span<const uint32_t> materialById, bool measuredRock) {
+    measuredRock_ = measuredRock;
     auto* mats = materials_.as<uint8_t>();
     for (uint32_t i = 0; i < particles_; ++i) mats[i] = uint8_t(materialById[i]);
 }
@@ -368,7 +370,7 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     if (lit) vkCmdFillBuffer(cmd, lampGrid_.handle, 0, VK_WHOLE_SIZE, 0);
     vk::barrier(cmd, kInUse, kWrites, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, live ? publishLive_ : publishReplay_);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, live ? publishLive_ : measuredRock_ ? publishReplayRock_ : publishReplay_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, sets, 0, nullptr);
     vkCmdDispatch(cmd, (particles_ + 63) / 64, 1, 1);
     if (probing)

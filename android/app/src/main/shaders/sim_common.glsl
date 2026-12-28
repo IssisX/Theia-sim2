@@ -47,7 +47,7 @@ layout(std430, set = 0, binding = 11) restrict buffer LedgerBlock { float ledger
 layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { uvec4 node[]; };  // see nodeA, nodeB
 layout(std430, set = 0, binding = 13) restrict TREE_ACCESS buffer BoxBlock { vec4 box[]; };    // see boxMin, boxMax
 #ifdef MEASURED_ROCK
-layout(std430, set = 0, binding = 14) restrict readonly buffer RockBlock { vec4 coldRows[2 * COLD_SAMPLES / 4], rock[]; };
+layout(std430, set = 0, binding = 14) restrict readonly buffer RockBlock { float cold[2 * COLD_SAMPLES]; uvec2 rock[]; };
 #else
 layout(std430, set = 0, binding = 14) restrict readonly buffer ColdBlock { float cold[]; };
 #endif

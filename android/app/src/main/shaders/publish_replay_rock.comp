@@ -1,0 +1,3 @@
+#version 460
+#define MEASURED_ROCK
+#include "publish_replay.glsl"

@@ -74,6 +74,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     kick_ = device.createCompute("sim_kick.comp", layout_);
     kickRock_ = device.createCompute("sim_kick_rock.comp", layout_);
     diag_ = device.createCompute("sim_diag.comp", layout_);
+    diagRock_ = device.createCompute("sim_diag_rock.comp", layout_);
     advance_ = device.createCompute("sim_advance.comp", layout_);
     front_ = device.createCompute("sim_front.comp", layout_);
     snapshot_ = device.createCompute("sim_snapshot.comp", layout_);
@@ -84,7 +85,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
 GpuSim::~GpuSim() {
     release();
     for (VkPipeline p : {kickdrift_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, gravity_,
-                         hydro_, hydroShock_, kick_, kickRock_, diag_, advance_, front_, snapshot_, launch_, path_})
+                         hydro_, hydroShock_, kick_, kickRock_, diag_, diagRock_, advance_, front_, snapshot_, launch_, path_})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
     vkDestroyDescriptorSetLayout(device_.handle(), setLayout_, nullptr);
@@ -179,10 +180,10 @@ void GpuSim::configure(const SimSettings& s) {
                                       vk::Memory::Device);
         leafLists_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * TREE_ARITY * LEAF_ROWS * 16, kStorage | kCopy,
                                           vk::Memory::Device);
-        cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4 + kRockTableVec4s * 16, kStorage, vk::Memory::Upload);
+        cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4 + rockWords().size_bytes(), kStorage, vk::Memory::Upload);
         for (int k = 0; k < 2; ++k)
             std::memcpy(cold_.as<float>() + k * COLD_SAMPLES, materials().cold[size_t(k)].data(), COLD_SAMPLES * 4);
-        std::memcpy(cold_.as<float>() + 2 * COLD_SAMPLES, rockTable(), kRockTableVec4s * 16);
+        std::memcpy(cold_.as<float>() + 2 * COLD_SAMPLES, rockWords().data(), rockWords().size_bytes());
         snapData_ = device_.createBuffer(VkDeviceSize(n) * SNAPSHOT_WORDS * 4 * SNAPSHOT_SLOTS, kStorage,
                                          vk::Memory::Readback);
         snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
@@ -581,18 +582,19 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             break;
         case Pass::Finish: {
             // Sums of 64 particles, then of 64 sums; `advance` folds the remainder.
+            const VkPipeline diag = settings_.measuredRock ? diagRock_ : diag_;
             const uint32_t partials = (n + 63) / 64;
             SimPush d;
             d.first = 0;
             d.count = 0;
-            dispatch(cmd, diag_, partials, d);
+            dispatch(cmd, diag, partials, d);
             vk::computeBarrier(cmd);
             d.first = 1;
             d.a = partials;
             d.b = 0;
             d.count = partials * 6;
             const uint32_t tops = (partials + 63) / 64;
-            dispatch(cmd, diag_, tops, d);
+            dispatch(cmd, diag, tops, d);
             vk::computeBarrier(cmd);
             SimPush adv;
             adv.first = 1;

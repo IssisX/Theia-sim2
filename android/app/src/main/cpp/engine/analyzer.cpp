@@ -22,19 +22,19 @@ void Analyzer::clear(std::unique_lock<std::mutex>& lock) {
     results_.clear();
 }
 
-void Analyzer::reset(std::vector<uint32_t> material, float particleMass) {
+void Analyzer::reset(std::vector<uint32_t> material, float particleMass, bool measuredRock) {
     std::unique_lock lock(mutex_);
     clear(lock);
     particles_ = material.size();
-    finder_.reset(material, particleMass);
+    finder_.reset(material, particleMass, measuredRock);
     detector_.reset();
 }
 
-void Analyzer::resume(std::vector<uint32_t> material, float particleMass, const Snapshot& from) {
+void Analyzer::resume(std::vector<uint32_t> material, float particleMass, bool measuredRock, const Snapshot& from) {
     std::unique_lock lock(mutex_);
     clear(lock);
     particles_ = material.size();
-    finder_.reset(material, particleMass);
+    finder_.reset(material, particleMass, measuredRock);
     std::vector<uint8_t> membership(particles_);
     for (size_t i = 0; i < particles_; ++i) membership[i] = uint8_t(from.words[i * SNAPSHOT_WORDS + 5] >> 24);
     finder_.restore(membership, from.clumps);
