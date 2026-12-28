@@ -385,7 +385,10 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
     }
     if (s.crust != crustVersion_ && !crust_.empty()) {
         std::memcpy(renderer_->inputs(index).crust, crust_.data(), crust_.size());
-        std::memcpy(renderer_->inputs(index).homes, homes_.data(), homes_.size() * 4);
+        const Renderer::SlotInputs in = renderer_->inputs(index);
+        std::memcpy(in.homes, homes_.data(), homes_.size() * 4);
+        std::memcpy(in.knots, net_.knots.data(), net_.knots.size() * 4);
+        std::memcpy(in.corners, net_.corners.data(), net_.corners.size() * 4);
         s.crust = crustVersion_;
     }
     fillUniforms(index, view);
@@ -727,6 +730,7 @@ void Engine::markPlanets(double targetTurned, double impactorTurned, uint64_t pl
     crust_.resize(sim_->particles(), kPlain);
     homes_ = builder_.homes(targetTurned, impactorTurned);
     homes_.resize(2 * size_t(sim_->particles()));
+    net_ = builder_.net(targetTurned, impactorTurned);
     crustPlacement_ = placement;
     ++crustVersion_;
 }
@@ -1452,6 +1456,7 @@ void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
         u.fitFrom[k] = {first + iron - outerIron, outerIron, first + b.particles - outerRock, outerRock};
         first += b.particles;
     }
+    for (int k = 0; k < FITS; ++k) u.net[k] = {net_.of[k].firstKnot, net_.of[k].knots, net_.of[k].firstCorner, net_.of[k].cells};
     u.light = sunlight_ ? gpu::Vec4f{2.7f, 0.07f, 1.0f, 0.0f} : gpu::Vec4f{1.9f, 0.30f, 0.0f, 0.0f};
 }
 

@@ -1,0 +1,62 @@
+#version 460
+// Of the balls that can be seen, lists those that the skin over the planets does not already show: matter that has come
+// loose, and all that lies around a hole in the skin and below it. How loose it is goes into the upper eight bits.
+#define HOME_BINDING 10
+#define FIT_BINDING 11
+#include "particle.glsl"
+#include "world.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
+layout(std430, set = 0, binding = 4) buffer VisibleBlock { uint visible[]; };
+layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };
+layout(std430, set = 0, binding = 12) readonly buffer NetBlock { uint net[]; };
+layout(std430, set = 0, binding = 13) readonly buffer CornerBlock { uint corner[]; };
+layout(std430, set = 0, binding = 14) readonly buffer KnotBlock { NetKnot knot[]; };
+
+// The cell of the net that a way from the center goes through, as its place in `corner`, and how far across it.
+uint cellOf(vec3 d, uvec4 part_, out vec2 across) {
+    vec3 a = abs(d);
+    uint side = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
+    vec2 p = side == 0u ? vec2(-d.z, -d.y) / a.x : side == 1u ? vec2(d.z, -d.y) / a.x : side == 2u ? vec2(d.x, d.z) / a.y :
+             side == 3u ? vec2(d.x, -d.z) / a.y : side == 4u ? vec2(d.x, -d.y) / a.z : vec2(-d.x, -d.y) / a.z;
+    p = (atan(p) / 0.785398 * 0.5 + 0.5) * float(part_.w);
+    uvec2 c = min(uvec2(max(p, vec2(0.0))), uvec2(part_.w - 1u));
+    across = clamp(p - vec2(c), 0.0, 1.0);
+    return part_.z + ((side * part_.w + c.y) * part_.w + c.x) * 6u;
+}
+
+void main() {
+    uint layer = gl_WorkGroupID.y, k = gl_GlobalInvocationID.x;
+    if (k >= drawArgs[layer * 5u] / 6u) return;
+    uint i = visible[layer * fr.mode.z + k];
+    RenderParticle p = part[i];
+    uint kind = p.attr.z & 3u, f = fitOf(kind);
+    uvec2 w = home[i];
+    uvec4 part_ = fr.net[kind];
+    vec3 h = homeOf(w);
+    float deep = max(length(h), 1e-4), hotter = unpackHalf2x16(p.attr.x).x * 1000.0 / max(homeHeat(w), 1.0);
+    float edge = (kind & 1u) != 0u ? fr.world[kind >> 1].y : fr.world[kind >> 1].x, apart = fr.world[kind >> 1].z;
+    float sound = (1.0 - smoothstep(1.12, 1.7, hotter)) * condensedShare(lowerHalf(p.attr.y)) * smoothstep(0.12, 0.30, wholeShare(f));
+    if (sound > 0.0 && part_.w > 0u) {
+        vec3 way = h / deep;
+        vec2 x;
+        uint c = cellOf(way, part_, x);
+        uvec4 at = part_.x + uvec4(corner[c], corner[c + 2u], corner[c + 1u], corner[c + 5u]);
+        vec4 share = vec4((1.0 - x.x) * (1.0 - x.y), x.x * (1.0 - x.y), (1.0 - x.x) * x.y, x.x * x.y);
+        vec3 skin = vec3(0.0);
+        float closed = 1.0;
+        for (int n = 0; n < 4; ++n) {
+            vec4 q = knot[at[n]].at;
+            skin += q.xyz * share[n];
+            closed = min(closed, q.w);
+            for (uint a = 0u; a < 4u; ++a) closed = min(closed, knot[part_.x + net[at[n] * NET_WORDS + 4u + a]].at.w);
+        }
+        // As far below the skin as it was at home?
+        float below = (edge - deep) / apart, off = length(p.posH.xyz - skin - turnedBy(f, h - way * edge)) / apart;
+        sound *= 1.0 - smoothstep(1.4, 3.5, off / (1.0 + 0.4 * below));
+        bool bare = cutOpen() && aboveCut(p.posH.xyz) > -5.0 * ballRadius(lowerHalf(p.attr.y), (kind & 1u) != 0u);
+        if (sound > 0.98 && closed > 0.72 && !bare) return;
+    }
+    uint n = atomicAdd(drawArgs[(5u + layer) * 5u], 6u) / 6u;
+    visible[(6u + layer) * fr.mode.z + n] = i | uint((1.0 - sound) * 255.0 + 0.5) << 24;
+}

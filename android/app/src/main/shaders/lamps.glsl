@@ -1,5 +1,8 @@
 // Light of the hot matter around, needs particle.glsl. `share`: how much a ball is part of a body with the normal `n`.
-layout(std430, set = 0, binding = 5) readonly buffer LampBlock { int lamp[]; };
+#ifndef LAMP_BINDING
+#define LAMP_BINDING 5
+#endif
+layout(std430, set = 0, binding = LAMP_BINDING) readonly buffer LampBlock { int lamp[]; };
 vec3 lampsAt(vec3 p, vec3 n, float share) {
     vec3 sum = vec3(0.0);
     uint count = uint(lamp[0]);

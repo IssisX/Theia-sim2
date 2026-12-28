@@ -1,7 +1,7 @@
 #version 460
-// A particle as a piece of its planet. While the planet is whole, every piece lies in the one ball that it is, stretched
-// by the tides, and nobody sees where a piece ends. What a blow heats or throws out comes loose: its piece curls up into
-// the lump of rock that it then is, with the same crust on it.
+// A particle as a piece of its planet, wherever the closed skin has a hole, see world_pieces.comp. As long as nothing has
+// happened to a piece it still lies in the ball that the planet is. What a blow heats or throws out comes loose: its
+// piece curls up into the lump of rock that it then is, with the same crust on it.
 #include "particle_color.glsl"
 #include "front.glsl"
 #include "shock.glsl"
@@ -24,24 +24,17 @@ layout(location = 7) flat out vec4 vBody;    // which way the surface of that bo
 layout(location = 8) flat out vec4 vTumble;  // how a lump lies, a unit quaternion
 
 void main() {
-    uint id = visible[uint(gl_VertexIndex) >> 2];
+    uint word = visible[(uint(gl_VertexIndex) >> 2) + fr.mode.z], id = word & 0xFFFFFFu;
+    float broken = float(word >> 24) / 255.0, whole = 1.0 - broken;
     RenderParticle p = part[id];
     vec2 corner = vec2(gl_VertexIndex & 1, (gl_VertexIndex >> 1) & 1) * 2.0 - 1.0;
     Look l = unpackLook(p);
     uint who = l.material >> 1, f = fitOf(l.material);
     uvec2 w = home[id];
-    vec3 h = homeOf(w);
+    vec3 h = homeOf(w), at = p.posH.xyz;
     float deep = max(length(h), 1e-4);
     vec3 axis = h / deep;
     float edge = l.iron ? fr.world[who].y : fr.world[who].x;
-
-    vec3 here = p.posH.xyz, fitted = fit[f].xyz + turnedBy(f, h);
-    float off = length(here - fitted) / fr.world[who].z, hotter = l.tempK / max(homeHeat(w), 1.0);
-    float condensed = condensedShare(l.rho);
-    float whole = (1.0 - smoothstep(1.12, 1.7, hotter)) * condensed * (1.0 - smoothstep(1.4, 3.5, off)) *
-                  smoothstep(0.12, 0.30, wholeShare(f));
-    float broken = 1.0 - whole;
-    vec3 at = mix(fitted, here, max(smoothstep(0.5, 1.3, off), broken));
 
     float z = dot(at - fr.camPos.xyz, fr.camForward.xyz), pixel = z * 2.0 / (fr.camPos.w * fr.target.y);
     // Lumps below a pixel stay a pixel wide and dim instead of flickering.
@@ -59,11 +52,11 @@ void main() {
     vEye = vec4(axis * (middle - top + ball) + turnedBack(f, fr.camPos.xyz - at), ball);
     vAxis = vec4(axis, top - ball);
     vForm = vec4(middle, reach, broken, z);
-    vOwn = vec4(fr.mode.x == VIEW_THERMAL ? vec3(l.tempK, smoothstep(1.02, 1.5, hotter), 0.0) : markColor(dataColor(p, l), l), real / r);
+    vOwn = vec4(fr.mode.x == VIEW_THERMAL ? vec3(l.tempK, l.tempK / max(homeHeat(w), 1.0), 0.0) : markColor(dataColor(p, l), l), real / r);
     vShock = fr.shock.x > 0.0 || l.rain ? shockGlow(l) : vec3(0.0);
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
-    float body = condensed * smoothstep(0.12, 0.32, l.surface);
-    vLamps = vec4(fr.lamps.x > 0.0 && (gl_VertexIndex & 1) == 0 ? lampsAt(here, n, body) : vec3(0.0), body);
+    float body = condensedShare(l.rho) * smoothstep(0.12, 0.32, l.surface);
+    vLamps = vec4(fr.lamps.x > 0.0 && (gl_VertexIndex & 1) == 0 ? lampsAt(p.posH.xyz, n, body) : vec3(0.0), body);
     vBody = vec4(n, float(l.material));
     uint dice = hashId(id);
     vTumble = normalize(vec4(dice & 255u, (dice >> 8) & 255u, (dice >> 16) & 255u, dice >> 24) / 127.5 - 0.998);

@@ -106,6 +106,7 @@ public:
         enum class Blend { None, Premultiplied, Additive } blend = Blend::None;
         VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkFormat depthFormat = VK_FORMAT_UNDEFINED;  // set = tested and written, nearer is greater
+        bool frontOnly = false;                      // leaves out what turns its back on the eye
     };
     VkPipeline createGraphics(const GraphicsDesc& desc);
 

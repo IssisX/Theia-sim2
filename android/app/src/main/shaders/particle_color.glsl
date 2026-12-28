@@ -1,7 +1,10 @@
 // What a published particle looks like before anyone shades it. Shared by the ball and splat passes.
 #include "particle.glsl"
 layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
-layout(std430, set = 0, binding = 3) readonly buffer RampBlock { vec4 ramp[]; };
+#ifndef RAMP_BINDING
+#define RAMP_BINDING 3
+#endif
+layout(std430, set = 0, binding = RAMP_BINDING) readonly buffer RampBlock { vec4 ramp[]; };
 
 #include "look.glsl"
 

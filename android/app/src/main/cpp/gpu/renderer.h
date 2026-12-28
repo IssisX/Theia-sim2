@@ -49,6 +49,7 @@ public:
         uint8_t* clumpOf;       // clump slot per particle id
         uint8_t* crust;         // see core/crust.h, also per particle id
         uint32_t* homes;        // see core/scenario.h, two words for each
+        uint32_t *knots, *corners;  // see core/net.h
         uint32_t *snapA, *snapB;
         const vk::Buffer* ground;  // see render_types.h, filled by the GPU while the eye stands on Earth
     };
@@ -83,18 +84,18 @@ private:
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_;
     VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_;
-    VkPipeline publishLive_, publishReplay_, lamps_, worldFit_, worldBake_, worldRelief_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
+    VkPipeline publishLive_, publishReplay_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
     VkSampler sampler_, nearest_, boxSampler_;
     VkFormat ballFormat_;
     vk::Image atlas_, shadowMap_;
 
     struct Slot {
-        vk::Buffer uniforms, lines, glyphs, ground, clumps, crust, homes, snapA, snapB;
+        vk::Buffer uniforms, lines, glyphs, ground, clumps, crust, homes, knots, corners, snapA, snapB;
         VkDescriptorSet publish = VK_NULL_HANDLE, live = VK_NULL_HANDLE, replay = VK_NULL_HANDLE,
                         frame = VK_NULL_HANDLE, lineSet = VK_NULL_HANDLE, glyphSet = VK_NULL_HANDLE;
     } slots_[kFrameSlots];
     VkDescriptorPool particlePool_ = VK_NULL_HANDLE, targetPool_ = VK_NULL_HANDLE;
-    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_, worldFits_;
+    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_, worldFits_, knots_;
     std::unique_ptr<RadixSort> depthSort_;
 
     vk::Image worlds_[4];  // paint and slopes of Earth, then of Theia

@@ -1,8 +1,12 @@
 // A planet is built round, and every particle has a place in it: its home. While a planet is whole, one map leads from
 // there to where its matter is now: it turns with the planet and stretches with the tides. world_fit.comp finds it.
 // What lies on the surface is known at home, so it stays with the matter wherever that goes.
-layout(std430, set = 0, binding = 7) readonly buffer HomeBlock { uvec2 home[]; };
-layout(std430, set = 0, binding = 8) readonly buffer FitBlock { vec4 fit[]; };
+#ifndef HOME_BINDING
+#define HOME_BINDING 7
+#define FIT_BINDING 8
+#endif
+layout(std430, set = 0, binding = HOME_BINDING) readonly buffer HomeBlock { uvec2 home[]; };
+layout(std430, set = 0, binding = FIT_BINDING) readonly buffer FitBlock { vec4 fit[]; };
 
 vec3 homeOf(uvec2 w) { return vec3(unpackSnorm2x16(w.x), unpackSnorm2x16(w.y & 0xFFFFu).x) * HOME_REACH; }
 float homeHeat(uvec2 w) { return float(w.y >> 16) / 65535.0 * RAMP_MAX_KELVIN; }  // Kelvin

@@ -7,15 +7,17 @@ float shockPulse(float time, float loose) {
     float t = max(time, 0.0);
     return smoothstep(-FRONT_RISE, 0.0, time) * mix(mix(exp(-t / 0.09), exp(-t / 0.012), 0.93), exp(-t / SPARK), loose);
 }
-float frontLight(uint shock, float loose) {
-    if (shock < 256u) return 0.0;
-    float e = shockEnergy(shock);
-    return smoothstep(-14.5, -11.0, e) * exp2(e / 3.0) * shockPulse(shownTime(shock), loose);
+float frontLight(float time, float energy, float loose) {
+    return smoothstep(-14.5, -11.0, energy) * exp2(energy / 3.0) * shockPulse(time, loose);
 }
-vec3 shockColor(uint shock, float loose) {
-    float hot = smoothstep(-12.0, -4.0, shockEnergy(shock)), late = 1.0 - exp(-max(shownTime(shock), 0.0) / mix(0.03, SPARK, loose));
+float frontLight(uint shock, float loose) {
+    return shock < 256u ? 0.0 : frontLight(shownTime(shock), shockEnergy(shock), loose);
+}
+vec3 shockColor(float time, float energy, float loose) {
+    float hot = smoothstep(-12.0, -4.0, energy), late = 1.0 - exp(-max(time, 0.0) / mix(0.03, SPARK, loose));
     return mix(mix(vec3(1.0, 0.62, 0.26), vec3(1.0, 0.92, 0.80), hot), vec3(1.0, 0.24, 0.04), late);
 }
+vec3 shockColor(uint shock, float loose) { return shockColor(shownTime(shock), shockEnergy(shock), loose); }
 
 // What a ball shines with on its own.
 vec3 shockGlow(Look l) {

@@ -186,6 +186,30 @@ std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impacto
     return out;
 }
 
+Net ScenarioBuilder::net(double targetTurned, double impactorTurned) const {
+    Net out;
+    uint32_t first = 0;
+    for (int who = 0; who < 2; ++who) {
+        const std::vector<ParticleInit>& particles = who ? impactorParticles_ : targetParticles_;
+        const uint32_t iron = who ? staging_.impactor.coreParticles : staging_.target.coreParticles, all = uint32_t(particles.size());
+        const float c = float(std::cos(who ? impactorTurned : targetTurned)), s = float(std::sin(who ? impactorTurned : targetTurned));
+        for (int layer = 0; layer < 2; ++layer) {
+            const uint32_t begin = layer ? 0 : iron, end = layer ? iron : all;
+            uint32_t from = end;  // the last shell of particles
+            while (from > begin && length(particles[from - 1].pos) > 0.999f * length(particles[end - 1].pos)) --from;
+            std::vector<Vec3f> outer;
+            outer.reserve(end - from);
+            for (uint32_t i = from; i < end; ++i) {
+                const Vec3f& p = particles[i].pos;
+                outer.push_back({c * p.x + s * p.y, c * p.y - s * p.x, p.z});
+            }
+            spanNet(out, 2 * who + layer, outer, first + from);
+        }
+        first += all;
+    }
+    return out;
+}
+
 std::vector<uint8_t> ScenarioBuilder::crust(double targetTurned, double impactorTurned) const {
     std::vector<uint8_t> out;
     out.reserve(targetParticles_.size() + impactorParticles_.size());

@@ -195,8 +195,7 @@ private:
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
         uint32_t probed = 0;     // for which landing it looked at the ground under the eye, 0 = none
-        uint64_t snapA = 0, snapB = 0, membership = 0, crust = 0;  // what the renderer's inputs hold
-        // crust: also the homes
+        uint64_t snapA = 0, snapB = 0, membership = 0, crust = 0;  // what the renderer's inputs hold. crust: also homes and net
     };
     enum class Work : uint8_t { None, Upload, Translate, Restore };
 
@@ -295,6 +294,7 @@ private:
     std::vector<uint32_t> materials_;
     std::vector<uint8_t> crust_;
     std::vector<uint32_t> homes_;            // see ScenarioBuilder
+    Net net_;
     uint64_t crustVersion_ = 1, crustPlacement_ = 0;  // of both. The latter: the builder's it is for, 0 = none of them
     double turned_[2] = {};                  // how far each planet has turned on the setup page, in radians
     double launched_[2] = {};                // and how far when the run on screen began

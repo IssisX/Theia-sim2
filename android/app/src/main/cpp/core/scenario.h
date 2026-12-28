@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "core/orbit.h"
+#include "core/net.h"
 #include "core/planet.h"
 
 namespace theia {
@@ -66,6 +67,8 @@ public:
     // Where each particle was when its planet was built, and how hot, for planets that have turned so far. Packed as
     // shaders/world.glsl reads it, two words for each. A planet's core comes first, and both from the inside out.
     std::vector<uint32_t> homes(double targetTurned = 0, double impactorTurned = 0) const;
+    // The nets over them, for planets that have turned so far.
+    Net net(double targetTurned = 0, double impactorTurned = 0) const;
     // Another number for every other set of particles, whatever else changes about the planets.
     uint64_t placement() const { return placement_; }
     const Staging& staging() const { return staging_; }
