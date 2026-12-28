@@ -14,7 +14,7 @@ constexpr VkPipelineStageFlags2 CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, COP
 
 }  // namespace
 
-Vapor::Vapor(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSetLayout frame, VkDescriptorSetLayout pictures,
+Vapor::Vapor(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSetLayout frame, VkDescriptorSetLayout depths,
              const vk::Buffer& ramps, VkSampler smooth, VkFormat picture)
     : device_(device) {
     VkDescriptorSetLayoutBinding cells[4];
@@ -24,7 +24,7 @@ Vapor::Vapor(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSe
     for (uint32_t i = 0; i < 4; ++i) cells[i] = {i, STORAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     cellsLayout_ = device.createSetLayout(cells);
     blockLayout_ = device.createSetLayout(seen);
-    const VkDescriptorSetLayout work[] = {particles, cellsLayout_}, draw[] = {frame, pictures, blockLayout_};
+    const VkDescriptorSetLayout work[] = {particles, cellsLayout_}, draw[] = {frame, depths, blockLayout_};
     workPL_ = device.createPipelineLayout(work, 4, VK_SHADER_STAGE_COMPUTE_BIT);
     drawPL_ = device.createPipelineLayout(draw, 0, VK_SHADER_STAGE_FRAGMENT_BIT);
     gather_ = device.createCompute("vapor_gather.comp", workPL_);
@@ -116,8 +116,8 @@ void Vapor::gather(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buf
     device_.fillBlock(cmd, moving_, moves_, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }
 
-void Vapor::draw(VkCommandBuffer cmd, VkDescriptorSet frame, VkDescriptorSet pictures) const {
-    const VkDescriptorSet sets[] = {frame, pictures, look_};
+void Vapor::draw(VkCommandBuffer cmd, VkDescriptorSet frame, VkDescriptorSet depths) const {
+    const VkDescriptorSet sets[] = {frame, depths, look_};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, drawPL_, 0, 3, sets, 0, nullptr);
     vkCmdDraw(cmd, 3, 1, 0, 0);

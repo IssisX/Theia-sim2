@@ -21,6 +21,13 @@ int vaporBox(vec3 d, float margin) {
     return int(ceil(log2(max(max(far.x, max(far.y, far.z)), 1.0))));
 }
 
+// The cloud ends with the widest box: 1 inside, less near its walls, 0 from two cells before them. Out there every particle
+// is a ball, however hot.
+float vaporReach(vec3 d) {
+    vec3 left = 0.5 * vec3(VAPOR_BOX) - abs(d) / vaporCell(VAPOR_BOXES - 1);
+    return clamp(0.25 * (min(left.x, min(left.y, left.z)) - 2.0), 0.0, 1.0);
+}
+
 // How much of a particle is cloud rather than a drop or a part of a body: too hot for drops to last, and thin, or beyond
 // the critical point of rock (6200 K), where nothing has a surface any more. A cut through the planet still shows its layers.
 float vaporShare(float rho, float tempK) {

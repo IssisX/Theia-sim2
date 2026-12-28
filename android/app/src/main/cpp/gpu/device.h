@@ -13,6 +13,8 @@ namespace theia::vk {
 
 // Storage buffers that a shader stage may see. Some phone GPUs offer no more, and only they would notice.
 constexpr uint32_t kStageBuffers = 24;
+// Pictures likewise. This many every GPU has to offer.
+constexpr uint32_t kStageImages = 16;
 
 enum class Memory {
     Device,    // GPU only
@@ -160,6 +162,7 @@ private:
     size_t pipelineBytes_ = 0;  // that are in the file
     bool hadPipelines_ = false;
     std::map<std::string, int> crashes_;  // of the driver, by the program it was translating
+    std::map<VkDescriptorSetLayout, uint32_t> images_;  // that a set brings along
     std::string error_;
     bool lost_ = false;
     int validationErrors_ = 0;

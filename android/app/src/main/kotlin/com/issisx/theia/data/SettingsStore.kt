@@ -42,6 +42,8 @@ data class AppSettings(
     val lastParams: ImpactParams = ImpactParams(),
     /** The last settings that were none of the ready-made crashes. */
     val own: ImpactParams? = null,
+    /** The box "Real rock" as set by hand, see [SimUiState.ownRock]. */
+    val ownRock: Boolean = false,
 )
 
 private val Context.settingsData by preferencesDataStore(
@@ -75,6 +77,7 @@ private object Keys {
     val vaporCloud = booleanPreferencesKey("vapor_cloud")
     val sound = booleanPreferencesKey("sound")
     val haptics = booleanPreferencesKey("haptics")
+    val ownRock = booleanPreferencesKey("real_rock_by_hand")
     val autoParticles = intPreferencesKey("auto_particles")
     val autoParticlesMeasured = stringPreferencesKey("auto_particles_device")
 }
@@ -122,6 +125,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
             ?: fallback.autoParticles,
         lastParams = params(last),
         own = if (own.angle in this) params(own) else null,
+        ownRock = this[Keys.ownRock] ?: params(last).realRock,  // older versions had no crash that ticks the box by itself
     )
 }
 
@@ -165,6 +169,7 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.autoParticlesMeasured] = here
     write(settings.lastParams, last)
     settings.own?.let { write(it, own) }
+    this[Keys.ownRock] = settings.ownRock
 }
 
 private fun MutablePreferences.write(params: ImpactParams, keys: ParamKeys) {

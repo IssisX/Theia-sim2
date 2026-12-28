@@ -13,7 +13,7 @@ class CrashesTest {
 
     @Test fun `a crash that needs real rock ticks it for itself only`() {
         val synestia = PRESETS.single { it.needsRealRock }
-        fun SimUiState.pick(preset: Preset) = withCrash(preset.like(params.copy(realRock = ownRock)))
+        fun SimUiState.pick(preset: Preset) = withCrash(preset.like(usual))
         val picked = SimUiState().pick(synestia)
         assertTrue(picked.params.realRock && synestia.fits(picked.params))
         assertEquals(PRESETS[0].params, picked.pick(PRESETS[0]).params)

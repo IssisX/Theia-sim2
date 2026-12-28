@@ -6,15 +6,15 @@ namespace theia {
 
 class Vapor {
 public:
-    // The sets that the renderer has for its particles, for a frame, and for the pictures that a pass can read. `ramps`:
-    // colors of heat. `smooth` averages between dots.
-    Vapor(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSetLayout frame, VkDescriptorSetLayout pictures,
+    // The sets that the renderer has for its particles, for a frame, and for how far away the balls are. `ramps`: colors
+    // of heat. `smooth` averages between dots.
+    Vapor(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSetLayout frame, VkDescriptorSetLayout depths,
           const vk::Buffer& ramps, VkSampler smooth, VkFormat picture);
     ~Vapor();
     // After the particles are listed. `counts` holds how many there are, see VAPOR_ARGS.
     void gather(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buffer& counts) const;
     // Inside of a pass.
-    void draw(VkCommandBuffer cmd, VkDescriptorSet frame, VkDescriptorSet pictures) const;
+    void draw(VkCommandBuffer cmd, VkDescriptorSet frame, VkDescriptorSet depths) const;
 
 private:
     vk::Device& device_;

@@ -35,6 +35,7 @@ import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Leaves
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.moonZone
+import com.issisx.theia.model.usual
 import kotlin.math.PI
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -44,7 +45,7 @@ import kotlin.math.sin
 @Composable
 internal fun Crashes(screen: Screen) {
     val params = screen.state.params
-    val usual = params.copy(realRock = screen.state.ownRock)
+    val usual = screen.state.usual
     fun take(it: ImpactParams) {
         if (screen.state.aiming) screen.actions.setAiming(false)
         screen.actions.setParams(it)
@@ -53,7 +54,8 @@ internal fun Crashes(screen: Screen) {
         Title("Pick what comes out")
         ChoiceGrid(PRESETS + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
             if (preset != null) {
-                Pick(preset.name, preset.outcome(params.realRock), preset.fits(params), modifier, { take(preset.like(usual)) }) { LeftPicture(preset.leaves) }
+                val next = preset.like(usual)
+                Pick(preset.name, preset.outcome(next.realRock), preset.fits(params), modifier, { take(next) }) { LeftPicture(preset.leaves) }
             } else {
                 val own = screen.state.own
                 Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let { take(it.calculatedLike(usual)) } }) { HitPicture(own ?: params) }

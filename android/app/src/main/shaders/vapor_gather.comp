@@ -16,15 +16,11 @@ void main() {
     RenderParticle p = part[visible[n]];
     Look l = unpackLook(p);
     vec3 d = p.posH.xyz - fr.planet.xyz;
-    int k = max(vaporBox(d, 4.0), int(ceil(log2(max(0.7 * p.posH.w / VAPOR_CELL, 1.0)))));
-    if (k >= VAPOR_BOXES) {
-        k = VAPOR_BOXES - 1;
-        if (vaporBox(d, 2.0) > k) return;
-    }
+    int k = min(max(vaporBox(d, 4.0), int(ceil(log2(max(0.7 * p.posH.w / VAPOR_CELL, 1.0))))), VAPOR_BOXES - 1);
     float hot = vaporShare(l.rho, l.tempK), heat = min(l.tempK / VAPOR_HOTTEST, 1.0), side = vaporCell(k);
     // Where many particles share a cell each counts less, or the sum would not fit. It is opaque either way.
     float unit = min(VAPOR_UNIT, VAPOR_FULL * fr.replay.z / max(l.rho * side * side * side, 1e-12));
-    float much = (hot + max(1.0 - condensedShare(l.rho) - hot, 0.0) * fr.vapor.z) * unit;
+    float much = (hot + max(1.0 - condensedShare(l.rho) - hot, 0.0) * fr.vapor.z) * vaporReach(d) * unit;
     vec3 at = d / side + 0.5 * vec3(VAPOR_BOX) - 0.5;  // whole numbers are the middles of cells
     ivec3 mid = ivec3(floor(at + 0.5));
     vec3 w[3];

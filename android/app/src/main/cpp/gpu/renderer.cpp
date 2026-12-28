@@ -82,6 +82,8 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     replayLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
     frameLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, IMAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE}, VS | FS);
     imageLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE}, FS);
+    const VkDescriptorSetLayoutBinding depths[] = {{5, IMAGE, 1, FS, nullptr}, {7, IMAGE, 1, FS, nullptr}};  // as in balls.glsl
+    depthLayout_ = device.createSetLayout(depths);
     storageLayout_ = layout({STORAGE}, VS);
     bloomLayout_ = layout({IMAGE}, FS);
     worldLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE}, FS);
@@ -166,7 +168,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
 
     ramps_ = device.createBuffer(sizeof(Palette::ramps), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
     std::memcpy(ramps_.map, palette().ramps.data(), sizeof(Palette::ramps));
-    vapor_ = std::make_unique<Vapor>(device, publishLayout_, frameLayout_, imageLayout_, ramps_, sampler_, kHdr);
+    vapor_ = std::make_unique<Vapor>(device, publishLayout_, frameLayout_, depthLayout_, ramps_, sampler_, kHdr);
     drawArgs_ = device.createBuffer(4 * (VAPOR_ARGS + 4),
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -235,7 +237,7 @@ Renderer::~Renderer() {
                          compositeBalls_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_}) vkDestroyPipelineLayout(d, l, nullptr);
-    for (VkDescriptorSetLayout l : {publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_})
+    for (VkDescriptorSetLayout l : {publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, depthLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_})
         vkDestroyDescriptorSetLayout(d, l, nullptr);
 }
 
@@ -378,7 +380,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, bool liquid, bo
         for (const vk::Image& im : skinGlow_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
     });
 
-    targetPool_ = device_.createPool(kBloomLevels + 9, 0, 0, kBloomLevels + 6 + 5 * kImages);
+    targetPool_ = device_.createPool(kBloomLevels + 10, 0, 0, kBloomLevels + 8 + 5 * kImages);
     auto bindImages = [&](const vk::Image& third) {
         const VkDescriptorSet set = device_.allocateSet(targetPool_, imageLayout_);
         // Without a skin nothing looks at its four, but something has to be there.
@@ -398,6 +400,13 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, bool liquid, bo
     };
     compositeSet_ = bindImages(bloom_[0]);
     overlaySet_ = bindImages(atlas_);
+    depthSet_ = device_.allocateSet(targetPool_, depthLayout_);
+    vk::Binding depths[] = {{5, IMAGE}, {7, IMAGE}};
+    for (int i = 0; i < 2; ++i) {
+        depths[i].image = &ballDepth_[i];
+        depths[i].sampler = nearest_;
+    }
+    device_.write(depthSet_, depths);
     // What the skin's two passes read: the balls of either layer, then the pair in between.
     for (int i = 0; liquid && i < 3; ++i) {
         skinSet_[i] = device_.allocateSet(targetPool_, imageLayout_);
@@ -730,7 +739,7 @@ void Renderer::drawFront(VkCommandBuffer cmd, const Slot& s, bool particles) {
 void Renderer::drawVapor(VkCommandBuffer cmd, const Slot& s, bool particles) {
     toAttachment(cmd, cloud_, false);
     beginPass(cmd, {&cloud_.view, 1}, cloud_.width, cloud_.height, true);
-    if (particles) vapor_->draw(cmd, s.frame, overlaySet_);
+    if (particles) vapor_->draw(cmd, s.frame, depthSet_);
     vkCmdEndRendering(cmd);
     toSampled(cmd, cloud_);
 }

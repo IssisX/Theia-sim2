@@ -43,6 +43,9 @@ fun SimUiState.withCrash(params: ImpactParams): SimUiState {
     return copy(params = params, own = if (ready == null) params else own, ownRock = if (ready?.needsRealRock == true) ownRock else params.realRock)
 }
 
+/** What the next crash is calculated like: as [SimUiState.params], with the user's own kind of rock. */
+val SimUiState.usual: ImpactParams get() = params.copy(realRock = ownRock)
+
 /** The Moon range: angles and speeds, over escape speed, that together left a Moon's mass in orbit when they were tried. */
 class MoonZone(private val angles: ClosedFloatingPointRange<Float>, private val speeds: ClosedFloatingPointRange<Float>, graze: Float) {
     /** A light Theia needs more than escape speed: no speed is left for a graze. */

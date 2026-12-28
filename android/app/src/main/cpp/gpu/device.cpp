@@ -462,6 +462,9 @@ VkDescriptorSetLayout Device::createSetLayout(std::span<const VkDescriptorSetLay
     ci.pBindings = bindings.data();
     VkDescriptorSetLayout l;
     check(vkCreateDescriptorSetLayout(device_, &ci, nullptr, &l), "vkCreateDescriptorSetLayout");
+    images_[l] = uint32_t(std::count_if(bindings.begin(), bindings.end(), [](const VkDescriptorSetLayoutBinding& b) {
+        return b.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    }));
     return l;
 }
 
@@ -512,6 +515,9 @@ void Device::write(VkDescriptorSet set, std::span<const Binding> bindings) {
 
 VkPipelineLayout Device::createPipelineLayout(std::span<const VkDescriptorSetLayout> sets, uint32_t pushBytes,
                                               VkShaderStageFlags stages) {
+    uint32_t images = 0;
+    for (VkDescriptorSetLayout s : sets) images += images_[s];
+    check(images <= kStageImages ? VK_SUCCESS : VK_ERROR_FEATURE_NOT_PRESENT, "Looking at so many pictures at once");
     VkPushConstantRange push{stages, 0, pushBytes};
     VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     ci.setLayoutCount = uint32_t(sets.size());
