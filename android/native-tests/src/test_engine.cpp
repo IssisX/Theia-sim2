@@ -1414,8 +1414,8 @@ TEST("engine/real planets and sunlight change the picture each by itself, before
             }
     }
     const Renderer::Surfaces& made = e.surfaces();
-    std::printf("    %u places of the surfaces looked at, %u wrong, %u empty\n", made.looked, made.wrong, made.empty);
-    CHECK(made.looked > 1000 && made.wrong == 0 && made.empty == 0);
+    std::printf("    %u of %u places of the surfaces looked at, %u wrong, %u empty\n", made.looked, made.places, made.wrong, made.empty);
+    CHECK(made.places > 1000 && made.looked == made.places && made.wrong == 0 && made.empty == 0);
     r.done();
 }
 

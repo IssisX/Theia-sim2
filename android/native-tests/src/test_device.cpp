@@ -181,7 +181,7 @@ TEST("device/a cube map gives back what was put in, and the check sees it when m
                 for (uint32_t k = 0, at = side * kSide; kSize >> k >= 16; ++k) {
                     const uint32_t size = kSize >> k, push[7] = {0, 0, side, size, 0, at, k};
                     vkCmdPushConstants(cmd, layout, CS, 0, sizeof push, push);
-                    vkCmdDispatch(cmd, (size + 31) / 32, (size + 31) / 32, 1);
+                    vkCmdDispatch(cmd, (size * size / 16 + 63) / 64, 1, 1);
                     at += size * size;
                 }
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
