@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 5,
-    "identityHash": "567b63a17be93f5fe3b0221120829ae3",
+    "identityHash": "6f9bd6e0032ae1cb1548fc10d00a9818",
     "entities": [
       {
         "tableName": "experiments",
@@ -201,7 +201,7 @@
       },
       {
         "tableName": "lab_crashes",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `hours` REAL NOT NULL, `seconds` REAL NOT NULL, `fate` INTEGER NOT NULL, `param_angleDeg` REAL NOT NULL, `param_velocity` REAL NOT NULL, `param_massRatio` REAL NOT NULL, `param_coreFraction` REAL NOT NULL, `param_coolingBoost` REAL NOT NULL, `param_seed` INTEGER NOT NULL, `param_particles` INTEGER NOT NULL, `param_earthSpin` REAL NOT NULL DEFAULT 0, `param_theiaSpin` REAL NOT NULL DEFAULT 0, `out_diskMassLunar` REAL NOT NULL, `out_diskIronPct` REAL NOT NULL, `out_escapingPct` REAL NOT NULL, `out_peakTempK` REAL NOT NULL, `out_moonSeedMassLunar` REAL NOT NULL, `out_planetMass` REAL NOT NULL, `out_energyDriftPct` REAL NOT NULL, `out_angularMomentumDriftPct` REAL NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `hours` REAL NOT NULL, `seconds` REAL NOT NULL, `fate` INTEGER NOT NULL, `realRock` INTEGER NOT NULL DEFAULT 0, `param_angleDeg` REAL NOT NULL, `param_velocity` REAL NOT NULL, `param_massRatio` REAL NOT NULL, `param_coreFraction` REAL NOT NULL, `param_coolingBoost` REAL NOT NULL, `param_seed` INTEGER NOT NULL, `param_particles` INTEGER NOT NULL, `param_earthSpin` REAL NOT NULL DEFAULT 0, `param_theiaSpin` REAL NOT NULL DEFAULT 0, `out_diskMassLunar` REAL NOT NULL, `out_diskIronPct` REAL NOT NULL, `out_escapingPct` REAL NOT NULL, `out_peakTempK` REAL NOT NULL, `out_moonSeedMassLunar` REAL NOT NULL, `out_planetMass` REAL NOT NULL, `out_energyDriftPct` REAL NOT NULL, `out_angularMomentumDriftPct` REAL NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -226,6 +226,13 @@
             "columnName": "fate",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "realRock",
+            "columnName": "realRock",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           },
           {
             "fieldPath": "params.angleDeg",
@@ -342,7 +349,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '567b63a17be93f5fe3b0221120829ae3')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6f9bd6e0032ae1cb1548fc10d00a9818')"
     ]
   }
 }

@@ -1,6 +1,7 @@
 package com.issisx.theia.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -21,12 +22,15 @@ data class LabCrashEntity(
     @Embedded(prefix = "out_") val outcome: OutcomeColumns,
     /** Ordinal of [Fate]. */
     val fate: Int,
+    @ColumnInfo(defaultValue = "0") val realRock: Boolean,
 )
 
-internal fun LabCrash.toEntity() = LabCrashEntity(0, params.toColumns(), hours, seconds, outcome.toColumns(), fate.ordinal)
+internal fun LabCrash.toEntity() =
+    LabCrashEntity(0, params.toColumns(), hours, seconds, outcome.toColumns(), fate.ordinal, params.realRock)
 
-internal fun LabCrashEntity.toModel() =
-    LabCrash(params.toModel(), hours, seconds, outcome.toModel(), Fate.entries.getOrElse(fate) { Fate.BROKEN })
+internal fun LabCrashEntity.toModel() = LabCrash(
+    params.toModel(realRock = realRock), hours, seconds, outcome.toModel(), Fate.entries.getOrElse(fate) { Fate.BROKEN },
+)
 
 /** What the night lab has found, for good. */
 class LabRepository(context: Context) {

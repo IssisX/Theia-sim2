@@ -33,6 +33,7 @@ class LabTextTest {
         assertEquals("Waiting for the charger", labText(LabState(running = at, waiting = LabWait.CHARGER), 9.31f))
         assertEquals("Waiting: battery below 15 %", labText(LabState(running = at, waiting = LabWait.BATTERY), 9.31f))
         assertEquals("Theia 13 %, iron 30 %, Earth's day 2.7 h, cooling ×500", worldText(ImpactParams(earthSpin = 9f)))
+        assertEquals("Theia 13 %, iron 30 %, cooling ×500, real rock", worldText(ImpactParams(realRock = true)))
     }
 
     @Test fun `the button says what it runs`() {

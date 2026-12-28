@@ -73,5 +73,7 @@ class ExperimentEntityTest {
         val crash = LabCrash(NightLab.params(ImpactParams(earthSpin = -3.5f), LabCell(4, 1), 2), 12.3, 217.5, run.outcome, Fate.COMING_BACK)
         assertEquals(crash, crash.toEntity().toModel())
         assertEquals(0L, crash.toEntity().id)
+        val real = crash.copy(params = crash.params.copy(realRock = true))
+        assertEquals(real, real.toEntity().toModel())
     }
 }

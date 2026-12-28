@@ -31,10 +31,10 @@ object NightLab {
     fun plan(marked: Set<LabCell>, done: Map<LabCell, LabResult>): List<LabCell> =
         order.filter { it in marked }.ifEmpty { order.filter { it !in done } }.ifEmpty { order }
 
-    /** Always with the same engine and the same rock, so that one map holds all crashes of a world. */
+    /** Always with the same engine, so that one map holds all crashes of a world. */
     fun params(world: ImpactParams, cell: LabCell, round: Int) = world.copy(
         angleDeg = cell.angleDeg, velocity = cell.velocity, custom = null, particles = PARTICLES, seed = world.seed + round,
-        shockEngine = false, realRock = false,
+        shockEngine = false,
     )
 
     /** The results for planets like those of [world], by cell. */
@@ -55,7 +55,7 @@ object NightLab {
         }
 
     fun sameWorld(a: ImpactParams, b: ImpactParams) = a.massRatio == b.massRatio && a.coreFraction == b.coreFraction &&
-        a.coolingBoost == b.coolingBoost && a.earthSpin == b.earthSpin && a.theiaSpin == b.theiaSpin
+        a.coolingBoost == b.coolingBoost && a.earthSpin == b.earthSpin && a.theiaSpin == b.theiaSpin && a.realRock == b.realRock
 
     /** What has become of Theia, from the bodies there are after the crash. */
     fun fate(bodies: List<Body>, params: ImpactParams): Fate {
