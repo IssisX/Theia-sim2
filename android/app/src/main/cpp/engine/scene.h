@@ -47,6 +47,12 @@ std::string bodyName(ClumpKind kind, uint32_t ordinal);
 // Ordinals are assigned per kind in order of mass.
 std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps);
 
+// Where the light comes from, and the plane that it shines at, which the shadows are drawn on.
+struct Sunlight { Vec3f from, right, up; };
+
+// `ground`: 0 = the eye is in orbit .. 1 = it stands on the ground. `night`: how far the sun has gone round to show what glows.
+Sunlight sunlight(const CameraMatrices& m, const Vec3f& contact, float ground, float night);
+
 struct ScenePaint {
     const Scene& scene;
     uint32_t overlays = 0;             // OVERLAY_*

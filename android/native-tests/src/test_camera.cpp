@@ -353,6 +353,24 @@ TEST("camera/the way to the ground and back leads around Earth, and nothing tilt
     }
 }
 
+TEST("camera/shadows fall away from the sun that lights the picture") {
+    Camera c = onGround({0.3, -0.8, 0.5}, {0, 0, 1});
+    c.leaveGround();
+    for (int i = 0; i < 400; ++i) {
+        c.update(1.0 / 120);
+        const CameraMatrices m = c.matrices();
+        for (float night : {0.0f, 0.5f, 1.0f})
+            for (float ground : {0.0f, float(c.flight()), 1.0f}) {
+                const Sunlight s = sunlight(m, {0.2f, 0.7f, -0.1f}, ground, night * (1 - ground));
+                for (const Vec3f& v : {s.from, s.right, s.up}) CHECK_NEAR(length(v), 1.0, 1e-5);
+                CHECK_NEAR(dot(s.from, s.right), 0.0, 1e-5);
+                CHECK_NEAR(dot(s.from, s.up), 0.0, 1e-5);
+                CHECK_NEAR(dot(s.right, s.up), 0.0, 1e-5);
+            }
+    }
+    CHECK(c.flight() == 0);
+}
+
 TEST("camera/on the ground the picture sticks to the finger, two fingers walk, and the rock carries the eye") {
     Camera c = onGround({0, 0, 1}, {1, 0, 0});
     auto rest = [&] { for (int i = 0; i < 300; ++i) c.update(0.02); };
