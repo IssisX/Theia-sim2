@@ -35,16 +35,16 @@ void main() {
             there += say * float(sum[o + 10u]) / SUM_UNIT;
             float much = float(sum[o + 1u]) / SUM_UNIT;
             if (much <= 0.0) continue;
-            float w = say * much, r = float(sum[o + 2u]) / SUM_UNIT / much;
+            float w = say * much, r = float(sum[o + 2u]) * seaReach(k) / SUM_UNIT / much;
             some += w;
             high += w * r;
             high2 += w * r * r;
             mean += w * e;
             rise += w * r * e;
             wide += w * vec3(e * e, e.x * e.y);
-            heat += say * float(sum[o + 3u]) / SUM_UNIT;
+            heat += say * float(sum[o + 3u]) * HEAT_MOST / SUM_UNIT;
             fresh += say * float(sum[o + 4u]) / SUM_UNIT;
-            light += say * vec3(sum[o + 5u], sum[o + 6u], sum[o + 7u]) / SUM_UNIT;
+            light += say * vec3(sum[o + 5u], sum[o + 6u], sum[o + 7u]) * (PAINT_MOST / SUM_UNIT);
         }
     if (some <= 1e-3) {
         sea[n] = SeaKnot(vec4(body[k].xyz, 0.0), vec4(way, 0.0), vec4(0.0));

@@ -17,11 +17,11 @@ layout(std430, set = SEA_SET, binding = 1) SEA_ACCESS buffer SeaRaftBlock {
 layout(std430, set = SEA_SET, binding = 2) SEA_ACCESS buffer SeaKnotBlock { SeaKnot sea[]; };
 layout(std430, set = SEA_SET, binding = 3) SEA_ACCESS buffer SeaNearBlock { uint near_[]; };
 
-// Fine enough for heights to 3 km, and 16,000 of the hottest or farthest particles fit into a cell of whole numbers. Rock
-// piled up as high as a sea is looked for has some hundreds there.
-const float SUM_UNIT = 2048.0;
+// Whole numbers are summed up in the cells. No particle adds more than this to any of them, so that 268,000 fit into one.
+const float SUM_UNIT = 8000.0, HIGH_WEIGHT = 4.0, HEAT_MOST = 60.0, PAINT_MOST = 4.0;
 
 float seaSize(uint k) { return max(fr.world[k].x, 0.05); }
+float seaReach(uint k) { return 2.4 * seaSize(k); }  // how far out matter can belong to it
 // Theia is a body of its own until her core has reached Earth's.
 bool seaThere(uint k) { return body[k].w > 0.0 && (k == 0u || distance(body[0].xyz, body[1].xyz) > fr.world[0].y + fr.world[1].y); }
 // Which body a point belongs to, and where it is from the middle of that.

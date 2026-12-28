@@ -22,7 +22,7 @@ void main() {
     vec3 d;
     uint k = seaOf(p.posH.xyz, d);
     float r = length(d);
-    if (r > 2.4 * seaSize(k) || r < 1e-3) return;
+    if (r > seaReach(k) || r < 1e-3) return;
     vec3 middle;
     uint o = seaCell(k, d / r, middle) * SEA_WORDS;
     float deep = (uintBitsToFloat(near_[o / SEA_WORDS]) - r) / seaGrain(), w = (1.0 - smoothstep(0.7, 1.9, deep)) * smoothstep(-3.8, -2.6, deep);
@@ -37,11 +37,11 @@ void main() {
     if (underSkin(i, p, sound)) sound = 1.0;
     Look l = unpackLook(p);
     vec3 paint = fr.mode.x == VIEW_THERMAL ? vec3(0.0) : markColor(dataColor(p, l), l);
-    atomicAdd(sum[o + 1u], int(w * SUM_UNIT));
-    atomicAdd(sum[o + 2u], int(w * r * SUM_UNIT));
-    atomicAdd(sum[o + 3u], int(w * min(l.tempK * 1e-3, 60.0) * SUM_UNIT));
+    atomicAdd(sum[o + 1u], int(w * SUM_UNIT + 0.5));
+    atomicAdd(sum[o + 2u], int(w * r / seaReach(k) * SUM_UNIT + 0.5));
+    atomicAdd(sum[o + 3u], int(w * min(l.tempK * 1e-3 / HEAT_MOST, 1.0) * SUM_UNIT + 0.5));
     atomicAdd(sum[o + 4u], int(w * (1.0 - sound) * SUM_UNIT));
-    for (uint c = 0u; c < 3u; ++c) atomicAdd(sum[o + 5u + c], int(w * min(paint[c], 4.0) * SUM_UNIT));
+    for (uint c = 0u; c < 3u; ++c) atomicAdd(sum[o + 5u + c], int(w * clamp(paint[c] / PAINT_MOST, 0.0, 1.0) * SUM_UNIT + 0.5));
 
     uint dice = hashId(i ^ 0x5bd1e995u);
     if (sound > 0.5 || float(dice >> 8) / 16777216.0 >= fr.sea.y) return;

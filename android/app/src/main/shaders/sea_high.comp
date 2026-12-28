@@ -19,14 +19,14 @@ void main() {
         vec3 d;
         uint k = seaOf(p.posH.xyz, d);
         float r = length(d);
-        if (r > 2.4 * seaSize(k) || r < 1e-3) return;
+        if (r > seaReach(k) || r < 1e-3) return;
         // Rock lies open to the core as well, down there. The higher up, the more a particle counts.
         float open_ = float((p.attr.z >> 16) & 255u) / 255.0, up = r / seaSize(k), up4 = up * up * up * up;
-        float w = min(open_ * open_ * up4 * up4, 16.0);
+        float w = min(open_ * open_ * up4 * up4 / HIGH_WEIGHT, 1.0);
         vec3 middle;
         uint o = seaCell(k, d / r, middle) * SEA_WORDS;
-        atomicAdd(sum[o], int(w * SUM_UNIT));
-        atomicAdd(sum[o + 8u], int(w * r * SUM_UNIT));
+        atomicAdd(sum[o], int(w * SUM_UNIT + 0.5));
+        atomicAdd(sum[o + 8u], int(w * r / seaReach(k) * SUM_UNIT + 0.5));
         return;
     }
     if (n >= SEA_BODIES * 6u * SEA_CELLS * SEA_CELLS) return;
@@ -42,5 +42,5 @@ void main() {
             some += say * float(sum[o]);
             high += say * float(sum[o + 8u]);
         }
-    near_[n] = floatBitsToUint(some > 1e-3 ? high / some : 0.0);  // the lists of rafts take its place later on
+    near_[n] = floatBitsToUint(some > 1e-3 / HIGH_WEIGHT ? high / some * seaReach(k) : 0.0);  // the lists of rafts take its place later on
 }
