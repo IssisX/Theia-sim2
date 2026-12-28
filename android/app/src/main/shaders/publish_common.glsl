@@ -119,7 +119,7 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
     vec3 d = p - fr.planet.xyz;
     vec3 dv = v - fr.planetVel.xyz;
     float r = length(d);
-    bool escaping = r > 1.3 * fr.planet.w && 0.5 * dot(dv, dv) > fr.planetVel.w / max(r, 1e-3);
+    bool escaping = r > 1.3 * fr.planet.w && dot(d, dv) > 0.0 && 0.5 * dot(dv, dv) > fr.planetVel.w / max(r, 1e-3);
     vec2 a = vec2(tempK * 1e-3, length(v));
     float rim = clamp(surface, 0.0, 1.0) * 255.0;
     if (fresh < 1.0) {

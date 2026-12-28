@@ -1,0 +1,27 @@
+#version 460
+// Second step of a planet's surface: the slopes that light falls on, and the finest level of its two maps, see crust.glsl.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, set = 0, binding = 0) readonly buffer RoughBlock { vec4 rough[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer PaintBlock { uint paint[]; };    // tone, root of the heat, height, next cracks
+layout(std430, set = 0, binding = 2) writeonly buffer SlopesBlock { uint slopes[]; };  // how much a surface leans, from -1 to 1; hue
+#include "box.glsl"
+#include "relief.glsl"
+
+float high(ivec2 at) { return rough[uint(at.y + 1) * (pc.size + 2u) + uint(at.x + 1)].x; }
+
+void main() {
+    if (gl_GlobalInvocationID.x >= pc.size || gl_GlobalInvocationID.y >= pc.size) return;
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 E = ivec2(1, 0);
+    vec4 here = rough[uint(at.y + 1) * (pc.size + 2u) + uint(at.x + 1)];
+    // From the dots left, right, above and below. The way to those is not square to each other near a corner of the box.
+    vec3 d = wayOf(at, pc.size), a = wayOf(at + E, pc.size) - wayOf(at - E, pc.size), b = wayOf(at + E.yx, pc.size) - wayOf(at - E.yx, pc.size);
+    float riseA = high(at + E) - high(at - E), riseB = high(at + E.yx) - high(at - E.yx);
+    vec3 lean = -(riseA * cross(b, d) + riseB * cross(d, a)) / dot(d, cross(a, b));
+    lean /= max(1.0, length(lean) / 0.98);
+    float hue = floor(here.w);
+    uint to = pc.to + uint(at.y) * pc.size + uint(at.x);
+    paint[to] = packUnorm4x8(vec4(here.y, sqrt(here.z), (here.x - RELIEF_LOW) / (RELIEF_HIGH - RELIEF_LOW), (here.w - hue) / 0.96));
+    slopes[to] = packUnorm4x8(vec4(lean * 0.5 + 0.5, hue / 31.0));
+}

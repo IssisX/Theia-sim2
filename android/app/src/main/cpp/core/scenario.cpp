@@ -2,6 +2,7 @@
 
 #include "core/crust.h"
 #include "core/units.h"
+#include "shared/render_types.h"
 
 namespace theia {
 namespace {
@@ -50,8 +51,9 @@ double high(double flatness) { return std::pow(1.0 - flatness, 2.0 / 3.0); }
 constexpr double kCoreFlatness = 0.75;
 double flatnessAt(double surface, double share) { return surface * (kCoreFlatness + (1.0 - kCoreFlatness) * std::min(share, 1.0)); }
 
-BodyState bodyOf(const PlanetProfile& p, float turns, uint32_t particles) {
-    BodyState b{p.mass, p.radius, p.coreRadius, {}, {}, particles};
+BodyState bodyOf(const PlanetProfile& p, float turns, const std::vector<ParticleInit>& particles) {
+    BodyState b{p.mass, p.radius, p.coreRadius, {}, {}, uint32_t(particles.size())};
+    b.coreParticles = uint32_t(std::count_if(particles.begin(), particles.end(), [](const ParticleInit& q) { return (q.material & 1) != 0; }));
     b.spin = 2.0 * kPi * turns / units::fromHours(24.0);
     // The pull outward at the equator as a share of gravity. Settled planets come out this flat, up to 0.4 of it.
     b.flatness = b.spin * b.spin * p.radius * p.radius * p.radius / p.mass;
@@ -105,8 +107,8 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
 
     Staging& s = staging_;
     s.params = p;
-    s.target = bodyOf(target_, p.targetSpin, uint32_t(targetParticles_.size()));
-    s.impactor = bodyOf(impactor_, p.impactorSpin, uint32_t(impactorParticles_.size()));
+    s.target = bodyOf(target_, p.targetSpin, targetParticles_);
+    s.impactor = bodyOf(impactor_, p.impactorSpin, impactorParticles_);
     const double mu = s.target.mass + s.impactor.mass;
     s.contactDistance = s.target.equator() + s.impactor.equator();
     s.escapeSpeed = std::sqrt(2.0 * mu / s.contactDistance);
@@ -165,6 +167,79 @@ void ScenarioBuilder::particles(std::vector<ParticleInit>& out) {
     };
     append(targetParticles_, staging_.target);
     append(impactorParticles_, staging_.impactor);
+}
+
+std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impactorTurned) const {
+    std::vector<uint32_t> out;
+    out.reserve(2 * (targetParticles_.size() + impactorParticles_.size()));
+    const auto snorm = [](double v) { return uint32_t(int32_t(std::lround(std::clamp(v / double(HOME_REACH), -1.0, 1.0) * 32767.0))) & 0xFFFFu; };
+    const auto append = [&](const std::vector<ParticleInit>& particles, double turned) {
+        const double c = std::cos(turned), s = std::sin(turned);
+        for (const ParticleInit& q : particles) {
+            const double heat = std::clamp(double(q.tempK) / double(RAMP_MAX_KELVIN), 0.0, 1.0);
+            out.push_back(snorm(c * q.pos.x + s * q.pos.y) | snorm(c * q.pos.y - s * q.pos.x) << 16);
+            out.push_back(snorm(q.pos.z) | uint32_t(std::lround(heat * 65535.0)) << 16);
+        }
+    };
+    append(targetParticles_, targetTurned);
+    append(impactorParticles_, impactorTurned);
+    return out;
+}
+
+std::array<Vec4f, 4> ScenarioBuilder::homeHeat() const {
+    std::array<Vec4f, 4> out{};
+    for (int k = 0; k < 4; ++k) {
+        const BodyState& b = k / 2 ? staging_.impactor : staging_.target;
+        const std::vector<ParticleInit>& particles = k / 2 ? impactorParticles_ : targetParticles_;
+        const bool iron = k % 2;
+        const double edge = iron ? b.coreRadius : b.radius, from = iron ? 0 : b.coreRadius;
+        const double apart = b.radius * std::cbrt(4.19 / std::max(double(particles.size()), 1.0));
+        // Least squares over the particles that have only their own kind around them, or over all if there are none.
+        double m[3][4]{};
+        for (const double margin : {1.6 * apart, 0.0}) {
+            for (uint32_t i = iron ? 0 : b.coreParticles, end = iron ? b.coreParticles : uint32_t(particles.size()); i < end; ++i) {
+                const double r = length(toDouble(particles[i].pos)), x = r * r / (edge * edge);
+                if (margin > 0 && (r < from + margin || (iron && r > edge - margin))) continue;
+                const double row[4] = {1, x, x * x, particles[i].tempK};
+                for (int y = 0; y < 3; ++y)
+                    for (int z = 0; z < 4; ++z) m[y][z] += row[y] * row[z];
+            }
+            if (m[0][0] >= 200) break;
+        }
+        for (int y = 0; y < 3; ++y) m[y][y] += 1e-9 * (m[0][0] + 1);
+        for (int y = 0; y < 3; ++y)
+            for (int o = 0; o < 3; ++o)
+                if (o != y) {
+                    const double f = m[o][y] / m[y][y];
+                    for (int z = y; z < 4; ++z) m[o][z] -= f * m[y][z];
+                }
+        out[k] = {float(m[0][3] / m[0][0]), float(m[1][3] / m[1][1]), float(m[2][3] / m[2][2]), 0.0f};
+    }
+    return out;
+}
+
+Net ScenarioBuilder::net(double targetTurned, double impactorTurned) const {
+    Net out;
+    uint32_t first = 0;
+    for (int who = 0; who < 2; ++who) {
+        const std::vector<ParticleInit>& particles = who ? impactorParticles_ : targetParticles_;
+        const uint32_t iron = who ? staging_.impactor.coreParticles : staging_.target.coreParticles, all = uint32_t(particles.size());
+        const float c = float(std::cos(who ? impactorTurned : targetTurned)), s = float(std::sin(who ? impactorTurned : targetTurned));
+        for (int layer = 0; layer < 2; ++layer) {
+            const uint32_t begin = layer ? 0 : iron, end = layer ? iron : all;
+            uint32_t from = end;  // the last shell of particles
+            while (from > begin && length(particles[from - 1].pos) > 0.999f * length(particles[end - 1].pos)) --from;
+            std::vector<Vec3f> outer;
+            outer.reserve(end - from);
+            for (uint32_t i = from; i < end; ++i) {
+                const Vec3f& p = particles[i].pos;
+                outer.push_back({c * p.x + s * p.y, c * p.y - s * p.x, p.z});
+            }
+            spanNet(out, 2 * who + layer, outer, first + from);
+        }
+        first += all;
+    }
+    return out;
 }
 
 std::vector<uint8_t> ScenarioBuilder::crust(double targetTurned, double impactorTurned) const {

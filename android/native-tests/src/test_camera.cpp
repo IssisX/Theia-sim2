@@ -360,13 +360,15 @@ TEST("camera/shadows fall away from the sun that lights the picture") {
         c.update(1.0 / 120);
         const CameraMatrices m = c.matrices();
         for (float night : {0.0f, 0.5f, 1.0f})
-            for (float ground : {0.0f, float(c.flight()), 1.0f}) {
-                const Sunlight s = sunlight(m, {0.2f, 0.7f, -0.1f}, ground, night * (1 - ground));
-                for (const Vec3f& v : {s.from, s.right, s.up}) CHECK_NEAR(length(v), 1.0, 1e-5);
-                CHECK_NEAR(dot(s.from, s.right), 0.0, 1e-5);
-                CHECK_NEAR(dot(s.from, s.up), 0.0, 1e-5);
-                CHECK_NEAR(dot(s.right, s.up), 0.0, 1e-5);
-            }
+            for (float ground : {0.0f, float(c.flight()), 1.0f})
+                for (bool still : {false, true}) {
+                    const Sunlight s = sunlight(m, {0.2f, 0.7f, -0.1f}, ground, night * (1 - ground), still);
+                    for (const Vec3f& v : {s.from, s.right, s.up}) CHECK_NEAR(length(v), 1.0, 1e-5);
+                    CHECK_NEAR(dot(s.from, s.right), 0.0, 1e-5);
+                    CHECK_NEAR(dot(s.from, s.up), 0.0, 1e-5);
+                    CHECK_NEAR(dot(s.right, s.up), 0.0, 1e-5);
+                    if (still && ground == 0) CHECK_NEAR(dot(s.from, sunlight(m, {}, 0, 0, true).from), 1.0, 1e-5);
+                }
     }
     CHECK(c.flight() == 0);
 }

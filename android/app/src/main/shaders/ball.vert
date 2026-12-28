@@ -4,28 +4,14 @@
 #include "particle_color.glsl"
 #include "front.glsl"
 #include "shock.glsl"
+#include "lamps.glsl"
 layout(std430, set = 0, binding = 4) readonly buffer VisibleBlock { uint visible[]; };
-layout(std430, set = 0, binding = 5) readonly buffer LampBlock { int lamp[]; };
 
 layout(location = 0) out vec3 vAt;           // where on the square, in radii. On the ground: along the ray, in the view
 layout(location = 1) flat out vec4 vGlow;     // light of its own (data views: paint), view depth of the center
 layout(location = 2) flat out vec4 vCrust;    // sunlit color, radius
 layout(location = 3) flat out vec4 vBody;     // view-space normal of the body it is part of, weight
 layout(location = 4) flat out vec4 vCenter;   // on the ground, in the view (right, up, backward), and how flat it lies
-
-// Light of the hot matter around. `share`: how much the ball is part of a body with the normal `n`.
-vec3 lampsAt(vec3 p, vec3 n, float share) {
-    vec3 sum = vec3(0.0);
-    uint count = uint(lamp[0]);
-    for (uint k = 0u; k < count; ++k) {
-        uint q = LAMP_HEAD + k * LAMP_WORDS;
-        vec3 to = intBitsToFloat(ivec3(lamp[q], lamp[q + 1u], lamp[q + 2u])) - p;
-        float d2 = dot(to, to);
-        float facing = mix(0.35, max(dot(n, to) * inversesqrt(max(d2, 1e-6)) - 0.08, 0.0), share);
-        sum += intBitsToFloat(ivec3(lamp[q + 4u], lamp[q + 5u], lamp[q + 6u])) * (facing / (d2 + 0.25 * LAMP_CELL * LAMP_CELL));
-    }
-    return sum * fr.lamps.x;
-}
 
 void main() {
     RenderParticle p = part[visible[uint(gl_VertexIndex) >> 2]];

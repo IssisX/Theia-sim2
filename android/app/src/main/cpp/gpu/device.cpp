@@ -1,6 +1,7 @@
 #include "gpu/device.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -144,8 +145,13 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     f13.synchronization2 = VK_TRUE;
     f13.dynamicRendering = VK_TRUE;
+    VkPhysicalDeviceFeatures can{}, use{};
+    vkGetPhysicalDeviceFeatures(physical_, &can);
+    use.samplerAnisotropy = can.samplerAnisotropy;
+    anisotropy_ = can.samplerAnisotropy ? props_.limits.maxSamplerAnisotropy : 1.0f;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &f13;
+    dci.pEnabledFeatures = &use;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     // Whatever else draws goes first: another app while a run goes on behind it, and this app's own controls, which
@@ -326,6 +332,28 @@ bool Device::supports(VkFormat format, VkFormatFeatureFlags features) const {
     return (p.optimalTilingFeatures & features) == features;
 }
 
+void Device::allocate(Image& im, const VkImageCreateInfo& ici) {
+    check(vkCreateImage(device_, &ici, nullptr, &im.handle), "vkCreateImage");
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(device_, im.handle, &req);
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = uint32_t(std::max(findMemory(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT), 0));
+    check(vkAllocateMemory(device_, &mai, nullptr, &im.memory), "vkAllocateMemory(image)");
+    check(vkBindImageMemory(device_, im.handle, im.memory, 0), "vkBindImageMemory");
+}
+
+VkImageView Device::viewOf(const Image& im, VkImageViewType type, const VkImageSubresourceRange& range) {
+    VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vci.image = im.handle;
+    vci.viewType = type;
+    vci.format = im.format;
+    vci.subresourceRange = range;
+    VkImageView view;
+    check(vkCreateImageView(device_, &vci, nullptr, &view), "vkCreateImageView");
+    return view;
+}
+
 Image Device::createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage) {
     Image im;
     im.format = format;
@@ -339,22 +367,49 @@ Image Device::createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageF
     ici.samples = VK_SAMPLE_COUNT_1_BIT;
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
     ici.usage = usage;
-    check(vkCreateImage(device_, &ici, nullptr, &im.handle), "vkCreateImage");
-    VkMemoryRequirements req;
-    vkGetImageMemoryRequirements(device_, im.handle, &req);
-    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    mai.allocationSize = req.size;
-    mai.memoryTypeIndex = uint32_t(std::max(findMemory(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT), 0));
-    check(vkAllocateMemory(device_, &mai, nullptr, &im.memory), "vkAllocateMemory(image)");
-    check(vkBindImageMemory(device_, im.handle, im.memory, 0), "vkBindImageMemory");
-    VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vci.image = im.handle;
-    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vci.format = format;
+    allocate(im, ici);
     const bool depth = usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    vci.subresourceRange = {VkImageAspectFlags(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
-    check(vkCreateImageView(device_, &vci, nullptr, &im.view), "vkCreateImageView");
+    im.view = viewOf(im, VK_IMAGE_VIEW_TYPE_2D, {VkImageAspectFlags(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1});
     return im;
+}
+
+Image Device::createBox(uint32_t size, VkFormat format) {
+    Image im;
+    im.format = format;
+    im.width = im.height = size;
+    im.levels = uint32_t(std::bit_width(size));
+    VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ici.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = format;
+    ici.extent = {size, size, 1};
+    ici.mipLevels = im.levels;
+    ici.arrayLayers = 6;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    allocate(im, ici);
+    im.view = viewOf(im, VK_IMAGE_VIEW_TYPE_CUBE, {VK_IMAGE_ASPECT_COLOR_BIT, 0, im.levels, 0, 6});
+    return im;
+}
+
+void Device::fillBox(VkCommandBuffer cmd, const Image& box, const Buffer& from, VkPipelineStageFlags2 readers) {
+    std::vector<VkBufferImageCopy> parts;
+    VkDeviceSize at = 0;
+    for (uint32_t side = 0; side < 6; ++side)
+        for (uint32_t k = 0; k < box.levels; ++k) {
+            const uint32_t size = box.width >> k;
+            VkBufferImageCopy& c = parts.emplace_back();
+            c.bufferOffset = at;
+            c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, k, side, 1};
+            c.imageExtent = {size, size, 1};
+            at += VkDeviceSize(4) * size * size;
+        }
+    transition(cmd, box.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdCopyBufferToImage(cmd, from.handle, box.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(parts.size()), parts.data());
+    transition(cmd, box.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, readers, VK_ACCESS_2_SHADER_READ_BIT);
 }
 
 void Device::destroy(Image& i) {
@@ -379,7 +434,7 @@ VkDescriptorPool Device::createPool(uint32_t sets, uint32_t storage, uint32_t un
                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(sampled, 1u)}};
     VkDescriptorPoolCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     ci.maxSets = sets;
-    ci.poolSizeCount = 3;
+    ci.poolSizeCount = uint32_t(std::size(sizes));
     ci.pPoolSizes = sizes;
     VkDescriptorPool p;
     check(vkCreateDescriptorPool(device_, &ci, nullptr, &p), "vkCreateDescriptorPool");
@@ -507,7 +562,8 @@ VkPipeline Device::createGraphics(const GraphicsDesc& d) {
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     vp.viewportCount = vp.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.cullMode = d.frontOnly ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rs.lineWidth = 1.0f;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -623,7 +679,7 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
     ib.newLayout = to;
     ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     ib.image = image;
-    ib.subresourceRange = {aspect, 0, 1, 0, 1};
+    ib.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1;
     di.pImageMemoryBarriers = &ib;

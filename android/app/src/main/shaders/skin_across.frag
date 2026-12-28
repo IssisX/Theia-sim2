@@ -6,6 +6,8 @@ layout(set = 1, binding = 2) uniform sampler2D otherTex;  // depth of the other 
 // shares say which of them a spot belongs to. Elsewhere the core is a body of its own inside the rock.
 float ballAt(vec2 uv) {
     float d = textureLod(shapeTex, uv, 0.0).r;
+    // The skin of a whole planet is closed already, and has no glow for this.
+    if ((fr.mode.y & LOOK_WORLDS) != 0u && textureLod(glowTex, uv, 0.0).rgb == vec3(0.0)) return 0.0;
     return cutOpen() && d < textureLod(otherTex, uv, 0.0).r ? 0.0 : d;
 }
 

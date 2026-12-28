@@ -121,3 +121,88 @@ TEST("device/with more light than lamps the brightest places get them, in the sa
     vkDestroyDescriptorSetLayout(device.handle(), setLayout, nullptr);
     CHECK(device.validationErrors() == 0);
 }
+
+TEST("device/a cube map gives back what was put in, and the check sees it when most of a map stays empty") {
+    vk::Device& device = test::gpu().device;
+    constexpr auto CS = VK_SHADER_STAGE_COMPUTE_BIT;
+    constexpr uint32_t kSize = 64, kLevels = 7, kSide = (4 * kSize * kSize - 1) / 3;  // dots of a side with all its levels
+    constexpr uint32_t kFound = 2 + MAP_LEVELS + 8;
+    std::vector<VkDescriptorSetLayoutBinding> layoutOf;
+    for (uint32_t i = 1; i < 6; ++i) layoutOf.push_back({i, i < 4 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, CS, nullptr});
+    const VkDescriptorSetLayout setLayout = device.createSetLayout(layoutOf);
+    const VkPipelineLayout layout = device.createPipelineLayout({&setLayout, 1}, 28, CS);
+    const VkPipeline check = device.createCompute("world_check.comp", layout);
+    const VkDescriptorPool pool = device.createPool(1, 3, 0, 2);
+    const VkDescriptorSet set = device.allocateSet(pool, setLayout);
+    VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    si.maxLod = VK_LOD_CLAMP_NONE;
+    VkSampler sampler;
+    CHECK(vkCreateSampler(device.handle(), &si, nullptr, &sampler) == VK_SUCCESS);
+
+    constexpr VkBufferUsageFlags kUse = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    vk::Buffer whole = device.createBuffer(24 * kSide, kUse, vk::Memory::Upload), holed = device.createBuffer(24 * kSide, kUse, vk::Memory::Upload);
+    vk::Buffer found = device.createBuffer(4 * kFound, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Readback);
+    uint32_t dots = 0;
+    for (uint32_t side = 0, i = 0; side < 6; ++side)
+        for (uint32_t k = 0; k < kLevels; ++k) {
+            const uint32_t size = kSize >> k;
+            for (uint32_t y = 0; y < size; ++y)
+                for (uint32_t x = 0; x < size; ++x, ++i) {
+                    const uint32_t dot = (x * 0x9E3779B1u ^ y * 0x85EBCA77u ^ side * 0xC2B2AE3Du ^ k * 0x27D4EB2Fu) | 0x40404040u;
+                    whole.as<uint32_t>()[i] = dot;
+                    holed.as<uint32_t>()[i] = x * 8 >= size * 7 ? dot : 0;
+                }
+            if (size >= 16) dots += size * size / 16;
+        }
+
+    // What the check says about a pair of maps that were filled from there.
+    auto ask = [&](const vk::Buffer& paint, const vk::Buffer& slopes) {
+        vk::Image maps[2];
+        for (vk::Image& m : maps) m = device.createBox(kSize, VK_FORMAT_R8G8B8A8_UNORM);
+        CHECK(maps[0].levels == kLevels);
+        vk::Binding b[] = {{1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &whole}, {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &whole}, {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &found},
+                           {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER}, {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER}};
+        for (int i = 0; i < 2; ++i) {
+            b[3 + i].image = &maps[i];
+            b[3 + i].sampler = sampler;
+        }
+        device.write(set, b);
+        device.immediate([&](VkCommandBuffer cmd) {
+            vkCmdFillBuffer(cmd, found.handle, 0, VK_WHOLE_SIZE, 0);
+            device.fillBox(cmd, maps[0], paint, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+            device.fillBox(cmd, maps[1], slopes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+            vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, check);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
+            for (uint32_t side = 0; side < 6; ++side)
+                for (uint32_t k = 0, at = side * kSide; kSize >> k >= 16; ++k) {
+                    const uint32_t size = kSize >> k, push[7] = {0, 0, side, size, 0, at, k};
+                    vkCmdPushConstants(cmd, layout, CS, 0, sizeof push, push);
+                    vkCmdDispatch(cmd, (size + 31) / 32, (size + 31) / 32, 1);
+                    at += size * size;
+                }
+            vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+        });
+        device.invalidate(found);
+        for (vk::Image& m : maps) device.destroy(m);
+        return std::vector<uint32_t>(found.as<uint32_t>(), found.as<uint32_t>() + kFound);
+    };
+    const std::vector<uint32_t> good = ask(whole, whole);
+    CHECK(good[0] == dots && std::accumulate(good.begin() + 1, good.end(), 0u) == 0);
+    for (const auto& bad : {ask(holed, whole), ask(whole, holed)}) {
+        CHECK(bad[0] == dots && bad[1] == 0);  // what was put in is there, it does not come out
+        for (uint32_t k = 0; k < 3; ++k) CHECK(bad[2 + k] == (kSize * kSize / 16 * 6 >> 2 * k) * 7 / 8);
+        for (uint32_t c = 0; c < 8; ++c) CHECK(bad[2 + MAP_LEVELS + c] == (c < 7 ? dots / 8 : 0));
+    }
+
+    for (vk::Buffer* b : {&whole, &holed, &found}) device.destroy(*b);
+    vkDestroySampler(device.handle(), sampler, nullptr);
+    vkDestroyDescriptorPool(device.handle(), pool, nullptr);
+    vkDestroyPipeline(device.handle(), check, nullptr);
+    vkDestroyPipelineLayout(device.handle(), layout, nullptr);
+    vkDestroyDescriptorSetLayout(device.handle(), setLayout, nullptr);
+    CHECK(device.validationErrors() == 0);
+}

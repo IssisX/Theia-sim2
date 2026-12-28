@@ -127,7 +127,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             ui.update {
                 it.copy(own = saved.own).withCrash(saved.lastParams).copy(
                     viewMode = saved.viewMode, overlays = saved.overlays,
-                    softness = saved.softness, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
+                    softness = saved.softness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
                     shockInside = saved.shockInside, debrisRain = saved.debrisRain, sound = saved.sound, haptics = saved.haptics,
                 )
             }
@@ -135,6 +135,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             send(Command.VIEW_MODE, saved.viewMode.ordinal.toDouble())
             send(Command.OVERLAYS, maskOf(saved.overlays))
             send(Command.SOFTNESS, saved.softness.toDouble())
+            send(Command.REAL_PLANETS, if (saved.realPlanets) 1.0 else 0.0)
+            send(Command.SUNLIGHT, if (saved.sunlight) 1.0 else 0.0)
             send(Command.LIQUID_SKIN, if (saved.liquidSkin) 1.0 else 0.0)
             send(Command.CUT_OPEN, if (saved.cutOpen) 1.0 else 0.0)
             send(Command.SHOCK_INSIDE, if (saved.shockInside) 1.0 else 0.0)
@@ -583,6 +585,18 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         ui.update { it.copy(cutOpen = on) }
         send(Command.CUT_OPEN, if (on) 1.0 else 0.0)
         save { it.copy(cutOpen = on) }
+    }
+
+    override fun setRealPlanets(on: Boolean) = tap {
+        ui.update { it.copy(realPlanets = on) }
+        send(Command.REAL_PLANETS, if (on) 1.0 else 0.0)
+        save { it.copy(realPlanets = on) }
+    }
+
+    override fun setSunlight(on: Boolean) = tap {
+        ui.update { it.copy(sunlight = on) }
+        send(Command.SUNLIGHT, if (on) 1.0 else 0.0)
+        save { it.copy(sunlight = on) }
     }
 
     override fun setShockInside(on: Boolean) = tap {

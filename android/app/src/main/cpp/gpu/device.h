@@ -35,6 +35,7 @@ struct Image {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
+    uint32_t levels = 1;
 };
 
 struct Binding {
@@ -73,6 +74,7 @@ public:
     uint32_t queueFamily() const { return family_; }
     const VkPhysicalDeviceProperties& properties() const { return props_; }
     double timestampPeriodNs() const { return props_.limits.timestampPeriod; }
+    float anisotropy() const { return anisotropy_; }  // the most that samplers can do, 1 = none
     bool canTimePictures() const { return timesPictures_; }  // whether a window takes the time a picture is meant for
     bool hasTimestamps() const { return timestampBits_ > 0; }
     uint64_t timestampMask() const { return timestampBits_ >= 64 ? ~0ull : (1ull << timestampBits_) - 1; }
@@ -83,6 +85,10 @@ public:
     void invalidate(const Buffer& b) const;  // make GPU writes visible to the CPU
     bool supports(VkFormat format, VkFormatFeatureFlags features) const;  // for optimally tiled images
     Image createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage);
+    // A cube map with all coarser levels, four bytes a dot. To be filled from a buffer that holds one side after the other,
+    // each with its levels from fine to coarse. Shaders of `readers` can sample it then.
+    Image createBox(uint32_t size, VkFormat format);
+    void fillBox(VkCommandBuffer cmd, const Image& box, const Buffer& from, VkPipelineStageFlags2 readers);
     void destroy(Image& i);
 
     VkDescriptorSetLayout createSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
@@ -100,6 +106,7 @@ public:
         enum class Blend { None, Premultiplied, Additive } blend = Blend::None;
         VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkFormat depthFormat = VK_FORMAT_UNDEFINED;  // set = tested and written, nearer is greater
+        bool frontOnly = false;                      // leaves out what turns its back on the eye
     };
     VkPipeline createGraphics(const GraphicsDesc& desc);
 
@@ -125,6 +132,8 @@ private:
     VkCommandBuffer beginImmediate();
     void endImmediate(VkCommandBuffer cmd);
     int findMemory(uint32_t bits, VkMemoryPropertyFlags flags) const;
+    void allocate(Image& im, const VkImageCreateInfo& ici);
+    VkImageView viewOf(const Image& im, VkImageViewType type, const VkImageSubresourceRange& range);
     VkShaderModule createModule(std::string_view name, bool literal);
     static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                                     VkDebugUtilsMessageTypeFlagsEXT types,
@@ -138,6 +147,7 @@ private:
     uint32_t family_ = 0;
     uint32_t timestampBits_ = 0;
     bool timesPictures_ = false;
+    float anisotropy_ = 1;
     VkPhysicalDeviceProperties props_{};
     VkPhysicalDeviceMemoryProperties memProps_{};
     VkCommandPool immediatePool_ = VK_NULL_HANDLE;
