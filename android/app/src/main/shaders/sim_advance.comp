@@ -24,6 +24,7 @@ void nextStep(bool lastOfCycle) {
     accumulate(st.timeHi, st.timeLo, st.dt);
     if (st.dt > 0.0) st.step += 1u;
     st.cycleTime += st.dt;
+    st.holesAhead = 0.0;
     float next = clamp(uintBitsToFloat(st.dtCandidate), cfg.dtMin, cfg.dtMax);
     if (st.timeHi < st.approachEnd) next = min(next, st.approachStep);
     if (!lastOfCycle) next = next < 0.6 * st.dt ? next : st.dt;

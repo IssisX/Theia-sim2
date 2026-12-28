@@ -20,7 +20,7 @@ Vec3f decodePosition(uint32_t w0, uint32_t w1) {
     return {expand(u[0]), expand(u[1]), expand(u[2])};
 }
 
-void decodeSnapshot(std::span<const uint32_t> words, ParticleFrame& out) {
+void decodeSnapshot(std::span<const uint32_t> words, ParticleFrame& out, float rhoScale) {
     const size_t n = words.size() / SNAPSHOT_WORDS;
     out.resize(n);
     for (size_t i = 0; i < n; ++i) {
@@ -28,7 +28,7 @@ void decodeSnapshot(std::span<const uint32_t> words, ParticleFrame& out) {
         out.pos[i] = decodePosition(w[0], w[1]);
         out.vel[i] = {halfToFloat(w[2] & 0xFFFFu), halfToFloat(w[2] >> 16), halfToFloat(w[3] & 0xFFFFu)};
         out.u[i] = halfToFloat(w[3] >> 16);
-        out.rho[i] = halfToFloat(w[4] & 0xFFFFu);
+        out.rho[i] = halfToFloat(w[4] & 0xFFFFu) / rhoScale;
     }
 }
 

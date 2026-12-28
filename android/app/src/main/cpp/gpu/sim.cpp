@@ -25,7 +25,6 @@ constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code
 constexpr double kContactStep = 0.15;     // kernel supports two bodies may close in per step before they touch
 constexpr float kListReach = 1.10f;        // room for what moves within a cycle
 constexpr float kSettleKeep = 0.90f;
-constexpr double kRockSpacing = 0.22, kGasSpacing = 1.0;  // density that gravity is softened for, code units
 
 Vec4f spinOf(const BodySpin& s) { return {s.center.x, s.center.y, s.center.z, s.rate}; }
 
@@ -138,9 +137,9 @@ void GpuSim::configure(const SimSettings& s) {
         c.nodeCount += count;
     } while (count > 1);
     const double m = s.totalMass / n;
-    const double spacing = std::cbrt(m / (s.stars ? kGasSpacing : kRockSpacing));  // inside a body
+    const double spacing = usualSpacing(m, s.stars);
     c.particleMass = float(m);
-    c.eps2 = float(std::pow(0.6 * spacing, 2));
+    c.eps2 = float(std::pow(kSoftening * spacing, 2));
     c.invTheta = 1.0f / s.theta;
     c.eta = float(kSmoothing);
     c.hMax = 1.2f;
@@ -181,6 +180,7 @@ void GpuSim::configure(const SimSettings& s) {
         c.dtMin = 2.0e-5f;
     }
     c.wideSteps = s.stars || c.holes ? 1.0f : 0.0f;
+    c.rhoScale = s.stars || c.holes ? 256.0f : 1.0f;  // half floats hold no gas as thin as there is in torn stars
 
     if (renew) {
         release();
@@ -407,7 +407,8 @@ void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const
     std::memcpy(base, s.posMass.data(), 16 * n);
     std::memcpy(base + 16 * n, s.velU.data(), 16 * n);
     for (size_t i = 0; i < n; ++i) {
-        const float h = std::clamp(cfg_.eta * std::cbrt(s.posMass[i].w / s.rho[i]), cfg_.hFloor, cfg_.hMax);
+        const bool swallowed = s.posMass[i].w == 0;
+        const float h = swallowed ? cfg_.hFloor : std::clamp(cfg_.eta * std::cbrt(s.posMass[i].w / s.rho[i]), cfg_.hFloor, cfg_.hMax);
         pred[i] = {s.velU[i].x, s.velU[i].y, s.velU[i].z, h};
         aux[i] = {s.velU[i].w, 0, 0, 0};
         meta[2 * i] = uint32_t(i);
@@ -423,7 +424,9 @@ void GpuSim::recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const
         }
     }
     copyParticles(cmd, staging, false, stressed);
-    resetState(cmd, at, nextSnapshot, 1.0f);
+    gpu::SimState from = at;
+    from.living = uint32_t(std::count_if(s.posMass.begin(), s.posMass.end(), [](const Vec4f& p) { return p.w > 0; }));
+    resetState(cmd, from, nextSnapshot, 1.0f);
 }
 
 void GpuSim::recordSettleMode(VkCommandBuffer cmd) {
@@ -432,17 +435,23 @@ void GpuSim::recordSettleMode(VkCommandBuffer cmd) {
     updateState(cmd, offsetof(gpu::SimState, snapInterval), &noSnapshots, 4);
 }
 
-void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime,
-                          double contactSpeed) {
+// To the particles of each body its own.
+void GpuSim::moveBodies(VkCommandBuffer cmd, std::span<const Vec3f> ways, bool shift) {
     vk::computeBarrier(cmd);
-    SimPush push;
-    push.v0 = {target.x, target.y, target.z, 0};
-    push.v1 = {impactor.x, impactor.y, impactor.z, 0};
-    push.v2 = spinOf(settings_.target);
-    push.v3 = spinOf(settings_.impactor);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
-    dispatch(cmd, launch_, cfg_.n, push);
+    for (uint32_t k = 0; k < ways.size(); ++k) {
+        SimPush push;
+        push.a = shift;
+        push.b = k;
+        push.v0 = {ways[k].x, ways[k].y, ways[k].z, 0};
+        push.v2 = spinOf(k == 0 ? settings_.target : k == 1 ? settings_.impactor : BodySpin{});
+        dispatch(cmd, launch_, cfg_.n, push);  // no two of them touch the same particle
+    }
     vk::computeBarrier(cmd);
+}
+
+void GpuSim::recordLaunch(VkCommandBuffer cmd, std::span<const Vec3f> velocities, double contactTime, double contactSpeed) {
+    moveBodies(cmd, velocities, false);
     gpu::SimState start = beginning();
     if (contactSpeed > 0) {
         const double support = 2.0 * kSmoothing * std::cbrt(cfg_.particleMass / kSurfaceDensity);
@@ -454,15 +463,8 @@ void GpuSim::recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f&
     planCycle();
 }
 
-void GpuSim::recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor) {
-    vk::computeBarrier(cmd);
-    SimPush push;
-    push.a = 1;
-    push.v0 = {target.x, target.y, target.z, 0};
-    push.v1 = {impactor.x, impactor.y, impactor.z, 0};
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
-    dispatch(cmd, launch_, cfg_.n, push);
-    vk::computeBarrier(cmd);
+void GpuSim::recordTranslate(VkCommandBuffer cmd, std::span<const Vec3f> shifts) {
+    moveBodies(cmd, shifts, true);
     recordPath(cmd, true);
     planCycle();
 }

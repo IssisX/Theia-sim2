@@ -23,7 +23,8 @@ struct ParticleFrame {
     size_t size() const { return pos.size(); }
 };
 
-enum class ClumpKind : uint8_t { Earth, Impactor, Clump, MoonSeed, Escaping };
+// Earth to Escaping: in the crash of two planets. Planet to Hole: in scenes, see core/bodies.h.
+enum class ClumpKind : uint8_t { Earth, Impactor, Clump, MoonSeed, Escaping, Planet, Star, Hole };
 
 struct Clump {
     uint32_t id = 0;        // persistent across snapshots; 1 = Earth
@@ -49,6 +50,11 @@ struct Outcome {
     double peakTempK = 0;             // hottest 0.1 % of the mass
     double escapeSpeed = 0;           // at the planet's surface
     double extent = 0;                // distance from Earth that holds almost all of the mass, not counting what has left
+    // Of a scene. There the disk is all loose matter that does not get away, the Roche limit is where a black hole tears
+    // the heaviest body, and the extent counts from the middle of the matter.
+    double wholePercent = 0;          // of the total mass: still in stars and planets
+    double swallowedPercent = 0;      // and gone in black holes
+    Vec3d middle;
 };
 
 struct Analysis {
@@ -94,7 +100,7 @@ private:
 };
 
 struct ImpactEvent {
-    enum class Type : uint8_t { PeakImpact, Recollision } type = Type::PeakImpact;
+    enum class Type : uint8_t { PeakImpact, Recollision, Flyby } type = Type::PeakImpact;  // Flyby: past a black hole
     double time = 0;
     double power = 0;       // dissipation rate, code units
     double massLunar = 0;   // of the merging body

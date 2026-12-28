@@ -1,7 +1,11 @@
 #include "core/scenario.h"
 
+#include <numeric>
+
 #include "core/crust.h"
+#include "core/star.h"
 #include "core/units.h"
+#include "shared/hole.h"
 #include "shared/render_types.h"
 
 namespace theia {
@@ -51,9 +55,12 @@ double high(double flatness) { return std::pow(1.0 - flatness, 2.0 / 3.0); }
 constexpr double kCoreFlatness = 0.75;
 double flatnessAt(double surface, double share) { return surface * (kCoreFlatness + (1.0 - kCoreFlatness) * std::min(share, 1.0)); }
 
+uint32_t inCore(const std::vector<ParticleInit>& particles) {
+    return uint32_t(std::count_if(particles.begin(), particles.end(), [](const ParticleInit& q) { return (q.material & 1) != 0; }));
+}
+
 BodyState bodyOf(const PlanetProfile& p, float turns, const std::vector<ParticleInit>& particles) {
-    BodyState b{p.mass, p.radius, p.coreRadius, {}, {}, uint32_t(particles.size())};
-    b.coreParticles = uint32_t(std::count_if(particles.begin(), particles.end(), [](const ParticleInit& q) { return (q.material & 1) != 0; }));
+    BodyState b{p.mass, p.radius, p.coreRadius, {}, {}, uint32_t(particles.size()), inCore(particles)};
     b.spin = 2.0 * kPi * turns / units::fromHours(24.0);
     // The pull outward at the equator as a share of gravity. Settled planets come out this flat, up to 0.4 of it.
     b.flatness = b.spin * b.spin * p.radius * p.radius * p.radius / p.mass;
@@ -67,12 +74,50 @@ BodyState bodyOf(const PlanetProfile& p, float turns, const std::vector<Particle
     return b;
 }
 
+// How long before the bodies of a scene meet it can be told where they go, and how close they may be put to each other.
+constexpr double kForeseen = 60.0, kForeseenStars = 120.0, kApart = 1.05;
+
+// Matter that comes close to a black hole orbits it so fast that nobody could follow every turn, so it is swallowed from
+// there on: where a turn takes 2 pi times this long, or in any case at three horizons, inside of which no orbit lasts.
+constexpr double kFastest = 0.01, kFastestStars = 0.02;
+double reachOf(const BodyState& hole, bool stars) {
+    return std::max(3.0 * hole.radius, std::cbrt(hole.mass * std::pow(stars ? kFastestStars : kFastest, 2)));
+}
+
 }  // namespace
 
 double BodyState::equator() const { return radius * wide(flatness); }
 
+const BodyState* Staging::find(uint32_t id) const {
+    const auto b = std::find_if(bodies.begin(), bodies.end(), [id](const BodyState& x) { return x.id == id; });
+    return b == bodies.end() ? nullptr : &*b;
+}
+
+std::vector<const BodyState*> Staging::solid() const {
+    if (bodies.empty()) return {&target, &impactor};
+    std::vector<const BodyState*> out;
+    for (const BodyState& b : bodies)
+        if (b.type != BodyType::Hole) out.push_back(&b);
+    return out;
+}
+
 ImpactParams sanitized(ImpactParams p) {
     auto fix = [](float v, float lo, float hi, float def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+    const bool stars = p.stars();
+    uint32_t holes = 0;
+    // A planet weighs less than a particle of a star.
+    std::erase_if(p.bodies, [&](const PlacedBody& b) { return (stars && b.type == BodyType::Planet) || (b.type == BodyType::Hole && ++holes > MAX_HOLES); });
+    if (p.bodies.size() > kMostBodies) p.bodies.resize(kMostBodies);
+    // Alone, black holes have nothing that could be seen.
+    if (std::all_of(p.bodies.begin(), p.bodies.end(), [](const PlacedBody& b) { return b.type == BodyType::Hole; })) p.bodies.clear();
+    for (PlacedBody& b : p.bodies) {
+        b.mass = b.type == BodyType::Planet ? fix(b.mass, kLightestPlanet, kHeaviestPlanet, 1.0f)
+               : b.type == BodyType::Star   ? fix(b.mass, kLightestStar, kHeaviestStar, 1.0f)
+                                            : fix(b.mass, kLightestHole, stars ? kHeaviestHole : kHeaviestNearPlanets, 1.0f);
+        b.coreFraction = fix(b.coreFraction, kMinCoreFraction, kMaxCoreFraction, 0.30f);
+        for (float* v : {&b.pos.x, &b.pos.y, &b.pos.z}) *v = fix(*v, -kSceneReach, kSceneReach, 0.0f);
+        for (float* v : {&b.vel.x, &b.vel.y, &b.vel.z}) *v = fix(*v, -300.0f, 300.0f, 0.0f);
+    }
     p.angleDeg = fix(p.angleDeg, kMinAngle, kMaxAngle, 45.0f);
     p.velocity = fix(p.velocity, kMinVelocity, kMaxVelocity, 1.05f);
     p.massRatio = fix(p.massRatio, kMinMassRatio, kMaxMassRatio, 0.13f);
@@ -87,6 +132,7 @@ ImpactParams sanitized(ImpactParams p) {
 
 const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
     const ImpactParams p = sanitized(raw);
+    if (p.scene()) return stageScene(p);
     const bool bodies = p.massRatio != builtRatio_ || p.coreFraction != builtCore_ || p.totalMass != builtMass_ ||
                         p.measured() != builtMeasured_;
     const bool placement = bodies || p.seed != builtSeed_ || p.particleCount != builtCount_;
@@ -97,8 +143,9 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
     }
     if (placement) {
         const uint32_t n2 = uint32_t(std::lround(double(p.particleCount) * p.massRatio));
-        targetParticles_ = placeParticles(target_, p.particleCount - n2, false, p.seed);
-        impactorParticles_ = placeParticles(impactor_, n2, true, p.seed ^ 0x5bd1e995u);
+        parts_ = std::vector<Part>(2);
+        parts_[0].particles = placeParticles(target_, p.particleCount - n2, false, p.seed);
+        parts_[1].particles = placeParticles(impactor_, n2, true, p.seed ^ 0x5bd1e995u);
         builtRatio_ = p.massRatio;
         builtCore_ = p.coreFraction;
         builtMass_ = p.totalMass;
@@ -110,8 +157,11 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
 
     Staging& s = staging_;
     s.params = p;
-    s.target = bodyOf(target_, p.targetSpin, targetParticles_);
-    s.impactor = bodyOf(impactor_, p.impactorSpin, impactorParticles_);
+    s.bodies.clear();
+    s.forecast = {};
+    s.mass = double(p.totalMass) / p.unit().mass();
+    s.target = bodyOf(target_, p.targetSpin, parts_[0].particles);
+    s.impactor = bodyOf(impactor_, p.impactorSpin, parts_[1].particles);
     const double mu = s.target.mass + s.impactor.mass;
     s.contactDistance = s.target.equator() + s.impactor.equator();
     s.escapeSpeed = std::sqrt(2.0 * mu / s.contactDistance);
@@ -151,9 +201,129 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
     return s;
 }
 
+const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
+    const units::Unit unit = p.unit();
+    const bool stars = p.stars();
+    const auto massOf = [&](const PlacedBody& b) { return double(b.mass) * (b.type == BodyType::Planet ? 1.0 : units::kSunEarths) / unit.mass(); };
+    Staging& s = staging_;
+    s = {};
+    s.params = p;
+    size_t solids = 0;
+    for (const PlacedBody& b : p.bodies)
+        if (b.type != BodyType::Hole) s.mass += massOf(b), ++solids;
+
+    // Every particle weighs the same, so each body gets its share of them.
+    const double particleMass = s.mass / p.particleCount;
+    bool changed = builtRatio_ >= 0 || solids != parts_.size() || p.seed != builtSeed_ || p.measured() != builtMeasured_;
+    if (changed) parts_ = std::vector<Part>(solids);
+    builtRatio_ = -1;  // the crash of two planets has to start anew after this
+    builtSeed_ = p.seed;
+    builtMeasured_ = p.measured();
+    double share = 0;
+    uint32_t given = 0;
+    size_t k = 0;
+    for (const PlacedBody& b : p.bodies) {
+        const double mass = massOf(b);
+        if (b.type == BodyType::Hole) {
+            BodyState hole;
+            hole.type = b.type;
+            hole.mass = mass;
+            hole.radius = 2.0 * mass / (unit.light() * unit.light());
+            hole.reach = reachOf(hole, stars);
+            s.bodies.push_back(hole);
+            continue;
+        }
+        Part& part = parts_[k];
+        share += mass;
+        const uint32_t upTo = k + 1 == solids ? p.particleCount : uint32_t(std::lround(share / particleMass)), count = upTo - given;
+        const uint64_t seed = p.seed ^ (k * 0x5bd1e995u);
+        given = upTo;
+        if (part.particles.size() != count || part.particleMass != particleMass || !part.made.sameMatter(b)) {
+            if (b.type == BodyType::Star) {
+                Star star = makeStar(mass, count, kSoftening * usualSpacing(particleMass, true), seed);
+                part.particles = std::move(star.particles);
+                part.body = {star.mass, star.radius, star.coreRadius, {}, {}, count, inCore(part.particles)};
+            } else {
+                const PlanetProfile planet = solveProfile(mass, b.coreFraction, p.measured());
+                part.particles = placeParticles(planet, count, false, seed);
+                part.body = bodyOf(planet, 0, part.particles);
+            }
+            for (ParticleInit& q : part.particles) q.material |= uint32_t(k) << 1;
+            part.body.type = b.type;
+            part.body.most = count ? double(length(part.particles[size_t(kMostShare * (count - 1))].pos)) : 0.0;  // from the inside out
+            part.made = b;
+            part.particleMass = particleMass;
+            changed = true;
+        }
+        s.bodies.push_back(part.body);
+        ++k;
+    }
+    placement_ += changed;
+
+    // Which is which: the heaviest comes first, and those of a type are counted if there are several.
+    const size_t n = s.bodies.size();
+    const size_t main = size_t(std::max_element(s.bodies.begin(), s.bodies.end(), [](const BodyState& a, const BodyState& b) { return a.mass < b.mass; }) - s.bodies.begin());
+    uint32_t next = 2;
+    for (size_t i = 0; i < n; ++i) {
+        BodyState& b = s.bodies[i];
+        b.id = i == main ? 1 : next++;
+        const auto alike = [&](const BodyState& o) { return o.type == b.type; };
+        if (std::count_if(s.bodies.begin(), s.bodies.end(), alike) > 1) b.ordinal = 1 + uint32_t(std::count_if(s.bodies.begin(), s.bodies.begin() + std::ptrdiff_t(i), alike));
+        b.pos = toDouble(p.bodies[i].pos);
+        b.vel = toDouble(p.bodies[i].vel);
+    }
+    // Two balls cannot be in one place, whatever the user dragged. A black hole may well be inside one.
+    for (int round = 0; round < 60; ++round) {
+        bool moved = false;
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = 0; j < i; ++j) {
+                BodyState &a = s.bodies[i], &b = s.bodies[j];
+                if (a.type == BodyType::Hole || b.type == BodyType::Hole) continue;
+                const Vec3d way = a.pos - b.pos;
+                const double d = length(way), least = kApart * (a.radius + b.radius);
+                if (d >= least) continue;
+                const Vec3d out = (d > 1e-6 ? way / d : Vec3d{1, 0, 0}) * ((least - d) * 1.001 / (a.mass + b.mass));
+                a.pos += out * b.mass;
+                b.pos -= out * a.mass;
+                moved = true;
+            }
+        if (!moved) break;
+    }
+    // Around the center of mass, at rest as a whole.
+    double mass = 0;
+    Vec3d center, drift;
+    for (const BodyState& b : s.bodies) mass += b.mass, center += b.pos * b.mass, drift += b.vel * b.mass;
+    std::vector<Mover> movers;
+    Vec3d spin;
+    for (BodyState& b : s.bodies) {
+        b.pos -= center / mass;
+        b.vel -= drift / mass;
+        const bool hole = b.type == BodyType::Hole;
+        movers.push_back({b.pos, b.vel, b.mass, hole ? 0.0 : b.radius, hole ? b.radius : 0.0});
+        spin += cross(b.pos, b.vel) * b.mass;
+    }
+    s.angularMomentum = length(spin);
+
+    const std::vector<const BodyState*> solid = s.solid();
+    s.target = *solid[0];
+    if (solids > 1) s.impactor = *solid[1];
+    s.forecast = forecast(movers, stars ? kForeseenStars : kForeseen, 240);
+    const Meeting& m = s.forecast.first;
+    if (m.a < 0) return s;
+    const Mover &a = movers[size_t(m.a)], &b = movers[size_t(m.b)];
+    s.contactDistance = a.horizon > 0 ? b.tornAt(a) : b.horizon > 0 ? a.tornAt(b) : a.radius + b.radius;
+    s.escapeSpeed = std::sqrt(2.0 * (a.mass + b.mass) / std::max(s.contactDistance, 1e-9));
+    s.approach.hits = m.touch;
+    s.approach.contactTime = m.time;
+    s.approach.contactPos = m.at;
+    s.approach.impactSpeed = m.speed;
+    s.approach.closestApproach = m.distance;
+    return s;
+}
+
 void ScenarioBuilder::particles(std::vector<ParticleInit>& out) {
     out.clear();
-    out.reserve(targetParticles_.size() + impactorParticles_.size());
+    out.reserve(staging_.params.particleCount);
     auto append = [&out](const std::vector<ParticleInit>& src, const BodyState& b) {
         const Vec3f o = toFloat(b.pos);
         for (ParticleInit q : src) {
@@ -168,13 +338,13 @@ void ScenarioBuilder::particles(std::vector<ParticleInit>& out) {
             out.push_back(q);
         }
     };
-    append(targetParticles_, staging_.target);
-    append(impactorParticles_, staging_.impactor);
+    const std::vector<const BodyState*> bodies = staging_.solid();
+    for (size_t k = 0; k < parts_.size(); ++k) append(parts_[k].particles, *bodies[k]);
 }
 
 std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impactorTurned) const {
     std::vector<uint32_t> out;
-    out.reserve(2 * (targetParticles_.size() + impactorParticles_.size()));
+    out.reserve(2 * size_t(staging_.params.particleCount));
     const auto snorm = [](double v) { return uint32_t(int32_t(std::lround(std::clamp(v / double(HOME_REACH), -1.0, 1.0) * 32767.0))) & 0xFFFFu; };
     const auto append = [&](const std::vector<ParticleInit>& particles, double turned) {
         const double c = std::cos(turned), s = std::sin(turned);
@@ -184,16 +354,15 @@ std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impacto
             out.push_back(snorm(q.pos.z) | uint32_t(std::lround(heat * 65535.0)) << 16);
         }
     };
-    append(targetParticles_, targetTurned);
-    append(impactorParticles_, impactorTurned);
+    for (size_t k = 0; k < parts_.size(); ++k) append(parts_[k].particles, k == 0 ? targetTurned : k == 1 ? impactorTurned : 0);
     return out;
 }
 
 std::array<Vec4f, 4> ScenarioBuilder::homeHeat() const {
     std::array<Vec4f, 4> out{};
-    for (int k = 0; k < 4; ++k) {
+    for (size_t k = 0; k < std::min<size_t>(4, 2 * parts_.size()); ++k) {
         const BodyState& b = k / 2 ? staging_.impactor : staging_.target;
-        const std::vector<ParticleInit>& particles = k / 2 ? impactorParticles_ : targetParticles_;
+        const std::vector<ParticleInit>& particles = parts_[k / 2].particles;
         const bool iron = k % 2;
         const double edge = iron ? b.coreRadius : b.radius, from = iron ? 0 : b.coreRadius;
         const double apart = b.radius * std::cbrt(4.19 / std::max(double(particles.size()), 1.0));
@@ -223,9 +392,10 @@ std::array<Vec4f, 4> ScenarioBuilder::homeHeat() const {
 
 Net ScenarioBuilder::net(double targetTurned, double impactorTurned) const {
     Net out;
+    if (staging_.params.stars()) return out;
     uint32_t first = 0;
-    for (int who = 0; who < 2; ++who) {
-        const std::vector<ParticleInit>& particles = who ? impactorParticles_ : targetParticles_;
+    for (int who = 0; who < std::min(2, int(parts_.size())); ++who) {
+        const std::vector<ParticleInit>& particles = parts_[size_t(who)].particles;
         const uint32_t iron = who ? staging_.impactor.coreParticles : staging_.target.coreParticles, all = uint32_t(particles.size());
         const float c = float(std::cos(who ? impactorTurned : targetTurned)), s = float(std::sin(who ? impactorTurned : targetTurned));
         for (int layer = 0; layer < 2; ++layer) {
@@ -247,7 +417,8 @@ Net ScenarioBuilder::net(double targetTurned, double impactorTurned) const {
 
 std::vector<uint8_t> ScenarioBuilder::crust(double targetTurned, double impactorTurned) const {
     std::vector<uint8_t> out;
-    out.reserve(targetParticles_.size() + impactorParticles_.size());
+    if (staging_.params.stars()) return out;
+    out.reserve(staging_.params.particleCount);
     auto append = [&](const std::vector<ParticleInit>& particles, const BodyState& b, double turned, uint32_t seed) {
         const RoundPlanet planet{b.radius, b.coreRadius, b.radius * std::cbrt(4.19 / double(particles.size())), seed};
         const float c = float(std::cos(turned)), s = float(std::sin(turned));
@@ -255,8 +426,8 @@ std::vector<uint8_t> ScenarioBuilder::crust(double targetTurned, double impactor
             out.push_back(crustAt({c * q.pos.x + s * q.pos.y, c * q.pos.y - s * q.pos.x, q.pos.z}, q.material & 1, planet));
     };
     const uint32_t seed = uint32_t(staging_.params.seed);
-    append(targetParticles_, staging_.target, targetTurned, seed);
-    append(impactorParticles_, staging_.impactor, impactorTurned, seed + 77);
+    for (size_t k = 0; k < std::min<size_t>(2, parts_.size()); ++k)
+        append(parts_[k].particles, k ? staging_.impactor : staging_.target, k ? impactorTurned : targetTurned, seed + 77 * uint32_t(k));
     return out;
 }
 

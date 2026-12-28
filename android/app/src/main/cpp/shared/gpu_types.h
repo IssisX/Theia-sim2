@@ -128,7 +128,7 @@ struct SimConfig {
     uint holes;           // black holes
     float horizonPerMass; // of these
     float wideSteps;      // 1: how far a step may go is up to the wider kernel of a pair, 0: to each one's own
-    float pad;
+    float rhoScale;       // recorded densities are this many times the true ones. Above 1, one of 0 is a swallowed particle
     Material mat[2];
 };
 
@@ -173,6 +173,7 @@ struct SimState {
     float frontX, frontY, frontZ;  // where they do
     uint engines;         // what has calculated the run so far: ENGINE_USUAL, ENGINE_SHOCK or both
     uint living;          // particles that no hole has swallowed. The others come last in the order of the tree
+    float holesAhead;     // how far beyond the clock the holes have moved already
     Hole hole[MAX_HOLES];
 };
 
@@ -186,7 +187,7 @@ struct RenderParticle {
 static_assert(sizeof(Material) == 64);
 static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 96 + 128);
 static_assert(sizeof(Hole) == 72);
-static_assert(sizeof(SimState) == 192 + 72 * MAX_HOLES);
+static_assert(sizeof(SimState) == 196 + 72 * MAX_HOLES);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu
 #endif

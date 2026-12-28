@@ -8,6 +8,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "core/planet.h"
@@ -82,17 +83,20 @@ public:
     void recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& state,
                        const gpu::SimState& at, double nextSnapshot);
 
-    // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities.
+    // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities, one for each body.
     void recordSettleMode(VkCommandBuffer cmd);
     // Bodies that will meet at `contactSpeed` around `contactTime` take short enough steps until then
     // that they do not sink into each other before the first forces between them act.
-    void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0,
-                      double contactSpeed = 0);
+    void recordLaunch(VkCommandBuffer cmd, std::span<const Vec3f> velocities, double contactTime = 0, double contactSpeed = 0);
+    void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0, double contactSpeed = 0) {
+        recordLaunch(cmd, std::array{target, impactor}, contactTime, contactSpeed);
+    }
     // Black holes as they are now set up, before launch.
     void recordHoles(VkCommandBuffer cmd, const std::vector<gpu::Hole>& holes);
     // Shifts the bodies without touching their internal state, for dragging before launch. Drops what is left of a cycle,
     // whose passes would not agree on the positions: then an upload has to follow before the solver goes on.
-    void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
+    void recordTranslate(VkCommandBuffer cmd, std::span<const Vec3f> shifts);
+    void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor) { recordTranslate(cmd, std::array{target, impactor}); }
     // Snapshots come by themselves, one per interval. This one holds the end of a finished cycle whether it is
     // due or not; all `taken` before it must have been consumed.
     void recordSnapshot(VkCommandBuffer cmd, uint32_t taken);
@@ -155,6 +159,7 @@ private:
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
     uint32_t withWalkers(uint32_t count) const;
     void recordHolePass(VkCommandBuffer cmd, bool drift);
+    void moveBodies(VkCommandBuffer cmd, std::span<const Vec3f> ways, bool shift);
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
     gpu::SimState beginning() const;
     void resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float velocityKeep);

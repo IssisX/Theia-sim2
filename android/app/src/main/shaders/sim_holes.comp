@@ -18,6 +18,7 @@ layout(local_size_x = 64) in;
 vec4 sums[ROWS];
 
 void moveOn() {
+    st.holesAhead = st.dt;
     for (uint k = 0u; k < cfg.holes; ++k) {
         vec3 x = holeAt(k, st.dt);
         st.hole[k].x = x.x; st.hole[k].y = x.y; st.hole[k].z = x.z;

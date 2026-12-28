@@ -22,7 +22,8 @@ constexpr double kMile = 1609.344 / kEarthRadiusM;  // in R_earth
 constexpr double kSmallLength = 500 * kMile;
 // Stars the same way: the Sun has a radius of one.
 constexpr double kStarLength = 6.957e8 / kEarthRadiusM;
-constexpr double kSunMass = 1.98841e30 / kEarthMassKg / (kStarLength * kStarLength * kStarLength);  // in the unit of stars
+constexpr double kSunEarths = 1.98841e30 / kEarthMassKg;
+constexpr double kSunMass = kSunEarths / (kStarLength * kStarLength * kStarLength);  // in the unit of stars
 constexpr double kLightSpeed = 299792458.0 / kVelocityMs;  // in the usual unit, see Unit::light()
 struct Unit {
     double length = 1;                                           // R_earth, and times kVelocityMs

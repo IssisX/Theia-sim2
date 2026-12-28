@@ -105,7 +105,7 @@ void Camera::pan(float dx, float dy) {
 
 void Camera::zoom(float factor) {
     if (grounded_) return ground_.zoom(factor);
-    goal_.distance = std::clamp(goal_.distance / std::max(factor, 0.05f), kMinDistance, kMaxDistance);
+    goal_.distance = std::clamp(goal_.distance / std::max(factor, 0.05f), kMinDistance, most_);
 }
 
 void Camera::moveTo(const CameraPose& p) {

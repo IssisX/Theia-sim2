@@ -32,6 +32,10 @@ constexpr double kReserve = 1.5;          // a phone gets slower as it warms up,
 constexpr double kImpactStep = 0.7;       // steps during an impact are this much shorter than before it
 constexpr uint32_t kTiers[] = {10000, 20000, 50000, 100000, 150000, 200000, 250000};
 constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
+// Scenes reach further than the crash of two planets: how far the camera may go there, how much room it leaves around the
+// matter, from how many star radii on it takes in a black hole, and by how much code time a picture can be later than the
+// one before without being another moment.
+constexpr double kMostDistance = 3000.0, kRoom = 1.35, kClose = 18.0, kJump = 0.5;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
 constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the light a cloud stops, see render_types.h
@@ -45,14 +49,27 @@ constexpr double kBlastLead = 0.15, kBlastTail = 1.0;  // code time around a bla
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
 constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
 
+std::vector<gpu::Hole> holesOf(const Staging& staging) {
+    std::vector<gpu::Hole> out;
+    for (const BodyState& b : staging.bodies) {
+        if (b.type != BodyType::Hole) continue;
+        gpu::Hole h{float(b.pos.x), float(b.pos.y), float(b.pos.z), float(b.mass), float(b.vel.x), float(b.vel.y), float(b.vel.z), float(b.radius)};
+        h.reach = float(b.reach);
+        out.push_back(h);
+    }
+    return out;
+}
+
 SimSettings settingsFor(const Staging& staging) {
     const ImpactParams& p = staging.params;
     SimSettings s;
     s.target = {toFloat(staging.target.pos), float(staging.target.spin)};
     s.impactor = {toFloat(staging.impactor.pos), float(staging.impactor.spin)};
     s.particles = p.particleCount;
-    s.totalMass = double(p.totalMass) / p.unit().mass();
+    s.totalMass = staging.mass;
     s.small = p.small();
+    s.stars = p.stars();
+    s.holes = holesOf(staging);
     s.coolingBoost = p.coolingBoost;
     s.shockEngine = p.shockEngine;
     s.measuredRock = p.measured();
@@ -62,7 +79,9 @@ SimSettings settingsFor(const Staging& staging) {
 
 double clockOf(const gpu::SimState& s) { return double(s.timeHi) + s.timeLo; }
 double totalEnergy(const gpu::SimState& s) {
-    return double(s.kinetic) + s.internal + s.potential + s.radiated + s.radiatedLo;
+    double sum = double(s.kinetic) + s.internal + s.potential + s.radiated + s.radiatedLo;
+    for (const gpu::Hole& h : s.hole) sum += h.heat;
+    return sum;
 }
 Vec3d angularMomentum(const gpu::SimState& s) { return {s.angX, s.angY, s.angZ}; }
 double dissipated(const gpu::SimState& s) { return double(s.dissipated) + s.dissipatedLo; }
@@ -79,6 +98,34 @@ Clump inEarths(Clump c, const units::Unit& u) {
     for (double* length : {&c.radius, &c.distance, &c.orbit.semiMajor, &c.orbit.periapsis, &c.orbit.apoapsis}) *length *= u.length;
     c.orbit.energy *= u.energy();
     return c;
+}
+
+// What a run is measured against: the angular momentum that there is to get wrong, and about what a usual impact of its
+// bodies peaks at, in heat per time.
+struct Measure { double spin, power; };
+Measure measureOf(const Staging& s) {
+    const Meeting& first = s.forecast.first;
+    const bool mixed = s.params.scene(), meets = !mixed || first.a >= 0;
+    const BodyState &a = mixed && meets ? s.bodies[size_t(first.a)] : s.target, &b = mixed && meets ? s.bodies[size_t(first.b)] : s.impactor;
+    double mass, speed, way;
+    if (meets && a.type != BodyType::Hole && b.type != BodyType::Hole) {
+        mass = a.mass * b.mass / (a.mass + b.mass);
+        speed = s.approach.hits ? s.approach.impactSpeed : s.escapeSpeed;
+        way = s.contactDistance;
+    } else {  // nobody hits it, so it is measured against its own pull
+        const BodyState& alone = a.type != BodyType::Hole ? a : b.type != BodyType::Hole ? b : s.target;
+        mass = alone.mass;
+        speed = std::sqrt(2 * alone.mass / alone.radius);
+        way = alone.radius;
+    }
+    // Drift of a nearly head-on run is measured against what a grazing one would carry.
+    // Spins against the orbit take away from the sum, not from what there is to get wrong.
+    double spin = std::abs(s.target.angularMomentum) + std::abs(s.impactor.angularMomentum);
+    if (mixed)
+        for (const BodyState& x : s.bodies) spin += x.mass * length(cross(x.pos, x.vel));
+    else
+        spin += length(cross(b.pos - a.pos, b.vel - a.vel)) * mass;
+    return {std::max(0.1 * mass * way * speed, spin), 0.1 * mass * speed * speed * speed / way};
 }
 
 Vec3f limited(const Vec3f& v, float most) {
@@ -280,7 +327,8 @@ bool Engine::prepareTargets() {
     const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : still_ ? 1.0f : plan.glowScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
-    const bool worlds = worlds_ && renderer_->surfaces().good() && camera_.flight() <= 0;
+    // Nor do stars have one.
+    const bool worlds = worlds_ && renderer_->surfaces().good() && camera_.flight() <= 0 && !builder_.staging().params.stars();
     if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_) return true;
     drain();
     if (device_.lost()) return false;
@@ -670,7 +718,8 @@ void Engine::takeAnalysis() {
     while (analyzer_.poll(r)) {
         if (r.event) {
             bookmarks_.push_back(*r.event);
-            THEIA_LOGI("%s at %.2f h, %.2f lunar masses", r.event->type == ImpactEvent::Type::PeakImpact ? "Impact" : "Collision",
+            constexpr const char* kNames[] = {"Impact", "Collision", "Past a black hole"};
+            THEIA_LOGI("%s at %.2f h, %.2f lunar masses", kNames[size_t(r.event->type)],
                        units::hours(r.event->time), r.event->massLunar * builder_.staging().params.unit().mass());
             recorder_.pinNearest(r.event->time);
             if (const double soft = softHit(*r.event); mode_ == RunMode::Running && soft > 0) feel(soft);
@@ -717,14 +766,18 @@ void Engine::applyStaging() {
     p = sanitized(p);
     const ImpactParams old = builder_.staging().params;
     const double targetSpin = builder_.staging().target.spin, impactorSpin = builder_.staging().impactor.spin;
+    const uint64_t matter = builder_.placement();
     const Staging& s = builder_.stage(p);
     if (!sim_->madeFor(p.particleCount, p.small())) applyParticleCount(p.particleCount);
-    rebuild_ |= p.massRatio != old.massRatio || p.coreFraction != old.coreFraction || p.totalMass != old.totalMass ||
-                p.seed != old.seed || s.target.spin != targetSpin || s.impactor.spin != impactorSpin ||
-                p.coolingBoost != old.coolingBoost || p.shockEngine != old.shockEngine || p.measured() != old.measured();
+    const auto same = [](const PlacedBody& a, const PlacedBody& b) { return a.sameMatter(b); };
+    rebuild_ |= builder_.placement() != matter || !std::equal(p.bodies.begin(), p.bodies.end(), old.bodies.begin(), old.bodies.end(), same) ||
+                s.target.spin != targetSpin || s.impactor.spin != impactorSpin || p.coolingBoost != old.coolingBoost ||
+                p.shockEngine != old.shockEngine;
+    double moved = 0;
+    const std::vector<const BodyState*> bodies = s.solid();
+    for (size_t k = 0; k < std::min(bodies.size(), placed_.size()); ++k) moved += length(bodies[k]->pos - placed_[k]);
     if (rebuild_) work_ = Work::Upload;
-    else if (work_ == Work::None && length(s.target.pos - placedTarget_) + length(s.impactor.pos - placedImpactor_) > 1e-9)
-        work_ = Work::Translate;
+    else if (work_ == Work::None && moved > 1e-9) work_ = Work::Translate;
     rebuild_ = false;
 }
 
@@ -811,7 +864,7 @@ void Engine::beginRun() {
     std::copy_n(turned_, 2, launched_);
     turned_[0] = turned_[1] = 0;
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval, snapshotWords(sim_->settings().small));
-    analyzer_.reset(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small);
+    analyzer_.reset(materials_, sim_->config(), builder_.staging());
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
@@ -829,18 +882,25 @@ void Engine::beginRun() {
     liveTime_ = liveShown_ = 0;
     pacer_.reset();
     branchedAt_ = -1;
-    const double reduced = s.target.mass * s.impactor.mass / (s.target.mass + s.impactor.mass);
-    const double v = s.approach.hits ? s.approach.impactSpeed : s.escapeSpeed;
-    // Drift of a nearly head-on run is measured against what a grazing one would carry.
-    // Spins against the orbit take away from the sum, not from what there is to get wrong.
-    const double orbit = length(cross(s.impactor.pos - s.target.pos, s.impactor.vel - s.target.vel)) * reduced;
-    angularScale_ = std::max(0.1 * reduced * s.contactDistance * v,
-                             orbit + std::abs(s.target.angularMomentum) + std::abs(s.impactor.angularMomentum));
-    shockScale_ = 0.1 * reduced * v * v * v / s.contactDistance;  // about what a canonical impact peaks at
+    const Measure measure = measureOf(s);
+    angularScale_ = measure.spin;
+    shockScale_ = measure.power;
     launchPending_ = false;
     launchNow_ = true;
     mode_ = RunMode::Running;
     const ImpactParams& p = s.params;
+    if (p.scene()) {
+        std::string who;
+        for (const PlacedBody& b : p.bodies) {
+            char one[128];
+            constexpr const char* kNames[] = {"planet", "star", "black hole"};
+            std::snprintf(one, sizeof one, ", %s of %.4g at %.4g %.4g %.4g with %.4g %.4g %.4g", kNames[size_t(b.type)], b.mass, b.pos.x, b.pos.y, b.pos.z,
+                          b.vel.x, b.vel.y, b.vel.z);
+            who += one;
+        }
+        THEIA_LOGI("Start with %u particles in a scene%s, seed %llu", p.particleCount, who.c_str(), static_cast<unsigned long long>(p.seed));
+        return;
+    }
     THEIA_LOGI("Start with %u particles: %s%.0f degrees, speed %.2f, Theia %.2f, iron %.2f, turning %.1f and %.1f times in 24 h, "
                "cooling %.0f, seed %llu%s%s%s", p.particleCount, p.small() ? "small, cold worlds, " : "",
                p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.targetSpin, p.impactorSpin, p.coolingBoost, static_cast<unsigned long long>(p.seed),
@@ -885,6 +945,8 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     ackPending_ = intervalPending_ = false;
 
     bool full = false;  // one complete cycle, however long it takes
+    const Staging& staged = builder_.staging();
+    const std::vector<const BodyState*> bodies = staged.solid();
     switch (work_) {
         case Work::Upload:
             sim_->recordUpload(cmd, s.staging, particles_);
@@ -893,28 +955,34 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
             drifted_ = false;
             full = !passMeasured_;  // nobody knows yet how much fits into a frame
             break;
-        case Work::Translate:
-            sim_->recordTranslate(cmd, toFloat(builder_.staging().target.pos - placedTarget_),
-                                  toFloat(builder_.staging().impactor.pos - placedImpactor_));
+        case Work::Translate: {
+            std::vector<Vec3f> ways;
+            for (size_t k = 0; k < bodies.size(); ++k) ways.push_back(toFloat(bodies[k]->pos - placed_[k]));
+            sim_->recordTranslate(cmd, ways);
             drifted_ = true;
             break;
+        }
         case Work::Restore:
             sim_->recordRestore(cmd, s.staging, restoreState_, restoreAt_, clockOf(restoreAt_) + recorder_.interval());
             full = true;  // the picture waits for it
             break;
-        case Work::None:
+        case Work::None: {
             full = launchNow_;
             if (!launchNow_) break;
-            sim_->recordLaunch(cmd, toFloat(builder_.staging().target.vel), toFloat(builder_.staging().impactor.vel),
-                               builder_.staging().approach.contactTime,
-                               builder_.staging().approach.hits ? builder_.staging().approach.impactSpeed : 0.0);
+            std::vector<Vec3f> velocities;
+            for (const BodyState* b : bodies) velocities.push_back(toFloat(b->vel));
+            const TrajectoryPrediction& way = staged.approach;
+            if (sim_->config().holes) sim_->recordHoles(cmd, holesOf(staged));
+            // Gas is soft, and feels in time that something comes.
+            sim_->recordLaunch(cmd, velocities, way.contactTime, way.hits && !staged.params.stars() ? way.impactSpeed : 0.0);
             s.launched = true;
             launchNow_ = false;
             break;
+        }
     }
     if (work_ == Work::Upload || work_ == Work::Translate) {
-        placedTarget_ = builder_.staging().target.pos;
-        placedImpactor_ = builder_.staging().impactor.pos;
+        placed_.clear();
+        for (const BodyState* b : bodies) placed_.push_back(b->pos);
     }
     work_ = Work::None;
 
@@ -1015,7 +1083,7 @@ void Engine::reset() {
     ++runId_;
     launchPending_ = launchNow_ = playing_ = false;
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval, snapshotWords(sim_->settings().small));
-    analyzer_.reset(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small);
+    analyzer_.reset(materials_, sim_->config(), builder_.staging());
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
@@ -1100,14 +1168,16 @@ void Engine::continueFrom(const Snapshot& at) {
     const size_t n = sim_->particles();
     ParticleFrame f;
     f.resize(n);
-    decodeSnapshot({at.words.get(), n * SNAPSHOT_WORDS}, f);
+    const float rhoScale = sim_->config().rhoScale;
+    decodeSnapshot({at.words.get(), n * SNAPSHOT_WORDS}, f, rhoScale);
     restoreState_.posMass.resize(n);
     restoreState_.velU.resize(n);
     restoreState_.material.resize(n);
     membership_.resize(n);
     for (size_t i = 0; i < n; ++i) {
-        restoreState_.posMass[i] = {f.pos[i].x, f.pos[i].y, f.pos[i].z, sim_->config().particleMass};
-        restoreState_.velU[i] = {f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
+        const bool swallowed = rhoScale > 1 && f.rho[i] <= 0;
+        restoreState_.posMass[i] = swallowed ? Vec4f{1e6f, 1e6f, 1e6f, 0} : Vec4f{f.pos[i].x, f.pos[i].y, f.pos[i].z, sim_->config().particleMass};
+        restoreState_.velU[i] = swallowed ? Vec4f{} : Vec4f{f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
         restoreState_.material[i] = materials_[i] | (at.fronts == Fronts::Noted ? at.words[i * SNAPSHOT_WORDS + 4] & 0xFFFF0000u : 0u);
         membership_[i] = uint8_t(at.words[i * SNAPSHOT_WORDS + 5] >> 24);
     }
@@ -1117,7 +1187,7 @@ void Engine::continueFrom(const Snapshot& at) {
     restoreAt_ = at.state;
     work_ = Work::Restore;
 
-    analyzer_.resume(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small, at);
+    analyzer_.resume(materials_, sim_->config(), builder_.staging(), at);
     clumps_ = at.clumps;
     outcome_ = at.outcome;
     analyzedAt_ = at.time;
@@ -1257,16 +1327,21 @@ const gpu::SimState& Engine::shownState() const {
 }
 
 void Engine::updateScene(double dt) {
-    if (mode_ == RunMode::Replay) {
+    const Staging& staging = builder_.staging();
+    if (staging.params.scene()) {
+        scene_ = mode_ == RunMode::Staged ? mixedFromStaging(staging, 0)
+               : mode_ == RunMode::Replay ? mixedFromRecording(staging, recorder_, playhead_)
+                                          : mixedFromAnalysis(staging, clumps_, outcome_, analyzedAt_, live_, liveShown_);
+    } else if (mode_ == RunMode::Replay) {
         Scene s = sceneFromRecording(recorder_, playhead_);
         if (s.hasEarth()) scene_ = std::move(s);  // the newest snapshots may still be in analysis
         else scene_.time = playhead_;
     } else if (mode_ == RunMode::Staged || clumps_.empty()) {
-        scene_ = sceneFromStaging(builder_.staging());
+        scene_ = sceneFromStaging(staging);
     } else {
         scene_ = sceneFromAnalysis(clumps_, outcome_, analyzedAt_, liveShown_);
     }
-    scene_.unit = builder_.staging().params.unit();
+    scene_.unit = staging.params.unit();
     auto fade = [&](float& v, uint32_t bit) {
         const float goal = overlays_ & bit ? 1.0f : 0.0f, step = float(dt) * 5.0f;
         v = goal > v ? std::min(goal, v + step) : std::max(goal, v - step);
@@ -1361,13 +1436,16 @@ void Engine::updateGround() {
 
 void Engine::updateCamera(double dt) {
     if (scene_.hasEarth()) {
+        camera_.setMost(scene_.mixed ? kMostDistance : Camera::kMaxDistance);
         const std::optional<CameraSnap> asked = std::exchange(firstSnap_, std::nullopt);
         if (asked && asked != CameraSnap::Manual) snap(*asked);
         updateGround();
         const double t = shownTime(), passed = t - std::exchange(followTime_, t);
         const SceneBody& earth = scene_.earth();
         if (autoFrame_ && !grabbing_) {
-            frameAll(cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0);
+            const double k = cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0;
+            if (scene_.mixed) frameScene(k, passed);
+            else frameAll(k);
         } else if (!autoFrame_) {
             const SceneBody* b = scene_.find(followId_);
             if (!b) {  // merged or torn apart: stay with Earth
@@ -1376,18 +1454,19 @@ void Engine::updateCamera(double dt) {
                 b = &earth;
             }
             if (snap_ == CameraSnap::Manual) {
-                const Vec3f place = toFloat(builder_.staging().target.pos);
+                const Vec3f place = stagedPlace();
                 camera_.carry(toDouble(place - stagedPos_));
                 stagedPos_ = place;
             } else {
                 // The middle of a body jumps as soon as another one touches it or tears off, while the matter does not.
                 const Vec3f was = followPos_;
-                followPos_ += b->vel * float(std::abs(passed) < 0.25 ? passed : 0.0);
+                followPos_ += b->vel * float(std::abs(passed) < (scene_.mixed ? kJump : 0.25) ? passed : 0.0);
                 followPos_ += (b->pos - followPos_) * float(ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt));
                 camera_.carry(toDouble(followPos_ - was));
             }
             if (newScene_ && snap_ == CameraSnap::Manual && !planetInSight()) {  // else the start would be a black screen
-                frameAll(1.0);
+                if (scene_.mixed) frameScene(1.0, 0);
+                else frameAll(1.0);
                 cameraReady_ = false;
             }
         }
@@ -1413,7 +1492,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.target = {w, h, 1.0f / w, 1.0f / h};
     u.output_ = {float(width_), float(height_), pxPerDp_, kBloom};
     const float ground = float(camera_.flight());
-    const float near = std::lerp(kNear, kNearOnGround, ground);
+    const float near = std::lerp(kNear, kNearOnGround, ground), far = std::max(kFar, 3.0f * float(camera_.pose().distance));
     if (ground > 0) u.groundLook = {float(groundBin()), ground, std::lerp(1.0f, 0.25f, ground), 0.3f};
     if (camera_.grounded()) {
         const Vec3f up = toFloat(camera_.ground().place());
@@ -1432,10 +1511,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
                              (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
                              (cutOpen_ ? LOOK_CUT : 0u) | (tiled_ ? LOOK_WORLDS : 0u) | (sunlight_ ? LOOK_SUN : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
-    u.range = {near, kFar, 1.0f / std::log(kFar / near), float(pacer_.shown())};
+    u.range = {near, far, 1.0f / std::log(far / near), float(pacer_.shown())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
     for (int k = 0; k < 2; ++k) {
-        const Vec3d& axis = k ? placedImpactor_ : placedTarget_;
+        const Vec3d axis = size_t(k) < placed_.size() ? placed_[size_t(k)] : Vec3d{};
         u.turned[k] = {float(axis.x), float(axis.y), float(std::sin(turned_[k])), float(std::cos(turned_[k]))};
     }
     lookAtPlanets(u);
@@ -1457,7 +1536,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
                  std::min(softness_ * 2.0f, 1.0f), shine};
 
     // Nothing before the first blast is a front.
-    const bool hit = mode_ != RunMode::Staged && !blasts_.empty() && blasts_.front().time < shownTime();
+    const bool hit = mode_ != RunMode::Staged && !blasts_.empty() && blasts_.front().time < shownTime(), stars = sim_->settings().stars;
     const bool shocks = hit && overlays_ & OVERLAY_SHOCKS;
     double dazzle = 0;
     for (const Blast& b : blasts_)
@@ -1466,7 +1545,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.shock = {shocks ? 1.0f : 0.0f, hit && shockInside_ ? 0.9f : shocks ? 9.0f : 0.0f, 0.02f,
                shocks ? float(1.0 / (1.0 + 1.5 * dazzle)) : 1.0f};
     // What the first blast threw up comes down again. By then the eye is used to the dark, and the sun has gone round.
-    if (debrisRain_ && hit) {
+    if (debrisRain_ && hit && !stars) {
         // While something plunges into Earth, that is what comes down. Rock has to go up before it falls back.
         const double first = shownTime() - blasts_.front().time;
         double calm = smoothstep(FALLS_BACK, 2 * FALLS_BACK, first);
@@ -1485,10 +1564,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
     // Data views color every single particle. On small worlds nothing ever boils.
     const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
-    const bool clouds = vapor_ && !untouched && !sim_->settings().small && viewMode_ == VIEW_THERMAL;
+    const bool clouds = vapor_ && !untouched && !sim_->settings().small && !stars && viewMode_ == VIEW_THERMAL;
     // The way through the cloud ends at the balls, so they are drawn even where nothing of them is left to see.
     if (clouds) u.quality.y = std::min(u.quality.y, 0.999f);
-    const bool flares = shocks || u.rain.x > 0 || clouds;
+    const bool flares = (shocks && !stars) || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     u.lamps.z = float(tumble_);
     if (clouds) {
@@ -1496,7 +1575,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         swirls(shownTime(), u.swirl);
     }
     int shell = 0;
-    if (escapeFade_ > 0) {
+    if (escapeFade_ > 0 && !scene_.mixed) {
         u.shell[shell] = {u.planet.x, u.planet.y, u.planet.z, escapeRadius()};
         u.shellColor[shell++] = {0.07f * escapeFade_, 0.12f * escapeFade_, 0.24f * escapeFade_, 5.0f};
     }
@@ -1544,6 +1623,7 @@ void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
 }
 
 float Engine::escapeRadius() const {
+    if (scene_.mixed) return 0;  // nobody there could tell from where
     const double speed = escapeSpeed(scene_.unit);
     return float(2.0 * scene_.planetMass / (speed * speed));
 }
@@ -1601,9 +1681,60 @@ void Engine::takeOver() {
     snap_ = CameraSnap::Manual;
     trackId_ = 0;
     autoFrame_ = false;
-    stagedPos_ = toFloat(builder_.staging().target.pos);
+    stagedPos_ = stagedPlace();
     camera_.leaveGround();
     camera_.hold();
+}
+
+// What the camera stays beside until the start: Earth, or the middle of a scene.
+Vec3f Engine::stagedPlace() const { return scene_.mixed ? Vec3f{} : toFloat(builder_.staging().target.pos); }
+
+// All of a scene before its start, with the ways that its bodies will take. Then its matter, and a black hole as soon as
+// that comes near it.
+void Engine::frameScene(double k, double passed) {
+    const Staging& s = builder_.staging();
+    double least = 0;  // the radius of its widest star or planet
+    for (const BodyState* b : s.solid()) least = std::max(least, b->radius);
+    Vec3d center = toDouble(scene_.middle), fast;
+    double radius = std::max(kRoom * double(scene_.extent), 1.6 * least);
+    if (mode_ == RunMode::Staged) {
+        Vec3d lo = center, hi = center;
+        const auto take = [&](const Vec3d& p, double r) {
+            lo = {std::min(lo.x, p.x - r), std::min(lo.y, p.y - r), std::min(lo.z, p.z - r)};
+            hi = {std::max(hi.x, p.x + r), std::max(hi.y, p.y + r), std::max(hi.z, p.z + r)};
+        };
+        for (const BodyState& b : s.bodies) take(b.pos, b.type == BodyType::Hole ? 3.0 * kShadow * b.radius : b.radius);
+        if (s.forecast.first.a >= 0)
+            for (const std::vector<Vec3f>& path : s.forecast.paths)
+                for (size_t i = 0; i < path.size() && double(i) * s.forecast.duration <= s.forecast.first.time * double(path.size()); ++i) take(toDouble(path[i]), 0);
+        center = (lo + hi) * 0.5;
+        radius = std::max(0.55 * length(hi - lo), 1.6 * least);
+    } else {
+        // It goes along with the body nearest to the middle.
+        const auto away = [&](const SceneBody& b) { return length(b.pos - scene_.middle); };
+        const auto near = std::min_element(scene_.bodies.begin(), scene_.bodies.end(), [&](const SceneBody& a, const SceneBody& b) { return away(a) < away(b); });
+        fast = toDouble(near->vel);
+        for (const SceneHole& h : scene_.holes) {
+            const Vec3d to = toDouble(h.pos) - center;
+            const double d = length(to), own = 3.0 * kShadow * h.horizon, close = radius + std::max(kClose * least, 6.0 * h.horizon);
+            const double share = 1 - smoothstep(close, 2 * close, d);
+            if (share <= 0 || d + own <= radius) continue;
+            const double both = std::max(own, 0.5 * (d + radius + own)), way = share * std::min((both - radius) / std::max(d, 1e-9), 1.0);
+            center += to * way;
+            fast += (toDouble(h.vel) - fast) * way;
+            radius = std::lerp(radius, both, share);
+        }
+    }
+    if (std::abs(passed) < kJump) {
+        autoCenter_ += fast * passed;
+        camera_.carry(fast * passed);
+    } else {
+        k = 1;  // another moment
+    }
+    autoCenter_ += (center - autoCenter_) * k;
+    autoRadius_ += (radius - autoRadius_) * k;
+    camera_.setGoalTarget(autoCenter_);
+    camera_.setGoalDistance(camera_.framingDistance(autoRadius_));
 }
 
 // Aims at a sphere around Earth and Theia while they are apart, later around the debris that matters.
@@ -1636,7 +1767,7 @@ bool Engine::planetInSight() const {
     const CameraMatrices m = camera_.matrices();
     for (const SceneBody& b : scene_.bodies) {
         float x, y, depth;
-        if ((b.kind != ClumpKind::Earth && b.kind != ClumpKind::Impactor) || !m.project(b.pos, x, y, depth)) continue;
+        if ((b.kind != ClumpKind::Earth && b.kind != ClumpKind::Impactor && !scene_.mixed) || !m.project(b.pos, x, y, depth)) continue;
         const float reach = b.radius / m.pixelSize(depth);
         if (x > -reach && x < m.width + reach && y > -reach && y < m.height + reach) return true;
     }
@@ -1649,12 +1780,14 @@ void Engine::snap(CameraSnap s) {
         return;
     }
     if (s == CameraSnap::Manual) return takeOver();
+    if (s == CameraSnap::Ground && scene_.mixed) return;  // on which of them?
     if (s == CameraSnap::Track) {
         uint32_t id = trackId_;
         if (!scene_.find(id) || id <= 1) {
             id = 0;
             for (const SceneBody& b : scene_.bodies)  // Earth comes first, then by mass
                 if (b.id != 1 && !id) id = b.id;
+            if (!id && scene_.mixed) id = 1;
         }
         if (id) track(id);
         return;
@@ -1687,14 +1820,22 @@ void Engine::snap(CameraSnap s) {
                         nearest = std::abs(e.time - shownTime());
                         at = e.position;
                     }
+            double wide = 1.25;
+            if (scene_.mixed) {
+                const Meeting& m = st.forecast.first;
+                if (nearest == 1e30) at = m.a < 0 ? scene_.middle : toFloat(m.at);
+                for (const BodyState* b : st.solid()) wide = std::max(wide, 1.25 * b->radius);
+                if (m.a >= 0) wide = std::max(wide, 0.7 * m.distance);
+            }
             p.target = toDouble(at);
-            p.distance = camera_.framingDistance(1.25);
+            p.distance = camera_.framingDistance(wide);
             p.pitch = std::clamp(p.pitch, 0.25, 0.8);
             break;
         }
         case CameraSnap::Disk:
             p.target = toDouble(earth);
-            p.distance = camera_.framingDistance(std::clamp(2.4 * double(scene_.roche), 5.5, 9.0));
+            p.distance = camera_.framingDistance(!scene_.mixed ? std::clamp(2.4 * double(scene_.roche), 5.5, 9.0)
+                                                               : std::max(4.0 * double(scene_.earth().radius), 0.35 * double(scene_.roche)));
             p.pitch = 0.32;
             break;
         default: break;
@@ -1749,7 +1890,7 @@ void Engine::touchDown(float x, float y) {
     touchY_ = y;
     camera_.stop();
     grabbing_ = dragged_ = false;
-    if (!cameraReady_ || !aiming_ || mode_ != RunMode::Staged || launchPending_) return;
+    if (!cameraReady_ || !aiming_ || scene_.mixed || mode_ != RunMode::Staged || launchPending_) return;
     const Vec3f impactor = toFloat(builder_.staging().impactor.pos);
     const CameraMatrices m = camera_.matrices();
     float px, py, depth;
@@ -1876,12 +2017,18 @@ void Engine::logPace() {
             std::snprintf(beat, sizeof beat, " with %.1f %% off the beat of a display at %.0f Hz", 100.0 * b.off / b.pictures,
                           swapchain_->refreshHz());
         }
+        char left[96];
+        if (builder_.staging().params.scene())
+            std::snprintf(left, sizeof left, "%.1f %% whole, %.2f %% swallowed", outcome_.wholePercent, outcome_.swallowedPercent);
+        else
+            std::snprintf(left, sizeof left, "disk %.2f and moon seed %.2f lunar masses", outcome_.diskMassLunar * scene_.unit.mass(),
+                          outcome_.moonSeedMassLunar * scene_.unit.mass());
         THEIA_LOGI("%.0fk at %.2f h: %.3f h/s of %.3f, %.0f steps/s, %.0f %s/s%s, GPU %.1f ms and %.1f idle%s, heat %d, energy off by "
-                   "%.3f %%, spin by %.3f %%, disk %.2f and moon seed %.2f lunar masses, passes%s", n / 1000,
+                   "%.3f %%, spin by %.3f %%, %s, passes%s", n / 1000,
                    units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
                    double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
                    beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_, drawing.c_str(), thermalStatus_, energyDrift(live_), angularDrift(live_),
-                   outcome_.diskMassLunar * scene_.unit.mass(), outcome_.moonSeedMassLunar * scene_.unit.mass(), passes.c_str());
+                   left, passes.c_str());
     }
     logAt_ = now_;
     logTime_ = liveTime_;
@@ -1911,6 +2058,11 @@ void Engine::publish() {
     for (ImpactEvent& e : p.bookmarks) {
         e.massLunar *= unit.mass();
         e.position = e.position * float(unit.length);
+    }
+
+    if (const Meeting& m = s.forecast.first; m.a >= 0) {
+        p.encounter = {s.bodies[size_t(m.a)].id, s.bodies[size_t(m.b)].id, m.touch, units::hours(m.time), m.distance * unit.length,
+                       s.contactDistance * unit.length, units::kms(m.speed * unit.length)};
     }
 
     Telemetry& t = p.telemetry;
@@ -1960,7 +2112,7 @@ void Engine::publish() {
         }
         t.outcome = inEarths(t.outcome, unit);
         for (const Clump& c : *bodies) p.bodies.push_back(inEarths(c, unit));
-        p.ordinals = bodyOrdinals(*bodies);
+        p.ordinals = bodyOrdinals(*bodies, s);
         p.result.hours = t.endHours;  // the solver may be ahead of that, but only what is recorded can be saved
         p.result.energyDriftPct = energyDrift(live_);
         p.result.angularMomentumDriftPct = angularDrift(live_);

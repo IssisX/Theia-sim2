@@ -1,0 +1,407 @@
+#include "core/bodies.h"
+
+#include <bit>
+#include <numeric>
+#include <utility>
+
+#include "core/materials.h"
+#include "core/units.h"
+#include "shared/gas.h"
+
+namespace theia {
+namespace {
+
+constexpr int kRounds = 6;            // of sharing out the matter and looking again where the middles are
+constexpr double kLeast = 0.02;       // of what a body weighed at first: with less it is torn apart
+constexpr uint32_t kFewest = 24;      // particles, the same
+constexpr double kOne = 0.3;          // bodies whose middles are this close, in radii that hold half of the wider one, are one
+constexpr double kTouching = 0.9;     // of the sum of both radii
+constexpr double kStrongTide = 2.5;   // tearing distances: further out a black hole only bends the way of a body
+constexpr double kMostStays = 0.2;    // of the mass: with less than that left, those that leave are watched too
+
+float squared(const Vec3f& v) { return dot(v, v); }
+
+}  // namespace
+
+int SceneWatch::Well::binOf(float square) {
+    constexpr uint32_t kFirst = std::bit_cast<uint32_t>(0x1.0p-16f) >> 21;
+    const uint32_t key = std::bit_cast<uint32_t>(std::max(square, 0x1.0p-16f)) >> 21;
+    return int(std::min(key - kFirst, uint32_t(kBins - 1)));
+}
+
+float SceneWatch::Well::edgeOf(int bin) {
+    constexpr uint32_t kFirst = std::bit_cast<uint32_t>(0x1.0p-16f) >> 21;
+    return std::bit_cast<float>((kFirst + uint32_t(bin)) << 21);
+}
+
+void SceneWatch::Well::dig(const std::array<uint32_t, kBins>& count, double particleMass) {
+    const double all = double(std::accumulate(count.begin(), count.end(), 0u));
+    const auto radius = [&](int edge) { return scale * std::sqrt(double(edgeOf(edge))); };
+    double inside = 0;
+    half = most = 0;
+    std::array<double, kBins + 1> below{};
+    for (int k = 0; k < kBins; ++k) {
+        below[size_t(k)] = inside;
+        inside += double(count[size_t(k)]);
+        for (auto [share, r] : {std::pair{0.5, &half}, std::pair{kMostShare, &most}})
+            if (*r == 0 && inside >= share * all && count[size_t(k)])
+                *r = std::lerp(radius(k), radius(k + 1), (share * all - below[size_t(k)]) / double(count[size_t(k)]));
+    }
+    below[kBins] = inside;
+    double outside = 0;  // sum of mass over radius of all that is further out
+    for (int k = kBins; k >= 0; --k) {
+        if (k < kBins) outside += particleMass * double(count[size_t(k)]) / (0.5 * (radius(k) + radius(k + 1)));
+        depth[size_t(k)] = float(-(particleMass * below[size_t(k)] / radius(k) + outside));
+    }
+    inverse = float(1.0 / (scale * scale));
+}
+
+float SceneWatch::Well::at(float square) const {
+    const float s = square * inverse;
+    if (s >= edgeOf(kBins)) return depth[kBins] * std::sqrt(edgeOf(kBins) / s);
+    const int k = binOf(s);
+    const float from = edgeOf(k), to = edgeOf(k + 1);
+    return std::lerp(depth[size_t(k)], depth[size_t(k) + 1], std::max(s - from, 0.0f) / (to - from));
+}
+
+void SceneWatch::reset(const Staging& scene, std::span<const uint32_t> material, float particleMass) {
+    material_.assign(material.begin(), material.end());
+    mass_ = particleMass;
+    stars_ = scene.params.stars();
+    measuredRock_ = scene.params.measured();
+    members_.clear();
+    uint32_t bits = 0;
+    int hole = 0;
+    for (const BodyState& b : scene.bodies) {
+        Member m;
+        m.id = b.id;
+        m.kind = b.type == BodyType::Hole ? ClumpKind::Hole : b.type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet;
+        m.mass = b.mass;
+        m.radius = b.radius;
+        m.most = b.most;
+        if (b.type == BodyType::Hole) m.hole = hole++;
+        else m.bits = bits++;
+        members_.push_back(m);
+    }
+    pairs_.clear();
+    for (size_t i = 0; i < members_.size(); ++i)
+        for (size_t k = 0; k < i; ++k)
+            if (members_[i].hole < 0 || members_[k].hole < 0) pairs_.push_back({members_[k].id, members_[i].id});
+    ready_.clear();
+    have_ = active_ = met_ = false;
+    lastTime_ = lastDissipated_ = 0;
+    of_.assign(material_.size(), 0);
+    for (size_t i = 0; i < material_.size(); ++i)
+        for (size_t m = 0; m < members_.size(); ++m)
+            if (members_[m].hole < 0 && members_[m].bits == (material_[i] >> 1 & 7u)) of_[i] = uint8_t(m + 1);
+}
+
+void SceneWatch::restore(double time, double dissipated, std::span<const uint8_t> membership, const Analysis& then) {
+    std::array<uint8_t, 256> own{};
+    for (size_t m = 0; m < members_.size(); ++m) {
+        const auto c = std::find_if(then.clumps.begin(), then.clumps.end(), [&](const Clump& x) { return x.id == members_[m].id && x.kind == members_[m].kind; });
+        members_[m].gone = c == then.clumps.end();
+        if (!members_[m].gone) own[size_t(c - then.clumps.begin()) + 1] = uint8_t(m + 1);
+        else met_ = true;
+    }
+    for (size_t i = 0; i < membership.size(); ++i) of_[i] = own[membership[i]];
+    have_ = true;
+    lastTime_ = time;
+    lastDissipated_ = dissipated;
+    track(time, then, {}, true);
+    for (const Pair& p : pairs_) met_ |= p.touching;
+}
+
+const SceneWatch::Member& SceneWatch::member(uint32_t id) const {
+    return *std::find_if(members_.begin(), members_.end(), [id](const Member& m) { return m.id == id; });
+}
+
+// Where the densest matter of each body is and how it moves.
+void SceneWatch::findCenters(const ParticleFrame& f) {
+    std::array<Vec3d, kMostBodies> pos{}, vel{};
+    std::array<double, kMostBodies> weight{};
+    std::array<uint32_t, kMostBodies> count{};
+    std::array<uint8_t, kMostBodies + 1> at{};
+    for (size_t l = 0; l < live_.size(); ++l) at[live_[l].member + 1] = uint8_t(l + 1);
+    for (size_t i = 0; i < f.size(); ++i) {
+        const uint8_t l = at[of_[i]];
+        if (!l || f.rho[i] <= 0) continue;
+        const double w = double(f.rho[i]) * f.rho[i];
+        pos[l - 1u] += toDouble(f.pos[i]) * w;
+        vel[l - 1u] += toDouble(f.vel[i]) * w;
+        weight[l - 1u] += w;
+        ++count[l - 1u];
+    }
+    for (size_t l = 0; l < live_.size(); ++l) {
+        live_[l].count = count[l];
+        if (!count[l]) continue;
+        live_[l].pos = toFloat(pos[l] / weight[l]);
+        live_[l].vel = toFloat(vel[l] / weight[l]);
+    }
+    std::erase_if(live_, [&](const Live& l) {
+        const Member& m = members_[l.member];
+        return l.count < kFewest || l.count * double(mass_) < kLeast * m.mass;
+    });
+}
+
+void SceneWatch::digWells(const ParticleFrame& f) {
+    std::array<std::array<uint32_t, Well::kBins>, kMostBodies> count{};
+    std::array<uint8_t, kMostBodies + 1> at{};
+    for (size_t l = 0; l < live_.size(); ++l) {
+        at[live_[l].member + 1] = uint8_t(l + 1);
+        live_[l].well.scale = members_[live_[l].member].radius;
+        live_[l].well.inverse = float(1.0 / (live_[l].well.scale * live_[l].well.scale));
+    }
+    for (size_t i = 0; i < f.size(); ++i)
+        if (const uint8_t l = at[of_[i]]; l && f.rho[i] > 0) ++count[l - 1u][size_t(Well::binOf(squared(f.pos[i] - live_[l - 1u].pos) * live_[l - 1u].well.inverse))];
+    for (size_t l = 0; l < live_.size(); ++l) live_[l].well.dig(count[l], mass_);
+}
+
+// Every particle goes to the body that holds it best, or to none.
+void SceneWatch::shareOut(const ParticleFrame& f) {
+    for (size_t i = 0; i < f.size(); ++i) {
+        of_[i] = 0;
+        if (f.rho[i] <= 0) continue;
+        float best = 0;
+        for (const Live& l : live_)
+            if (const float e = 0.5f * squared(f.vel[i] - l.vel) + l.well.at(squared(f.pos[i] - l.pos)); e < best) {
+                best = e;
+                of_[i] = uint8_t(l.member + 1);
+            }
+    }
+}
+
+// Two bodies that have sunk into each other are one from then on, and the heavier one gives it its name.
+void SceneWatch::join() {
+    for (size_t a = 0; a < live_.size(); ++a)
+        for (size_t b = live_.size(); b-- > a + 1;) {
+            const Live &x = live_[a], &y = live_[b];
+            const double d = double(length(x.pos - y.pos)), wide = std::max(x.well.half, y.well.half);
+            const double fast = double(squared(x.vel - y.vel)), both = double(mass_) * (x.count + y.count);
+            if (d > kOne * wide || 0.5 * fast > both / std::max(d, wide)) continue;
+            const size_t loses = x.count >= y.count ? b : a, wins = a + b - loses;
+            for (uint8_t& o : of_)
+                if (o == live_[loses].member + 1) o = uint8_t(live_[wins].member + 1);
+            members_[live_[loses].member].gone = true;
+            live_.erase(live_.begin() + std::ptrdiff_t(loses));
+            if (loses == a) {
+                b = live_.size();  // another one stands here now
+                if (a >= live_.size()) return;
+            }
+        }
+}
+
+void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> holes, Analysis& out) {
+    const size_t n = f.size();
+    live_.clear();
+    for (size_t m = 0; m < members_.size(); ++m)
+        if (members_[m].hole < 0 && !members_[m].gone) live_.push_back({m});
+    for (int round = 0; round < kRounds; ++round) {
+        findCenters(f);
+        digWells(f);
+        if (round + 1 < kRounds) {
+            join();
+            shareOut(f);
+        }
+    }
+    for (size_t m = 0; m < members_.size(); ++m)
+        if (members_[m].hole < 0) members_[m].gone = std::none_of(live_.begin(), live_.end(), [&](const Live& l) { return l.member == m; });
+
+    // As the picture wants them: the first body of the scene, or the heaviest when that is gone, then the others by mass.
+    out.clumps.clear();
+    double total = double(mass_) * double(n);
+    temps_.resize(n);
+    const MaterialSet& set = materials();
+    for (size_t i = 0; i < n; ++i)
+        temps_[i] = f.rho[i] <= 0 ? 0.0f : stars_ ? 1e6f * gasState(f.rho[i], f.u[i]).temperature : particleTempK(set, material_[i], f.rho[i], f.u[i], measuredRock_);
+    double swallowed = 0;
+    std::vector<size_t> who;  // members in the order of the clumps
+    for (size_t m = 0; m < members_.size(); ++m) {
+        Member& b = members_[m];
+        if (b.hole >= 0) {
+            b.gone = size_t(b.hole) >= holes.size() || holes[size_t(b.hole)].mass <= 0;
+            if (!b.gone) swallowed += double(holes[size_t(b.hole)].swallowed);
+        }
+        if (!b.gone) who.push_back(m);
+    }
+    std::array<Clump, kMostBodies> made{};
+    for (const Live& l : live_) made[l.member].radius = members_[l.member].radius * (members_[l.member].most > 0 && l.well.most > 0 ? l.well.most / members_[l.member].most : 1.0);
+    for (size_t i = 0; i < n; ++i) {
+        if (!of_[i] || members_[of_[i] - 1u].gone) {
+            of_[i] = 0;
+            continue;
+        }
+        Clump& c = made[of_[i] - 1u];
+        ++c.count;
+        c.pos += toDouble(f.pos[i]);
+        c.vel += toDouble(f.vel[i]);
+        c.ironFraction += double(material_[i] & 1u);
+        c.meanTempK += double(temps_[i]);
+    }
+    for (size_t m : who) {
+        Clump& c = made[m];
+        const Member& b = members_[m];
+        if (b.hole >= 0) {
+            const gpu::Hole& h = holes[size_t(b.hole)];
+            c.mass = double(h.mass) + h.swallowed;
+            c.radius = h.horizon;
+            c.pos = {h.x, h.y, h.z};
+            c.vel = {h.vx, h.vy, h.vz};
+        } else {
+            const double each = 1.0 / std::max(double(c.count), 1.0);
+            c.mass = double(mass_) * c.count;
+            c.pos = c.pos * each;
+            c.vel = c.vel * each;
+            c.ironFraction *= each;
+            c.meanTempK *= each;
+        }
+        c.id = b.id;
+        c.kind = b.kind;
+    }
+    std::sort(who.begin(), who.end(), [&](size_t a, size_t b) {
+        const auto rank = [&](size_t m) { return std::pair{made[m].id == 1 ? 0 : 1, -made[m].mass}; };
+        return rank(a) != rank(b) ? rank(a) < rank(b) : made[a].id < made[b].id;
+    });
+    std::array<uint8_t, kMostBodies + 1> slot{};
+    for (size_t m : who) {
+        out.clumps.push_back(made[m]);
+        slot[m + 1] = uint8_t(out.clumps.size());
+    }
+    out.membership.resize(n);
+    for (size_t i = 0; i < n; ++i) out.membership[i] = slot[of_[i]];
+    for (Clump& c : out.clumps) {
+        const Clump& main = out.clumps.front();
+        if (&c == &main) continue;
+        c.distance = length(c.pos - main.pos);
+        c.orbit = elementsFromState(c.pos - main.pos, c.vel - main.vel, main.mass + c.mass);
+    }
+
+    Outcome& o = out.outcome;
+    o = {};
+    o.swallowedPercent = 100.0 * swallowed / total;
+    const size_t rank = n - 1 - n / 1000;
+    std::nth_element(temps_.begin(), temps_.begin() + std::ptrdiff_t(rank), temps_.end());
+    o.peakTempK = temps_[rank];
+    if (!out.clumps.empty()) {
+        const Clump& main = out.clumps.front();
+        o.planetMass = main.mass;
+        o.planetRadius = main.radius;
+        o.escapeSpeed = std::sqrt(2.0 * main.mass / std::max(main.radius, 1e-9));
+        // Of the heaviest of the others, as it was built: what is torn already is torn further out.
+        const Member* heaviest = nullptr;
+        for (const Member& m : members_)
+            if (m.hole < 0 && (!heaviest || m.mass > heaviest->mass)) heaviest = &m;
+        if (main.kind == ClumpKind::Hole && heaviest) o.rocheLimit = heaviest->radius * std::cbrt(main.mass / heaviest->mass);
+    }
+
+    Vec3d drift;
+
+    // Loose matter gets away when it is faster than the pull of all bodies together allows.
+    std::vector<uint8_t> leaves(n, 0);
+    size_t whole = 0, loose = 0, leaving = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (f.rho[i] <= 0) continue;
+        if (out.membership[i]) {
+            ++whole;
+            continue;
+        }
+        double e = 0.5 * double(squared(f.vel[i]));
+        for (const Clump& c : out.clumps) e -= c.mass / std::max(length(toDouble(f.pos[i]) - c.pos), std::max(c.radius, 1e-9));
+        leaves[i] = e > 0;
+        ++(e > 0 ? leaving : loose);
+    }
+    o.wholePercent = 100.0 * double(whole) / double(n);
+    o.escapingPercent = 100.0 * double(leaving) / double(n);
+    o.diskMassLunar = double(mass_) * double(loose) / units::kLunarMass;
+
+    // Where there is something to look at.
+    const bool all = double(whole + loose) < kMostStays * double(n);
+    size_t seen = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (f.rho[i] > 0 && (all || !leaves[i])) o.middle += toDouble(f.pos[i]), drift += toDouble(f.vel[i]), ++seen;
+    o.middle = o.middle / std::max(double(seen), 1.0);
+    far_.clear();
+    const Vec3f middle = toFloat(o.middle);
+    for (size_t i = 0; i < n; ++i)
+        if (f.rho[i] > 0 && (all || !leaves[i])) far_.push_back(length(f.pos[i] - middle));
+    if (!far_.empty()) {
+        const size_t outer = size_t(double(far_.size() - 1) * kMostShare);
+        std::nth_element(far_.begin(), far_.begin() + std::ptrdiff_t(outer), far_.end());
+        o.extent = far_[outer];
+    }
+    if (out.clumps.empty()) {  // nothing is left in one piece
+        Clump debris;
+        debris.id = 1;
+        debris.count = uint32_t(seen);
+        debris.mass = double(mass_) * double(seen);
+        debris.pos = o.middle;
+        debris.vel = drift / std::max(double(seen), 1.0);
+        out.clumps.push_back(debris);
+    }
+}
+
+// `quietly`: only takes note.
+void SceneWatch::track(double time, const Analysis& a, const Vec3f& shockCenter, bool quietly) {
+    const auto find = [&](uint32_t id) -> const Clump* {
+        const auto c = std::find_if(a.clumps.begin(), a.clumps.end(), [id](const Clump& x) { return x.id == id && x.kind != ClumpKind::Clump; });
+        return c == a.clumps.end() ? nullptr : &*c;
+    };
+    const auto collide = [&](double mass) {
+        if (active_ || quietly) return;
+        active_ = true;
+        pending_ = {met_ ? ImpactEvent::Type::Recollision : ImpactEvent::Type::PeakImpact, time, 0, mass / units::kLunarMass, shockCenter};
+    };
+    for (Pair& p : pairs_) {
+        if (p.lost) continue;
+        const Clump *x = find(p.a), *y = find(p.b);
+        const Member &mx = member(p.a), &my = member(p.b);
+        const Member* hole = mx.hole >= 0 ? &mx : my.hole >= 0 ? &my : nullptr;
+        const Member& other = hole == &mx ? my : mx;
+        const double tide = hole ? kStrongTide * other.radius * std::cbrt(hole->mass / other.mass) : 0.0;
+        const double lighter = hole ? other.mass : std::min(mx.mass, my.mass);
+        if (!x || !y) {  // one of them is gone: into the other, or torn before it was closest
+            p.lost = true;
+            const Clump* left = x ? x : y;
+            if (quietly || !have_ || !left) continue;
+            if (!hole && p.apart < 1.6 * (mx.radius + my.radius) && !p.touching) collide(lighter);
+            if (hole && p.closing < 0 && p.apart < tide) ready_.push_back({ImpactEvent::Type::Flyby, time, 0, lighter / units::kLunarMass, toFloat(left->pos)});
+            continue;
+        }
+        const Vec3d way = y->pos - x->pos;
+        const double apart = length(way), closing = dot(way, y->vel - x->vel), was = std::exchange(p.closing, closing);
+        const double before = std::exchange(p.apart, apart);
+        if (hole) {
+            if (!quietly && was < 0 && closing >= 0 && std::min(apart, before) < tide)
+                ready_.push_back({ImpactEvent::Type::Flyby, std::lerp(lastTime_, time, was / (was - closing)), 0, lighter / units::kLunarMass, toFloat((hole == &mx ? y : x)->pos)});
+        } else {
+            const bool touches = apart < kTouching * (x->radius + y->radius);
+            if (touches && !p.touching) collide(lighter);
+            p.touching = touches || (p.touching && apart < 1.2 * (x->radius + y->radius));
+        }
+    }
+}
+
+bool SceneWatch::feed(double time, double dissipated, const Vec3f& center, const Analysis& a, ImpactEvent& event) {
+    const double power = have_ && time > lastTime_ ? (dissipated - lastDissipated_) / (time - lastTime_) : 0.0;
+    track(time, a, center, !have_);
+    have_ = true;
+    lastTime_ = time;
+    lastDissipated_ = dissipated;
+    if (active_) {
+        if (power >= pending_.power) {
+            pending_.power = power;
+            pending_.time = time;
+            pending_.position = center;
+        } else if (power <= 0.75 * pending_.power) {
+            active_ = false;
+            met_ = true;
+            ready_.push_back(pending_);
+        }
+    }
+    if (ready_.empty()) return false;
+    event = ready_.front();
+    ready_.pop_front();
+    return true;
+}
+
+}  // namespace theia

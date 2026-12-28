@@ -1,4 +1,4 @@
-// Two-body orbital mechanics used by the staging preview, the slingshot aim and clump tracking.
+// Orbital mechanics used by the staging preview, the slingshot aim and clump tracking.
 #pragma once
 #include <vector>
 
@@ -34,5 +34,32 @@ struct TrajectoryPrediction {
 // Integrates a relative two-body orbit until contact at `contactDistance`, or for `maxTime`.
 TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double contactDistance, double maxTime,
                                        int maxPoints);
+
+// One of many bodies that all pull on each other, as if its mass were in its middle.
+struct Mover {
+    Vec3d pos, vel;
+    double mass = 0, radius = 0;  // a black hole has no surface, only
+    double horizon = 0;           // from where nothing returns. It pulls harder than Newton says where it is near
+    // A body that comes this close to a black hole is torn apart by it.
+    double tornAt(const Mover& hole) const { return radius * std::cbrt(hole.mass / mass); }
+};
+
+// Lets them go their way for a while, or back.
+void moveOn(std::vector<Mover>& bodies, double time);
+
+// Two bodies that meet: they touch, or one of them goes by a black hole where it is torn or nearly so.
+struct Meeting {
+    int a = -1, b = -1;  // -1: nobody meets anybody
+    bool touch = false;
+    double time = 0, distance = 0, speed = 0;
+    Vec3d at;            // the middle between them
+};
+
+struct Forecast {
+    std::vector<std::vector<Vec3f>> paths;  // of each body, start first. They end where two of them touch
+    double duration = 0;
+    Meeting first;
+};
+Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints);
 
 }  // namespace theia

@@ -71,6 +71,9 @@ struct Published {
     bool hits = true;
     double impactAngleDeg = 0, impactSpeedKms = 0, impactSpeedRatio = 0, missDistance = 0, impactParameter = 0,
            angularMomentum = 0, speedAtInfinityKms = 0;
+    // Which two bodies of a scene are going to meet first, by their ids, 0 = none. `torn`: where they touch, or where a
+    // black hole tears the other one.
+    struct Encounter { uint32_t a = 0, b = 0; bool touch = false; double hours = 0, distance = 0, torn = 0, speedKms = 0; } encounter;
     std::vector<Clump> bodies;        // Earth first
     std::vector<uint32_t> ordinals;   // for bodyName()
     uint32_t trackedId = 0;
@@ -270,6 +273,8 @@ private:
     void follow(uint32_t id);
     void takeOver();
     void frameAll(double k);
+    void frameScene(double k, double passed);  // `passed`: code time since the picture before
+    Vec3f stagedPlace() const;
     bool planetInSight() const;
     void touch() { drawFrames_ = int(kFrameSlots) + 1; }
 
@@ -316,7 +321,7 @@ private:
     double launched_[2] = {};                // and how far when the run on screen began
     bool stageDirty_ = true, rebuild_ = true;
     Work work_ = Work::None;
-    Vec3d placedTarget_, placedImpactor_;    // where the particles on the GPU are
+    std::vector<Vec3d> placed_;              // where the particles of each body are on the GPU
     bool drifted_ = false;                   // bodies were moved after settling began
     double lastEdit_ = -1;
     int settleLeft_ = 0;
