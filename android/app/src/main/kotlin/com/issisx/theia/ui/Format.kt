@@ -4,6 +4,7 @@ import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.LabState
 import com.issisx.theia.model.LabWait
 import com.issisx.theia.model.NightLab
+import com.issisx.theia.model.ShockShare
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -112,6 +113,12 @@ internal fun particleLabel(count: Int): String = when {
 
 /** Cooling as a multiple of the real rate. */
 internal fun coolingValue(boost: Float) = if (boost <= 0f) "off" else "×${formatCount(boost.roundToInt().toLong())}"
+
+internal fun shockShareText(share: ShockShare) = when (share) {
+    ShockShare.NONE -> "off"
+    ShockShare.ALL -> "on"
+    ShockShare.PART -> "part of it"
+}
 
 internal fun shareText(fraction: Float) = "${(fraction * 100).roundToInt()} %"
 

@@ -22,6 +22,7 @@ struct ImpactParams {
     bool custom = false;          // slingshot: impactor state given explicitly
     Vec3f customPos{};            // impactor relative to target, R_earth
     Vec3f customVel{};            // impactor relative to target, code velocity
+    bool shockEngine = false;     // shock fronts half as thick, for about a fifth more work
 };
 
 constexpr float kMinAngle = 0.0f, kMaxAngle = 85.0f;

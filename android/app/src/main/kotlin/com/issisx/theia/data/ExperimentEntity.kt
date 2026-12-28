@@ -8,6 +8,7 @@ import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.Experiment
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.OutcomeMetrics
+import com.issisx.theia.model.ShockShare
 
 /** One saved run as stored on disk. Changing a column needs a new database version and a migration. */
 @Entity(tableName = "experiments")
@@ -21,6 +22,8 @@ data class ExperimentEntity(
     val particles: Int,
     val hours: Double,
     val branchedAtHours: Double?,
+    /** One of [ShockShare]. Since version 4. Before it, there was only the usual engine. */
+    @ColumnInfo(defaultValue = "0") val shockShare: Int,
     @Embedded(prefix = "out_") val outcome: OutcomeColumns,
 )
 
@@ -62,6 +65,7 @@ internal fun Experiment.toEntity() = ExperimentEntity(
     particles = particles,
     hours = hours,
     branchedAtHours = branchedAtHours,
+    shockShare = shockShare.ordinal,
     outcome = outcome.toColumns(),
 )
 
@@ -69,18 +73,19 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
     id = id,
     name = name,
     savedAtMillis = savedAtMillis,
-    params = params.toModel(custom?.run { CustomLaunch(x, y, z, vx, vy, vz) }),
+    params = params.toModel(custom?.run { CustomLaunch(x, y, z, vx, vy, vz) }, shockEngine = shockShare != ShockShare.NONE.ordinal),
     particles = particles,
     hours = hours,
     branchedAtHours = branchedAtHours,
     outcome = outcome.toModel(),
+    shockShare = ShockShare.entries[shockShare],
     fileBytes = fileBytes,
 )
 
 internal fun ImpactParams.toColumns() =
     ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin)
 
-internal fun ParamColumns.toModel(custom: CustomLaunch? = null) = ImpactParams(
+internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boolean = false) = ImpactParams(
     angleDeg = angleDeg,
     velocity = velocity,
     massRatio = massRatio,
@@ -91,6 +96,7 @@ internal fun ParamColumns.toModel(custom: CustomLaunch? = null) = ImpactParams(
     custom = custom,
     earthSpin = earthSpin,
     theiaSpin = theiaSpin,
+    shockEngine = shockEngine,
 )
 
 internal fun OutcomeMetrics.toColumns() = OutcomeColumns(

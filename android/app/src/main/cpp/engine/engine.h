@@ -42,6 +42,7 @@ struct Telemetry {
     uint32_t particles = 0;
     int thermalStatus = 0;
     double duty = 1, recordedMb = 0, branchedAtHours = -1;
+    int shockShare = 0;               // of the run so far, calculated by the shock engine: 0 = nothing, 1 = all, 2 = a part
 };
 
 // The part of the telemetry that is worth reading on every display frame.

@@ -43,6 +43,7 @@ import com.issisx.theia.model.ApproachPreview
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.MoonZone
 import com.issisx.theia.model.PRESETS
+import com.issisx.theia.model.ShockShare
 import com.issisx.theia.model.moonZone
 import com.issisx.theia.model.noRangeBecause
 import kotlin.random.Random
@@ -174,6 +175,7 @@ internal fun RunSetup(screen: Screen) {
             for (s in settings(screen)) if (s.scale !== SPIN_SCALE || s.value != 0f) add(Stat(s.label, s.text))
             if (state.preview.hits) add(Stat("Hits at", speedText(state.preview.impactSpeedKms)))
             add(Stat("Seed", params.seed.toString()))
+            state.telemetry.shockShare.let { if (it != ShockShare.NONE) add(Stat("Shock engine", shockShareText(it))) }
             if (branchedAt >= 0) add(Stat("Branched at", formatHours(branchedAt)))
             if (params.custom != null) add(Stat("Aimed", "by hand"))
         },

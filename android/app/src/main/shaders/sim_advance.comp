@@ -1,7 +1,8 @@
 #version 460
 // Finishes a step: advances the clock and picks the next step size. After the last step of a cycle
 // (pc.first = 1) positions, velocities and gravity belong to the same moment: it then also folds
-// the last partial sums into the state (pc.a of them at pc.b) and arms the snapshot pass.
+// the last partial sums into the state (pc.a of them at pc.b), notes which engine it was (pc.count) and arms the
+// snapshot pass.
 #include "sim_common.glsl"
 layout(local_size_x = 1) in;
 
@@ -65,6 +66,7 @@ void main() {
 
     accumulate(st.dissipated, st.dissipatedLo, l.w * (st.cycleTime + st.dt));
     nextStep(true);
+    st.engines |= pc.count;
     st.lastCycle = st.cycleTime;
     st.cycleTime = 0.0;
     st.openKick = 0.5 * cfg.substeps * st.dt;

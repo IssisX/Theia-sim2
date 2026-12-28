@@ -22,7 +22,9 @@ namespace {
 // 3: when a shock last went through a particle. Before it, the heating by viscosity stood in that place.
 // 4: that shock with a longer memory, where the fronts are, and where the watch for blasts stood at each moment.
 // 5: how far the planets had turned on the setup page. Before it, their crust began where it was made.
-constexpr uint32_t kVersion = 5;
+// 6: the shock engine: whether it goes on with it, and at each moment which engines had calculated the run so far.
+//    Before it, there was only the usual one.
+constexpr uint32_t kVersion = 6;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
@@ -71,6 +73,7 @@ void describe(Values& v, ImpactParams& p) {
     v.each(p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.totalMass, p.coolingBoost, seed[0], seed[1],
            p.particleCount, p.custom, p.customPos, p.customVel);
     if (v.version >= 2) v.each(p.targetSpin, p.impactorSpin);
+    if (v.version >= 6) v(p.shockEngine);
     p.seed = uint64_t(seed[1]) << 32 | seed[0];
 }
 
@@ -81,6 +84,8 @@ void describe(Values& v, gpu::SimState& s) {
     v.each(s.peakTempK, s.peakDensity, s.maxSpeed, s.vaporMass, s.meltMass);
     if (v.version >= 3) v(s.frontPower);
     if (v.version >= 4) v.each(s.frontX, s.frontY, s.frontZ);
+    if (v.version >= 6) v(s.engines);
+    else s.engines = ENGINE_USUAL;
 }
 
 void describe(Values& v, Outcome& o) {

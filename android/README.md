@@ -70,6 +70,13 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   how fast is the simulation's own, and a landing is a shock that the solver noted at the surface, later than eleven minutes
   after a strong hit: before that it is the hit's own. The thin vapor that rock burns in is not simulated, and the fireball
   is smaller than a particle, so these are drawn. While rock rains the sun stands lower, so that the glow lights the scene.
+- **Shock engine:** a box to tick, off at first. Artificial viscosity makes a shock by braking particles that approach each
+  other, and it cannot tell a shock from matter that is gently squeezed. With the shock engine every particle also knows how
+  the speed changes around it, and of a pair only the jump is braked that this does not explain (Frontiere, Raskin & Owen,
+  arXiv:1605.00725). Fronts come out half as thick, for about a fifth more work per step. It counts from the next cycle of
+  steps on, so it can be switched in the middle of a run. Every recorded moment notes which engines the run had until then,
+  so a saved run and the comparison tell whether it was on, off or on for a part. The night lab always runs without it, so
+  that one map compares like with like.
 - **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
   Best together with "Cut open". The Look page has a box to tick for each of these, for sound and for vibration.
 - **Sound and vibration:** the app makes the sound itself from what the solver measures, nothing of it is recorded. A hit
@@ -152,7 +159,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 109 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
+| 113 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
 | 99 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -182,6 +189,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
 | Picture against the bare particles at the same moment | everything the solver holds can be seen, including loose debris |
 | Shock front through Earth, 16,384 particles | deep inside, the time noted grows with the way from the place of the impact (correlation 0.92), neighbors differ by 19 simulated seconds in the median. Before the impact 8 particles have noted something strong enough to show; nothing is drawn before the first blast. 27 minutes later all that it went through still note one |
+| Shock engine, head-on hit of two equal planets, 60,000 particles: thickness of the four fronts in two moments before they reach the far side | 0.15, 0.18, 0.21 and 0.23 Earth radii without it, 0.08, 0.10, 0.12 and 0.11 with it; energy drift 0.03 % and 0.10 % through a 45 degree hit; "One big moon" with 40,000 particles leaves one of 1.2 Moon masses with either |
 | Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
 | Sound of a usual impact at normal pace, made on a computer | half a second at its loudest, 10 dB quieter after two seconds, over after six; never beyond full scale; a second of it takes 17 ms of work. Not heard on a phone yet |
 | Going on from a moment in the middle of a hit | what came later is forgotten, the hit counts once and with its new strength |

@@ -436,7 +436,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         NativeEngine.setParams(
             engine, p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.coolingBoost, p.seed, p.particles,
             c != null, c?.x ?: 0f, c?.y ?: 0f, c?.z ?: 0f, c?.vx ?: 0f, c?.vy ?: 0f, c?.vz ?: 0f,
-            p.earthSpin, p.theiaSpin,
+            p.earthSpin, p.theiaSpin, p.shockEngine,
         )
         watch()
     }
@@ -597,6 +597,16 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         save { it.copy(debrisRain = on) }
     }
 
+    override fun setShockEngine(on: Boolean) = tap {
+        if (lab != null) return@tap
+        val goesOnLater = interrupted
+        change(sameRun = true) {
+            interrupted = goesOnLater
+            set(ui.value.params.copy(shockEngine = on))
+            save { it.copy(lastParams = it.lastParams.copy(shockEngine = on)) }
+        }
+    }
+
     override fun snapCamera(snap: CameraSnap) = tap { send(Command.SNAP, snap.ordinal.toDouble()) }
     override fun track(bodyId: Int) = tap { send(Command.TRACK, bodyId.toDouble()) }
 
@@ -646,6 +656,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     hours = s.runHours,
                     branchedAtHours = s.telemetry.branchedAtHours.takeIf { it >= 0 },
                     outcome = s.runOutcome,
+                    shockShare = s.telemetry.shockShare,
                 )
             }
             val progress = viewModelScope.launch {

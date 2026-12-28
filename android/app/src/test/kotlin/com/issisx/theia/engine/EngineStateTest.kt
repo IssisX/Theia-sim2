@@ -5,6 +5,7 @@ import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.EventKind
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.RunMode
+import com.issisx.theia.model.ShockShare
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -18,10 +19,10 @@ class EngineStateTest {
     private fun state(custom: Boolean = false, camera: Int = 0) = buildList<Double> {
         addAll(listOf(3.0, 1.5, 12.0, 1.0, 0.0, 1.0, -0.02, 0.11, 1.2, 14.5, 3.0, 40.0))
         addAll(shown)
-        addAll(listOf(9.5, 30.0, 0.2, 1.4, -2.0, 60.0, 11.0, 0.55, 32_768.0, 2.0, 0.6, 210.0, -1.0))
+        addAll(listOf(9.5, 30.0, 0.2, 1.4, -2.0, 60.0, 11.0, 0.55, 32_768.0, 2.0, 0.6, 210.0, -1.0, 2.0))
         addAll(listOf(12.5, 0.03, 0.12, 24_000.0))
         addAll(whole)
-        addAll(listOf(45.0, 1.05, 0.13, 0.30, 500.0, 999_999_999_999.0, 0.0, if (custom) 1.0 else 0.0, 3.0, 2.0, 0.0, -0.5, 0.0, 0.0, 8.5, -2.0))
+        addAll(listOf(45.0, 1.05, 0.13, 0.30, 500.0, 999_999_999_999.0, 0.0, if (custom) 1.0 else 0.0, 3.0, 2.0, 0.0, -0.5, 0.0, 0.0, 8.5, -2.0, 1.0))
         addAll(listOf(65_536.0, 1.0, 45.0, 9.5, 1.05, 0.0, 0.71, 1.18, 2.4, 4.0, camera.toDouble()))
         add(2.0)
         addAll(listOf(1.0, 0.0, 1.0, 80.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 31.0, 4662.0))
@@ -53,6 +54,7 @@ class EngineStateTest {
             assertEquals(32_768, particles)
             assertEquals(2, thermalStatus)
             assertEquals(-1.0, branchedAtHours, 0.0)
+            assertEquals(ShockShare.PART, shockShare)
         }
         assertEquals(12.5, s.runHours, 0.0)
         assertEquals(24_000.0, s.runOutcome.peakTempK, 0.0)
@@ -62,6 +64,7 @@ class EngineStateTest {
         assertNull(s.params.custom)
         assertEquals(8.5f, s.params.earthSpin)
         assertEquals(-2f, s.params.theiaSpin)
+        assertTrue(s.params.shockEngine)
         assertEquals(65_536, s.autoParticles)
         assertEquals(1.18f, s.preview.angularMomentum)
         assertEquals(4, s.trackedId)
