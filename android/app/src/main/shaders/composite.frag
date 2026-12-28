@@ -157,6 +157,8 @@ vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
     float past = length(p);
     if (nearest < 0.0 || past > 1.0 + 7.0 * AIR_HEIGHT) return color;
     far /= scale;
+    // Glow alone is known only by its middle, which lies too deep. No way leads through a planet.
+    if (fr.quality.y >= 1.0 && past < 1.0) far = min(far, nearest);
     // Down to the ground, or past the planet: there and out again. Between mountains a ray can get by below the round shape.
     float in_ = sqrt(max(1.0 - past * past, 0.0)), hit = nearest - in_, by = past < 1.0 ? smoothstep(0.0, 0.06, far - nearest) : 1.0;
     float down = airAlong(in_) * smoothstep(-0.10, -0.005, far - hit);
