@@ -29,15 +29,18 @@ namespace theia::gpu {
 #define FRONTS_NOTED 2u        // see front.glsl
 #define LOOK_WORLDS 4096u      // planets are drawn as closed worlds of rock until something breaks them, see world.glsl
 #define LOOK_SUN 8192u         // one sun that stands still: day, night, shadows and air
+#define LOOK_SPACE 16384u      // a scene with stars: glowing gas, black holes and the sky, see gas.vert and space.frag
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
 #define RAMP_VELOCITY 2
-#define RAMP_TEMPERATURE 3     // unused stops keep the table square
+#define RAMP_GAS 3             // gas of stars by the logarithm of its heat, w = display intensity
 #define RAMP_COUNT 4
 #define RAMP_SAMPLES 64
 #define RAMP_MAX_KELVIN 16000.0f
 #define RAMP_MAX_SPEED 1.6f    // code units, 12.7 km/s
+#define GAS_DULL 1000.0f       // Kelvin where the ramp of gas begins
+#define GAS_DECADES 3.0f       // how many times ten times as hot it goes on
 
 #define MAX_SHELLS 5
 
@@ -149,6 +152,11 @@ struct FrameUniforms {
                                   // what is cooler, w: -
     VEC4 swirl[2];                // two sets of swirls in the cloud: how long the gas has been drawing them out, how much
                                   // of each is seen, how fine they are, which part of the block they come from
+    VEC4 hole[MAX_HOLES];         // of a scene with stars: place, horizon (0 = there is none)
+    VEC4 holeDisc[MAX_HOLES];     // the axis that matter goes around it by, how brightly that glows, 0 to 1
+    VEC4 gas;                     // x: how opaque it is to its own light, per density and length, y: how opaque it is drawn,
+                                  // per mass and area, z: speed at the end of the ramp, w: -
+    VEC4 space;                   // x: how bright the sky is (0 = black), y: shown time, for what goes around, z, w: -
 };
 
 // What a knot of a net has found out.

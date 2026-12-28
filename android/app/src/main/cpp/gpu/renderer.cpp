@@ -101,6 +101,8 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     publishLive_ = device.createCompute("publish_live.comp", publishLivePL_);
     publishReplay_ = device.createCompute("publish_replay.comp", publishReplayPL_);
     publishReplayRock_ = device.createCompute("publish_replay_rock.comp", publishReplayPL_);
+    publishLiveGas_ = device.createCompute("publish_live_gas.comp", publishLivePL_);
+    publishReplayGas_ = device.createCompute("publish_replay_gas.comp", publishReplayPL_);
     lamps_ = device.createCompute("lamps.comp", publishLivePL_);
     worldFit_ = device.createCompute("world_fit.comp", publishLivePL_);
     worldNet_ = device.createCompute("world_net.comp", publishLivePL_);
@@ -139,6 +141,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     skinAcross_ = device.createGraphics({"fullscreen.vert", "skin_across.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     skinDown_ = device.createGraphics({"fullscreen.vert", "skin_down.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     splat_ = device.createGraphics({"splat.vert", "splat.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied});
+    gas_ = device.createGraphics({"gas.vert", "gas.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied});
     shock_ = device.createGraphics({"shock.vert", "shock.frag", drawPL_, {kHdr}, Blend::Additive});
     rain_ = device.createGraphics({"rain.vert", "rain.frag", drawPL_, {kHdr}, Blend::Additive});
     blast_ = device.createGraphics({"fullscreen.vert", "blast.frag", drawPL_, {kHdr}, Blend::Additive});
@@ -147,6 +150,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     bloomUp_ = device.createGraphics({"fullscreen.vert", "bloom_up.frag", bloomPL_, {kHdr}, Blend::Additive});
     composite_ = device.createGraphics({"fullscreen.vert", "composite.frag", drawPL_, {outputFormat}, Blend::None});
     compositeBalls_ = device.createGraphics({"fullscreen.vert", "composite.frag", drawPL_, {kLdr}, Blend::None});
+    space_ = device.createGraphics({"fullscreen.vert", "space.frag", drawPL_, {outputFormat}, Blend::None});
     smooth_ = device.createGraphics({"fullscreen.vert", "smooth.frag", bloomPL_, {outputFormat}, Blend::None});
     grid_ = device.createGraphics({"grid.vert", "grid.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
     torus_ = device.createGraphics({"torus.vert", "torus.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
@@ -233,8 +237,8 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
-                         compositeBalls_, smooth_, grid_, torus_, line_, text_})
+    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, gas_, bloomSource_, bloomDown_, bloomUp_, composite_,
+                         compositeBalls_, space_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_}) vkDestroyPipelineLayout(d, l, nullptr);
     for (VkDescriptorSetLayout l : {publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, depthLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_})
@@ -468,7 +472,9 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     if (lit) vkCmdFillBuffer(cmd, lampGrid_.handle, 0, VK_WHOLE_SIZE, 0);
     vk::barrier(cmd, kInUse, kWrites, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, live ? publishLive_ : measuredRock_ ? publishReplayRock_ : publishReplay_);
+    const bool space = u->mode.y & LOOK_SPACE;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, live ? (space ? publishLiveGas_ : publishLive_) : space ? publishReplayGas_ :
+                                                           measuredRock_ ? publishReplayRock_ : publishReplay_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, sets, 0, nullptr);
     vkCmdDispatch(cmd, (particles_ + 63) / 64, 1, 1);
     if (u->mode.y & LOOK_WORLDS) {
@@ -783,7 +789,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         const VkImageView sceneViews[] = {scene_.view, depth_.view, normal_.view};
         beginPass(cmd, sceneViews, scene_.width, scene_.height, true);
         if (counts.particles) {
-            vkCmdBindPipeline(cmd, GFX, splat_);
+            vkCmdBindPipeline(cmd, GFX, u->mode.y & LOOK_SPACE ? gas_ : splat_);
             vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 1, &s.frame, 0, nullptr);
             vkCmdBindIndexBuffer(cmd, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(cmd, particles_ * 6, 1, 0, 0, 0);
@@ -858,7 +864,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         vkCmdPushConstants(cmd, bloomPL_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     } else {
-        composite(composite_);
+        composite(u->mode.y & LOOK_SPACE ? space_ : composite_);
     }
     sets[1] = overlaySet_;
     vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 3, sets, 0, nullptr);

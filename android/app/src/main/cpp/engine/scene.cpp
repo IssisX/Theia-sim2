@@ -17,8 +17,9 @@ template <class... Args> std::string format(const char* f, Args... args) {
     return buffer;
 }
 
-// Three digits say enough: "21,500".
+// Three digits say enough: "21,500", "1.45 million".
 std::string rounded(double v) {
+    if (v >= 0.9995e6) return format(v < 9.995e6 ? "%.2f million" : v < 99.95e6 ? "%.1f million" : "%.0f million", v * 1e-6);
     long step = 1;
     while (v / double(step) >= 999.5) step *= 10;
     const long shown = std::lround(v / double(step)) * step;
@@ -449,15 +450,20 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
 // Where the bodies of a scene are going to go until two of them meet, and what happens there.
 void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Staging& s = *p.staging;
+    const Meeting& m = s.forecast.first;
+    // Where a body gets torn, nobody can say how it goes on. A little of the way back shows how it swings around.
+    const auto known = [&](const Forecast& f, size_t points) {
+        const double share = m.a < 0 ? 1.0 : std::min(1.2 * m.time / std::max(f.duration, 1e-9), 1.0);
+        return std::min(points, size_t(std::ceil(share * double(points))));
+    };
     const Vec3f right = d.camera().right, up = d.camera().up;
     float x, y, depth;
     for (size_t i = 0; i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
-        const std::vector<Vec3f>& path = s.forecast.paths[i];
+        const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));
         d.polyline(path, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
         for (size_t k = 8; k < path.size(); k += 8) tags.takeLine(path[k - 8], path[k]);
     }
-    const Meeting& m = s.forecast.first;
     if (m.a < 0) return;
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
     const BodyState* hole = a.type == BodyType::Hole ? &a : b.type == BodyType::Hole ? &b : nullptr;

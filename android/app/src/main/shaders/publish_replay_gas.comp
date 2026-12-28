@@ -1,0 +1,35 @@
+#version 460
+// Recorded snapshots of a scene with stars -> renderer, see publish_replay.glsl.
+#include "publish_gas.glsl"
+#include "quantize.glsl"
+#include "gas.h"
+layout(local_size_x = 64) in;
+layout(std140, set = 1, binding = 0) uniform ConfigBlock { SimConfig cfg; };
+layout(std430, set = 1, binding = 1) readonly buffer SnapA { uint snapA[]; };
+layout(std430, set = 1, binding = 2) readonly buffer SnapB { uint snapB[]; };
+layout(std430, set = 1, binding = 3) readonly buffer MaterialBlock { uint materialOf[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= fr.mode.z) return;
+    uint o = i * SNAPSHOT_WORDS;
+    float t = fr.replay.x, dt = fr.replay.y;
+    vec3 pa = decodePosition(uvec2(snapA[o], snapA[o + 1u]));
+    vec3 pb = decodePosition(uvec2(snapB[o], snapB[o + 1u]));
+    vec4 va = vec4(unpackHalf2x16(snapA[o + 2u]), unpackHalf2x16(snapA[o + 3u]));
+    vec4 vb = vec4(unpackHalf2x16(snapB[o + 2u]), unpackHalf2x16(snapB[o + 3u]));
+    float ra = lowerHalf(snapA[o + 4u]) / cfg.rhoScale, rb = lowerHalf(snapB[o + 4u]) / cfg.rhoScale;
+    vec4 sa = unpackUnorm4x8(snapA[o + 5u]), sb = unpackUnorm4x8(snapB[o + 5u]);
+    float t2 = t * t, t3 = t2 * t;
+    vec3 p = (2.0 * t3 - 3.0 * t2 + 1.0) * pa + (t3 - 2.0 * t2 + t) * dt * va.xyz +
+             (3.0 * t2 - 2.0 * t3) * pb + (t3 - t2) * dt * vb.xyz;
+    vec4 v = mix(va, vb, t);
+    bool gone = ra <= 0.0 || rb <= 0.0;  // swallowed until the later moment, or already before the earlier one
+    float rho = gone ? 1.0 : mix(ra, rb, t);
+    float tempK = 1e6 * gasState(rho, max(v.w, 1e-6)).temperature;
+    float h = clamp(fr.replay.w * pow(fr.replay.z / rho, 1.0 / 3.0), cfg.hFloor, cfg.hMax);
+    uint mat = (materialOf[i >> 2] >> ((i & 3u) * 8u)) & 3u;
+    uint clump = (t < 0.5 ? snapA[o + 5u] : snapB[o + 5u]) >> 24;
+    vec3 n = mix(octDecode(sa.xy * 2.0 - 1.0), octDecode(sb.xy * 2.0 - 1.0), t);
+    publishGas(i, p, h, v.xyz, gone ? 0.0 : rho, tempK, mat, clump, n, mix(sa.z, sb.z, t), 1.0);
+}

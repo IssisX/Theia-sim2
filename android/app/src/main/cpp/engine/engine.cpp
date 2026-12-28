@@ -45,6 +45,10 @@ constexpr double kRest = 0.25;            // seconds without a movement until th
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
 constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
+constexpr double kGasDims = 0.034;        // m^2/kg, of light by the electrons of a star's gas
+constexpr double kGasDense = 3.0;         // optical depth of a particle at the mean density of its star, as it is drawn
+constexpr double kStarving = 1e-5;        // code mass per time that a black hole has to swallow for its disc to glow
+constexpr double kTouching = 1.0;         // code time after two bodies of a scene were close that their crash can last
 constexpr double kBlastLead = 0.15, kBlastTail = 1.0;  // code time around a blast that stays recorded as finely as it was
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
 constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
@@ -398,7 +402,7 @@ bool Engine::frame(double now, int64_t showAt) {
     still_ = rested_ > kRest;
     const bool ready = prepareTargets();
     prepareSolver();
-    if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && renderer_->wantsWorlds(seed)) {
+    if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && !sim_->settings().stars && renderer_->wantsWorlds(seed)) {
         drain();
         renderer_->makeWorlds(seed);
     }
@@ -704,10 +708,25 @@ void Engine::takeSnapshots(const gpu::SimState& st) {
     ackPending_ = true;
 }
 
+// Whether two planets or stars of a scene are about to crash or do so right now.
+bool touching(const Scene& s) {
+    for (size_t i = 0; i < s.bodies.size(); ++i)
+        for (size_t k = i + 1; k < s.bodies.size(); ++k) {
+            const SceneBody &a = s.bodies[i], &b = s.bodies[k];
+            const auto solid = [](const SceneBody& c) { return c.kind == ClumpKind::Planet || c.kind == ClumpKind::Star; };
+            if (solid(a) && solid(b) && length(a.pos - b.pos) < 1.3f * (a.radius + b.radius)) return true;
+        }
+    return false;
+}
+
 // Small worlds meet far slower than sound travels in rock. No front sets out that would shine or be heard.
 void Engine::watchBlasts(const gpu::SimState& st) {
     const double finished = clockOf(st) - st.cycleTime;
     if (mode_ == RunMode::Staged || sim_->settings().small || finished <= blastWatch_.time()) return;
+    if (scene_.mixed) {  // what a black hole tears up crashes into itself all the time
+        if (touching(scene_)) touched_ = finished;
+        if (std::abs(finished - touched_) > kTouching) return;
+    }
     blastWatch_.feed(finished, st.frontPower, {st.frontX, st.frontY, st.frontZ}, shockScale_, blasts_);
     while (fronts_.size() > 1 && (fronts_[1].time <= shownTime() || fronts_.size() > 64)) fronts_.erase(fronts_.begin());
     fronts_.push_back({finished, st.frontPower});
@@ -868,6 +887,7 @@ void Engine::beginRun() {
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
+    touched_ = kNever;
     fronts_.clear();
     felt_ = 0;
     clumps_.clear();
@@ -1087,6 +1107,7 @@ void Engine::reset() {
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
+    touched_ = kNever;
     fronts_.clear();
     felt_ = 0;
     clumps_.clear();
@@ -1197,6 +1218,7 @@ void Engine::continueFrom(const Snapshot& at) {
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
     blastWatch_.goBack(at.watch, blasts_);
+    touched_ = kNever;
     fronts_ = {{at.time, at.state.frontPower}};
     felt_ = size_t(std::count_if(blasts_.begin(), blasts_.end(), [&](const Blast& b) { return b.time + kTouch <= at.time; }));
     pacer_.reset();
@@ -1597,7 +1619,29 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const Palette& pal = palette();
     std::copy(pal.material.begin(), pal.material.end(), u.materialColor);
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
+    if (stars) lookIntoSpace(u);
     *renderer_->inputs(index).uniforms = u;
+}
+
+// A scene with stars: how its gas lets light through, its black holes and the sky.
+void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
+    const Staging& s = builder_.staging();
+    const units::Unit unit = scene_.unit;
+    const double meter = 1.0 / (unit.length * units::kEarthRadiusM), m = sim_->config().particleMass;
+    double loose = 0;  // how wide the particles of its thinnest star are at its mean density
+    for (const BodyState* b : s.solid())
+        if (b->type == BodyType::Star) loose = std::max(loose, sim_->config().eta * std::cbrt(4.19 * m / b->mass) * b->radius);
+    u.mode.x = viewMode_ == VIEW_PHASE ? VIEW_THERMAL : viewMode_;  // all of it is plasma
+    u.mode.y |= LOOK_SPACE;
+    u.gas = {float(kGasDims * units::kEarthMassKg * unit.mass() * meter * meter), float(kGasDense * loose * loose / m),
+             float(std::max(s.escapeSpeed, s.forecast.first.a >= 0 ? s.forecast.first.speed : 0.0)), 0};
+    u.space = {1.0f, float(shownTime()), 0, 0};
+    for (size_t k = 0; k < std::min(scene_.holes.size(), size_t(MAX_HOLES)); ++k) {
+        const SceneHole& h = scene_.holes[k];
+        const Vec3f axis = length(h.axis) > 0 ? h.axis : Vec3f{0, 0, 1};
+        u.hole[k] = {h.pos.x, h.pos.y, h.pos.z, h.horizon};
+        u.holeDisc[k] = {axis.x, axis.y, axis.z, float(std::clamp(std::log10(std::max(double(h.feeding), 1e-12) / kStarving) / 4, 0.0, 1.0))};
+    }
 }
 
 void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
@@ -1653,7 +1697,10 @@ void Engine::setOverlays(uint32_t mask) { overlays_ = mask; }
 void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f, 1.0f); }
 
 // How much of the balls has dissolved into glow. The start of the softness range only lets them shine.
-float Engine::glow() const { return std::sin(std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f) * float(kPi) * 0.5f); }
+float Engine::glow() const {
+    if (sim_->settings().stars) return 1;  // gas has no surface that could be hard
+    return std::sin(std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f) * float(kPi) * 0.5f);
+}
 void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
 void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setShockInside(bool on) { shockInside_ = on; }
@@ -1689,6 +1736,12 @@ void Engine::takeOver() {
 // What the camera stays beside until the start: Earth, or the middle of a scene.
 Vec3f Engine::stagedPlace() const { return scene_.mixed ? Vec3f{} : toFloat(builder_.staging().target.pos); }
 
+// The ring around a black hole that is drawn before the start, see outlook() in scene.cpp.
+double tornWithin(const Staging& s, const BodyState& hole) {
+    const Meeting& m = s.forecast.first;
+    return m.a >= 0 && (&s.bodies[size_t(m.a)] == &hole || &s.bodies[size_t(m.b)] == &hole) ? s.contactDistance : 0;
+}
+
 // All of a scene before its start, with the ways that its bodies will take. Then its matter, and a black hole as soon as
 // that comes near it.
 void Engine::frameScene(double k, double passed) {
@@ -1703,7 +1756,7 @@ void Engine::frameScene(double k, double passed) {
             lo = {std::min(lo.x, p.x - r), std::min(lo.y, p.y - r), std::min(lo.z, p.z - r)};
             hi = {std::max(hi.x, p.x + r), std::max(hi.y, p.y + r), std::max(hi.z, p.z + r)};
         };
-        for (const BodyState& b : s.bodies) take(b.pos, b.type == BodyType::Hole ? 3.0 * kShadow * b.radius : b.radius);
+        for (const BodyState& b : s.bodies) take(b.pos, b.type == BodyType::Hole ? std::max(3.0 * kShadow * b.radius, tornWithin(s, b)) : b.radius);
         if (s.forecast.first.a >= 0)
             for (const std::vector<Vec3f>& path : s.forecast.paths)
                 for (size_t i = 0; i < path.size() && double(i) * s.forecast.duration <= s.forecast.first.time * double(path.size()); ++i) take(toDouble(path[i]), 0);

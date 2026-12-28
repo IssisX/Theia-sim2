@@ -223,6 +223,7 @@ private:
     void beginRun();
     void markPlanets(double targetTurned, double impactorTurned, uint64_t placement);
     void lookAtPlanets(gpu::FrameUniforms& u) const;
+    void lookIntoSpace(gpu::FrameUniforms& u) const;
     void continueFrom(const Snapshot& at);
     void recordPresent();
     void prepareSolver();
@@ -360,6 +361,8 @@ private:
     std::vector<ImpactEvent> bookmarks_;
     std::vector<Blast> blasts_;
     BlastWatch blastWatch_;
+    static constexpr double kNever = -1e30;
+    double touched_ = kNever;                // when two bodies of a scene were last close enough to crash
     struct FrontPower { double time, power; };
     std::vector<FrontPower> fronts_;         // of a live run, from the shown moment on
     double playhead_ = 0;
