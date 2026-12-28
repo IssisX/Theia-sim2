@@ -33,8 +33,7 @@ data class SimUiState(
     val debrisRain: Boolean = true,
     /** Rock hot enough to boil is a glowing cloud. Else its particles are balls like all others. */
     val vaporCloud: Boolean = true,
-    /** Null after the camera was moved by hand. */
-    val camera: CameraSnap? = CameraSnap.AUTO,
+    val camera: CameraSnap = CameraSnap.AUTO,
     val aiming: Boolean = false,
     val aimTool: AimTool = AimTool.PULL,
     val aimPlane: AimPlane = AimPlane.ORBITAL,
@@ -48,6 +47,7 @@ data class SimUiState(
     val reopened: Boolean = false,
     /** While this is set, no other run can be saved or loaded. */
     val filing: Filing? = null,
+    val album: AlbumState = AlbumState(),
     /** Why the last save or load failed, for a few seconds. */
     val fileProblem: String? = null,
     /** Set when the GPU cannot run the simulator; the interface shows it instead of the viewport. */
@@ -107,6 +107,9 @@ interface SimActions {
     /** Puts what the app has noted about itself on the clipboard: speed, heat, how it was left and why it ended. */
     fun copyReport()
 
+    /** Keeps the report and pictures of the screen in one file. Switched on, it asks for the place first. */
+    fun setAlbum(on: Boolean)
+
     /** Pauses the run and keeps all of it. */
     fun saveExperiment(name: String)
     /** Brings a saved run back as it was left, paused; one without a file only sets up its start. */
@@ -140,6 +143,15 @@ data class Covered(
     val cornerBottom: Int = 0,
     val namesLeft: Int = 0,
     val namesBottom: Int = 0,
+)
+
+/** The file with the report and pictures of the screen that the app keeps up to date where the user wants it. */
+data class AlbumState(
+    val on: Boolean = false,
+    /** When it was last written, by the clock on the wall; null before the first time. */
+    val saved: String? = null,
+    /** It cannot be written, for example because it was deleted. */
+    val lost: Boolean = false,
 )
 
 /** How the window is laid out. */

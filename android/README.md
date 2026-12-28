@@ -130,6 +130,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
 - **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
   works with balls, glow and liquid skin, live and in replay.
+- **Camera:** Auto frames what matters and moves by itself. The first turn or pinch switches to Manual, and from then on
+  nothing but your fingers moves the view: not the debris, not START, not the next crash, until another button is tapped.
+  It stays beside Earth, which the impact pushes along. Only if neither planet of a new crash can be seen from there, it
+  looks for them once. Around a body that you track one finger turns the view, and the camera goes on following it.
 - **Ground:** a camera button that puts you on Earth, near the place Theia hits, looking up. One finger looks around, two
   fingers walk, a pinch narrows the view. The rock under you is the simulated one and carries you along: it turns with a
   spinning Earth, forward and backward, and is torn away with it. The sun stands still in space there, planets throw
@@ -327,11 +331,17 @@ From Termux on the phone itself, over wireless debugging:
 
 ### How it does on the phone
 
-The app keeps notes, at most 256 KB, only on the phone: how long the GPU driver took, every run with its simulated hours,
+The app keeps notes, at most 256 KB, on the phone: how long the GPU driver took, every run with its simulated hours,
 steps and pictures per second, how many of those came off the beat, the GPU time of each pass, how far energy and spin
 have drifted and what orbits, the temperature and current of the battery, how the app was left, how it ended and, after a
 crash, where. Speed is noted every ten seconds at first and every ten minutes in the end.
 **Copy report** at the end of the Data page puts the latest 40 KB of that on the clipboard.
+
+**Let Claude see this app**, below it, keeps one file up to date where you want it, for example in your Google Drive. You
+pick the place once, on the phone's own save screen, and Android then lets the app write to that one file and nothing
+else. In it are the report, the app's settings and up to five pictures of the screen: the planets before the hit, the hit
+and what came later. The app looks every 15 seconds while it is open, writes at most every two minutes and when you leave
+it, and only if there is something new. Switched off, it lets go of the file and leaves it where it is.
 
 From a computer, the same lines can be read while they are written:
 

@@ -24,8 +24,7 @@ internal data class EngineState(
     val autoParticles: Int,
     val preview: ApproachPreview,
     val trackedId: Int,
-    /** Null after the camera was moved by hand. */
-    val camera: CameraSnap?,
+    val camera: CameraSnap,
     val bodies: List<Body>,
     val bookmarks: List<Bookmark>,
     val shockCurve: List<Float>,
@@ -137,7 +136,7 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         speedAtInfinityKms = float(),
     )
     val trackedId = int()
-    val camera = CameraSnap.entries.getOrNull(int())
+    val camera = CameraSnap.entries[int()]
 
     val bodies = List(int()) {
         val id = int()
