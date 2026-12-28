@@ -11,9 +11,9 @@ import com.issisx.theia.model.Filing
 import com.issisx.theia.model.LabState
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimUiState
+import com.issisx.theia.model.Telemetry
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -64,6 +64,10 @@ internal fun pageOf(state: SimUiState): Page? {
     }
 }
 
+/** What the user has set and what is shown, without the numbers that change by themselves all the time. */
+private fun SimUiState.settings() =
+    copy(telemetry = Telemetry(), experiments = emptyList(), shockCurve = emptyList(), lab = LabState(), album = AlbumState())
+
 internal class Picture(val page: Page, val name: String, val jpeg: ByteArray)
 
 /** The latest of each kind, so that the planets before the hit stay in however long a run goes on. */
@@ -93,6 +97,9 @@ internal class Album(private val app: Application) {
     private val now = MutableStateFlow(AlbumState(on = place != null))
     val state: StateFlow<AlbumState> = now.asStateFlow()
 
+    /** Counts how often [place] was picked or given up. What was begun before that does not count after it. */
+    private var change = 0
+
     private var pictures = emptyList<Picture>()
     private var held: List<Any>? = null  // what the file at [place] holds, null before it was written to its end
     private var due = 0L
@@ -105,6 +112,7 @@ internal class Album(private val app: Application) {
             NativeEngine.note("Album: no lasting access, ${refused ?: "nothing said"}")
             return now.update { it.copy(lost = true) }
         }
+        change++
         place = new
         held = null
         now.value = AlbumState(on = true)
@@ -113,6 +121,7 @@ internal class Album(private val app: Application) {
 
     /** From here on nothing new is looked at or written. The file stays where it is. */
     suspend fun close() {
+        change++
         place = null
         pictures = emptyList()
         now.value = AlbumState()
@@ -142,8 +151,9 @@ internal class Album(private val app: Application) {
             val page = if (place != null) pageOf(state.value) else null
             if (page != null && (page != last || SystemClock.elapsedRealtime() - lookedAt >= LOOK_EVERY)) {
                 val seen = state.value
+                val asked = change
                 val jpeg = look()?.let { jpeg(it) }
-                if (jpeg != null && place != null) {
+                if (jpeg != null && asked == change) {
                     last = page
                     lookedAt = SystemClock.elapsedRealtime()
                     if (pictures.isEmpty()) due = lookedAt
@@ -169,25 +179,26 @@ internal class Album(private val app: Application) {
     suspend fun write(seen: SimUiState) = writing.withLock {
         withContext(NonCancellable) {
             val to = place ?: return@withContext
+            val asked = change
             val began = SystemClock.elapsedRealtime()
             val shown = pictures
             val before = held
             val last = took
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val new = shown + app.notedLast()
+                    val settings = seen.settings()
+                    val new = shown + app.notedLast() + settings
                     if (new != before) {
-                        val what = seen.copy(experiments = emptyList(), shockCurve = emptyList(), lab = LabState())
                         val texts = mapOf(
                             "report.txt" to app.report(),
-                            "state.txt" to "Written ${LocalDateTime.now()}, the one before took $last ms\n$what",
+                            "state.txt" to "Written ${LocalDateTime.now()}, the one before took $last ms\n${seen.telemetry}\n$settings",
                         )
-                        open(to).use { it.write(zip(texts, shown)) }
+                        replace(to, zip(texts, shown))
                     }
                     new
                 }
             }
-            if (to != place) return@withContext  // it was moved or switched off meanwhile
+            if (asked != change) return@withContext  // it was moved or switched off meanwhile
             if (before != null && result.getOrNull() == before) return@withContext  // nothing new
             due = began + WRITE_EVERY
             result.onSuccess {
@@ -202,11 +213,17 @@ internal class Album(private val app: Application) {
         }
     }
 
-    /** Not every provider knows each of these ways to replace what a file holds. */
-    private fun open(place: Uri): OutputStream {
+    /** Not every place knows each of these ways to open a file for that. */
+    private fun replace(place: Uri, content: ByteArray) {
+        val files = app.contentResolver
         var why: Throwable? = null
-        for (mode in listOf("wt", "rwt", "w"))
-            runCatching { app.contentResolver.openOutputStream(place, mode) }.onSuccess { if (it != null) return it }.onFailure { why = why ?: it }
+        for (mode in listOf("wt", "rwt", "w")) {
+            val file = runCatching { files.openOutputStream(place, mode) }.onFailure { why = why ?: it }.getOrNull() ?: continue
+            file.use { it.write(content) }
+            // The last one may leave the end of a longer file standing.
+            if (mode == "w") check(files.openFileDescriptor(place, "r")?.use { it.statSize } == content.size.toLong()) { "the old file shows through" }
+            return
+        }
         throw why ?: IOException("no way to write there")
     }
 }
