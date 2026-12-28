@@ -40,12 +40,14 @@ import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.AimPlane
 import com.issisx.theia.model.AimTool
 import com.issisx.theia.model.ApproachPreview
+import com.issisx.theia.model.Encounter
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.MoonZone
-import com.issisx.theia.model.PRESETS
+import com.issisx.theia.model.Pass
 import com.issisx.theia.model.ShockShare
 import com.issisx.theia.model.moonZone
 import com.issisx.theia.model.noRangeBecause
+import com.issisx.theia.model.ready
 import kotlin.random.Random
 
 /** A number of the start: a slider, and one exact step per tap on either half of it. */
@@ -64,6 +66,7 @@ internal class Setting(
 
 internal fun settings(screen: Screen): List<Setting> {
     val params = screen.state.params
+    if (params.scene) return sceneSettings(screen)
     val preview = screen.state.preview
     val set = screen.actions::setParams
     val custom = params.custom != null
@@ -138,7 +141,7 @@ private fun MoonMark(params: ImpactParams, zone: MoonZone?, inside: Boolean) {
 
 /** A value beside its name, and its slider under them, or beside them where height is short. */
 @Composable
-private fun Dial(screen: Screen, label: String, value: String, unit: String, color: Color = Ink.text, control: @Composable (Modifier) -> Unit) {
+internal fun Dial(screen: Screen, label: String, value: String, unit: String, color: Color = Ink.text, control: @Composable (Modifier) -> Unit) {
     val words: @Composable (Modifier) -> Unit = { modifier ->
         Row(modifier, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(label, Modifier.weight(1f).padding(bottom = 3.dp), size = 13.sp, color = Ink.soft, maxLines = 1, shadow = true)
@@ -172,7 +175,7 @@ internal fun Rock(screen: Screen) {
 /** Everything else about the start, a line each. */
 @Composable
 internal fun setupLines(screen: Screen): List<Opening> =
-    listOf(Opening(Item.WORLDS, "Worlds", worldsText(screen.state.params)) { Worlds(screen) }) +
+    (if (screen.state.params.scene) emptyList() else listOf(Opening(Item.WORLDS, "Worlds", worldsText(screen.state.params)) { Worlds(screen) })) +
         settings(screen).drop(2).map { Opening(it.item!!, it.label, it.text) { Parameter(it, Modifier.fillMaxWidth(), bare = true) } } +
         Opening(Item.SEED, "Seed", screen.state.params.seed.toString()) { Seed(screen, Modifier.fillMaxWidth()) }
 
@@ -200,10 +203,13 @@ internal fun RunSetup(screen: Screen) {
         buildList {
             if (params.small) add(Stat("Worlds", worldsText(params)))
             for (s in settings(screen)) if (s.scale !== SPIN_SCALE || s.value != 0f) add(Stat(s.label, s.text))
-            if (state.preview.hits) add(Stat("Hits at", speedText(state.preview.impactSpeedKms)))
+            if (params.scene) {
+                if (Pass.of(params.bodies) == null && Encounter.of(params.bodies) == null) add(Stat("Bodies", params.bodies.size.toString()))
+                state.preview.meeting?.let { add(Stat(if (it.touch) "Hits at" else "Passes at", speedText(it.speedKms.toFloat()))) }
+            } else if (state.preview.hits) add(Stat("Hits at", speedText(state.preview.impactSpeedKms)))
             add(Stat("Seed", params.seed.toString()))
             state.telemetry.shockShare.let { if (it != ShockShare.NONE) add(Stat("Shock engine", shockShareText(it))) }
-            if (params.realRock && !params.small) add(Stat("Rock", rockText(params)))
+            if (params.realRock && !params.small && !params.scene) add(Stat("Rock", rockText(params)))
             if (branchedAt >= 0) add(Stat("Branched at", formatHours(branchedAt)))
             if (params.custom != null) add(Stat("Aimed", "by hand"))
         },
@@ -213,7 +219,8 @@ internal fun RunSetup(screen: Screen) {
 /** The start of the run on screen in a few signs. */
 internal fun crashText(screen: Screen): String {
     val params = screen.state.params
-    val name = PRESETS.find { it.fits(params) && !screen.low }?.name ?: return settings(screen).let { "${it[0].text}, ${it[1].text}" }
+    if (params.scene) return params.ready?.name ?: sceneText(params.bodies)
+    val name = params.ready?.takeIf { !screen.low }?.name ?: return settings(screen).let { "${it[0].text}, ${it[1].text}" }
     return if (params.small) "Small worlds, ${name.lowercase()}" else name
 }
 

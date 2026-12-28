@@ -155,7 +155,7 @@ internal fun CoverLayout(screen: Screen) {
     val seen = fold(screen)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val most = maxHeight * 0.58f
+        val most = maxHeight * 0.565f  // on the smallest screen it ends right under the names of the pages
         if (memory.folded && !memory.hidden) {
             Row(
                 Modifier.align(Alignment.BottomStart).padding(start = start, end = end, bottom = bottom),

@@ -3,7 +3,9 @@ package com.issisx.theia.ui
 import com.issisx.theia.model.ImpactParams
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.math.round
 import kotlin.math.roundToInt
 
 /** The arithmetic behind the sliders, steppers and timeline, free of any Compose types. */
@@ -60,6 +62,32 @@ internal val COOLING_SCALE = Scale(ImpactParams.COOLING, curve = 3f) { v ->
         v < 1000f -> 50f
         else -> 250f
     }
+}
+
+// Of scenes. Masses go by their powers of ten, a tenth of one to the next in two steps.
+
+/** Closest pass over the distance at which the hole tears. Below its start a hole near a planet takes in more than it would. */
+internal val NEAR_STAR_SCALE = Scale(0.02f..1.8f, curve = 2f) { 0.01f }
+internal val NEAR_PLANET_SCALE = Scale(0.08f..1.8f, curve = 2f) { 0.01f }
+/** Speed of a pass at its start, and of two stars at the hit, both over the one with which they would never come back. */
+internal val PASS_SPEED_SCALE = Scale(0.1f..2f) { 0.01f }
+internal val HIT_SPEED_SCALE = Scale(0.5f..6f, curve = 2f) { 0.01f }
+/** 10 to 10 million Suns. */
+internal val HOLE_SCALE = Scale(1f..7f) { 0.05f }
+/** Near planets, one Earth to 3 million of them, which is 10 Suns. */
+internal val LIGHT_HOLE_SCALE = Scale(0f..6.5f) { 0.05f }
+/** 0.1 to 60 Suns. */
+internal val STAR_SCALE = Scale(-1f..1.778f) { 0.05f }
+/** 0.01 to 8 Earths. */
+internal val PLANET_SCALE = Scale(-2f..0.9f) { 0.05f }
+
+/** Where a mass stands on one of these. */
+internal fun Scale.powerOf(mass: Double): Float = snap(log10(mass).toFloat())
+
+/** The mass there, with the two digits that count. */
+internal fun massAt(power: Float): Double {
+    val step = 10.0.pow(floor(power + 1e-4) - 1)
+    return round(10.0.pow(power.toDouble()) / step) * step
 }
 
 /**

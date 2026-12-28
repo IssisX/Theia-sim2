@@ -1,11 +1,18 @@
 package com.issisx.theia.ui
 
+import com.issisx.theia.model.BodyKind
+import com.issisx.theia.model.BodyType
+import com.issisx.theia.model.Encounter
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.LabState
 import com.issisx.theia.model.LabWait
 import com.issisx.theia.model.NightLab
+import com.issisx.theia.model.Pass
+import com.issisx.theia.model.PlacedBody
+import com.issisx.theia.model.SUN_IN_EARTHS
 import com.issisx.theia.model.ShockShare
 import com.issisx.theia.model.SimUiState
+import com.issisx.theia.model.ready
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -33,8 +40,20 @@ internal fun runningText(hours: Double, rate: Double): String {
     return "and ${floor(hours.coerceAtLeast(0.0) * 3600 + 1e-4).toLong() % 60} seconds"
 }
 
-/** A speed as "37,800 mph", with the three digits that count. */
-internal fun speedText(kms: Float): String = "${mph(kms * MPH_PER_KMS)} mph"
+/** A speed as "37,800 mph", with the three digits that count, or as "1.38 million mph". */
+internal fun speedText(kms: Float): String = "${long(kms * MPH_PER_KMS.toDouble())} mph"
+
+/** Three digits that count, the largest numbers in millions. */
+internal fun long(value: Double): String = millions(value)?.let { "$it million" } ?: mph(value.toFloat())
+
+/** The same where there is little room: "1.38M". */
+internal fun short(value: Double): String = millions(value)?.let { "${it}M" } ?: mph(value.toFloat())
+
+/** Null below a million. */
+private fun millions(value: Double): String? {
+    val m = abs(value) / 1e6
+    return if (m < 0.9995 || !m.isFinite()) null else (if (value < 0) "−" else "") + if (m < 9.995) fixed(m, 2) else if (m < 99.95) fixed(m, 1) else fixed(m, 0)
+}
 
 /** The same number without its unit, and any other with three digits that count. */
 internal fun mph(value: Float): String {
@@ -102,6 +121,9 @@ internal fun formatPercent(pct: Double): String = when {
     else -> "${fixed(pct, 0)} %"
 }
 
+/** Whole degrees, or millions of them inside stars. */
+internal fun temperatureText(kelvin: Double): String = "${if (kelvin < 999_500) formatCount(kelvin.toLong()) else long(kelvin)} K"
+
 /** 65536 as "65,536". */
 internal fun formatCount(value: Long): String = String.format(Locale.US, "%,d", value)
 
@@ -112,6 +134,49 @@ internal fun formatMass(lunar: Double): String = when {
     else -> fixed(lunar, 2)
 }
 
+/** What a body of a scene weighs: stars and heavy black holes in Suns, planets and light holes in Earths, as in the picture. */
+internal fun weightText(earths: Double, star: Boolean = false): String {
+    val suns = earths / SUN_IN_EARTHS
+    if (star || suns >= 0.0995) return "${weight(suns)} ${if (abs(suns - 1) < 0.005) "Sun" else "Suns"}"
+    return "${weight(earths)} ${if (abs(earths - 1) < 0.005) "Earth" else "Earths"}"
+}
+
+private fun weight(value: Double): String = when {
+    abs(value - 1) < 0.005 -> "1"
+    value >= 999_500 -> "${fixed(value / 1e6, if (value < 9.95e6) 1 else 0).removeSuffix(".0")}M"
+    value >= 99.5 -> mph(value.toFloat())
+    value >= 9.95 -> fixed(value, 0)
+    else -> fixed(value, 2)
+}
+
+internal fun weightText(body: PlacedBody): String =
+    weightText(if (body.type == BodyType.PLANET) body.mass.toDouble() else body.mass * SUN_IN_EARTHS, body.type == BodyType.STAR)
+
+/** What a body on screen weighs. */
+internal fun bodyMassText(lunar: Double, kind: BodyKind, p: ImpactParams): String =
+    if (p.scene) weightText(lunar / MOONS_PER_EARTH, kind == BodyKind.STAR) else massText(lunar, p)
+
+/** What is in a scene: "Black hole and star", "Two stars", "Black hole, 2 stars and planet". */
+internal fun sceneText(bodies: List<PlacedBody>): String {
+    fun count(type: BodyType, one: String): String? = when (val n = bodies.count { it.type == type }) {
+        0 -> null
+        1 -> one
+        2 -> if (n == bodies.size) "two ${one}s" else "2 ${one}s"
+        else -> "$n ${one}s"
+    }
+    val all = listOfNotNull(count(BodyType.HOLE, "black hole"), count(BodyType.STAR, "star"), count(BodyType.PLANET, "planet"))
+    val text = if (all.size < 2) all.firstOrNull() ?: "nothing" else "${all.dropLast(1).joinToString(", ")} and ${all.last()}"
+    return text.replaceFirstChar { it.uppercase() }
+}
+
+/** What becomes of the one that goes by a black hole. */
+internal fun endText(pass: Pass): String = when (pass.end) {
+    Pass.End.SWALLOWED -> "Swallowed whole"
+    Pass.End.TORN -> "Torn apart"
+    Pass.End.SHAVED -> if (pass.type == BodyType.STAR) "Loses gas, flies on" else "Loses rock, flies on"
+    Pass.End.WHOLE -> "Too far out to be torn"
+}
+
 /** Moon masses, but for small worlds the share of both together: next to the Moon they are nothing. */
 internal fun massText(lunar: Double, p: ImpactParams): String =
     if (p.small) formatPercent(100 * lunar / p.bothLunar) else formatMass(lunar)
@@ -119,9 +184,11 @@ internal fun massText(lunar: Double, p: ImpactParams): String =
 /** The same with its unit: "1.62 Moons" or "17 %". */
 internal fun massWithUnit(lunar: Double, p: ImpactParams): String = if (p.small) massText(lunar, p) else "${formatMass(lunar)} Moons"
 
-/** A distance in Earth radii, but for small worlds in miles. */
+/** A distance in Earth radii, but for small worlds and in scenes in miles. */
 internal fun distanceText(earthRadii: Double, p: ImpactParams): String =
-    if (p.small) "${mph((earthRadii * 3958.76).toFloat())} mi" else "${fixed(earthRadii, 1)} R⊕"
+    if (p.small || p.scene) "${long(earthRadii * 3958.76)} mi" else "${fixed(earthRadii, 1)} R⊕"
+
+private const val MOONS_PER_EARTH = 81.3006
 
 internal fun worldsText(p: ImpactParams): String = if (p.small) "small, cold" else "Earth size"
 
@@ -177,13 +244,23 @@ internal fun paceText(speed: Float): String {
 internal fun reachedText(pace: Float): String = "${fixed(pace, if (pace < 0.095f) 2 else 1)}×"
 
 internal fun paramsSummary(p: ImpactParams): String {
+    if (p.scene) {
+        Pass.of(p.bodies)?.let {
+            val other = if (it.type == BodyType.STAR) "star" else "planet"
+            return "Black hole ${weightText(p.bodies.first { b -> b.type == BodyType.HOLE })}, $other ${weightText(p.bodies.first { b -> b.type != BodyType.HOLE })}, nearest ${long(it.miles)} mi"
+        }
+        Encounter.of(p.bodies)?.let {
+            return "${sceneText(p.bodies)}, ${p.bodies.joinToString(" and ") { b -> weightText(b) }}, ${angleText(it.angleDeg)}, ${fixed(it.speed, 2)} × escape"
+        }
+        return sceneText(p.bodies)
+    }
     val approach = if (p.custom != null) "Slingshot" else "${angleText(p.angleDeg)}, ${fixed(p.velocity, 2)} × escape"
     return "$approach, ${if (p.small) "little world" else "Theia"} ${shareText(p.massRatio)}"
 }
 
 /** A name for a saved run that is unique among [taken]. */
 internal fun defaultRunName(p: ImpactParams, taken: Collection<String>): String {
-    val start = if (p.custom != null) "Slingshot run" else "${angleText(p.angleDeg)} at ${fixed(p.velocity, 2)}×"
+    val start = if (p.scene) p.ready?.name ?: sceneText(p.bodies) else if (p.custom != null) "Slingshot run" else "${angleText(p.angleDeg)} at ${fixed(p.velocity, 2)}×"
     val base = if (p.small) "$start, small worlds" else start
     if (base !in taken) return base
     var n = 2

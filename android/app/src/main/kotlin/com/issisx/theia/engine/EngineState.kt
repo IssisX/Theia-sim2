@@ -8,7 +8,9 @@ import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.EventKind
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Meeting
 import com.issisx.theia.model.OutcomeMetrics
+import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.ShockShare
 import com.issisx.theia.model.Telemetry
@@ -41,8 +43,9 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
     class Outcome(
         val planetMass: Double, val planetRadius: Double, val rocheLimit: Double, val diskMassLunar: Double,
         val diskIronPct: Double, val escapingPct: Double, val moonSeedMassLunar: Double, val peakTempK: Double,
+        val wholePct: Double, val swallowedPct: Double,
     )
-    fun outcome() = Outcome(next(), next(), next(), next(), next(), next(), next(), next())
+    fun outcome() = Outcome(next(), next(), next(), next(), next(), next(), next(), next(), next(), next())
 
     val mode = RunMode.entries[int()]
     val hours = next()
@@ -77,6 +80,8 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         planetMass = shown.planetMass,
         planetRadius = shown.planetRadius,
         rocheLimit = shown.rocheLimit,
+        wholePct = shown.wholePct,
+        swallowedPct = shown.swallowedPct,
         stepSeconds = next(),
         stepsPerSecond = next(),
         rate = next(),
@@ -108,6 +113,8 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         planetMass = run.planetMass,
         energyDriftPct = runEnergyDrift,
         angularMomentumDriftPct = runMomentumDrift,
+        wholePct = run.wholePct,
+        swallowedPct = run.swallowedPct,
     )
 
     val angle = float()
@@ -122,6 +129,7 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
     val params = ImpactParams(
         angle, velocity, massRatio, coreFraction, cooling, seed, particles, launch.takeIf { custom },
         earthSpin = float(), theiaSpin = float(), shockEngine = flag(), realRock = flag(), small = flag(),
+        bodies = List(int()) { PlacedBody.of(int(), List(PlacedBody.NUMBERS - 1) { float() }) },
     )
 
     val autoParticles = int()
@@ -134,6 +142,8 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         impactParameter = float(),
         angularMomentum = float(),
         speedAtInfinityKms = float(),
+        meeting = flag().let { any -> Meeting(flag(), next(), next(), next(), next()).takeIf { any } },
+        topSpeedKms = float(),
     )
     val trackedId = int()
     val camera = CameraSnap.entries[int()]
@@ -170,7 +180,16 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
 internal fun bodyName(kind: BodyKind, ordinal: Int, small: Boolean = false): String = when (kind) {
     BodyKind.EARTH -> if (small) "BIG WORLD" else "EARTH"
     BodyKind.IMPACTOR -> if (small) "LITTLE WORLD" else "THEIA"
-    BodyKind.CLUMP -> "CLUMP-$ordinal"
+    BodyKind.CLUMP -> if (ordinal == 0) "DEBRIS" else "CLUMP-$ordinal"
     BodyKind.MOON_SEED -> if (ordinal > 1) "MOON-SEED-$ordinal" else "MOON-SEED"
     BodyKind.ESCAPING -> "EJECTA-$ordinal"
+    BodyKind.PLANET -> if (ordinal == IS_EARTH) "EARTH" else counted("PLANET", ordinal)
+    BodyKind.STAR -> counted("STAR", ordinal)
+    BodyKind.HOLE -> counted("BLACK HOLE", ordinal)
 }
+
+/** Bodies of a scene: 0 is the only one of its kind. */
+private fun counted(name: String, ordinal: Int) = if (ordinal == 0) name else "$name $ordinal"
+
+/** kIsEarth in scenario.h: the only planet of a scene that weighs one Earth. */
+private const val IS_EARTH = 99

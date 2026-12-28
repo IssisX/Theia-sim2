@@ -17,6 +17,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Overlay
+import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
 import java.io.IOException
@@ -43,6 +44,8 @@ data class AppSettings(
     val lastParams: ImpactParams = ImpactParams(),
     /** The last settings that were none of the ready-made crashes. */
     val own: ImpactParams? = null,
+    /** The same of the scenes with stars and black holes. */
+    val ownScene: ImpactParams? = null,
     /** The box "Real rock" as set by hand, see [SimUiState.ownRock]. */
     val ownRock: Boolean = false,
 )
@@ -98,11 +101,13 @@ private class ParamKeys(prefix: String) {
     val shockEngine = booleanPreferencesKey("${prefix}shock_engine")
     val realRock = booleanPreferencesKey("${prefix}real_rock")
     val small = booleanPreferencesKey("${prefix}small_worlds")
+    val bodies = stringPreferencesKey("${prefix}bodies")
     val custom = listOf("x", "y", "z", "vx", "vy", "vz").map { floatPreferencesKey("${prefix}custom_$it") }
 }
 
 private val last = ParamKeys("")
 private val own = ParamKeys("own_")
+private val ownScene = ParamKeys("scene_")
 
 /**
  * `here` names this phone and this installation of the app. The measured particle count is only good
@@ -129,6 +134,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
             ?: fallback.autoParticles,
         lastParams = params(last),
         own = if (own.angle in this) params(own) else null,
+        ownScene = if (ownScene.angle in this) params(ownScene).takeIf { it.scene } else null,
         ownRock = this[Keys.ownRock] ?: params(last).realRock,  // older versions had no crash that ticks the box by itself
     )
 }
@@ -154,6 +160,7 @@ private fun Preferences.params(keys: ParamKeys): ImpactParams {
         shockEngine = this[keys.shockEngine] ?: fallback.shockEngine,
         realRock = this[keys.realRock] ?: fallback.realRock,
         small = this[keys.small] ?: fallback.small,
+        bodies = PlacedBody.read(this[keys.bodies].orEmpty()),
     )
 }
 
@@ -175,6 +182,7 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.autoParticlesMeasured] = here
     write(settings.lastParams, last)
     settings.own?.let { write(it, own) }
+    settings.ownScene?.let { write(it, ownScene) }
     this[Keys.ownRock] = settings.ownRock
 }
 
@@ -191,6 +199,7 @@ private fun MutablePreferences.write(params: ImpactParams, keys: ParamKeys) {
     this[keys.shockEngine] = params.shockEngine
     this[keys.realRock] = params.realRock
     this[keys.small] = params.small
+    this[keys.bodies] = PlacedBody.write(params.bodies)
     val launch = params.custom?.run { listOf(x, y, z, vx, vy, vz) }
     keys.custom.forEachIndexed { i, key -> if (launch != null) this[key] = launch[i] else remove(key) }
 }

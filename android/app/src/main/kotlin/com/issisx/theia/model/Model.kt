@@ -7,8 +7,10 @@ enum class RunMode { STAGED, RUNNING, PAUSED, REPLAY }
 enum class ViewMode { THERMAL, VELOCITY, MATERIAL, PHASE }
 /** MANUAL: only fingers move the camera. */
 enum class CameraSnap { AUTO, MANUAL, TOP, EDGE, TILT, IMPACT, DISK, TRACK, GROUND }
-enum class BodyKind { EARTH, IMPACTOR, CLUMP, MOON_SEED, ESCAPING }
-enum class EventKind { PEAK_IMPACT, RECOLLISION }
+/** The last three are the bodies of a scene, see Scenes.kt. */
+enum class BodyKind { EARTH, IMPACTOR, CLUMP, MOON_SEED, ESCAPING, PLANET, STAR, HOLE }
+/** FLYBY: past a black hole. */
+enum class EventKind { PEAK_IMPACT, RECOLLISION, FLYBY }
 
 /** Slingshot: pull back to set the launch velocity, or move the impactor itself. */
 enum class AimTool { PULL, MOVE }
@@ -51,7 +53,13 @@ data class ImpactParams(
     val realRock: Boolean = false,
     /** Two cold worlds about as big as Pluto instead of Earth and Theia: their rock is stronger than their own pull. */
     val small: Boolean = false,
+    /** A scene of planets, stars and black holes. Then all above that is about Earth and Theia counts for nothing. */
+    val bodies: List<PlacedBody> = emptyList(),
 ) {
+    val scene: Boolean get() = bodies.isNotEmpty()
+    /** There all is measured by the Sun, and nothing is made of rock. */
+    val stars: Boolean get() = bodies.any { it.type == BodyType.STAR }
+
     /** What the two are called. */
     val target: String get() = if (small) "Big world" else "Earth"
     val impactor: String get() = if (small) "Little world" else "Theia"
@@ -92,10 +100,25 @@ data class ApproachPreview(
     /** Total angular momentum over that of today's Earth-Moon system. */
     val angularMomentum: Float = 0f,
     val speedAtInfinityKms: Float = 0f,
+    /** Of a scene: the first two that meet, or null if nobody does. */
+    val meeting: Meeting? = null,
+    /** Of a scene with stars: the speed at the bright end of the colors for speed. */
+    val topSpeedKms: Float = 0f,
 ) {
     /** The speed that two such planets reach when nothing but their gravity pulls them together; 0 while it is not known. */
     val escapeKms: Float get() = if (impactSpeedRatio > 0) impactSpeedKms / impactSpeedRatio else 0f
 }
+
+/** Two bodies of a scene that touch, or one that goes by a black hole. */
+data class Meeting(
+    val touch: Boolean,
+    val hours: Double,
+    /** Between their middles at the nearest, in Earth radii. */
+    val distance: Double,
+    /** Where the two touch, or where the black hole tears the other one. */
+    val torn: Double,
+    val speedKms: Double,
+)
 
 /** How much of a run the shock engine has calculated. In the order of the engine and of the saved runs. */
 enum class ShockShare { NONE, ALL, PART }
@@ -125,6 +148,9 @@ data class Telemetry(
     val planetMass: Double = 0.0,
     val planetRadius: Double = 0.0,
     val rocheLimit: Double = 0.0,
+    /** Of a scene, shares of all matter: still in stars and planets, and gone in black holes. */
+    val wholePct: Double = 0.0,
+    val swallowedPct: Double = 0.0,
     /** Length of one physics step in simulated seconds. */
     val stepSeconds: Double = 0.0,
     val stepsPerSecond: Double = 0.0,
@@ -182,6 +208,9 @@ data class OutcomeMetrics(
     val planetMass: Double,
     val energyDriftPct: Double,
     val angularMomentumDriftPct: Double,
+    /** Of a scene, see [Telemetry]. */
+    val wholePct: Double = 0.0,
+    val swallowedPct: Double = 0.0,
 )
 
 /** A saved run: what it was, how it went, and usually a file that brings it back as it was left. */

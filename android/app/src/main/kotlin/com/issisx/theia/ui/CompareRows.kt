@@ -1,6 +1,11 @@
 package com.issisx.theia.ui
 
+import com.issisx.theia.model.BodyType
+import com.issisx.theia.model.Encounter
 import com.issisx.theia.model.Experiment
+import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Pass
+import com.issisx.theia.model.SUN_IN_EARTHS
 
 /** One line of the comparison of two saved runs. */
 internal data class CompareRow(
@@ -30,6 +35,7 @@ internal fun inputRows(a: Experiment, b: Experiment): List<CompareRow> {
     val angle = { e: Experiment -> if (e.params.custom != null) "slingshot" else angleText(e.params.angleDeg) }
     val speed = { e: Experiment -> if (e.params.custom != null) "slingshot" else "${fixed(e.params.velocity, 2)}×" }
     val names = if (p.small) q else p  // those of small worlds only if both are
+    if (p.scene || q.scene) return listOf(row("What", whatText(p), whatText(q))) + sceneRows(p, q) + runRows(a, b)
     return listOfNotNull(
         if (p.small || q.small) row("Worlds", worldsText(p), worldsText(q)) else null,
         row("Impact angle", angle(a), angle(b)),
@@ -41,15 +47,36 @@ internal fun inputRows(a: Experiment, b: Experiment): List<CompareRow> {
         row("Cooling", "×${fixed(p.coolingBoost, 0)}", "×${fixed(q.coolingBoost, 0)}"),
         row("Shock engine", shockShareText(a.shockShare), shockShareText(b.shockShare)),
         row("Rock", rockText(p), rockText(q)),
-        row("Seed", p.seed.toString(), q.seed.toString()),
-        row("Particles", formatCount(a.particles.toLong()), formatCount(b.particles.toLong())),
-        row("Simulated time", formatHours(a.hours), formatHours(b.hours)),
-        row(
-            "Branched at",
-            a.branchedAtHours?.let(::formatHours) ?: "no",
-            b.branchedAtHours?.let(::formatHours) ?: "no",
-        ),
+    ) + runRows(a, b)
+}
+
+/** What every run has, whatever it is about. */
+private fun runRows(a: Experiment, b: Experiment) = listOf(
+    row("Seed", a.params.seed.toString(), b.params.seed.toString()),
+    row("Particles", formatCount(a.particles.toLong()), formatCount(b.particles.toLong())),
+    row("Simulated time", formatHours(a.hours), formatHours(b.hours)),
+    row("Branched at", a.branchedAtHours?.let(::formatHours) ?: "no", b.branchedAtHours?.let(::formatHours) ?: "no"),
+)
+
+private fun whatText(p: ImpactParams) = if (p.scene) sceneText(p.bodies) else if (p.small) "Small worlds" else "Earth and Theia"
+
+/** Two scenes of the same kind, number by number. */
+private fun sceneRows(p: ImpactParams, q: ImpactParams): List<CompareRow> {
+    val (x, y) = Pass.of(p.bodies) to Pass.of(q.bodies)
+    if (x != null && y != null) return listOf(
+        row("Black hole", weightText(x.hole * SUN_IN_EARTHS), weightText(y.hole * SUN_IN_EARTHS)),
+        row("The other", weightText(p.bodies.first { it.type != BodyType.HOLE }), weightText(q.bodies.first { it.type != BodyType.HOLE })),
+        row("Closest", "${long(x.miles)} mi", "${long(y.miles)} mi"),
+        row("Start speed", "${fixed(x.speed, 2)}×", "${fixed(y.speed, 2)}×"),
     )
+    val (u, v) = Encounter.of(p.bodies) to Encounter.of(q.bodies)
+    if (u != null && v != null) return listOf(
+        row("First", weightText(p.bodies[0]), weightText(q.bodies[0])),
+        row("Second", weightText(p.bodies[1]), weightText(q.bodies[1])),
+        row("Impact angle", angleText(u.angleDeg), angleText(v.angleDeg)),
+        row("Speed vs escape", "${fixed(u.speed, 2)}×", "${fixed(v.speed, 2)}×"),
+    )
+    return emptyList()
 }
 
 internal fun outcomeRows(a: Experiment, b: Experiment): List<CompareRow> {
@@ -62,6 +89,14 @@ internal fun outcomeRows(a: Experiment, b: Experiment): List<CompareRow> {
         if (!a.params.small && !b.params.small) amount("$label, Moon masses", u, v, ::formatMass, tint)
         else row(label, massWithUnit(u, a.params), massWithUnit(v, b.params), barFractions(u / a.params.bothLunar, v / b.params.bothLunar), tint)
     }
+    if (a.params.scene || b.params.scene) return listOfNotNull(
+        if (a.params.scene && b.params.scene) amount("Still whole", x.wholePct, y.wholePct, ::formatPercent) else null,
+        if (a.params.scene && b.params.scene) amount("Swallowed", x.swallowedPct, y.swallowedPct, ::formatPercent) else null,
+        amount("Flying off", x.escapingPct, y.escapingPct, ::formatPercent, Tint.ESCAPING),
+        amount("Peak temperature", x.peakTempK, y.peakTempK, ::temperatureText),
+        drift("Energy drift", x.energyDriftPct, y.energyDriftPct),
+        drift("Momentum drift", x.angularMomentumDriftPct, y.angularMomentumDriftPct),
+    )
     return listOf(
         mass("Disk", x.diskMassLunar, y.diskMassLunar, Tint.NONE),
         mass("Moon seed", x.moonSeedMassLunar, y.moonSeedMassLunar, Tint.IRON),

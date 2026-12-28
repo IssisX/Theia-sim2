@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.AlbumState
 import com.issisx.theia.model.Body
 import com.issisx.theia.model.BodyKind
+import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.Telemetry
@@ -41,20 +42,22 @@ private fun drifts(t: Telemetry) = listOf("Energy drift" to t.energyDriftPct, "S
 @Composable
 internal fun DataPage(screen: Screen) {
     val t = screen.state.telemetry
-    val (seed, disk, escaping) = results(screen.state)
-    Big(screen, if (screen.state.params.small) seed.label else "Moon seed, in Moons", seed.value, First, seed.color)
+    val params = screen.state.params
+    val all = results(screen.state)
+    val first = all.first()
+    Big(screen, if (params.small || params.scene) first.label else "Moon seed, in Moons", first.value, First, first.color)
     if (screen.low) {
         Row {
-            for (stat in listOf(disk, escaping)) Box(Modifier.weight(1f)) { Big(screen, stat.label, stat.value, Third, stat.color) }
+            for (stat in all.drop(1)) Box(Modifier.weight(1f)) { Big(screen, stat.label, stat.value, Third, stat.color) }
         }
     } else {
-        for (stat in listOf(disk, escaping)) Big(screen, stat.label, stat.value, Third, stat.color)
+        for (stat in all.drop(1)) Big(screen, stat.label, stat.value, Third, stat.color)
     }
     if (screen.state.bodies.isNotEmpty()) BodyList(screen)
     if (screen.state.bookmarks.isNotEmpty()) HitList(screen)
     Column {
-        Heading("Rock")
-        Facts(screen, rock(t))
+        Heading(if (params.stars) "Gas" else "Rock")
+        Facts(screen, matter(t, params))
     }
     Column {
         Heading("Checks")
@@ -75,9 +78,19 @@ internal fun albumText(album: AlbumState) = when {
     else -> "Last saved at ${album.saved}."
 }
 
-/** The three numbers a run is about, in Moon masses and in percent of everything. */
+/** The numbers a run is about: in Moon masses and in percent of everything, or where all matter of a scene is. */
 internal fun results(state: SimUiState): List<Stat> {
     val (t, p) = state.telemetry to state.params
+    if (p.scene) {
+        val holes = p.bodies.any { it.type == BodyType.HOLE }
+        val loose = (100 - t.wholePct - t.swallowedPct - t.escapingPct).coerceAtLeast(0.0)
+        return listOfNotNull(
+            Stat(if (holes) "Still whole" else if (p.stars) "In stars" else "In planets", formatPercent(t.wholePct), Ink.cyan),
+            Stat(if (holes) "Around the hole" else if (p.stars) "Loose gas" else "Loose rock", formatPercent(loose)),
+            Stat("Flying off", formatPercent(t.escapingPct), Ink.blue),
+            if (holes) Stat("Swallowed", formatPercent(t.swallowedPct)) else null,
+        )
+    }
     return listOf(
         Stat("Moon seed", massText(t.moonSeedMassLunar, p), Ink.cyan),
         Stat(if (p.small) "Disk" else "Disk, in Moons", massText(t.diskMassLunar, p)),
@@ -85,27 +98,31 @@ internal fun results(state: SimUiState): List<Stat> {
     )
 }
 
-private fun rock(t: Telemetry) = listOf(
-    Stat("Hottest", "${formatCount(t.peakTempK.toLong())} K"),
-    Stat("Vapor", formatPercent(t.vaporPct)),
-    Stat("Melt", formatPercent(t.meltPct)),
-    Stat("Disk iron", formatPercent(t.diskIronPct)),
+private fun matter(t: Telemetry, p: ImpactParams) = listOfNotNull(
+    Stat("Hottest", temperatureText(t.peakTempK)),
+    if (p.scene) Stat("Fastest", speedText(t.maxSpeedKms.toFloat())) else null,
+    if (p.stars) null else Stat("Vapor", formatPercent(t.vaporPct)),
+    if (p.stars) null else Stat("Melt", formatPercent(t.meltPct)),
+    if (p.scene) null else Stat("Disk iron", formatPercent(t.diskIronPct)),
 )
 
 private fun kindColor(kind: BodyKind): Color = when (kind) {
-    BodyKind.EARTH -> Ink.text
+    BodyKind.EARTH, BodyKind.PLANET -> Ink.text
     BodyKind.IMPACTOR -> Ink.soft
     BodyKind.CLUMP -> Ink.faint
     BodyKind.MOON_SEED -> Ink.cyan
     BodyKind.ESCAPING -> Ink.blue
+    BodyKind.STAR, BodyKind.HOLE -> Ink.amber
 }
 
 private fun kindName(kind: BodyKind): String = when (kind) {
-    BodyKind.EARTH -> "planet"
+    BodyKind.EARTH, BodyKind.PLANET -> "planet"
     BodyKind.IMPACTOR -> "impactor"
     BodyKind.CLUMP -> "clump"
     BodyKind.MOON_SEED -> "moon seed"
     BodyKind.ESCAPING -> "escaping"
+    BodyKind.STAR -> "star"
+    BodyKind.HOLE -> "black hole"
 }
 
 /** Every body the analysis found. Tapping one makes the camera follow it and tells more; tapping again stops. */
@@ -114,14 +131,14 @@ private fun BodyList(screen: Screen) {
     val bodies = screen.state.bodies
     val trackedId = screen.state.trackedId
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Heading(if (screen.state.params.small) "Bodies" else "Bodies, in Moons", trailing = "Tap to follow")
+        Heading(if (screen.state.params.run { small || scene }) "Bodies" else "Bodies, in Moons", trailing = "Tap to follow")
         OpeningList(
             bodies, 1, bodies.firstOrNull { it.id == trackedId },
             cell = { body, modifier ->
                 val tracked = body.id == trackedId
-                BodyRow(body, massText(body.massLunar, screen.state.params), tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
+                BodyRow(body, bodyMassText(body.massLunar, body.kind, screen.state.params), tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
             },
-            more = { Box(Modifier.padding(start = 14.dp, bottom = 4.dp)) { Facts(screen, details(it, screen.state.params)) } },
+            more = { Box(Modifier.padding(start = 14.dp, bottom = 4.dp)) { Facts(screen, details(it, screen.state.params, it === bodies.first())) } },
         )
     }
 }
@@ -130,7 +147,7 @@ private fun BodyList(screen: Screen) {
 @Composable
 private fun HitList(screen: Screen) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Heading("Hits, in hours", trailing = "Tap to see one")
+        Heading(if (screen.state.params.scene) "Events, in hours" else "Hits, in hours", trailing = "Tap to see one")
         for (mark in screen.state.bookmarks) {
             Line(mark.title, formatHours(mark.hours), opens = false) { screen.actions.scrubTo(mark.hours) }
         }
@@ -157,10 +174,12 @@ private fun BodyRow(body: Body, mass: String, tracked: Boolean, modifier: Modifi
     }
 }
 
-private fun details(body: Body, params: ImpactParams): List<Stat> = buildList {
+private fun details(body: Body, params: ImpactParams, first: Boolean): List<Stat> = buildList {
     add(Stat("Kind", kindName(body.kind)))
-    add(Stat("Iron", formatPercent(body.ironPct), Ink.cyan))
-    if (body.kind != BodyKind.EARTH) {
+    if (body.kind == BodyKind.STAR) add(Stat("Mean heat", temperatureText(body.meanTempK)))
+    else if (body.kind != BodyKind.HOLE && !params.stars) add(Stat("Iron", formatPercent(body.ironPct), Ink.cyan))
+    // All others count from the heaviest.
+    if (body.kind != BodyKind.EARTH && !(params.scene && first)) {
         val bound = body.semiMajorAxis > 0 && body.eccentricity < 1
         add(Stat("Distance", distanceText(body.distance, params)))
         add(Stat("Orbit size", if (bound) distanceText(body.semiMajorAxis, params) else "—"))

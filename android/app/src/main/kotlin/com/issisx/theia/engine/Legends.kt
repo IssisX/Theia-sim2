@@ -2,9 +2,12 @@ package com.issisx.theia.engine
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import com.issisx.theia.model.BodyType
+import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.ViewMode
 import com.issisx.theia.ui.LegendBand
 import com.issisx.theia.ui.MPH_PER_KMS
+import com.issisx.theia.ui.speedText
 
 /** The color scales of the renderer, sampled from the renderer itself. */
 internal object Legends {
@@ -15,7 +18,26 @@ internal object Legends {
     private val usual = ViewMode.entries.associateWith { mode -> lazy { build(mode, small = false) } }
     private val forSmall = ViewMode.entries.associateWith { mode -> lazy { build(mode, small = true) } }
 
-    fun of(mode: ViewMode, small: Boolean): List<LegendBand> = (if (small) forSmall else usual).getValue(mode).value
+    /** [topSpeedKms] is where the colors for speed end in a scene, which goes by its own fastest meeting. */
+    fun of(mode: ViewMode, params: ImpactParams, topSpeedKms: Float): List<LegendBand> = when {
+        !params.scene -> (if (params.small) forSmall else usual).getValue(mode).value
+        mode == ViewMode.VELOCITY -> listOf(LegendBand("Speed", scale(mode, 1f, iron = false), listOf("0", speedText(topSpeedKms))))
+        mode == ViewMode.MATERIAL -> listOf(LegendBand("Layer", key(mode, 4).take(if (params.bodies.count { it.type != BodyType.HOLE } > 1) 4 else 2), layers(params)))
+        params.stars -> gas.value
+        else -> usual.getValue(mode).value
+    }
+
+    private val gas = lazy {
+        listOf(LegendBand("Gas temperature", List(SAMPLES) { Color(NativeEngine.legendColor(ViewMode.entries.size, it / (SAMPLES - 1f), false)) }, listOf("1,000 K", "1 million K")))
+    }
+
+    /** What the four colors stand for: outside and core of one, and of the other. */
+    private fun layers(params: ImpactParams): List<String> {
+        val name = if (params.stars) "Star" else "Planet"
+        val (outside, inside) = if (params.stars) "outside" to "core" else "rock" to "iron"
+        if (params.bodies.count { it.type != BodyType.HOLE } < 2) return listOf("$name, $outside", "$name, $inside")
+        return listOf("$name 1, $outside", "$name 1, $inside", "$name 2, $outside", "$name 2, $inside")
+    }
 
     private fun build(mode: ViewMode, small: Boolean): List<LegendBand> = when (mode) {
         ViewMode.THERMAL -> {

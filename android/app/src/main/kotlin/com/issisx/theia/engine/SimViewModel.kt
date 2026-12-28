@@ -132,7 +132,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch {
             val saved = store.settings.first()
             ui.update {
-                it.copy(own = saved.own, ownRock = saved.ownRock).withCrash(saved.lastParams).copy(
+                it.copy(own = saved.own, ownScene = saved.ownScene, ownRock = saved.ownRock).withCrash(saved.lastParams).copy(
                     viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
                     shockInside = saved.shockInside, debrisRain = saved.debrisRain, vaporCloud = saved.vaporCloud, sound = saved.sound, haptics = saved.haptics,
@@ -273,7 +273,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             haptics.rest()
             sound.rest()
             val params = lab?.own ?: ui.value.params
-            save { it.copy(lastParams = params, own = ui.value.own, ownRock = ui.value.ownRock) }
+            save { it.copy(lastParams = params, own = ui.value.own, ownScene = ui.value.ownScene, ownRock = ui.value.ownRock) }
         }
     }
 
@@ -479,6 +479,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             engine, p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.coolingBoost, p.seed, p.particles,
             c != null, c?.x ?: 0f, c?.y ?: 0f, c?.z ?: 0f, c?.vx ?: 0f, c?.vy ?: 0f, c?.vz ?: 0f,
             p.earthSpin, p.theiaSpin, p.shockEngine, p.realRock, p.small,
+            p.bodies.flatMap { listOf(it.type.ordinal.toFloat()) + it.numbers }.toFloatArray(),
         )
         watch()
     }
@@ -528,7 +529,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             if (ui.value.aiming) setAiming(false)
             expect(true)
             send(Command.START)
-            save { it.copy(lastParams = ui.value.params, own = ui.value.own, ownRock = ui.value.ownRock) }
+            save { it.copy(lastParams = ui.value.params, own = ui.value.own, ownScene = ui.value.ownScene, ownRock = ui.value.ownRock) }
         }
     }
 
@@ -887,8 +888,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     // --- Night lab ------------------------------------------------------------------------------
 
-    /** The lab at work, and what it has to put back when it ends. */
-    private class Lab(val own: ImpactParams, val ownPace: Float, val withoutCharger: Boolean) {
+    /** The lab at work, the planets it lets crash, and what it has to put back when it ends. */
+    private class Lab(val own: ImpactParams, val world: ImpactParams, val ownPace: Float, val withoutCharger: Boolean) {
         var work: Job? = null
     }
 
@@ -911,9 +912,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         expect(false)
         send(Command.SPEED, FULL_SPEED)
         NativeEngine.note("Night lab begins, ${power.percent} %, ${if (power.plugged) "charger" else "no charger"}")
-        val begun = Lab(now.params, now.telemetry.speed, withoutCharger)
+        val begun = Lab(now.params, now.labWorld, now.telemetry.speed, withoutCharger)
         lab = begun
-        val plan = NightLab.plan(now.lab.marked, NightLab.map(now.lab.crashes, now.params))
+        val plan = NightLab.plan(now.lab.marked, NightLab.map(now.lab.crashes, begun.world))
         ui.update { it.copy(lab = it.lab.copy(left = plan.size)) }
         supply()
         begun.work = viewModelScope.launch {
@@ -959,7 +960,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     override fun openLabCell(cell: LabCell) = tap {
-        val world = lab?.own ?: ui.value.params
+        val world = lab?.world ?: ui.value.labWorld
         change {
             expect(false)
             send(Command.RESET)
@@ -984,8 +985,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     /** One crash of the lab, from the planets to its result in the database. */
     private suspend fun crash(lab: Lab, cell: LabCell) {
-        val done = NightLab.map(ui.value.lab.crashes, lab.own)
-        val params = NightLab.params(lab.own, cell, round = done[cell]?.crashes ?: 0)
+        val done = NightLab.map(ui.value.lab.crashes, lab.world)
+        val params = NightLab.params(lab.world, cell, round = done[cell]?.crashes ?: 0)
         ui.update { it.copy(lab = it.lab.copy(running = cell)) }
         send(Command.RESET)
         engineIs { it.mode == RunMode.STAGED && !it.launchPending }

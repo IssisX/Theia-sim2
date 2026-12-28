@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
                 fonts = FONTS,
                 safeArea = WindowInsets.safeDrawing.asPaddingValues(),
                 playhead = { model.playhead },
-                legend = { Legends.of(it, state.params.small) },
+                legend = { Legends.of(it, state.params, state.preview.topSpeedKms) },
                 back = { enabled, onBack -> BackHandler(enabled, onBack) },
             ) { modifier, onTap -> AndroidView({ SimSurface(it, model) }, modifier, update = { it.onTap = onTap }) }
         }

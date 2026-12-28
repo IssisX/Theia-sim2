@@ -6,6 +6,10 @@ data class SimUiState(
     val params: ImpactParams = ImpactParams(),
     /** The last settings that are none of the ready-made crashes, to go back to. */
     val own: ImpactParams? = null,
+    /** The same of the scenes with stars and black holes. */
+    val ownScene: ImpactParams? = null,
+    /** What was set up last of the other kind: two planets, or a scene. */
+    val other: ImpactParams? = null,
     /** What the box "Real rock" was set to by hand. A ready-made crash that needs real rock ticks it for itself only. */
     val ownRock: Boolean = false,
     val preview: ApproachPreview = ApproachPreview(),
