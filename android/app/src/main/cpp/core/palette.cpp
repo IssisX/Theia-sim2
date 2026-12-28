@@ -112,6 +112,11 @@ const Palette& palette() {
     return p;
 }
 
+Vec4f gasColor(double kelvin) {
+    const double x = std::log10(std::max(kelvin, double(GAS_DULL)) / GAS_DULL) / GAS_DECADES * (RAMP_SAMPLES - 1);
+    return palette().ramps[size_t(RAMP_GAS * RAMP_SAMPLES) + size_t(std::min(x, double(RAMP_SAMPLES - 1)))];
+}
+
 uint32_t legendColor(uint32_t viewMode, float x, bool iron) {
     const Palette& p = palette();
     Vec4f c;

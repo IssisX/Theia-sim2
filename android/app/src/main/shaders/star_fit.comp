@@ -1,0 +1,88 @@
+#version 460
+// Finds how the outside of each star lies in space: the map from where its matter was at first to where it is, see
+// star.glsl. A star near a black hole is drawn out into an egg before it is torn, and this map says into which. Matter that
+// a blow has thrown out has no say. One group of invocations for each star, each adds up a part of the samples.
+#include "particle.glsl"
+#include "lens.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
+layout(std430, set = 0, binding = 10) readonly buffer HomeBlock { uvec2 home[]; };
+layout(std430, set = 0, binding = 11) buffer FitBlock { vec4 fit[]; };
+
+struct Sums {
+    vec4 h;             // homes, weight
+    vec3 p;             // places
+    vec2 rim;           // of the outermost of it: how much is in place, how much there is
+    vec3 hhA, hhB;      // xx yy zz, xy yz zx of the homes
+    vec3 px, py, pz;    // places times homes
+};
+shared Sums part_[64];
+shared vec3 rowX, rowY, rowZ, middle;
+
+void main() {
+    uint k = gl_WorkGroupID.x, me = gl_LocalInvocationID.x, o = k * STAR_VECS;
+    uvec2 range = fr.starFrom[k].xy;
+    float radius = fr.star[k].w;
+    const uint EACH = FIT_SAMPLES / 64u;
+    uint stride = max(range.y / FIT_SAMPLES, 1u), samples = min(range.y, FIT_SAMPLES);
+    for (int round = 0; round < 3; ++round) {
+        Sums s = Sums(vec4(0.0), vec3(0.0), vec2(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+        for (uint n = me; n < samples; n += 64u) {
+            uint i = range.x + n * stride;
+            uvec2 w = home[i];
+            vec3 h = vec3(unpackSnorm2x16(w.x), unpackSnorm2x16(w.y & 0xFFFFu).x) * HOME_REACH, p = part[i].posH.xyz - fr.star[k].xyz;
+            float rim = smoothstep(0.45, 0.70, length(h)), share = rim;  // tides pull at the outside the most
+            float off = round == 0 ? 0.0 : length(p - middle - vec3(dot(rowX, h), dot(rowY, h), dot(rowZ, h))) / radius;
+            share *= 1.0 - smoothstep(0.5, 1.0, off / (round == 1 ? 0.50 : 0.24));
+            s.h += vec4(h * share, share);
+            s.p += p * share;
+            s.rim += rim * vec2(1.0 - smoothstep(0.15, 0.35, off), 1.0);
+            s.hhA += h * h * share;
+            s.hhB += h * h.yzx * share;
+            s.px += p.x * h * share;
+            s.py += p.y * h * share;
+            s.pz += p.z * h * share;
+        }
+        part_[me] = s;
+        barrier();
+        if (me == 0u) {
+            for (uint n = 1u; n < 64u; ++n) {
+                s.h += part_[n].h;
+                s.p += part_[n].p;
+                s.rim += part_[n].rim;
+                s.hhA += part_[n].hhA;
+                s.hhB += part_[n].hhB;
+                s.px += part_[n].px;
+                s.py += part_[n].py;
+                s.pz += part_[n].pz;
+            }
+            float all_ = max(s.h.w, 1e-3), firm = 1e-3 * (1.0 + float(samples));  // a star of next to nothing is taken to be round
+            vec3 mh = s.h.xyz / all_, mp = s.p / all_, a = s.hhA - all_ * mh * mh + firm, b = s.hhB - all_ * mh * mh.yzx;
+            mat3 inv = inverse(mat3(a.x, b.x, b.z, b.x, a.y, b.y, b.z, b.y, a.z));
+            rowX = inv * (s.px - all_ * mp.x * mh + firm * vec3(radius, 0.0, 0.0));
+            rowY = inv * (s.py - all_ * mp.y * mh + firm * vec3(0.0, radius, 0.0));
+            rowZ = inv * (s.pz - all_ * mp.z * mh + firm * vec3(0.0, 0.0, radius));
+            middle = mp - vec3(dot(rowX, mh), dot(rowY, mh), dot(rowZ, mh));
+            if (round == 2) {
+                // Drawn out too far it is a stream and no star any more.
+                float drawn_ = (dot(rowX, rowX) + dot(rowY, rowY) + dot(rowZ, rowZ)) / (radius * radius), room = determinant(mat3(rowX, rowY, rowZ)) / (radius * radius * radius);
+                float kept = smoothstep(0.25, 0.55, s.rim.x / max(s.rim.y, 1e-3)) * (1.0 - smoothstep(6.0, 10.0, drawn_)) * smoothstep(0.15, 0.35, room);
+                mat3 back = kept > 0.0 ? inverse(mat3(rowX, rowY, rowZ)) : mat3(1.0 / radius);  // of the transposed: its columns are the rows
+                vec3 at = fr.star[k].xyz + (kept > 0.0 ? middle : vec3(0.0));
+                mat2 bent;
+                vec2 shade;
+                float shadeOf;
+                vec3 point = seenAt(fr.star[k].xyz, bent, shade, shadeOf), seen = seenAt(at, bent, shade, shadeOf);
+                mat2 unbent = inverse(bent);
+                fit[o] = vec4(at, kept * fr.starLook[k].x);
+                fit[o + 1u] = vec4(back[0], pow(1.0 / max(room, 1e-3), 1.0 / 3.0) / radius);
+                fit[o + 2u] = vec4(back[1], dot(at - fr.camPos.xyz, fr.camForward.xyz));
+                fit[o + 3u] = vec4(back[2], sqrt(abs(determinant(unbent))));
+                fit[o + 4u] = vec4(seen, 0.0);
+                fit[o + 5u] = vec4(unbent[0].x, unbent[1].x, unbent[0].y, unbent[1].y);  // its rows
+                fit[o + 6u] = vec4(point, 0.0);
+            }
+        }
+        barrier();
+    }
+}

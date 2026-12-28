@@ -42,6 +42,7 @@ constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the li
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
 constexpr double kTumble = 0.064, kTumbleMost = 0.0128;  // of what loose rocks turn in all, in an hour of the crash and at most in a second
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
+constexpr double kBoil = GRAIN_LIFE * GRAIN_TURNS;  // code time after which the grain of stars begins anew
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
 constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
@@ -434,6 +435,7 @@ bool Engine::frame(double now, int64_t showAt) {
         const Staging& planets = builder_.staging();
         if (camera_.flight() <= 0) turned_[0] = std::remainder(turned_[0] + planets.target.spin * kPace * dt, 2 * kPi);
         turned_[1] = std::remainder(turned_[1] + planets.impactor.spin * kPace * dt, 2 * kPi);
+        boiled_ = std::remainder(boiled_ + kPace * dt, kBoil);
     }
     s.drawn = true;
     s.still = still_;
@@ -462,6 +464,8 @@ bool Engine::frame(double now, int64_t showAt) {
         windowSteps_ = totalSteps_;
         windowFrames_ = 0;
     }
+
+    hurry_ += (rate_ / units::hours(1.0) / GRAIN_LIFE - hurry_) * std::min(dt / 0.3, 1.0);
 
     const bool sharper = !still_ && std::min(scale_, glowScale_) < 1 && options_.renderScale <= 0;  // is still to come
     if (animating() || sharper) touch();
@@ -606,7 +610,7 @@ void Engine::setBackground(bool on, double pauseEvery) {
 
 bool Engine::turning() const {
     const Staging& s = builder_.staging();
-    return mode_ == RunMode::Staged && !held() && (s.impactor.spin != 0 || (s.target.spin != 0 && camera_.flight() <= 0));
+    return mode_ == RunMode::Staged && !held() && (s.params.stars() || s.impactor.spin != 0 || (s.target.spin != 0 && camera_.flight() <= 0));
 }
 
 bool Engine::moving() const {
@@ -877,6 +881,7 @@ void Engine::markPlanets(double targetTurned, double impactorTurned, uint64_t pl
     crust_ = builder_.crust(targetTurned, impactorTurned);
     crust_.resize(sim_->particles(), kPlain);
     homes_ = builder_.homes(targetTurned, impactorTurned);
+    rims_ = builder_.rims(sim_->config().eta, kGasDense * looseness() * looseness() * 4 * kPi / 7);  // see gas.frag
     homes_.resize(2 * size_t(sim_->particles()));
     net_ = builder_.net(targetTurned, impactorTurned);
     homeHeat_ = builder_.homeHeat();
@@ -1649,14 +1654,20 @@ double Engine::topSpeed() const {
     return top;
 }
 
+// How wide the particles of the thinnest star are where it is as dense as on average.
+double Engine::looseness() const {
+    double loose = 0;
+    for (const BodyState* b : builder_.staging().solid())
+        if (b->type == BodyType::Star) loose = std::max(loose, sim_->config().eta * std::cbrt(4.19 * sim_->config().particleMass / b->mass) * b->radius);
+    return loose;
+}
+
 // A scene with stars: how its gas lets light through, its black holes and the sky.
 void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     const Staging& s = builder_.staging();
     const units::Unit unit = scene_.unit;
-    const double meter = 1.0 / (unit.length * units::kEarthRadiusM), m = sim_->config().particleMass;
-    double loose = 0;  // how wide the particles of its thinnest star are at its mean density
-    for (const BodyState* b : s.solid())
-        if (b->type == BodyType::Star) loose = std::max(loose, sim_->config().eta * std::cbrt(4.19 * m / b->mass) * b->radius);
+    const double meter = 1.0 / (unit.length * units::kEarthRadiusM), m = sim_->config().particleMass, loose = looseness();
+    const std::vector<const BodyState*> solid = s.solid();
     u.mode.x = viewMode_ == VIEW_PHASE ? VIEW_THERMAL : viewMode_;  // all of it is plasma
     u.mode.y |= LOOK_SPACE;
     u.gas = {float(kGasDims * units::kEarthMassKg * unit.mass() * meter * meter), float(kGasDense * loose * loose / m),
@@ -1665,14 +1676,29 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     for (const SceneBody& b : scene_.bodies) {
         const BodyState* was = s.find(b.id);
         if (b.kind != ClumpKind::Star || !was || stars == MAX_STARS) continue;
-        // Its air stays as long as it keeps its shape and what it is made of.
-        const double wide = b.radius / was->radius, left = b.massLunar * units::kLunarMass / was->mass;
+        const size_t place = size_t(std::find(solid.begin(), solid.end(), was) - solid.begin());
+        uint32_t first = 0;
+        for (size_t k = 0; k < place; ++k) first += solid[k]->particles;
+        // The outside of a star says how it lies in space. What makes it look like a star stays until that is gone.
+        const uint32_t outside = was->particles - was->particles / 8 * 7;
+        const double left = b.massLunar * units::kLunarMass / was->mass, wide = b.radius / was->radius;
+        const Vec4f color = gasColor(5800.0 * std::sqrt(was->mass * unit.mass() / units::kSunEarths));
         u.star[stars] = {b.pos.x, b.pos.y, b.pos.z, float(was->radius)};
-        u.starLook[stars++] = {float((1 - smoothstep(1.03, 1.35, wide)) * smoothstep(0.80, 0.98, left)), 0, 0, 0};
+        u.starLook[stars] = {1.0f, float(place % 2), place < rims_.size() ? rims_[place] : 0.9f, 0};
+        u.starColor[stars] = {color.x, color.y, color.z, float(std::min(std::cbrt(left), 1.3) / std::max(wide, 1.0))};
+        u.starFrom[stars++] = {first + was->particles - outside, outside, 0, 0};
     }
-    u.space = {1.0f, float(shownTime()), float(stars), 0};
-    for (size_t k = 0; k < std::min(scene_.holes.size(), size_t(MAX_HOLES)); ++k) {
-        const SceneHole& h = scene_.holes[k];
+    // Stars boil before the start as well. A run catches up with that within its first hours, so that it looks the same
+    // when it is played back later. At a pace that no eye can follow the cells run into each other.
+    const double t = shownTime(), age = t + boiled_ * (1 - smoothstep(0.0, 1.1 * kBoil, t));
+    const bool goes = mode_ == RunMode::Running || playing_;
+    u.space = {u.mode.x == VIEW_THERMAL ? 1.0f : 0.35f, float(age), float(stars), goes ? float(smoothstep(2.0, 10.0, hurry_)) : 0.0f};
+    // The light meets them one after the other.
+    const Vec3f ahead{u.camForward.x, u.camForward.y, u.camForward.z};
+    std::vector<SceneHole> holes = scene_.holes;
+    std::sort(holes.begin(), holes.end(), [&](const SceneHole& a, const SceneHole& b) { return dot(a.pos - b.pos, ahead) < 0; });
+    for (size_t k = 0; k < std::min(holes.size(), size_t(MAX_HOLES)); ++k) {
+        const SceneHole& h = holes[k];
         const Vec3f axis = length(h.axis) > 0 ? h.axis : Vec3f{0, 0, 1};
         u.hole[k] = {h.pos.x, h.pos.y, h.pos.z, h.horizon};
         u.holeDisc[k] = {axis.x, axis.y, axis.z, float(std::clamp(std::log10(std::max(double(h.feeding), 1e-12) / kStarving) / 4, 0.0, 1.0))};

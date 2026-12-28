@@ -12,6 +12,7 @@ struct Palette {
     std::array<Vec4f, 5> phase;                          // indexed by PHASE_*, linear
 };
 const Palette& palette();
+Vec4f gasColor(double kelvin);  // of a star's gas, w: how brightly it glows
 
 constexpr uint32_t kGasLegend = VIEW_PHASE + 1;  // in place of a view: how hot the gas of a star is
 

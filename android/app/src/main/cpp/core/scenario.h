@@ -115,6 +115,8 @@ public:
     // shaders/world.glsl reads it, two words for each. A planet's core comes first, and both from the inside out. In a scene
     // of stars places count in radii of the body, and gas.vert reads them.
     std::vector<uint32_t> homes(double targetTurned = 0, double impactorTurned = 0) const;
+    // Where the disc of each star is seen to end, in its radii. `hides`: optical depth times area of a particle.
+    std::vector<float> rims(double eta, double hides) const;
     // The temperature in rock and iron of Earth, then of Theia, without the odd values next to where rock and iron meet:
     // a + b r^2 + c r^4 in Kelvin, r = 1 at the edge of the layer.
     std::array<Vec4f, 4> homeHeat() const;

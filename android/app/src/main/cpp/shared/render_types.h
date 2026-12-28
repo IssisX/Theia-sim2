@@ -42,9 +42,12 @@ namespace theia::gpu {
 #define GAS_DULL 1000.0f       // Kelvin where the ramp of gas begins
 #define GAS_DECADES 3.0f       // how many times ten times as hot it goes on
 #define MAX_STARS 8
+#define STAR_VECS 8u              // what star_fit.comp finds out about each, see star.glsl
 #define SPACE_SKY 1024           // dots along each side of a box around the eye that holds the light of the Milky Way
 #define SPACE_GRAIN 128          // and of a block of patterns for the gas of stars, see space_grain.comp
 #define SPACE_GRAIN_LEVELS 6     // that and coarser ones
+#define GRAIN_LIFE 1.6f          // how long a pattern of boiling gas lasts, in code time
+#define GRAIN_TURNS 8            // how many there are until the first one comes again
 
 #define MAX_SHELLS 5
 
@@ -160,10 +163,13 @@ struct FrameUniforms {
     VEC4 holeDisc[MAX_HOLES];     // the axis that matter goes around it by, how brightly that glows, 0 to 1
     VEC4 gas;                     // x: how opaque it is to its own light, per density and length, y: how opaque it is drawn,
                                   // per mass and area, z: speed at the end of the ramp in any scene, 0 = the usual, w: -
-    VEC4 space;                   // x: how bright the sky is (0 = black), y: shown time, for what goes around, z: how many
-                                  // stars there are, w: -
-    VEC4 star[MAX_STARS];         // place, and radius when it was whole
-    VEC4 starLook[MAX_STARS];     // x: how whole it is, 0 to 1, y, z, w: -
+    VEC4 space;                   // x: how bright the sky is (0 = black), y: shown time, for what boils and goes around,
+                                  // z: how many stars there are, w: 1 where that goes too fast to be seen
+    VEC4 star[MAX_STARS];         // place of what is left of it, and radius when it was whole
+    VEC4 starLook[MAX_STARS];     // x: how whole it can be, 0 to 1, y: 1 if its matter counts its places turned, see
+                                  // gas.vert, z: where its disc ends, in radii, w: -
+    VEC4 starColor[MAX_STARS];    // of its light, w: how bright a point it is from afar
+    UVEC4 starFrom[MAX_STARS];    // the particles that say how its outside lies: the first one and how many
 };
 
 // What a knot of a net has found out.

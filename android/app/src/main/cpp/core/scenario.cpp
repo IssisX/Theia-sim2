@@ -367,6 +367,36 @@ std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impacto
     return out;
 }
 
+// The outside of a star is so thin that it takes many particles to be there at all, so the disc of few ends farther in.
+// Seen from all sides at once, each particle is spread over a ring, as wide as itself.
+std::vector<float> ScenarioBuilder::rims(double eta, double hides) const {
+    std::vector<float> out;
+    if (!staging_.params.stars()) return out;
+    const std::vector<const BodyState*> bodies = staging_.solid();
+    for (size_t k = 0; k < parts_.size(); ++k) {
+        const std::vector<ParticleInit>& particles = parts_[k].particles;
+        const double radius = bodies[k]->radius;
+        const size_t each = particles.size() / 20000 + 1;  // one stands for so many
+        constexpr int kSides = 6, kBins = 60;
+        double thick[kBins] = {};  // what is in the way from 0.5 to 1.1 radii beside the middle
+        for (size_t i = 0; i < particles.size(); i += each) {
+            const ParticleInit& q = particles[i];
+            const double r = length(q.pos) / radius, wide = 0.58 * eta * std::cbrt(parts_[k].particleMass / std::max(q.foundRho, 1e-12f)) / radius;
+            for (int side = 0; r > 0.4 && side < kSides; ++side) {
+                const double up = (side + 0.5) / kSides, aside = r * std::sqrt(1 - up * up);
+                for (int b = 0; b < kBins; ++b) {
+                    const double at = 0.5 + 0.01 * b, x = (at - aside) / wide;
+                    if (std::abs(x) < 3) thick[b] += double(each) * std::exp(-0.5 * x * x) / (kSides * 2.507 * wide * 2 * kPi * at);
+                }
+            }
+        }
+        int b = kBins - 1;
+        while (b > 0 && thick[b] * hides / (radius * radius) < 0.6) --b;
+        out.push_back(float(0.5 + 0.01 * b));
+    }
+    return out;
+}
+
 std::array<Vec4f, 4> ScenarioBuilder::homeHeat() const {
     std::array<Vec4f, 4> out{};
     for (size_t k = 0; k < std::min<size_t>(4, 2 * parts_.size()); ++k) {
