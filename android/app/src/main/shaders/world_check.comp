@@ -1,9 +1,9 @@
 #version 460
 // Last step of a planet's surface: whether the maps give back what was worked out for them, as the picture will ask for
-// it. On one phone most of a map once stayed empty, and nothing but the picture showed it.
+// it. On one phone most of a map once stayed empty, and nothing but the picture showed it. This program then looked only at
+// the part that was there, for the same reason, so it counts where it has been.
 #extension GL_GOOGLE_include_directive : require
 #include "render_types.h"
-layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, set = 0, binding = 1) readonly buffer PaintBlock { uint paint[]; };
 layout(std430, set = 0, binding = 2) readonly buffer SlopesBlock { uint slopes[]; };
 layout(std430, set = 0, binding = 3) buffer FoundBlock { uint looked, empty, byLevel[MAP_LEVELS], byColumn[8]; } found;
@@ -14,8 +14,9 @@ layout(set = 0, binding = 5) uniform samplerCube slopesMap;
 bool same(vec4 is, uint should) { return all(lessThan(abs(is - unpackUnorm4x8(should)), vec4(0.1))); }
 
 void main() {
-    uvec2 at = gl_GlobalInvocationID.xy * 4u + (gl_GlobalInvocationID.yx & 3u);  // one in 16 is enough
-    if (at.x >= pc.size || at.y >= pc.size) return;
+    uvec2 at = dotOf(pc.size / 4u);  // one in 16 is enough
+    if (at.y >= pc.size / 4u) return;
+    at = at * 4u + (at.yx & 3u);
     uint i = pc.to + at.y * pc.size + at.x;
     vec3 d = wayOf(ivec2(at), pc.size);
     atomicAdd(found.looked, 1u);

@@ -42,8 +42,8 @@ public:
     void makeWorlds(uint32_t seed);
     // What the GPU gave back when it was asked for the surfaces it had just made. Without them no planet can be drawn whole.
     struct Surfaces {
-        uint32_t looked = 0, wrong = 0, empty = 0;
-        bool good() const { return wrong <= looked / 200 && empty <= looked / 20; }
+        uint32_t places = 0, looked = 0, wrong = 0, empty = 0;  // how many there are to look at, and what came of it
+        bool good() const { return looked == places && wrong <= looked / 200 && empty <= looked / 20; }
     };
     const Surfaces& surfaces() const { return surfaces_; }
 

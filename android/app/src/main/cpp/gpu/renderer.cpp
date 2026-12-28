@@ -506,8 +506,7 @@ void Renderer::makeWorlds(uint32_t seed) {
     }
     worldSeed_ = seed;
     surfaces_ = {};
-    // Worked out in plain buffers and then copied like any other texture. As images that a shader writes, with coarser levels
-    // made by blits, seven eighths of every side stayed empty on a Fold 6 (Adreno 750, driver 512.762).
+    // Worked out in plain buffers and then copied like any other texture.
     constexpr VkPipelineStageFlags2 CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, COPY = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
     constexpr VkBufferUsageFlags KEPT = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     for (uint32_t who = 0; who < 2; ++who) {
@@ -527,47 +526,53 @@ void Renderer::makeWorlds(uint32_t seed) {
         b[5].image = slopes;
         b[4].sampler = b[5].sampler = boxSampler_;
         device_.write(set, b);
-        device_.immediate([&](VkCommandBuffer cmd) {
+        const auto run = [&](VkCommandBuffer cmd, VkPipeline pipeline, const Bake& push, uint32_t across) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakePL_, 0, 1, &set, 0, nullptr);
-            const auto run = [&](VkPipeline pipeline, const Bake& push, uint32_t dots) {
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-                vkCmdPushConstants(cmd, bakePL_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push);
-                vkCmdDispatch(cmd, (dots + 7) / 8, (dots + 7) / 8, 1);
-            };
-            vkCmdFillBuffer(cmd, found.handle, 0, VK_WHOLE_SIZE, 0);
-            // One side at a time, so that other apps get their turn.
-            for (uint32_t side = 0; side < 6; ++side) {
+            vkCmdPushConstants(cmd, bakePL_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push);
+            vkCmdDispatch(cmd, (across * across + 63) / 64, 1, 1);
+        };
+        // One side at a time, so that other apps get their turn.
+        for (uint32_t side = 0; side < 6; ++side)
+            device_.immediate([&](VkCommandBuffer cmd) {
                 Bake push{seed + 77 * who, who, side, size, 0, side * start[levels], 0};
-                run(worldBake_, push, size + 2);
+                run(cmd, worldBake_, push, size + 2);
                 vk::computeBarrier(cmd);
-                run(worldRelief_, push, size);
+                run(cmd, worldRelief_, push, size);
                 for (uint32_t k = 1; k < levels; ++k) {
                     vk::computeBarrier(cmd);
                     push.size = size >> k;
                     push.from = push.to;
                     push.to = side * start[levels] + start[k];
-                    run(worldCoarsen_, push, push.size);
+                    run(cmd, worldCoarsen_, push, push.size);
                 }
                 vk::computeBarrier(cmd);
-            }
+            });
+        uint32_t places = 0;
+        device_.immediate([&](VkCommandBuffer cmd) {
+            vkCmdFillBuffer(cmd, found.handle, 0, VK_WHOLE_SIZE, 0);
             vk::barrier(cmd, CS, VK_ACCESS_2_SHADER_WRITE_BIT, COPY, VK_ACCESS_2_TRANSFER_READ_BIT);
             device_.fillBox(cmd, *paint, maps[0], CS | FRAGMENT);
             device_.fillBox(cmd, *slopes, maps[1], CS | FRAGMENT);
             vk::barrier(cmd, COPY, VK_ACCESS_2_TRANSFER_WRITE_BIT, CS, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
             for (uint32_t side = 0; side < 6; ++side)
-                for (uint32_t k = 0; k < levels && size >> k >= 16; ++k)
-                    run(worldCheck_, {seed, who, side, size >> k, 0, side * start[levels] + start[k], k}, ((size >> k) + 3) / 4);
+                for (uint32_t k = 0; k < levels && size >> k >= 16; ++k) {
+                    const uint32_t across = (size >> k) / 4;
+                    run(cmd, worldCheck_, {seed, who, side, size >> k, 0, side * start[levels] + start[k], k}, across);
+                    places += across * across;
+                }
             vk::barrier(cmd, CS, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
         });
         if (!device_.lost()) {
             device_.invalidate(found);
             const Found& f = *found.as<Found>();
             const uint32_t wrong = std::accumulate(std::begin(f.byLevel), std::end(f.byLevel), 0u);
+            surfaces_.places += places;
             surfaces_.looked += f.looked;
             surfaces_.wrong += wrong;
             surfaces_.empty += f.empty;
-            THEIA_LOGI("Surface of %s: %u dots wide, made in %.0f ms, %u of %u places wrong, %u empty", who ? "Theia" : "Earth", size,
-                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(), wrong, f.looked, f.empty);
+            THEIA_LOGI("Surface of %s: %u dots wide, made in %.0f ms, looked at %u of %u places, %u wrong, %u empty", who ? "Theia" : "Earth", size,
+                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(), f.looked, places, wrong, f.empty);
             if (wrong) THEIA_LOGE("Wrong by level: %s. By column: %s", listed(f.byLevel).c_str(), listed(f.byColumn).c_str());
         }
         vkDestroyDescriptorPool(device_.handle(), pool, nullptr);
