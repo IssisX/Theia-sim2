@@ -99,7 +99,7 @@ vec2 craters(vec3 d, float size, float share, uint seed) {
         float rim = exp(-(x - 1.0) * (x - 1.0) / 0.035), blanket = x > 1.0 ? exp(-(x - 1.0) * 2.6) : 0.0;
         float peak = wide > 0.3 ? exp(-x * x / 0.03) * 0.45 : 0.0, worn = mix(0.35, 1.0, r.z);
         sum.x += worn * wide * (0.62 * bowl + 0.42 * rim + 0.10 * blanket + peak);
-        sum.y += worn * smoothstep(2.6, 1.0, x) * (x < 1.0 ? 0.35 : blanket);
+        sum.y += worn * (1.0 - smoothstep(1.0, 2.6, x)) * (x < 1.0 ? 0.35 : blanket);
     }
     return sum * vec2(size, 1.0);
 }

@@ -27,7 +27,14 @@ void main() {
     uint stride = max(range.y / FIT_SAMPLES, 1u), samples = min(range.y, FIT_SAMPLES);
     float radius = (f & 1u) == 1u ? fr.world[who].y : fr.world[who].x, off = 2.5 * fr.world[who].z;
     float turn = fr.world[who].w;
-    known = false;
+    if (samples == 0u) {  // a planet without such a layer
+        if (me == 0u) {
+            for (uint k = 0u; k < 7u; ++k) fit[o + k] = vec4(0.0);
+            fit[o + 1u].x = fit[o + 2u].y = fit[o + 3u].z = fit[o + 4u].x = fit[o + 5u].y = fit[o + 6u].z = 1.0;
+        }
+        return;
+    }
+    if (me == 0u) known = false;
     barrier();
     for (int round = 0; round < 2; ++round) {
         Sums s = Sums(vec4(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
@@ -78,7 +85,7 @@ void main() {
             known = s.h.w > 8.0;
             if (round == 1 || !known) {
                 mat3 back = inverse(mat3(rowX, rowY, rowZ));  // of the transposed: its columns are the rows
-                fit[o] = vec4(middle, known ? s.h.w / float(max(samples, 1u)) : 0.0);
+                fit[o] = vec4(middle, known ? s.h.w / float(samples) : 0.0);
                 fit[o + 1u] = vec4(rowX, 0.0);
                 fit[o + 2u] = vec4(rowY, 0.0);
                 fit[o + 3u] = vec4(rowZ, 0.0);

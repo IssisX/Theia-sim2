@@ -20,7 +20,8 @@ vec3 strayed(uint kind, vec3 p, vec3 home_, out float closed) {
     uvec4 part_ = fr.net[kind];
     closed = 0.0;
     if (part_.w == 0u) return vec3(0.0);
-    vec3 way = home_ / max(length(home_), 1e-4), skin = vec3(0.0);
+    // The particle in the very middle is below any part of the skin.
+    vec3 way = dot(home_, home_) > 1e-8 ? normalize(home_) : vec3(0.0, 0.0, 1.0), skin = vec3(0.0);
     vec2 x;
     uint c = cellOf(way, part_, x);
     uvec4 at = part_.x + uvec4(corner[c], corner[c + 2u], corner[c + 1u], corner[c + 5u]);

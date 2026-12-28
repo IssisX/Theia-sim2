@@ -90,12 +90,12 @@ private:
     vk::Image atlas_, shadowMap_;
 
     struct Slot {
-        vk::Buffer uniforms, lines, glyphs, ground, clumps, crust, homes, knots, corners, snapA, snapB;
+        vk::Buffer uniforms, lines, glyphs, ground, clumps, crust, homes, knots, corners, fits, snapA, snapB;
         VkDescriptorSet publish = VK_NULL_HANDLE, live = VK_NULL_HANDLE, replay = VK_NULL_HANDLE,
                         frame = VK_NULL_HANDLE, lineSet = VK_NULL_HANDLE, glyphSet = VK_NULL_HANDLE;
     } slots_[kFrameSlots];
     VkDescriptorPool particlePool_ = VK_NULL_HANDLE, targetPool_ = VK_NULL_HANDLE;
-    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_, worldFits_, knots_;
+    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_, knots_;
     std::unique_ptr<RadixSort> depthSort_;
 
     vk::Image worlds_[4];  // paint and slopes of Earth, then of Theia

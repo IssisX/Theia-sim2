@@ -35,13 +35,13 @@ void cellFace() {
     bool sound = vBody.x > 0.5;
     vec3 here = fr.camPos.xyz + ray * s, off = here - (fr.camPos.xyz - turnBack(vEye.xyz) * vCell.w), q = vCell.xyz + turnedBack(f, off);
     float d2 = dot(off, off), reach = vCell.w * (sound ? CELL_REACH : 1.2), below = 1.0;
+    edge = iron ? fr.world[who].y : fr.world[who].x;
     // The face as a flat map: the crust's paint, laid out on it.
     vec3 flat_ = normalize(vec3(q.xy, 0.55 * fr.world[who].x));
     vec4 map = paintAt(flat_, max(levelOf(flat_), 0.0));
     if (d2 > reach * reach) discard;
     if (sound) {
         float far = length(q);
-        edge = iron ? fr.world[who].y : fr.world[who].x;
         amp = iron ? 0.0 : edge;
         middle = vec3(0.0);
         torn = 0.0;

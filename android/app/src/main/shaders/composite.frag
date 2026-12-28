@@ -145,7 +145,7 @@ vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
     float up = dot(n, sun), toward = dot(ray, fr.sun.xyz);
     vec3 entry = fr.camPos.xyz + ray * (dot(n - o, way) * scale);
     if (cutOpen())  // neither over the half that is gone nor over the face
-        dense *= smoothstep(0.02, -0.02, aboveCut(entry) / size) * step(aboveCut(fr.camPos.xyz + ray * (far * scale)), -0.01);
+        dense *= (1.0 - smoothstep(-0.02, 0.02, aboveCut(entry) / size)) * step(aboveCut(fr.camPos.xyz + ray * (far * scale)), -0.01);
     vec3 veil = 1.0 - exp(-airDepth(who) * much * dense);
     float glare = 0.30 * (1.0 + toward * toward) + 0.35 * pow(max(toward, 0.0), 6.0);
     float lit = otherShade(who, entry);

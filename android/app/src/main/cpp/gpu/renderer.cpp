@@ -156,9 +156,10 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
 
     lampGrid_ = device.createBuffer(4 * (LAMP_HEAD + MAX_LAMPS * LAMP_WORDS + kLampCells * LAMP_CELL_WORDS),
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Device);
-    worldFits_ = device.createBuffer(16 * FITS * FIT_VECS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
     knots_ = device.createBuffer(kKnots * sizeof(gpu::NetKnot), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
     for (Slot& s : slots_) {
+        // One for every slot, or a new frame would have to wait until the one before it is drawn.
+        s.fits = device.createBuffer(16 * FITS * FIT_VECS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
         s.knots = device.createBuffer(kKnots * NET_WORDS * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
         s.corners = device.createBuffer(kCorners * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
     }
@@ -201,10 +202,9 @@ Renderer::~Renderer() {
     device_.destroy(ramps_);
     device_.destroy(drawArgs_);
     device_.destroy(lampGrid_);
-    device_.destroy(worldFits_);
     device_.destroy(knots_);
     for (Slot& s : slots_)
-        for (vk::Buffer* b : {&s.knots, &s.corners}) device_.destroy(*b);
+        for (vk::Buffer* b : {&s.fits, &s.knots, &s.corners}) device_.destroy(*b);
     for (vk::Image& b : worlds_) device_.destroy(b);
     if (worldPool_) vkDestroyDescriptorPool(d, worldPool_, nullptr);
     vkDestroySampler(d, boxSampler_, nullptr);
@@ -265,7 +265,7 @@ void Renderer::bindSim(const GpuSim& sim) {
                                  {2, STORAGE, &depthSort_->inputKeys()}, {3, STORAGE, &depthSort_->inputValues()},
                                  {4, STORAGE, &visible_}, {5, STORAGE, &drawArgs_}, {6, STORAGE, &s.ground},
                                  {7, STORAGE, &lampGrid_}, {8, STORAGE, &ramps_}, {9, STORAGE, &s.crust},
-                                 {10, STORAGE, &s.homes}, {11, STORAGE, &worldFits_}, {12, STORAGE, &s.knots},
+                                 {10, STORAGE, &s.homes}, {11, STORAGE, &s.fits}, {12, STORAGE, &s.knots},
                                  {13, STORAGE, &s.corners}, {14, STORAGE, &knots_}};
         device_.write(s.publish, p);
         s.live = device_.allocateSet(particlePool_, liveLayout_);
@@ -279,7 +279,7 @@ void Renderer::bindSim(const GpuSim& sim) {
         vk::Binding f[] = {{0, UNIFORM, &s.uniforms}, {1, STORAGE, &particlesOut_},
                            {2, STORAGE, &depthSort_->outputValues()}, {3, STORAGE, &ramps_},
                            {4, STORAGE, &visible_}, {5, STORAGE, &lampGrid_}, {6, IMAGE},
-                           {7, STORAGE, &s.homes}, {8, STORAGE, &worldFits_}, {9, STORAGE, &s.knots},
+                           {7, STORAGE, &s.homes}, {8, STORAGE, &s.fits}, {9, STORAGE, &s.knots},
                            {10, STORAGE, &knots_}, {11, STORAGE, &s.corners}};
         f[6].image = &shadowMap_;
         f[6].sampler = nearest_;
@@ -451,7 +451,7 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, publishLivePL_, 0, 1, &s.publish, 0, nullptr);
         vkCmdDispatch(cmd, (kLampCells + 63) / 64, 1, 1);
     }
-    if (u->mode.y & LOOK_WORLDS) {
+    if (u->mode.y & LOOK_WORLDS && quality.y < 1) {  // at full softness nothing solid is drawn, and nothing is listed
         vk::computeBarrier(cmd);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, worldNet_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, publishLivePL_, 0, 1, &s.publish, 0, nullptr);
