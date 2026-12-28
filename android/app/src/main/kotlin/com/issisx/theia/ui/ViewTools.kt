@@ -118,8 +118,8 @@ private fun Extras(screen: Screen) = Ticks(screen) {
 }
 
 internal fun softnessText(softness: Float) = when (val percent = (softness * 100).roundToInt()) {
-    0 -> "Hard balls"
-    100 -> "Soft glow"
+    0 -> "Sharp"
+    100 -> "Soft"
     else -> "$percent %"
 }
 

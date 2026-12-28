@@ -87,13 +87,37 @@ TEST("governor/severe heat slows physics gently and it settles") {
     CHECK(early.duty > 0.85f && early.duty < 0.95f && early.targetFps == 40 && !early.halt);
     const Governor::Plan later = run(g, frame(3.0, true, kThermalSevere), 10);
     CHECK(later.duty < 0.75f && later.duty > 0.65f);
-    // Cooler, but still warm: what helped stays as it is.
-    const Governor::Plan held = run(g, frame(3.0, true, kThermalModerate), 300);
-    CHECK_NEAR(held.duty, later.duty, 1e-6);
+    // Cooler, but still warm: back to full speed, so slowly that it settles.
+    const Governor::Plan held = run(g, frame(3.0, true, kThermalModerate), 10);
+    CHECK_NEAR(held.duty, later.duty + 0.04, 1e-3);
     CHECK(held.solverMs < full);
+    CHECK(run(g, frame(3.0, true, kThermalModerate), 300).duty == 1.0f);
+    run(g, frame(3.0, true, kThermalSevere), 15);
     CHECK(run(g, frame(3.0, true, kThermalLight), 5).duty < 0.85f);
     CHECK(run(g, frame(3.0, true, kThermalLight), 20).duty == 1.0f);
-    CHECK_NEAR(run(g, frame(3.0, true, kThermalSevere), 300).duty, 0.30, 1e-3);  // never slower than this
+    CHECK_NEAR(run(g, frame(3.0, true, kThermalSevere), 300).duty, 0.50, 1e-3);  // never slower than this
+}
+
+TEST("governor/physics that lags behind gets the time of pictures nobody would miss") {
+    for (int status : {kThermalNone, kThermalSevere}) {
+        Governor hasty, calm;
+        // 17 ms for a picture: 250,000 particles of two small worlds on a hot Galaxy Z Fold 6.
+        Governor::Input in = frame(17.0, true, status);
+        const Governor::Plan before = run(hasty, in, 60);
+        in.stir = 5;
+        const Governor::Plan now = run(calm, in, 60);
+        const auto perSecond = [](const Governor::Plan& p) { return p.solverMs * 1000 / std::max(1000.0 / p.targetFps, 17.0 + p.solverMs); };
+        std::printf("    heat %d: %.0f pictures/s and %.0f ms of physics in a second, before %.0f and %.0f\n", status, now.targetFps, perSecond(now),
+                    before.targetFps, perSecond(before));
+        CHECK(now.targetFps == (status == kThermalSevere ? 20 : 30));
+        CHECK(perSecond(now) > 220 && perSecond(now) > 1.3 * perSecond(before));
+        CHECK(now.renderScale == before.renderScale);  // no other look, only fewer of them
+        in.stir = 1000;  // a finger turns the scene: at once
+        CHECK(calm.update(in).targetFps == before.targetFps);
+        in.stir = 5;
+        CHECK(run(calm, in, 0.5).targetFps == before.targetFps);  // and not back and forth between two moves
+        CHECK(run(calm, in, 1).targetFps == now.targetFps);
+    }
 }
 
 TEST("governor/critical heat slows at once, an emergency stops") {

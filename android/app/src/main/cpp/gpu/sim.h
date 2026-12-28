@@ -107,6 +107,9 @@ public:
     };
     static constexpr uint32_t kGrain = 4096;
     static bool divisible(Pass p);
+    // The least that is worth a portion of its own, a multiple of kGrain, 0 for passes that run whole. A GPU needs some
+    // thousand walkers to have all of its cores busy: fewer take it as long as those and get next to nothing done.
+    static uint32_t portion(Pass p);
     using Admit = std::function<uint32_t(const Slice&)>;
     using Mark = std::function<void(const Slice&)>;
     // Records up to one cycle. Returns true when it is complete and waits for the hand-over, which

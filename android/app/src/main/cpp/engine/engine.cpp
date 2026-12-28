@@ -334,6 +334,7 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
     gov.thermalStatus = thermalStatus_;
     gov.share = share_;
+    gov.stir = stir(dt);
     governor_.update(gov);
     const bool stirs = animating() || shownTime() != restTime_ || softness_ != restSoftness_;
     rested_ = stirs ? 0 : rested_ + dt;
@@ -547,6 +548,18 @@ bool Engine::moving() const {
            rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0);
 }
 
+// How fast the picture changes, in dots per second. It asks for as many as there can be where physics has time to spare,
+// where that is not known yet and where somebody has a hand on the scene.
+double Engine::stir(double dt) {
+    constexpr double kAll = std::numeric_limits<double>::infinity();
+    const CameraMatrices m = camera_.matrices();
+    const double dot = m.pixelSize(float(camera_.pose().distance)), way = length(m.eye - lastEye_);
+    lastEye_ = m.eye;
+    if (mode_ != RunMode::Running || !pacer_.behind() || grabbing_ || camera_.flight() > 0 || dt <= 0 || rate_ <= 0) return kAll;
+    // Most matter is slower than half of what the fastest does.
+    return (0.5 * double(live_.maxSpeed) * rate_ / units::hours(1.0) + way / dt) / dot;
+}
+
 void Engine::drain() {
     for (uint32_t i = 0; i < kFrameSlots; ++i) {  // oldest first
         Slot& s = slots_[(frame_ + i) % kFrameSlots];
@@ -685,6 +698,7 @@ void Engine::setParams(const ImpactParams& p) {
         sim_->useShockEngine(p.shockEngine);
         return;
     }
+    launchPending_ = false;  // a START was for the crash as it was then
     params_ = p;
     stageDirty_ = true;
     lastEdit_ = now_;
@@ -908,10 +922,12 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     };
     const GpuSim::Admit admit = [&](const GpuSim::Slice& slice) -> uint32_t {
         if (s.marks.size() >= kMaxMarks) return 0;
-        double fits = (budget - spent) / std::max(passNs_[size_t(slice.pass)], 1e-3);
+        const uint32_t least = GpuSim::divisible(slice.pass) ? std::min(GpuSim::portion(slice.pass), slice.count) : slice.count;
+        const double fits = (budget - spent) / std::max(passNs_[size_t(slice.pass)], 1e-3);
+        if (fits >= slice.count) return slice.count;
         // Every frame gets something done, also when it has less time than the smallest piece takes.
-        if (spent <= 0) fits = std::max(fits, double(GpuSim::divisible(slice.pass) ? GpuSim::kGrain : slice.count));
-        return uint32_t(std::clamp(fits, 0.0, double(slice.count)));
+        const uint32_t pieces = std::max(uint32_t(std::max(fits, 0.0) / least), spent <= 0 ? 1u : 0u);
+        return std::min(pieces * least, slice.count);
     };
     auto room = [&] { return passMeasured_ && spent < budget && s.marks.size() + 2 < kMaxMarks; };
 
@@ -1456,7 +1472,9 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
     // Data views color every single particle. On small worlds nothing ever boils.
     const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
-    const bool clouds = vapor_ && !untouched && !sim_->settings().small && viewMode_ == VIEW_THERMAL && u.quality.y < 1;
+    const bool clouds = vapor_ && !untouched && !sim_->settings().small && viewMode_ == VIEW_THERMAL;
+    // The way through the cloud ends at the balls, so they are drawn even where nothing of them is left to see.
+    if (clouds) u.quality.y = std::min(u.quality.y, 0.999f);
     const bool flares = shocks || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     if (clouds) {

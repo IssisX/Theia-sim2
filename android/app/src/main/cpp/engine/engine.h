@@ -252,6 +252,7 @@ private:
     void logPace();
     bool animating() const { return moving() || turning(); }
     bool moving() const;
+    double stir(double dt);
     bool turning() const;  // planets that show on the setup page which way and how fast they turn
     bool held() const { return share_ <= 0; }
 
@@ -394,6 +395,7 @@ private:
     float displayHz_ = 120;
     std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
     bool passMeasured_ = false;
+    Vec3f lastEye_{};
     double drawMs_ = 0, gpuMs_ = 0, idleMs_ = 0;  // of the GPU, per frame
     std::array<double, Renderer::kParts> partMs_{};  // what drawMs_ consists of
     uint64_t gpuEnd_ = 0;                         // when it was through with the frame before, by its own clock

@@ -90,6 +90,5 @@ void main() {
         light += shine * (open_ * (1.0 - left));
         open_ *= left;
     }
-    float share = 1.0 - fr.quality.y;  // the rest of it shines in the glow
-    outColor = vec4(light * share, mix(1.0, open_, share));
+    outColor = vec4(light, open_);
 }

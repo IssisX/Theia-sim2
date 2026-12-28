@@ -34,8 +34,16 @@ const char* GpuSim::passName(Pass p) {
     return names[size_t(p)];
 }
 
-bool GpuSim::divisible(Pass p) {
-    return p == Pass::Search || p == Pass::Density || p == Pass::Hydro || p == Pass::Lists || p == Pass::Gravity || p == Pass::Groups || p == Pass::Leaves;
+bool GpuSim::divisible(Pass p) { return portion(p) > 0; }
+
+uint32_t GpuSim::portion(Pass p) {
+    switch (p) {
+        case Pass::Search: case Pass::Density: case Pass::Hydro: case Pass::Gravity: return kGrain;
+        case Pass::Lists: return 4 * kGrain;    // their walks differ most in length
+        case Pass::Leaves: return 8 * kGrain;   // one walker for 8 particles
+        case Pass::Groups: return 16 * kGrain;  // one for 64
+        default: return 0;
+    }
 }
 
 double GpuSim::stepCost(const std::array<double, kPassCount>& pass) {

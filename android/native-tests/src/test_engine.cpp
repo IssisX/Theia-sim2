@@ -1520,6 +1520,22 @@ TEST("engine/a run in the background respects heat, waits when told and pauses o
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("engine/a start that still waits is off as soon as the crash changes") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.start(); });
+    r.frames(1);
+    CHECK(e.published().telemetry.launchPending && e.mode() == RunMode::Staged);
+    e.post([](Engine& g) { g.setParams(angled(30)); });
+    for (int i = 0; i < 5000 && e.published().telemetry.settling < 1; ++i) r.step();
+    r.frames(50);
+    CHECK(e.mode() == RunMode::Staged && !e.published().telemetry.launchPending);
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 200 && e.mode() == RunMode::Staged; ++i) r.step();
+    CHECK(e.mode() == RunMode::Running);
+    r.done();
+}
+
 TEST("engine/one run after another out of sight, with part of the GPU") {
     WindowRig r(Rig::options(1e-3));
     if (!r.ok) return;
@@ -1678,6 +1694,12 @@ TEST("engine/real planets and sunlight change the picture each by itself, before
                     g.setCutOpen(look == 2);
                     g.setSoftness(look == 3 ? 1.0f : 0.0f);
                 });
+                if (look == 3) {  // the vapor cloud ends at what lies in it, seen or not
+                    const double off = meanDifference(shows(true, false), shows(false, false));
+                    std::printf("    %.2f h, view %u: %.3f of 255 between planets and balls at full softness, with the vapor\n", hour, view, off);
+                    CHECK(off < 1);
+                }
+                e.post([=](Engine& g) { g.setVapor(look != 3); });
                 const auto balls = shows(false, false), real = shows(true, false), lit = shows(true, true), dayBalls = shows(false, true);
                 CHECK(same(shows(false, false), balls));
                 CHECK(same(shows(true, true), lit));
@@ -1762,6 +1784,43 @@ TEST("engine/fuzziness takes the balls out of the picture without a jump at its 
     const double last = meanDifference(near, end), earlier = meanDifference(before, near);
     std::printf("    from 0.95 to 0.99 it changes by %.3f of 255, from there to 1 by %.3f\n", earlier, last);
     CHECK(earlier < 0.5 && last < 0.5);  // of 255: with the air painted as deep as the glow's middle it was 0.85
+    r.done();
+}
+
+TEST("engine/what a hit throws out gets softer and softer from the left end of fuzziness to the right one") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) {
+        g.pause();
+        g.setOverlays(0);
+        g.setSunlight(false);  // one light for all of them
+    });
+    r.frames(400);
+    for (const bool cloud : {true, false}) {
+        double last = 1e9, first = 0;
+        for (const float softness : {0.2f, 0.4f, 0.6f, 0.8f, 1.0f}) {
+            e.post([=](Engine& g) {
+                g.setVapor(cloud);
+                g.setSoftness(softness);
+            });
+            r.frames(100);
+            for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+            const auto p = e.readPixels();
+            const int w = 320, h = int(p.size() / 4) / w;
+            auto light = [&](int x, int y) { const uint8_t* c = &p[size_t(y * w + x) * 4]; return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; };
+            double detail = 0;  // how far each dot stands out from its neighbors
+            for (int y = 1; y < h - 1; ++y)
+                for (int x = 1; x < w - 1; ++x) detail += std::abs(4 * light(x, y) - light(x - 1, y) - light(x + 1, y) - light(x, y - 1) - light(x, y + 1));
+            detail /= double(w) * h;
+            std::printf("    %s, fuzziness %.1f: detail %.2f\n", cloud ? "cloud" : "no cloud", softness, detail);
+            CHECK(detail < last * 1.02);
+            last = detail;
+            if (!first) first = detail;
+        }
+        CHECK(last < 0.5 * first);
+    }
     r.done();
 }
 
@@ -1914,7 +1973,7 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
         CHECK(samePicture(cloud, cloudAgain));
         CHECK(samePicture(balls, cloud) == (hours < 0.5));  // before the impact nothing boils
     }
-    // Data colors belong to particles, and full softness shows all of them as glow.
+    // Data colors belong to particles.
     for (uint32_t view : {VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
         e.post([=](Engine& g) { g.setViewMode(view); });
         CHECK(samePicture(shows(false), shows(true)));
@@ -1923,7 +1982,9 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
         g.setViewMode(VIEW_THERMAL);
         g.setSoftness(1);
     });
-    CHECK(samePicture(shows(false), shows(true)));
+    const auto glow = shows(false), softCloud = shows(true);
+    std::printf("    at full softness: %.3f of fire without, %.3f with\n", red(glow), red(softCloud));
+    CHECK(red(softCloud) > 1.05 * red(glow));  // soft as well, and there
     r.done();
 }
 

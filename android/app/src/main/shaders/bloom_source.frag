@@ -12,13 +12,13 @@ vec3 fetch(vec2 uv) {
     vec3 c = vec3(0.0);
     if (fr.quality.z > 0.0) {
         if (fr.quality.y < 1.0) c = ballLayers(uv).rgb;
-        if (fr.vapor.x > 0.0) {
-            vec4 vapor = textureLod(vaporTex, uv, 0.0);
-            c = c * vapor.a + vapor.rgb;
-        }
         if (fr.quality.y > 0.0) {
             vec4 scene = textureLod(sceneTex, uv, 0.0);
             c = c * hardShare(fr.quality.y, scene.a) + scene.rgb * fr.quality.y;
+        }
+        if (fr.vapor.x > 0.0) {
+            vec4 vapor = textureLod(vaporTex, uv, 0.0);
+            c = c * vapor.a + vapor.rgb;
         }
         float l = max(c.r, max(c.g, c.b));
         c *= l * l / (l * l + 1.21) / (1.0 + 0.35 * max(l - 4.0, 0.0)) * fr.quality.z;
