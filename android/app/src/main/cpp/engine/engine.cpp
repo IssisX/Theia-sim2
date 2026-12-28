@@ -1610,7 +1610,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const bool flares = (shocks && !stars) || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     u.lamps.z = float(tumble_);
-    if (sea_ && !untouched && !sim_->settings().small && tiled_ && u.quality.y < 1) {
+    // It is spanned around the middle of a planet: what a black hole has drawn out into a string is no such thing.
+    if (sea_ && !untouched && !sim_->settings().small && sim_->settings().holes.empty() && tiled_ && u.quality.y < 1) {
         // One raft for each patch this wide, carried by one of the particles there.
         const float apart = u.world[0].z;
         u.sea = {1.0f, std::min(0.8f * (apart * apart) / (kRaft * kRaft), 1.0f), kRaft, 0.0f};

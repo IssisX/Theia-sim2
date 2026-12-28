@@ -77,7 +77,7 @@ vec3 lightAt(vec2 uv, bool sky) {
             left *= 1.0 - gas.share;
             over = true;
         }
-        float wide = fwidth(away);
+        float wide = max(fwidth(away), 1e-5);  // two dots far off can be equally far away
         if (fr.holeDisc[k].w > 0.0 && fr.mode.x == VIEW_THERMAL) {
             addDisc(k, ray, sky ? dots : 4.0 * dots, color, left);
             color += left * threadAt(k, away, wide, -miss / max(b, 1e-9), ray);
@@ -91,7 +91,7 @@ vec3 lightAt(vec2 uv, bool sky) {
         left *= 1.0 - gas.share;
     }
     if (fr.mode.x == VIEW_THERMAL && left > 0.004) color += left * airAt(ray, sky ? dots : 4.0 * dots);
-    float blur = max(length(dFdx(way)), length(dFdy(way)));
+    float blur = max(max(length(dFdx(way)), length(dFdy(way))), 1e-7);
     if (sky && fr.space.x > 0.0 && left > 0.004) color += skyAt(way, blur, dots) * (left * fr.space.x);
     return color;
 }

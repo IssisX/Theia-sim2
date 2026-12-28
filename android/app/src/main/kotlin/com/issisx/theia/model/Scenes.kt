@@ -240,8 +240,8 @@ data class Encounter(
 val SCENES = listOf(
     pass("Star torn apart", Leaves.SHREDDED, "Its gas ends up in a ring", 5, Pass(100_000f, BodyType.STAR, 1f, closest = 0.22f, speed = 0.33f)),
     pass("Close shave", Leaves.SHAVED, "Loses 40 % and flies on", 4, Pass(100_000f, BodyType.STAR, 1f, closest = 0.72f, speed = 1f)),
-    pass("Supermassive", Leaves.STREAK, "Our galaxy's own: one streak", 2, Pass(4_300_000f, BodyType.STAR, 1f, closest = 0.5f, speed = 1f)),
-    pass("One gulp", Leaves.GULP, "The hole takes the star whole", 2, Pass(10_000_000f, BodyType.STAR, 1f, closest = 0.3f, speed = 1f)),
+    pass("Supermassive", Leaves.STREAK, "Our galaxy's own: one streak", 3, Pass(4_300_000f, BodyType.STAR, 14f, closest = 0.36f, speed = 1f)),
+    pass("One gulp", Leaves.GULP, "The hole takes the star whole", 1, Pass(10_000_000f, BodyType.STAR, 1f, closest = 0.3f, speed = 1f)),
     pass("Earth torn up", Leaves.PULLED, "Drawn out like dough", 2, Pass((318 / SUN_IN_EARTHS).toFloat(), BodyType.PLANET, 1f, closest = 0.5f, speed = 1f)),
     hit("Suns merge", Leaves.MERGED, "7 % of the gas flies off", 5, Encounter(BodyType.STAR, 1f, 1f, angleDeg = 5f, speed = 1f)),
     hit("Dancing Suns", Leaves.DANCE, "Graze, come back, merge", 7, Encounter(BodyType.STAR, 1f, 1f, angleDeg = 60f, speed = 0.75f)),
