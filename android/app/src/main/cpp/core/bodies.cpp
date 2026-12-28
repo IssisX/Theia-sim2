@@ -7,6 +7,7 @@
 #include "core/materials.h"
 #include "core/units.h"
 #include "shared/gas.h"
+#include "shared/hole.h"
 
 namespace theia {
 namespace {
@@ -309,7 +310,10 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
             continue;
         }
         double e = 0.5 * double(squared(f.vel[i]));
-        for (const Clump& c : out.clumps) e -= c.mass / std::max(length(toDouble(f.pos[i]) - c.pos), std::max(c.radius, 1e-9));
+        for (const Clump& c : out.clumps) {
+            const double r = std::max(length(toDouble(f.pos[i]) - c.pos), std::max(c.kind == ClumpKind::Hole ? 1.01 * c.radius : c.radius, 1e-9));
+            e += c.mass * (c.kind == ClumpKind::Hole ? double(holeDepth(float(c.radius / r))) : -1.0) / r;
+        }
         leaves[i] = e > 0;
         ++(e > 0 ? leaving : loose);
     }
