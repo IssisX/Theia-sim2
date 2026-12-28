@@ -238,7 +238,7 @@ std::vector<uint8_t> seenFromAbove(Rig& r, double hours) {
         e.snap(CameraSnap::Top);
         e.scrubTo(hours);
     });
-    r.frames(120);  // the camera takes its time
+    r.frames(400);  // the camera takes its time, and sharp mountains show the last hundredth of a dot
     return r.engine.readPixels();
 }
 
@@ -441,8 +441,9 @@ TEST("engine/a saved run opens as it was left, whatever the app was doing, and g
         CHECK_NEAR(q.telemetry.maxSpeedKms, l.maxSpeedKms, 0.05);
         const double d1 = meanDifference(seenFromAbove(r, 0.65), middle), d2 = meanDifference(seenFromAbove(r, 0.9), after);
         std::printf("    %s: the pictures differ by %.4f and %.4f of 255 on average\n", where, d1, d2);
-        CHECK_LT(d1, 0.05);
-        CHECK_LT(d2, 0.05);
+        // Two rocks can lie at the same depth in a dot. Another moment differs by more than 1.
+        CHECK_LT(d1, 0.1);
+        CHECK_LT(d2, 0.1);
         r.engine.post([](Engine& e) { e.goLive(); });
         r.frames(3);
         CHECK(r.engine.mode() == RunMode::Paused);
