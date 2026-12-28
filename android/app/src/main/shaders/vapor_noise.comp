@@ -3,7 +3,8 @@
 // three sizes. Green, blue, alpha: round billows, each half as large as the one before.
 #include "render_types.h"
 layout(local_size_x = 64) in;
-layout(std430, set = 1, binding = 2) writeonly buffer OutBlock { uint dots[]; };
+layout(std430, set = 1, binding = 2) buffer OutBlock { uint dots[]; };
+layout(push_constant) uniform Push { uint level; };
 
 uvec3 mixed(uvec3 v) {  // pcg3d, Jarzynski and Olano 2020
     v = v * 1664525u + 1013904223u;
@@ -41,11 +42,27 @@ float billows(vec3 p, int cells, uint seed) {
     return 1.0 - min(sqrt(near), 1.0);
 }
 
+// Where a coarser version begins, each dot of it the average of eight in the one before.
+uint start(uint level) {
+    uint at = 0u;
+    for (uint k = 0u, n = uint(VAPOR_NOISE); k < level; ++k, n >>= 1u) at += n * n * n;
+    return at;
+}
+
 void main() {
-    uint i = gl_GlobalInvocationID.x;
-    const uint N = uint(VAPOR_NOISE);
-    if (i >= N * N * N) return;
-    vec3 p = (vec3(i % N, (i / N) % N, i / (N * N)) + 0.5) / float(N);
+    uint i = gl_GlobalInvocationID.x, n = uint(VAPOR_NOISE) >> level;
+    if (i >= n * n * n) return;
+    uvec3 at = uvec3(i % n, (i / n) % n, i / (n * n));
+    if (level > 0u) {
+        vec4 sum = vec4(0.0);
+        for (uint k = 0u; k < 8u; ++k) {
+            uvec3 q = 2u * at + uvec3(k & 1u, (k >> 1u) & 1u, k >> 2u);
+            sum += unpackUnorm4x8(dots[start(level - 1u) + q.x + 2u * n * (q.y + 2u * n * q.z)]);
+        }
+        dots[start(level) + i] = packUnorm4x8(sum / 8.0);
+        return;
+    }
+    vec3 p = (vec3(at) + 0.5) / float(n);
     float soft = 0.5 + 0.95 * (0.57 * lumps(p, 3, 1u) + 0.29 * lumps(p, 6, 2u) + 0.14 * lumps(p, 12, 3u)) / 0.57;
     dots[i] = packUnorm4x8(vec4(soft, billows(p, 4, 4u), billows(p, 8, 5u), billows(p, 16, 6u)));
 }

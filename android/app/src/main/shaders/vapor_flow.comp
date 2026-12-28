@@ -1,15 +1,13 @@
 #version 460
-// How the cloud moves, in larger cells: all particles of a box and of the wider ones around it. Alpha: how dense.
+// How the cloud moves, in larger cells: all particles of a box and of the wider ones around it, smoothed. Alpha: how dense.
+// And how far the cloud reaches.
 #include "particle.glsl"
 #include "vapor.glsl"
 layout(local_size_x = 64) in;
-layout(std430, set = 1, binding = 0) readonly buffer SumBlock { int sum[]; };
+layout(std430, set = 1, binding = 0) buffer SumBlock { int sum[]; };
 layout(std430, set = 1, binding = 3) writeonly buffer FlowBlock { uvec2 flow_[]; };
 
-vec4 flowAt(int k, ivec3 at) {
-    uint o = 6u + flowIndex(k, clamp(at, ivec3(0), FLOW_BOX - 1)) * VAPOR_FLOW_WORDS;
-    return vec4(sum[o + 1u], sum[o + 2u], sum[o + 3u], sum[o]);
-}
+uint flowWord(int k, ivec3 at) { return 6u + flowIndex(k, clamp(at, ivec3(0), FLOW_BOX - 1)) * VAPOR_FLOW_WORDS; }
 
 void main() {
     uint c = gl_GlobalInvocationID.x;
@@ -17,21 +15,29 @@ void main() {
     ivec3 at = ivec3(c % uint(FLOW_BOX.x), (c / uint(FLOW_BOX.x)) % uint(FLOW_BOX.y), c / uint(FLOW_BOX.x * FLOW_BOX.y));
     int k = at.z / FLOW_BOX.z;
     at.z -= k * FLOW_BOX.z;
-    vec4 all_ = vec4(0.0);
     vec3 d = vec3(at) + 0.5 - 0.5 * vec3(FLOW_BOX);
-    float share = 1.0;
+    if (sum[flowWord(k, at)] > 0) {
+        float side = vaporCell(k) * float(VAPOR_FLOW), more = 0.5 * side + 2.0 * vaporCell(k);
+        ivec3 low = ivec3(floor((d * side - more) * 1024.0)), high = ivec3(ceil((d * side + more) * 1024.0));
+        for (uint j = 0u; j < 3u; ++j) {
+            atomicMin(sum[j], low[j]);
+            atomicMax(sum[3u + j], high[j]);
+        }
+    }
+    vec4 all_ = vec4(0.0);
+    float share = 1.0 / VAPOR_UNIT;
     for (int j = k; j < VAPOR_BOXES; ++j) {
         vec3 there = d + 0.5 * vec3(FLOW_BOX) - 0.5;
-        ivec3 a = ivec3(floor(there + 1e-3));
-        vec3 f = max(there - vec3(a), 0.0);
-        for (int n = 0; n < 8; ++n) {
-            ivec3 e = ivec3(n & 1, (n >> 1) & 1, n >> 2);
-            vec3 g = mix(1.0 - f, f, vec3(e));
-            all_ += flowAt(j, a + e) * (share * g.x * g.y * g.z);
+        ivec3 mid = ivec3(floor(there + 0.5));
+        vec3 w[3];
+        splineShares(there - vec3(mid), w);
+        for (int n = 0; n < 27; ++n) {
+            ivec3 e = ivec3(n % 3, (n / 3) % 3, n / 9);
+            uint o = flowWord(j, mid + e - 1);
+            all_ += vec4(sum[o + 1u], sum[o + 2u], sum[o + 3u], sum[o]) * (share * w[e.x].x * w[e.y].y * w[e.z].z);
         }
         d *= 0.5;
         share *= 0.125;
     }
-    all_ /= VAPOR_UNIT;
     flow_[c] = uvec2(packHalf2x16(all_.xy), packHalf2x16(all_.zw));
 }

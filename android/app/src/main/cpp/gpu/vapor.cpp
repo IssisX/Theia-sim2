@@ -34,15 +34,17 @@ Vapor::Vapor(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSe
     draw_ = device.createGraphics({"fullscreen.vert", "vapor.frag", drawPL_, {picture}, vk::Device::GraphicsDesc::Blend::None});
 
     constexpr VkBufferUsageFlags KEPT = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    sums_ = device.createBuffer(4ull * (VAPOR_HEAD + kAll * VAPOR_WORDS), KEPT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Device);
+    sums_ = device.createBuffer(4ull * (VAPOR_HEAD + kAll), KEPT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Device);
     cloud_ = device.createBuffer(4ull * kAll, KEPT, vk::Memory::Device);
     lit_ = device.createBuffer(8ull * kAll, KEPT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Device);
     moves_ = device.createBuffer(8ull * VAPOR_FLOW_CELLS, KEPT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Device);
     block_ = device.createBlock(VAPOR_SIDE, VAPOR_SIDE, VAPOR_HIGH * VAPOR_BOXES, VK_FORMAT_R16G16B16A16_SFLOAT);
     moving_ = device.createBlock(VAPOR_SIDE / VAPOR_FLOW, VAPOR_SIDE / VAPOR_FLOW, VAPOR_HIGH / VAPOR_FLOW * VAPOR_BOXES, VK_FORMAT_R16G16B16A16_SFLOAT);
-    swirls_ = device.createBlock(VAPOR_NOISE, VAPOR_NOISE, VAPOR_NOISE, VK_FORMAT_R8G8B8A8_UNORM);
+    swirls_ = device.createBlock(VAPOR_NOISE, VAPOR_NOISE, VAPOR_NOISE, VK_FORMAT_R8G8B8A8_UNORM, VAPOR_NOISE_LEVELS);
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    si.maxLod = VK_LOD_CLAMP_NONE;
     vkCreateSampler(device.handle(), &si, nullptr, &around_);
     pool_ = device.createPool(2, 6, 0, 3);
     cells_ = device.allocateSet(pool_, cellsLayout_);
@@ -62,7 +64,12 @@ Vapor::Vapor(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSe
     device.immediate([&](VkCommandBuffer cmd) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, noise);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, workPL_, 1, 1, &cells_, 0, nullptr);
-        vkCmdDispatch(cmd, VAPOR_NOISE * VAPOR_NOISE * VAPOR_NOISE / 64, 1, 1);
+        for (uint32_t k = 0; k < VAPOR_NOISE_LEVELS; ++k) {
+            if (k) vk::computeBarrier(cmd);
+            vkCmdPushConstants(cmd, workPL_, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &k);
+            const uint32_t n = VAPOR_NOISE >> k;
+            vkCmdDispatch(cmd, (n * n * n + 63) / 64, 1, 1);
+        }
         vk::barrier(cmd, CS, VK_ACCESS_2_SHADER_WRITE_BIT, COPY, VK_ACCESS_2_TRANSFER_READ_BIT);
         device.fillBlock(cmd, swirls_, lit_, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
     });

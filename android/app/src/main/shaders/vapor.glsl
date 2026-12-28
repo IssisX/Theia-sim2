@@ -12,6 +12,9 @@ ivec3 vaporAt(uint c) { return ivec3(c % uint(VAPOR_SIDE), (c / uint(VAPOR_SIDE)
 const ivec3 FLOW_BOX = VAPOR_BOX / VAPOR_FLOW;
 uint flowIndex(int k, ivec3 at) { return uint(at.x + FLOW_BOX.x * (at.y + FLOW_BOX.y * (at.z + FLOW_BOX.z * k))); }
 
+// How a smooth spot is shared out among three cells in a row, `f` cells off the middle one.
+void splineShares(vec3 f, out vec3 w[3]) { w = vec3[3](0.5 * (0.5 - f) * (0.5 - f), 0.75 - f * f, 0.5 * (0.5 + f) * (0.5 + f)); }
+
 // The finest box that a point lies in, `margin` cells from its walls.
 int vaporBox(vec3 d, float margin) {
     vec3 far = abs(d) / (VAPOR_CELL * (0.5 * vec3(VAPOR_BOX) - margin));

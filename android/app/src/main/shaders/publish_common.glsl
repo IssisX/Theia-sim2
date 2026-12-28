@@ -57,18 +57,24 @@ void probeGround(vec3 d, vec3 dv, float rho) {
     atomicAdd(groundBin[o + 4u], v.z);
 }
 
-// Adds what a particle gives off to the cell it is in, unless it is covered by others.
-void shine(vec3 d, Look l, float shown) {
+// Adds what a particle gives off to the cell it is in, unless it is covered by others. `vapor`: how much of it is cloud.
+void shine(vec3 d, Look l, float shown, float vapor) {
     vec3 at = d / LAMP_CELL + 0.5 * float(LAMP_CELLS);
     if (any(lessThan(at, vec3(0.0))) || any(greaterThanEqual(at, vec3(float(LAMP_CELLS))))) return;
     float r = ballRadius(l.rho, l.iron);
-    vec3 c = grounded() ? thermalGlow(l).rgb : vec3(0.0);  // from afar only a shock outshines the sun
+    vec3 c = grounded() ? thermalGlow(l).rgb * (1.0 - vapor) : vec3(0.0);  // from afar only a shock and the cloud outshine the sun
     c /= 1.0 + 0.25 * max(c.r, max(c.g, c.b));  // as the balls are drawn
     if (fr.shock.x > 0.0 || l.rain) {
         vec3 s = shockGlow(l);
         c += s * (3.0 / (1.0 + 0.25 * max(s.r, max(s.g, s.b))));
     }
-    c *= shown * r * r;
+    c *= shown;
+    if (vapor > 0.0) {  // the outside of the cloud, as far as it is dense enough to shine
+        l.tempK = vaporSeen(l.rho, l.tempK);
+        l.iron = false;
+        c += thermalGlow(l).rgb * (vapor * 0.3 * smoothstep(0.12, 0.32, l.surface) * (1.0 - exp(-2.0 * r * fr.vapor.y * l.rho)));
+    }
+    c *= r * r;
     float w = (c.r + c.g + c.b) * LAMP_UNIT;
     if (w < 1.0) return;
     ivec3 cell = ivec3(at);
@@ -174,12 +180,12 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
         depthIndex[i] = i;
     }
     if (fr.ground.w > 0.0) probeGround(d, dv, rho);
-    if (fr.lamps.x > 0.0 && (grounded() || shown != 0u)) {
+    if (fr.lamps.x > 0.0 && (grounded() || shown != 0u || vapor > 0.0)) {
         Look l = unpackLook(outp[i]);
         // In a body only the skin shines outward. A single drop shows its whole face.
         float shown = mix(1.0, 0.3 * smoothstep(0.12, 0.32, l.surface), condensedShare(l.rho));
         if (landing) shown = 1.0;
-        if (shown > 0.0 && !gone) shine(landing ? d * (1.0 + 0.12 / r) : d, l, shown);  // a fireball stands above the ground
+        if (shown > 0.0 && !gone) shine(landing ? d * (1.0 + 0.12 / r) : d, l, shown, vapor);  // a fireball stands above the ground
         if (grounded()) listShadow(i, d, rho, l.surface, normal, l.iron);
     }
 }

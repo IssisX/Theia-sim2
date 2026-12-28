@@ -14,9 +14,9 @@ void main() {
     if (c >= VAPOR_CELLS) return;
     int k = int(box);
     ivec3 at = vaporAt(c);
-    uint i = vaporIndex(k, at), o = VAPOR_HEAD + i * VAPOR_WORDS;
+    uint i = vaporIndex(k, at), own = uint(sum[VAPOR_HEAD + i]);
     float side = vaporCell(k);
-    vec2 all_ = vec2(sum[o], sum[o + 1u]) * (fr.vapor.y * fr.replay.z / (side * side * side * VAPOR_UNIT));
+    vec2 all_ = vec2(own & 0xFFFFu, float(own >> 16) * (VAPOR_HOTTEST / 1000.0)) * (fr.vapor.y * fr.replay.z / (side * side * side * VAPOR_UNIT));
     if (k < VAPOR_BOXES - 1) {
         vec3 there = (vec3(at) + 0.5 - 0.5 * vec3(VAPOR_BOX)) * 0.5 + 0.5 * vec3(VAPOR_BOX) - 0.5;
         ivec3 a = ivec3(floor(there));

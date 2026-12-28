@@ -66,14 +66,15 @@ namespace theia::gpu {
 #define VAPOR_SIDE 64            // cells in the plane of the orbits
 #define VAPOR_HIGH 40            // and across it
 #define VAPOR_CELL 0.083f        // of the finest box, in Earth radii
-#define VAPOR_WORDS 2u           // how dense it is, and that times how hot
 #define VAPOR_FLOW 4             // cells along each side of a larger one, for how the cloud moves there
-#define VAPOR_FLOW_WORDS 4u      // how dense it is, and that times its speed
+#define VAPOR_FLOW_WORDS 4u      // how much of the cloud is in there, and that times its speed
 #define VAPOR_FLOW_CELLS (VAPOR_BOXES * (VAPOR_SIDE / VAPOR_FLOW) * (VAPOR_SIDE / VAPOR_FLOW) * (VAPOR_HIGH / VAPOR_FLOW))
 #define VAPOR_HEAD (6u + VAPOR_FLOW_CELLS * VAPOR_FLOW_WORDS)  // words before the cells: how far the cloud reaches, both
                                  // ways along each axis, then the larger cells
 #define VAPOR_NOISE 64           // dots along each side of a block of swirls
-#define VAPOR_UNIT 65536.0f      // units per particle
+#define VAPOR_NOISE_LEVELS 5     // that and coarser ones
+#define VAPOR_UNIT 512.0f        // units per particle. In the lower half of a cell's word: how dense it is. In the upper: that
+#define VAPOR_HOTTEST 6144.0f    // times how hot, as a share of this many Kelvin. Hotter gas hides behind its cloud tops
 #define VAPOR_LIST 10u           // which of the lists in publish_common.glsl names its particles
 #define VAPOR_ARGS 45u           // where the size of the work stands behind the draw commands, then how many there are
 

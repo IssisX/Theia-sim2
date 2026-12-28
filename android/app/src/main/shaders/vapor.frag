@@ -16,18 +16,22 @@ const int STEPS = 64;
 const float SUNLIT = 0.10;  // of the light that falls on it, the cloud gives back
 
 // Swirls go with the gas: around Earth's axis, and away from Earth or toward it. Where it turns faster inside than outside
-// they are drawn out into streaks. Before that goes too far others take over. 0 to 1, a half on average.
-float swirl(vec3 p, vec3 v) {
+// they are drawn out into streaks. Before that goes too far others take over. x: 0 to 1, a half on average, y: how much of
+// them is left, because they are as coarse as the steps are long. `before`: where the last step looked.
+vec2 swirl(vec3 p, vec3 v, float way, inout vec3 before[2]) {
     float turn = (p.x * v.y - p.y * v.x) / (dot(p.xy, p.xy) + 0.02);
-    float grow = (dot(v, p)) / (dot(p, p) + 0.02);
-    float sum = 0.0;
+    float grow = dot(v, p) / (dot(p, p) + 0.02);
+    vec2 sum = vec2(0.0);
     for (int j = 0; j < 2; ++j) {
         float a = -turn * fr.swirl[j].x, s = sin(a), c = cos(a);
-        vec3 q = vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z) * exp(-grow * fr.swirl[j].x);
-        vec4 n = textureLod(swirlTex, q * fr.swirl[j].z + fr.swirl[j].w * vec3(1.0, 3.7, 7.3), 0.0);
-        sum += dot(n, vec4(0.55, 0.25, 0.13, 0.07)) * fr.swirl[j].y;
+        vec3 q = vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z) * (exp(-grow * fr.swirl[j].x) * fr.swirl[j].z);
+        float far = before[j].x > 1e5 ? way * fr.swirl[j].z : length(q - before[j]);
+        before[j] = q;
+        float level = log2(max(far * 0.5 * float(VAPOR_NOISE), 1.0));
+        vec4 n = textureLod(swirlTex, q + fr.swirl[j].w * vec3(1.0, 3.7, 7.3), level);
+        sum += vec2(dot(n, vec4(0.55, 0.25, 0.13, 0.07)), 1.0 / (1.0 + 0.7 * level)) * fr.swirl[j].y;
     }
-    return 0.5 + (sum - 0.48) * 2.2 / length(vec2(fr.swirl[0].y, fr.swirl[1].y));
+    return vec2(clamp(0.5 + (sum.x - 0.48) * 2.2 / length(vec2(fr.swirl[0].y, fr.swirl[1].y)), 0.0, 1.0), sum.y);
 }
 
 void main() {
@@ -57,7 +61,7 @@ void main() {
     float stride = max(0.8, cells / float(STEPS - 2));
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float t = from + jitter * 0.04 * stride, open_ = 1.0;
-    vec3 light = vec3(0.0);
+    vec3 light = vec3(0.0), before[2] = vec3[2](vec3(1e6), vec3(1e6));
     for (int i = 0; i < STEPS && t < until && open_ > 0.01; ++i) {
         vec3 p = o + ray * t;
         int k = min(vaporBox(p, 1.0), VAPOR_BOXES - 1);
@@ -67,14 +71,17 @@ void main() {
         vec3 in_ = clamp(at, vec3(0.5), vec3(VAPOR_BOX) - 0.5);
         vec4 c = textureLod(cloudTex, vec3(in_.xy, in_.z + float(VAPOR_HIGH * k)) / vec3(VAPOR_BOX.xy, VAPOR_HIGH * VAPOR_BOXES), 0.0);
         t += way;
-        if (c.a < 1e-4) continue;
+        if (c.a < 1e-4) {
+            before[0].x = before[1].x = 1e6;
+            continue;
+        }
         in_ = clamp(at / float(VAPOR_FLOW), vec3(0.5), vec3(FLOW_BOX) - 0.5);
         vec4 v = textureLod(flowTex, vec3(in_.xy, in_.z + float(FLOW_BOX.z * k)) / vec3(FLOW_BOX.xy, FLOW_BOX.z * VAPOR_BOXES), 0.0);
-        float s = clamp(swirl(p, v.xyz / max(v.w, 1e-6)), 0.0, 1.0);
+        vec2 s = swirl(p, v.xyz / max(v.w, 1e-6), way, before);
         float heat = c.r / c.a, sun = c.g / c.a;
         // Thin places tear into wisps. Where the cloud is dense it is also cooler, and in the gaps it shines from below.
-        float dense = max(c.a * (0.35 + 1.3 * s) - 0.9 * (1.0 - s), 0.0);
-        heat *= 1.0 + 0.9 * (0.5 - s);
+        float dense = max(c.a * (0.35 + 1.3 * s.x) - 0.9 * s.y * (1.0 - s.x), 0.0);
+        heat *= 1.0 + 0.9 * (0.5 - s.x);
         vec4 glow = sampleRamp(RAMP_BLACKBODY, heat * 1000.0 / RAMP_MAX_KELVIN);
         vec3 shine = glow.rgb * (glow.w / (1.0 + 0.25 * glow.w));
         shine += sun * SUNLIT / (1.0 + 6.0 * glow.w) * vec3(1.0, 0.93, 0.86);  // next to a glow of its own the sun does not count

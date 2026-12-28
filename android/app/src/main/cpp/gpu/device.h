@@ -91,7 +91,7 @@ public:
     void fillBox(VkCommandBuffer cmd, const Image& box, const Buffer& from, VkPipelineStageFlags2 readers);
     // A block of dots, to be filled from a buffer again and again. `readers` have looked at the
     // last filling and will look at this one.
-    Image createBlock(uint32_t w, uint32_t h, uint32_t d, VkFormat format);
+    Image createBlock(uint32_t w, uint32_t h, uint32_t d, VkFormat format, uint32_t levels = 1);
     void fillBlock(VkCommandBuffer cmd, const Image& block, const Buffer& from, VkPipelineStageFlags2 readers);
     void destroy(Image& i);
 

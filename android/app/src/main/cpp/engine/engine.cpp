@@ -1430,10 +1430,12 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sun = {sun.from.x, sun.from.y, sun.from.z, 1.0f};
     u.sunRight = {sun.right.x, sun.right.y, sun.right.z, 0};
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
-    const bool flares = shocks || u.rain.x > 0;
-    if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     // Data views color every single particle.
-    if (vapor_ && mode_ != RunMode::Staged && viewMode_ == VIEW_THERMAL && u.quality.y < 1) {
+    const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
+    const bool clouds = vapor_ && !untouched && viewMode_ == VIEW_THERMAL && u.quality.y < 1;
+    const bool flares = shocks || u.rain.x > 0 || clouds;
+    if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
+    if (clouds) {
         u.vapor = {1.0f, kVaporDense, kVaporDust, 0.0f};
         swirls(shownTime(), u.swirl);
     }
