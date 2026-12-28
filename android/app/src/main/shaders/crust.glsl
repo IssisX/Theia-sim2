@@ -11,44 +11,36 @@ layout(set = 1, binding = 2) uniform samplerCube theiaPaint;
 layout(set = 1, binding = 3) uniform samplerCube theiaSlopes;
 layout(set = 2, binding = 0) uniform sampler2D coreTex;       // the iron core, drawn before the rock
 layout(set = 2, binding = 1) uniform sampler2D coreDepthTex;
+layout(depth_less) out float gl_FragDepth;                    // the ground is never nearer than the frame that is drawn
 
 bool theia, iron;
 float edge;    // radius of the layer
-float ball;    // of the ball that the ground lies on, and where its center is
-vec3 middle;
+vec3 middle;   // of the ball that the ground lies on
 float amp;     // how high the ground goes, for a height of 1
 float torn;    // how far cracks have opened, 0 to 1
-float knobs;   // how far a lump is from round, and how it lies: a unit quaternion
-vec4 tumble;
 
 vec4 paintAt(vec3 q, float lod) { return theia ? textureLod(theiaPaint, q, lod) : textureLod(earthPaint, q, lod); }
 vec4 slopesAt(vec3 q, float lod) { return theia ? textureLod(theiaSlopes, q, lod) : textureLod(earthSlopes, q, lod); }
-// A lump has plates, cracks and knobs all around, as a small world of its own, each another side up.
-vec3 tumbled(vec3 v, float to) { return v + 2.0 * cross(tumble.xyz, cross(tumble.xyz, v) + to * tumble.w * v); }
 
 // How open a crack is that a blow has opened, from the middle of where it could crack next.
-float crackAt(float next) { return smoothstep(1.02 - 0.95 * torn, 1.14 - 0.72 * torn, next); }
+float crackAt(float next) { return smoothstep(1.02 - 0.72 * torn, 1.14 - 0.50 * torn, next); }
+const float CRACK_DEPTH = 0.016;
 // How far from the center of the ball the ground is, below or above a point.
-float groundAt(vec3 r, vec2 lod) {
-    float g = ball;
-    if (amp > 0.0) {
-        vec4 map = paintAt(middle + r, lod.x);
-        g += amp * (mix(RELIEF_LOW, RELIEF_HIGH, map.b) - 0.016 * crackAt(map.a));
-    }
-    if (knobs > 0.0) g += knobs * (paintAt(tumbled(r, 1.0), lod.y).b - 0.8);
-    return g;
+float groundAt(vec3 r, float lod) {
+    vec4 map = paintAt(middle + r, lod);
+    return edge + amp * (mix(RELIEF_LOW, RELIEF_HIGH, map.b) - CRACK_DEPTH * crackAt(map.a));
 }
 
 // Which level of the maps fits the size of a pixel there.
-vec2 levelOf(vec3 r) {
+float levelOf(vec3 r) {
     vec3 across = fwidth(r);
     float size = float(textureSize(earthPaint, 0).x) * (theia ? 0.5 : 1.0);
-    return max(log2(max(across.x, max(across.y, across.z)) * size / 1.5708) - 0.5 - log2(vec2(edge, ball)), 0.0);
+    return max(log2(max(max(across.x, max(across.y, across.z)) * size / (1.5708 * edge), 1e-6)) - 0.5, 0.0);
 }
 
 // Follows the ray `eye + t way` from `t` down to the ground. `past`: how close it comes to the center, squared, at `along`.
-bool findGround(vec3 eye, vec3 way, float along, float past, float outer, vec2 lod, inout float t) {
-    float a = dot(way, way), inner = ball + amp * (RELIEF_LOW - 0.016 * torn) - 0.7 * knobs, dip = inner * inner - past;
+bool findGround(vec3 eye, vec3 way, float along, float past, float outer, float lod, inout float t) {
+    float a = dot(way, way), inner = edge + amp * (RELIEF_LOW - CRACK_DEPTH * torn), dip = inner * inner - past;
     float half_ = sqrt(max(outer * outer - past, 0.0) / a), end = dip > 0.0 ? along - sqrt(dip / a) : along + half_;
     float was = 0.0, from = t;
     int steps = int(mix(24.0, 7.0, clamp(sqrt(max(outer * outer - past, 0.0)) / outer * 1.4, 0.0, 1.0)));
@@ -70,7 +62,7 @@ bool findGround(vec3 eye, vec3 way, float along, float past, float outer, vec2 l
 }
 
 // Share of the sun that mountains leave for a point on the ground. `way`: to the sun, 1 long.
-float openTo(vec3 way, vec3 r, float outer, vec2 lod) {
+float openTo(vec3 way, vec3 r, float outer, float lod) {
     float far = min((outer - length(r)) / max(dot(r, way) / length(r), 0.02), 0.30 * edge), open_ = 1.0;
     const int LOOKS = 7;
     for (int k = 1; k <= LOOKS; ++k) {
@@ -81,22 +73,22 @@ float openTo(vec3 way, vec3 r, float outer, vec2 lod) {
     return smoothstep(0.0, 1.0, open_);
 }
 
-// What the ground glows with and how much light it gives back, in thermal view. `melted`: how far it is from having a
-// crust at all, `inside`: Kelvin of what has none.
-void groundLook(vec4 map, float hue, float fire, float kelvin, float melted, float inside, vec3 molten, out vec3 rock, out vec3 glow) {
+// What the ground glows with and how much light it gives back, in thermal view. `fire`: lava around, `melted`: how far
+// it is from having a crust at all.
+void groundLook(vec4 map, float hue, float fire, float kelvin, float melted, out vec3 rock, out vec3 glow) {
     float heat = map.g * map.g, lava = smoothstep(0.42, 0.56, heat), cracked = crackAt(map.a) * (1.0 - lava);
-    heat = max(heat, 0.92 * cracked);
+    heat = max(heat, cracked * (0.30 + 0.62 * map.a * map.a));
     // Under the crust it is as hot as the simulation says. On top it has cooled. Lava has a skin of its own that tears
     // along the middle of a flow and between the plates that drift on a lake.
     float fresh = smoothstep(0.5, 1.0, heat), open_ = mix(1.0, max(map.a, 0.9 * fresh * fresh), lava);
     float deep = mix(560.0, kelvin * mix(0.85, 1.55, fresh * open_), smoothstep(0.0, 0.55, heat));
-    vec4 g = sampleRamp(RAMP_BLACKBODY, mix(deep, inside, melted) / RAMP_MAX_KELVIN);
+    vec4 g = sampleRamp(RAMP_BLACKBODY, mix(deep, kelvin * (0.90 + 0.20 * map.r), melted) / RAMP_MAX_KELVIN);
     glow = g.rgb * g.w * mix(smoothstep(0.05, 0.55, heat) * mix(0.22, 1.0, open_) * mix(0.7, 2.6, fresh), 1.0, melted);
     rock = theia ? mix(vec3(0.055, 0.030, 0.020), vec3(0.34, 0.20, 0.115), map.r) : mix(vec3(0.030, 0.027, 0.027), vec3(0.27, 0.225, 0.185), map.r);
     rock *= mix(vec3(0.86, 0.98, 1.12), vec3(1.18, 0.98, 0.80), hue);
-    rock = mix(rock, molten, melted);
+    rock = mix(rock, vec3(0.105, 0.075, 0.058) * (0.5 + 1.1 * map.r), melted);
     // Lava lights up the walls that it runs between.
-    glow += rock * vec3(1.0, 0.30, 0.06) * (6.0 * fire * fire * (1.0 - melted));
+    glow += rock * vec3(1.0, 0.30, 0.06) * (4.0 * fire * fire * (1.0 - melted));
 }
 
 // The core shines through the rock in front of it. `closed`: how much rock of a whole planet lets through, by its look.
@@ -111,4 +103,26 @@ vec3 overCore(vec3 c, vec4 map, float loose, float depth) {
         through = mix(closed, through, loose);
     }
     return mix(c, texelFetch(coreTex, ivec2(gl_FragCoord.xy), 0).rgb, fr.quality.w * through);
+}
+
+// All of it in its light. `here`: the place, `n`: which way it leans, `flat_`: without mountains, `open_`: share of the sun
+// that they leave, `own`: Kelvin and that as a share of what it was at home, or the paint of a data view, `below`: how far
+// it is under the crust, `shine`: light of a shock in it, `lamps`: of hot matter around.
+vec3 groundLight(uint who, vec3 here, vec3 ray, vec3 n, vec3 flat_, vec4 map, vec4 around, float hue, float open_, vec4 own, float below, vec3 shine, vec3 lamps) {
+    float up = dot(flat_, fr.sun.xyz), day = max(dot(n, fr.sun.xyz), 0.0) * smoothstep(-0.08, 0.10, up) * open_;
+    float sunk = max(around.b - map.b, 0.0) * (RELIEF_HIGH - RELIEF_LOW), sky = iron ? 1.0 : 1.0 / (1.0 + 90.0 * sunk);
+    if (fr.mode.x != VIEW_THERMAL)
+        return overCore(own.rgb * (0.34 + 0.72 * day) * (0.75 + 0.5 * map.r) * mix(1.0, sky, 0.6), map, 1.0, gl_FragDepth);
+    vec3 sun = vec3(fr.light.x * day);
+    if ((fr.mode.y & LOOK_SUN) != 0u && day > 0.0) sun *= otherShade(who, here) * sunThrough(who, up);
+    float melted = max(below, smoothstep(2300.0, 3800.0, own.x));
+    vec3 rock = vec3(0.050, 0.075, 0.090), glow;
+    if (iron) {
+        vec4 g = sampleRamp(RAMP_IRON, own.x / RAMP_MAX_KELVIN);
+        glow = g.rgb * g.w;
+    } else groundLook(map, hue, around.g, own.x, melted, rock, glow);
+    glow += shine;
+    glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));
+    if (iron) glow *= 0.10 + 1.25 * pow(max(-dot(n, ray), 0.0), 2.6);
+    return overCore(glow + rock * (fr.light.y * sky + sun + lamps), map, melted, gl_FragDepth);
 }

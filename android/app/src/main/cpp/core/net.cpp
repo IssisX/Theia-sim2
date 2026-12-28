@@ -120,7 +120,8 @@ void spanNet(Net& net, int part, std::span<const Vec3f> outer, uint32_t first) {
             const Vec3f to = wayTo(o) - way;
             around[found++] = {std::atan2(dot(to, up), dot(to, side)), slot(o.x, o.y, o.z)};
         }
-        std::sort(around, around + found, [](const Around& a, const Around& b) { return a.angle < b.angle; });
+        for (int a = 1; a < found; ++a)
+            for (int b = a; b > 0 && around[b].angle < around[b - 1].angle; --b) std::swap(around[b], around[b - 1]);
         for (int k = found; k < 4; ++k) around[k] = around[0];
         for (const Around& a : around) net.knots.push_back(a.knot);
 

@@ -16,7 +16,8 @@ constexpr uint32_t kLampCells = LAMP_CELLS * LAMP_CELLS * LAMP_CELLS;
 constexpr VkFormat kLdr = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr float kSoftScale = 0.5f;  // the glow is blurry by nature and gains nothing from more pixels
 constexpr uint32_t kImages = 13;  // that a pass which reads the picture can see
-constexpr uint32_t kLists = 7;  // of balls to draw, see publish_common.glsl. The last two: rock and iron that the net does not show
+constexpr uint32_t kLists = 9;  // of balls to draw, see publish_common.glsl. The last four: rock and iron that the net does
+                                // not show, pieces of crust and then what is loose
 constexpr uint32_t kKnots = FITS * (6 * NET_CELLS * NET_CELLS + 2), kCorners = FITS * 36 * NET_CELLS * NET_CELLS;
 constexpr uint32_t kTorusVertices = 160 * 14 * 6;
 constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -101,6 +102,9 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     vk::Device::GraphicsDesc tile{"tile.vert", "tile.frag", tilePL_, {ballFormat_}, Blend::None};
     tile.depthFormat = kBallDepth;
     tile_ = device.createGraphics(tile);
+    vk::Device::GraphicsDesc shard{"shard.vert", "shard.frag", tilePL_, {ballFormat_}, Blend::None};
+    shard.depthFormat = kBallDepth;
+    shard_ = device.createGraphics(shard);
     vk::Device::GraphicsDesc net{"net.vert", "net.frag", tilePL_, {ballFormat_}, Blend::None};
     net.depthFormat = kBallDepth;
     net.frontOnly = true;
@@ -108,9 +112,11 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     ball.colorFormats.push_back(ballFormat_);
     tile.colorFormats.push_back(ballFormat_);
     net.colorFormats.push_back(ballFormat_);
+    shard.colorFormats.push_back(ballFormat_);
     ballGlowing_ = device.createGraphics(ball);
     tileGlowing_ = device.createGraphics(tile);
     netGlowing_ = device.createGraphics(net);
+    shardGlowing_ = device.createGraphics(shard);
     skinAcross_ = device.createGraphics({"fullscreen.vert", "skin_across.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     skinDown_ = device.createGraphics({"fullscreen.vert", "skin_down.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     splat_ = device.createGraphics({"splat.vert", "splat.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied});
@@ -206,7 +212,7 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -588,10 +594,18 @@ void Renderer::drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool par
                 vkCmdDrawIndexed(cmd, 36 * net.w * net.w, 1, net.z, int32_t(net.x), part);
             }
         }
-        vkCmdBindPipeline(cmd, GFX, tiled_ ? (liquid_ ? tileGlowing_ : tile_) : liquid_ ? ballGlowing_ : ball_);
-        vkCmdBindIndexBuffer(cmd, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
         constexpr uint32_t kStride = sizeof(VkDrawIndexedIndirectCommand);
-        vkCmdDrawIndexedIndirect(cmd, drawArgs_.handle, VkDeviceSize(tiled_ ? 5 + layer : layer) * kStride, 1, kStride);
+        const auto draw = [&](VkPipeline pipeline, int list) {
+            vkCmdBindPipeline(cmd, GFX, pipeline);
+            vkCmdDrawIndexedIndirect(cmd, drawArgs_.handle, VkDeviceSize(list) * kStride, 1, kStride);
+        };
+        vkCmdBindIndexBuffer(cmd, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
+        if (tiled_) {
+            draw(liquid_ ? tileGlowing_ : tile_, 5 + layer);
+            draw(liquid_ ? shardGlowing_ : shard_, 7 + layer);
+        } else {
+            draw(liquid_ ? ballGlowing_ : ball_, layer);
+        }
     }
     vkCmdEndRendering(cmd);
     toSampled(cmd, color);

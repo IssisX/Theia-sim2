@@ -2,8 +2,8 @@
 #pragma once
 #include <vector>
 
-#include "core/orbit.h"
 #include "core/net.h"
+#include "core/orbit.h"
 #include "core/planet.h"
 
 namespace theia {

@@ -26,6 +26,6 @@ float otherShade(uint who, vec3 p) {
     vec3 from = turnedBack(f, p - fit[f].xyz) / size, way = turnedBack(f, fr.sun.xyz) / size;
     float w = length(way), along = -dot(from, way) / w;
     if (along <= 0.0) return 1.0;
-    float past = length(from + way * (along / w)), soft_ = 0.02 + 0.03 * along;
-    return 1.0 - there * (1.0 - smoothstep(1.0 - soft_, 1.0 + soft_, past));
+    float past = length(from + way * (along / w)), soft_ = min(0.04 + 0.05 * along, 0.4);
+    return 1.0 - 0.94 * there * (1.0 - smoothstep(1.0 - soft_, 1.0 + soft_, past));
 }
