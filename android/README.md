@@ -77,6 +77,17 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   steps on, so it can be switched in the middle of a run. Every recorded moment notes which engines the run had until then,
   so a saved run and the comparison tell whether it was on, off or on for a part. The night lab always runs without it, so
   that one map compares like with like.
+- **Real rock:** a box to tick on the start page, off at first. The usual rock and iron are formulas that know no latent heat:
+  they warm up evenly, and whether something is molten or vapor is read off the temperature. Real rock comes from measured
+  tables instead. Melting takes up 1.04 MJ/kg at 2155 K and boiling much more, both depend on the pressure, liquid and vapor
+  mix in one particle, and vapor that cools condenses again, loses its pressure and falls back. The mantle is forsterite
+  (Stewart et al. 2019, doi:10.5281/zenodo.3478631), the core an iron alloy as light as Earth's (Fe85Si15, Stewart 2020,
+  doi:10.5281/zenodo.3866550), both equations of state of the ANEOS kind that were fitted to experiments. `tools/make_rock.py`
+  samples them down to 199 densities by 136 energies, 0.4 MB, which every step reads instead of the formula. Planets are
+  built from the same tables, so it counts from the start of a run and stays as it was then. Hot rock shines no brighter than
+  the tops of its clouds, at 2300 K: without that all vapor would be gone within minutes. Angle and speed that leave a moon
+  are not quite the same as with the simple rock, so the start page has other marks and other words for it. The night lab
+  always runs with the simple one.
 - **Shock inside:** lets the fronts shine through the rock on their way through mantles and cores and out at the far side.
   Best together with "Cut open". The Look page has a box to tick for each of these, for sound and for vibration.
 - **Sound and vibration:** the app makes the sound itself from what the solver measures, nothing of it is recorded. A hit
