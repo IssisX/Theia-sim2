@@ -41,11 +41,12 @@ float boiling(vec3 p, float size, float often) {
 }
 
 // Swirls and threads of gas that is stirred up. However far it has been drawn out, they are about as large in the picture,
-// and more of them show up from nearby. Means are taken off.
-vec4 swirlsAt(vec3 home, float size) {
-    float level = log2(clamp(5.0 / (size * fr.output_.y), 0.5, 32.0)), low = floor(level), next = level - low;
+// and more of them show up from nearby. Means are taken off. `even`: 1 where it is drawn out the same both ways. Where it is
+// drawn out far one way only, all that would be left of them are hairs. `many`: how many there are from top to bottom.
+vec4 swirlsAt(vec3 home, float size, float even, float many) {
+    float level = log2(clamp(many / (size * fr.output_.y), 0.25, 32.0)), low = floor(level), next = level - low;
     vec4 a = grain(home + 0.37 * low, size, exp2(low)), b = grain(home + 0.37 * (low + 1.0), size, 2.0 * exp2(low));
-    return (mix(a, b, next) - vec4(GRAIN_MEAN, 0.42, 0.5, 0.5)) / sqrt(next * next + (1.0 - next) * (1.0 - next));
+    return (mix(a, b, next) - vec4(GRAIN_MEAN, 0.42, 0.5, 0.5)) * (mix(0.25, 1.0, smoothstep(0.05, 0.45, even)) / sqrt(next * next + (1.0 - next) * (1.0 - next)));
 }
 
 // How much brighter or darker than the rest the gas is there: 1 on average. `calm`: 1 as long as it lies where it belongs in
@@ -73,12 +74,12 @@ float surfaceAt(vec3 home, float size, vec4 swirls, float calm) {
 // Thin gas: threads that are drawn out with it. `share`: how opaque it is, which they change as well.
 float strandsAt(vec4 swirls, float calm, inout float share) {
     // Where next to nothing is there, single particles would show.
-    float net = (0.8 * swirls.g + 0.5 * swirls.b) * smoothstep(0.03, 0.30, share) * (1.0 - 0.8 * calm);
+    float net = (0.45 * swirls.g + 0.90 * swirls.b) * smoothstep(0.03, 0.30, share) * (1.0 - 0.8 * calm);
     share = clamp(share * (1.0 + 2.0 * net * (1.0 - share)), 0.0, 1.0);
     return max(1.0 + 1.7 * net, 0.05);
 }
 // Darker is cooler, and so redder. `hot`: 0 like the Sun, 1 so hot that it stays almost white.
-vec3 tinted(float bright, float hot) { return pow(vec3(bright), mix(vec3(0.75, 1.20, 1.85), vec3(0.30, 0.62, 0.92), hot)); }
+vec3 tinted(float bright, float hot) { return pow(vec3(bright), mix(vec3(0.75, 1.20, 1.85), vec3(0.45, 1.00, 1.50), hot)); }
 
 // Stars as star_fit.comp has found them, STAR_VECS each: the middle and how whole it is. The way back to where matter was at
 // first, a row each, with how much shorter that makes things, how far in front of the eye it is, and how much a black hole

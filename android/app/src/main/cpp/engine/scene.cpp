@@ -338,8 +338,9 @@ void trails(DrawList& d, const ScenePaint& p) {
                 const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
                 // Newest end is widest and brightest.
                 const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
-                if (f1 > 0) {
-                    const bool inside = length(from - path.back().pos) < 2 * b.radius;  // there the body hides it for good
+                const bool hole = b.kind == ClumpKind::Hole;
+                const bool inside = length(from - path.back().pos) < (hole ? 1 : 2) * b.radius;  // there the body hides it for good
+                if (f1 > 0 && !(hole && inside)) {
                     d.line(from0 + from, from0 + to, c.withAlpha(0.55f * f0 * f0), c.withAlpha(0.55f * f1 * f1),
                            {0.6f + 2.6f * f0, 0.0f, inside ? 1.0f : 0.8f}, goesOn);
                     goesOn = true;

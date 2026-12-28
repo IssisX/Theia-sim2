@@ -15,11 +15,12 @@ layout(set = 1, binding = 6) uniform sampler3D grainTex;   // see space_grain.co
 #include "star.glsl"
 #include "disc.glsl"
 
-// How gas looks that came from `home`, by how opaque it is. `size`: how far apart two dots of the picture are there. `calm`:
+// How gas looks that came from `home`, by how opaque it is. `size`: how far apart two dots of the picture are there, and how
+// even that is. `calm`:
 // how far a star that is whole reaches over the dot, `disc`: how much of the dot its disc takes up, and `facing`: how
 // squarely that is looked at. `belongs`: which matter of that star should be there.
-vec4 gasAt(vec4 g, vec3 home, float size, float calm, float disc, float facing, vec3 belongs) {
-    if (g.a < 0.02 || fr.mode.x != VIEW_THERMAL) return g;
+vec4 gasAt(vec4 g, vec3 home, vec2 size, float calm, float disc, float facing, vec3 belongs) {
+    if (g.a < 0.002 || fr.mode.x != VIEW_THERMAL) return g;
     // Where another star has struck, or has come between, it looks like stirred gas, while the rest of the star is still whole.
     calm *= 1.0 - smoothstep(0.28, 0.50, length(home - belongs));
     // Where there is enough of it gas looks as if it had a surface. That of a star ends in a sharp rim, and the few particles
@@ -31,8 +32,11 @@ vec4 gasAt(vec4 g, vec3 home, float size, float calm, float disc, float facing, 
     color *= mix(vec3(1.0), vec3(0.8, 0.45, 0.25), calm * (1.0 - solid));
     vec3 rim = vec3(0.50, 0.30, 0.16);
     color *= mix(vec3(1.0), rim + (1.0 - rim) * sqrt(facing), calm * disc);
-    vec4 swirls = swirlsAt(home, size);
-    color *= mix(tinted(strandsAt(swirls, calm, thin), hot), tinted(surfaceAt(home, size, swirls, calm), hot), solid);
+    // At the edge of stirred gas one looks into less of it, and so into cooler gas that lies higher: flames.
+    vec3 flames = mix(vec3(0.85, 0.20, 0.15), vec3(1.0, 0.46, 0.17), smoothstep(0.02, 0.45, thick));
+    color *= mix(mix(flames, vec3(1.0), smoothstep(0.1, 2.6, thick)), vec3(1.0), calm);
+    vec4 swirls = swirlsAt(home, size.x, size.y, mix(2.2, 5.0, solid));
+    color *= mix(tinted(strandsAt(swirls, calm, thin), hot), tinted(surfaceAt(home, size.x, swirls, calm), hot), solid);
     float share = mix(thin, 1.0, solid);
     return vec4(color * share, share);
 }
@@ -54,7 +58,9 @@ vec3 lightAt(vec2 uv, bool sky) {
     vec4 g = textureLod(gasTex, uv, 0.0);
     float z = g.a > 1e-3 ? textureLod(depthTex, uv, 0.0).r / g.a : 1e6;
     vec3 home = textureLod(homeTex, uv, 0.0).xyz / max(g.a, 1e-4);
-    float size = max(length(dFdx(home)), length(dFdy(home)));
+    vec3 right = dFdx(home), down = dFdy(home);
+    float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
+    vec2 size = vec2(sqrt(sum + apart), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-20)));
     bool glows = fr.mode.x == VIEW_THERMAL;
     // From the eye to the nearest hole, on to the next one and out into the sky. `from`: where light that goes straight
     // `way` would have come by.
@@ -91,8 +97,8 @@ vec3 lightAt(vec2 uv, bool sky) {
         vec3 to = fr.hole[k].xyz - from;
         float along = dot(to, way);
         vec3 miss = to - way * along;
-        float b = length(miss), away = b / horizon, wide = max(fwidth(away), 1e-4);
-        miss /= max(b, 1e-9);
+        float near = length(miss), away = near / horizon, wide = max(fwidth(away), 1e-4);
+        miss /= max(near, 1e-9);
         if (along > 0.0) {
             if (glows) {
                 if (fr.holeDisc[k].w > 0.0) addDisc(k, from, way, dots, color, left);

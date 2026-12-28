@@ -45,7 +45,7 @@ void main() {
         float hot = seen.x * 1000.0, cold = 1.0 - smoothstep(1500.0, 4600.0, hot);
         vec4 g = sampleRamp(RAMP_GAS, log(max(hot, 2600.0) / GAS_DULL) / (GAS_DECADES * 2.302585));
         g = mix(g, vec4(1.0, 0.23, 0.13, 0.50), cold);
-        clear = smoothstep(600.0, 3600.0, hot);
+        clear = mix(0.22, 1.0, smoothstep(600.0, 3600.0, hot));
         // Near the rim one looks through less of the gas, into cooler gas that lies higher.
         light = g.rgb * g.w * mix(vec3(1.0), vec3(0.16, 0.07, 0.03) + vec3(0.98, 1.10, 1.17) * pow(vec3(facing), vec3(0.45, 0.75, 1.10)), edge);
     }

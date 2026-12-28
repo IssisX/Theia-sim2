@@ -1672,21 +1672,20 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     u.mode.y |= LOOK_SPACE;
     u.gas = {float(kGasDims * units::kEarthMassKg * unit.mass() * meter * meter), float(kGasDense * loose * loose / m),
              u.gas.z, 0};
+    // The outside of a star says how it lies in space. What makes it look like a star stays until that is gone.
     size_t stars = 0;
-    for (const SceneBody& b : scene_.bodies) {
-        const BodyState* was = s.find(b.id);
-        if (b.kind != ClumpKind::Star || !was || stars == MAX_STARS) continue;
-        const size_t place = size_t(std::find(solid.begin(), solid.end(), was) - solid.begin());
-        uint32_t first = 0;
-        for (size_t k = 0; k < place; ++k) first += solid[k]->particles;
-        // The outside of a star says how it lies in space. What makes it look like a star stays until that is gone.
-        const uint32_t outside = was->particles - was->particles / 8 * 7;
-        const double left = b.massLunar * units::kLunarMass / was->mass, wide = b.radius / was->radius;
-        const Vec4f color = gasColor(5800.0 * std::sqrt(was->mass * unit.mass() / units::kSunEarths));
-        u.star[stars] = {b.pos.x, b.pos.y, b.pos.z, float(was->radius)};
+    uint32_t first = 0;
+    for (size_t place = 0; place < solid.size() && stars < MAX_STARS; first += solid[place++]->particles) {
+        const BodyState& was = *solid[place];
+        const SceneBody* is = scene_.find(was.id);  // none once another body has taken it in
+        const Vec3f at = is ? is->pos : scene_.bodies.empty() ? Vec3f{} : scene_.bodies.front().pos;
+        const uint32_t outside = was.particles - was.particles / 8 * 7;
+        const Vec4f color = gasColor(5800.0 * std::sqrt(was.mass * unit.mass() / units::kSunEarths));
+        const double bright = is && is->kind == ClumpKind::Star ? std::min(std::cbrt(is->massLunar * units::kLunarMass / was.mass), 1.3) / std::max(is->radius / was.radius, 1.0) : 0.0;
+        u.star[stars] = {at.x, at.y, at.z, float(was.radius)};
         u.starLook[stars] = {1.0f, float(place % 2), place < rims_.size() ? rims_[place] : 0.9f, 0};
-        u.starColor[stars] = {color.x, color.y, color.z, float(std::min(std::cbrt(left), 1.3) / std::max(wide, 1.0))};
-        u.starFrom[stars++] = {first + was->particles - outside, outside, 0, 0};
+        u.starColor[stars] = {color.x, color.y, color.z, float(bright)};
+        u.starFrom[stars++] = {first + was.particles - outside, outside, 0, 0};
     }
     // Stars boil before the start as well. A run catches up with that within its first hours, so that it looks the same
     // when it is played back later. At a pace that no eye can follow the cells run into each other.
