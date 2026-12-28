@@ -3,7 +3,6 @@
 // light the rock is, how open the crust is to the lava below, and its hue. world_relief.comp makes the maps of it.
 #extension GL_GOOGLE_include_directive : require
 #include "rock.glsl"
-layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, set = 0, binding = 0) writeonly buffer RoughBlock { vec4 rough[]; };  // one side, with a dot more all around
 #include "box.glsl"
 
@@ -12,9 +11,9 @@ float canyon(float x) { return smoothstep(0.42, 1.0, x); }
 float flow(float x) { return x < 0.46 ? 1.0 - 0.5 * x / 0.46 : 0.5 * (1.0 - smoothstep(0.46, 0.95, x)); }
 
 void main() {
-    uvec2 at = gl_GlobalInvocationID.xy;
     uint across = pc.size + 2u;
-    if (at.x >= across || at.y >= across) return;
+    uvec2 at = dotOf(across);
+    if (at.y >= across) return;
     vec3 d = wayOf(ivec2(at) - 1, pc.size);
     uint s = pc.seed;
     bool earth = pc.theia == 0u;

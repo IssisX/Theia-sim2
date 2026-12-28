@@ -1,7 +1,6 @@
 #version 460
 // Second step of a planet's surface: the slopes that light falls on, and the finest level of its two maps, see crust.glsl.
 #extension GL_GOOGLE_include_directive : require
-layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, set = 0, binding = 0) readonly buffer RoughBlock { vec4 rough[]; };
 layout(std430, set = 0, binding = 1) writeonly buffer PaintBlock { uint paint[]; };    // tone, root of the heat, height, next cracks
 layout(std430, set = 0, binding = 2) writeonly buffer SlopesBlock { uint slopes[]; };  // how much a surface leans, from -1 to 1; hue
@@ -11,8 +10,8 @@ layout(std430, set = 0, binding = 2) writeonly buffer SlopesBlock { uint slopes[
 float high(ivec2 at) { return rough[uint(at.y + 1) * (pc.size + 2u) + uint(at.x + 1)].x; }
 
 void main() {
-    if (gl_GlobalInvocationID.x >= pc.size || gl_GlobalInvocationID.y >= pc.size) return;
-    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 at = ivec2(dotOf(pc.size));
+    if (at.y >= int(pc.size)) return;
     const ivec2 E = ivec2(1, 0);
     vec4 here = rough[uint(at.y + 1) * (pc.size + 2u) + uint(at.x + 1)];
     // From the dots left, right, above and below. The way to those is not square to each other near a corner of the box.
