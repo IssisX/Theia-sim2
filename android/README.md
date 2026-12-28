@@ -185,8 +185,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 134 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
-| 104 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 135 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
+| 106 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -194,8 +194,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | The canonical impact on an Earth that turns nine times a day, with the orbit, not at all, against it; 12,000 particles, 14 simulated hours, one run each | disk 2.63, 1.60, 0.35 lunar masses |
 | The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.13 %, angular momentum drift at most 0.35 %; in "Theia survives" Theia survives and escapes |
 | Crashes named after moons and rings, 40,000 particles, 13 to 21 simulated hours, one run each | "One big moon": one of 1.2 lunar masses from hour 9 on, 0.5 % heavier at hour 21; "Moon swarm": six lumps of 0.2 to 0.7 at hour 17; "Just a ring": 1.5 in orbit at hour 12, the largest lump 0.3 at hour 14; "Equal halves": 3.8 in orbit in lumps of at most 0.2 |
-| Small worlds, "Torn off", 40,000 particles, 5.4 simulated hours, one run | the little world leaves in one piece, with 17 of its 20 % of the mass and its iron core open, and hits again 4.2 hours after the first time; energy drift below 0.1 %, angular momentum drift 0.10 % |
-| Small worlds, "Stuck", 40,000 particles, 6 simulated hours, one run | from hour 2 on the two turn as one body with a hump; energy drift 0.18 %, angular momentum drift 0.17 % |
+| Small worlds, "Torn off", 40,000 particles, 6 simulated hours, one run | the little world leaves in one piece, with 17 of its 20 % of the mass and its iron core open, and hits again 4.3 hours after the first time; energy drift below 0.1 %, angular momentum drift 0.11 % |
+| Small worlds, "Stuck", 40,000 particles, 6 simulated hours, one run | the two never part again, and from hour 3 on they turn as one body with a hump; energy drift 0.17 %, angular momentum drift 0.18 % |
 | Both with 10,000 particles, 16 simulated hours, one run each | "Torn off": the little world hits again 3.6 hours after the first time and crumbles, most of it joins the other, and a lump of 3.8 % of both stays in orbit from hour 8 on. "Stuck": a lump that is not round, nothing in orbit. Energy drift at most 0.5 %, angular momentum drift 0.3 % |
 | A world 1.4 times as long as wide left alone for an hour, 4,096 particles | small and cold it keeps its shape, 1.36 to 1.40; with the mass of Earth it swings between 1.40 and 0.75 |
 | Small worlds that go on from a recorded moment a quarter of an hour after the hit, 4,096 particles, against the run that never stopped | ten minutes later speeds are off by 1.3 mph; without the recorded stress it would be 25 mph |
