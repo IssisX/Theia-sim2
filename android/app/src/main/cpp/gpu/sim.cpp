@@ -103,7 +103,7 @@ void GpuSim::release() {
 }
 
 void GpuSim::configure(const SimSettings& s) {
-    const bool resize = s.particles != cfg_.n, otherUnit = s.small != settings_.small;
+    const bool renew = !madeFor(s.particles, s.small);
     settings_ = s;
     const uint32_t n = s.particles;
 
@@ -144,7 +144,7 @@ void GpuSim::configure(const SimSettings& s) {
     c.mat[kSilicate] = set.mat[kSilicate];
     c.mat[kIron] = set.mat[kIron];
 
-    if (resize) {
+    if (renew) {
         release();
         constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         constexpr VkBufferUsageFlags kCopy = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -183,6 +183,8 @@ void GpuSim::configure(const SimSettings& s) {
         leafLists_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * TREE_ARITY * LEAF_ROWS * 16, kStorage | kCopy,
                                           vk::Memory::Device);
         cold_ = device_.createBuffer(2 * COLD_SAMPLES * 4, kStorage, vk::Memory::Upload);
+        for (int k = 0; k < 2; ++k)
+            std::memcpy(cold_.as<float>() + k * COLD_SAMPLES, set.cold[size_t(k)].data(), COLD_SAMPLES * 4);
         snapData_ = device_.createBuffer(VkDeviceSize(n) * SNAPSHOT_WORDS * 4 * SNAPSHOT_SLOTS, kStorage,
                                          vk::Memory::Readback);
         snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
@@ -219,11 +221,8 @@ void GpuSim::configure(const SimSettings& s) {
         device_.write(snapSet_, sb);
         // resetState() leaves the snapshot counters alone, so they need a defined start.
         device_.immediate([&](VkCommandBuffer cmd) { vkCmdFillBuffer(cmd, state_.handle, 0, VK_WHOLE_SIZE, 0); });
+        if (s.small) makeStress();
     }
-    if (resize || otherUnit)
-        for (int k = 0; k < 2; ++k)
-            std::memcpy(cold_.as<float>() + k * COLD_SAMPLES, set.cold[size_t(k)].data(), COLD_SAMPLES * 4);
-    if (s.small && !stress_.handle) makeStress();
     cycles_ = 0;
     planCycle();
 }

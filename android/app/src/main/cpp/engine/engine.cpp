@@ -669,7 +669,7 @@ void Engine::applyStaging() {
     const ImpactParams old = builder_.staging().params;
     const double targetSpin = builder_.staging().target.spin, impactorSpin = builder_.staging().impactor.spin;
     const Staging& s = builder_.stage(p);
-    if (p.particleCount != sim_->particles() || p.small() != sim_->settings().small) applyParticleCount(p.particleCount);
+    if (!sim_->madeFor(p.particleCount, p.small())) applyParticleCount(p.particleCount);
     rebuild_ |= p.massRatio != old.massRatio || p.coreFraction != old.coreFraction || p.totalMass != old.totalMass ||
                 p.seed != old.seed || s.target.spin != targetSpin || s.impactor.spin != impactorSpin ||
                 p.coolingBoost != old.coolingBoost || p.shockEngine != old.shockEngine;
@@ -1134,7 +1134,7 @@ void Engine::open(SavedRun run) {
     params_ = run.params;
     builder_.stage(sanitized(params_));
     const uint32_t n = uint32_t(run.materials.size());
-    if (n != sim_->particles()) applyParticleCount(n);
+    if (!sim_->madeFor(n, params_.small())) applyParticleCount(n);
     sim_->configure(settingsFor(builder_.staging()));
     materials_ = std::move(run.materials);
     if (renderer_) renderer_->setMaterials(materials_);

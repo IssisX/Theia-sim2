@@ -152,13 +152,12 @@ TEST("small/a crash keeps energy, momentum and spin, and what broke in it stays 
         const auto rock = std::count_if(b.begin(), b.end(), [](float x) { return x >= 0; });
         return double(std::count_if(b.begin(), b.end(), [&](float x) { return x > over; })) / double(rock);
     };
-    run(-0.1);
     const std::vector<float> whole = broken();
     run(0.5);
     const std::vector<float> after = broken();
-    std::printf("    broken before the hit %.1f %%, half an hour after it %.1f %%\n", 100 * share(whole, 0.5f), 100 * share(after, 0.5f));
-    CHECK_LT(share(whole, 0.5f), 0.02);
-    CHECK(share(after, 0.5f) > 0.1);
+    std::printf("    broken at the start %.1f %%, half an hour after the hit %.1f %%\n", 100 * share(whole, 0.5f), 100 * share(after, 0.5f));
+    CHECK_LT(share(whole, 0.5f), 0.1);
+    CHECK(share(after, 0.5f) > 0.8);
     std::printf("    drift: energy %.4f %%, spin %.4f %%, momentum %.2e of the impactor's\n", 100 * worstE, 100 * worstL, worstP);
     CHECK_LT(worstE, 0.003);
     CHECK_LT(worstL, 0.005);

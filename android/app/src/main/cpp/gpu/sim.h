@@ -61,9 +61,10 @@ public:
     GpuSim(vk::Device& device, const RadixSortPipelines& sort);
     ~GpuSim();
 
-    // Takes effect with the next upload or restore. The device must be idle when the particle
-    // count changes, because that reallocates everything.
+    // Takes effect with the next upload or restore. The device must be idle unless the memory is made for these settings,
+    // because then all of it is made anew.
     void configure(const SimSettings& settings);
+    bool madeFor(uint32_t particles, bool small) const { return particles == cfg_.n && small == settings_.small; }
     void useShockEngine(bool on) { settings_.shockEngine = on; }  // from the next cycle on
     const SimSettings& settings() const { return settings_; }
     uint32_t particles() const { return cfg_.n; }

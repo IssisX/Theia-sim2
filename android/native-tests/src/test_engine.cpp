@@ -106,6 +106,59 @@ TEST("engine/a run repeats bit for bit, however it was set up and however fast f
     b.done();
 }
 
+TEST("engine/two small worlds are weighed and timed as what they are, hit without a shock front, and leave nothing behind") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) {
+        ImpactParams p = angled(45);
+        p.totalMass = kSmallMass;
+        p.velocity = 1.0f;
+        p.massRatio = 0.2f;
+        p.shockEngine = true;  // the switch stays as it is, but does nothing here
+        g.setParams(p);
+    });
+    r.launch();
+    r.frames(5);
+    const Published start = e.published();
+    CHECK(start.params.small());
+    CHECK(start.bodies.size() == 2);
+    if (start.bodies.size() != 2) return;
+    const double both = start.bodies[0].mass + start.bodies[1].mass;
+    std::printf("    %.4f lunar masses, %.0f and %.0f miles in radius, hit at %.2f km/s\n", both / units::kLunarMass,
+                start.bodies[0].radius / units::kMile, start.bodies[1].radius / units::kMile, start.impactSpeedKms);
+    CHECK_NEAR(both / kSmallMass, 1.0, 1e-3);
+    CHECK_NEAR(start.bodies[1].mass / both, 0.2, 1e-3);
+    CHECK(start.bodies[0].radius / units::kMile > 450 && start.bodies[0].radius / units::kMile < 600);
+    CHECK_NEAR(start.impactSpeedKms, 1.10, 0.02);
+    CHECK(r.runTo(1.6));
+    r.frames(5);
+    const Published after = e.published();
+    const FrameClock clock = e.frameClock();
+    std::printf("    %zu hits in the list, %u felt with %.2f; energy off by %.3f %%, hottest %.0f K\n", after.bookmarks.size(), clock.hits,
+                clock.strength[0], after.telemetry.energyDriftPct, after.telemetry.outcome.peakTempK);
+    CHECK(after.bookmarks.size() == 1 && clock.hits == 1 && clock.force == 0);
+    CHECK_LT(std::abs(after.telemetry.energyDriftPct), 0.5);
+    CHECK_LT(after.telemetry.outcome.peakTempK, 2500);
+
+    // The usual crash after it is the usual crash.
+    e.post([](Engine& g) {
+        g.reset();
+        g.setParams(angled(45));
+    });
+    r.frames(3);
+    CHECK(e.mode() == RunMode::Staged);
+    r.launch();
+    CHECK(r.runTo(0.85));
+    e.waitForAnalysis();
+    Rig usual;
+    usual.launch();
+    CHECK(usual.runTo(0.85));
+    usual.engine.waitForAnalysis();
+    checkSameRecording(r.engine.recorder(), usual.engine.recorder(), 25);
+    r.done();
+    usual.done();
+}
+
 TEST("engine/the shock engine can take over in the middle of a run, and what is saved knows it") {
     Rig r;
     Engine& e = r.engine;
@@ -508,6 +561,43 @@ TEST("engine/a saved run opens as it was left, whatever the app was doing, and g
     CHECK(a.runTo(0.05));
     a.done();
     b.done();
+}
+
+TEST("engine/a run of small worlds opens among usual ones and the other way around, with as many particles") {
+    auto crash = [](bool small, double hours) {
+        Rig r;
+        r.engine.post([small](Engine& e) {
+            ImpactParams p = angled(45);
+            if (small) p.totalMass = kSmallMass;
+            e.setParams(p);
+        });
+        r.launch();
+        CHECK(r.runTo(hours));
+        return throughFile(r);
+    };
+    const SavedRun usual = crash(false, 0.3), small = crash(true, 0.3);
+    Rig r;
+    r.frames(3);
+    for (const SavedRun* run : {&small, &usual, &small}) {
+        open(r, *run);
+        r.frames(5);
+        const Published p = r.engine.published();
+        double lunar = 0;
+        for (const Clump& c : p.bodies) lunar += c.mass / units::kLunarMass;
+        const double end = r.engine.recorder().endTime(), both = double(run->params.totalMass) / units::kLunarMass;
+        std::printf("    %.3f lunar masses, energy off by %.3f %%", lunar, p.telemetry.energyDriftPct);
+        CHECK(p.params.small() == run->params.small());
+        CHECK_NEAR(lunar / both, 1.0, 0.01);
+        r.engine.post([](Engine& e) { e.resume(); });
+        CHECK(r.until([&] { return r.engine.recorder().endTime() > end + units::fromHours(0.2); }));
+        r.engine.post([](Engine& e) { e.pause(); });
+        r.frames(5);
+        const Published q = r.engine.published();
+        std::printf(", %.3f %% after going on\n", q.telemetry.energyDriftPct);
+        CHECK_LT(std::abs(q.telemetry.energyDriftPct), 0.3);
+        CHECK(q.bodies.size() == 2);
+    }
+    r.done();
 }
 
 TEST("engine/saving does not change the run, and there is nothing to save before the start") {
