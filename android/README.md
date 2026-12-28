@@ -76,19 +76,22 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   that into a glowing volume. At 0, the default, nothing is blurred, sorted or blended, which is also the cheapest way
   to draw.
 - **The controls** are one column at the left of the open screen, ranked by what matters: before the start the ready-made
-  crashes with what each leaves behind, then angle and speed, then a line for every other setting; in a run the clock far
+  crashes, then angle and speed, then a line for every other setting; in a run the clock far
   larger than all else, then time line and speed; and the button to press next at the foot. Whatever can be tapped lies on
   a lighter field, and what is only there to be read does not. A tap on a line opens its slider right there. Crash, Look,
-  Data and Runs open in the same place, and nothing else covers the picture. While something plays and nobody touches them, the controls fold down to clock and pause.
+  Data and Runs open in the same place, and nothing else covers the picture. While something plays and nobody touches
+  them, the controls fold down to clock and pause.
   On the cover screen the same page lies below the picture. Dragging a slider sets it; in the setup a tap on its left or
   right half moves it one step. A page that goes on below what fits has a button "More" at its foot. Speeds are in miles
   per hour.
-- **Ready-made crashes** differ in how they end: a Moon, two worlds that part, nothing left in orbit. Under each stands what
-  one test of it left. As soon as a slider
-  moves, "My own" holds what it was moved to, also after a restart, so trying another crash costs nothing. The sliders
-  for angle and speed carry a mark, the Moon range: with both knobs in it, every crash tried left a Moon's mass or more in
-  orbit. It moves with Theia's mass and comes from 122 crashes of 10,000 particles over 14 hours. It is no forecast:
-  other seeds and more particles can end differently, and outside of it some crashes leave a Moon's mass too.
+- **Pick what comes out:** the ready-made crashes are named after what they leave, with a small picture of it: one big
+  moon, a swarm of small ones, just a ring, a Theia that survives, nothing. One tap sets angle, speed and Theia's mass;
+  every slider stays there to change it. Under the list stands what tests of the picked one came to, and at which hour. As
+  soon as a slider moves, "My own" holds what it was moved to, also after a restart, so trying another crash costs nothing.
+- **The Moon range** is an outline on the sliders for angle and speed: with both knobs in it, every crash tried left a
+  Moon's mass or more in orbit. It moves with Theia's mass, reaches to grazing hits when Theia comes no faster than escape
+  speed, and comes from 128 crashes of 10,000 particles over 14 hours. It is no forecast: other seeds and more particles
+  can end differently, and outside of it some crashes leave a Moon's mass too.
 - **Liquid skin:** closes the balls into one molten surface with a sheen. At every pixel a small plane is fitted to
   the balls around it; loose drops stay drops. It invents nothing: shape, color and holes come from the particles.
 - **Cut open:** leaves out everything above the plane the planets move in, so cores, layers and mixing lie open. It
@@ -145,13 +148,14 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Checked | Result |
 | --- | --- |
 | 104 native tests: log, EOS, planet builder, crust, orbits, GPU device, sort, solver, cooling, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, engine | pass |
-| 98 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 99 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
 | A planet alone at nine turns a day, 16,384 particles, 3 simulated hours | keeps its spin within 0.04 % and its radius at the equator within 6.4 %; energy drift 0.13 %. At 65 % of the speed at which the equator would lift off it still held its shape, at 70 % it did not; the sliders reach 63 % for Earth and 67.5 % for Theia |
 | The canonical impact on an Earth that turns nine times a day, with the orbit, not at all, against it; 12,000 particles, 14 simulated hours, one run each | disk 2.63, 1.60, 0.35 lunar masses |
-| The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.13 %, angular momentum drift at most 0.35 %; in "Hit and run" Theia survives and escapes |
+| The other presets, 10,000 particles, 5 simulated hours | energy drift at most 0.13 %, angular momentum drift at most 0.35 %; in "Theia survives" Theia survives and escapes |
+| Crashes named after moons and rings, 40,000 particles, 13 to 21 simulated hours, one run each | "One big moon": one of 1.2 lunar masses from hour 9 on, 0.5 % heavier at hour 21; "Moon swarm": six lumps of 0.2 to 0.7 at hour 17; "Just a ring": 1.5 in orbit at hour 12, the largest lump 0.3 at hour 14; "Equal halves": 3.8 in orbit in lumps of at most 0.2 |
 | Impacts at the ends of the sliders, 10,000 particles, 4 simulated hours | energy drift at most 0.07 %, during the hardest impacts up to 0.4 %; angular momentum drift at most 0.54 % |
 | Memory reads per particle and round of four steps at 250,000 particles, counted | about 2,250, before the last rework about 8,000; time not measured on a phone GPU |
 | Work of such a round for groups of 128 particles in step, counted from the real list lengths and Mesa's open compiler for the Adreno 750 | 2.8 times less than before the search was made for lockstep after an impact, 1.9 times less before it; time not measured on a phone GPU |
