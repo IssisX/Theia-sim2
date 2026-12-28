@@ -52,7 +52,7 @@ internal fun Crashes(screen: Screen) {
         Title("Pick what comes out")
         ChoiceGrid(PRESETS + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
             if (preset != null) {
-                Pick(preset.name, preset.outcome, preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
+                Pick(preset.name, preset.outcome(params.realRock), preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
             } else {
                 val own = screen.state.own
                 Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let(::take) }) { HitPicture(own ?: params) }
@@ -61,7 +61,7 @@ internal fun Crashes(screen: Screen) {
         val picked = PRESETS.find { it.fits(params) }
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(if (picked != null) "In tests" else "My own", size = 11.sp, color = Ink.amber, maxLines = 1, shadow = true)
-            Txt(picked?.outcome ?: ownText(params), size = 11.sp, color = Ink.text, maxLines = 1, shadow = true)
+            Txt(picked?.outcome(params.realRock) ?: ownText(params), size = 11.sp, color = Ink.text, maxLines = 1, shadow = true)
         }
         if (picked != null) Txt("There after about ${picked.hour} hours on the clock", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }

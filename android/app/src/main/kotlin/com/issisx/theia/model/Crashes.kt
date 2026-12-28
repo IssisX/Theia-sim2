@@ -3,8 +3,15 @@ package com.issisx.theia.model
 /** What a crash leaves around Earth, for the small picture in front of its name. */
 enum class Leaves { MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM }
 
-/** A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, and how it begins. */
-data class Preset(val name: String, val leaves: Leaves, val outcome: String, val hour: Int, val params: ImpactParams) {
+/**
+ * A ready-made crash: its name, what comes of it in a few words, the hour by which that is there, how it begins, and what
+ * comes of it with real rock where that is something else.
+ */
+data class Preset(
+    val name: String, val leaves: Leaves, private val simple: String, val hour: Int, val params: ImpactParams, private val real: String = simple,
+) {
+    fun outcome(realRock: Boolean) = if (realRock) real else simple
+
     /** Whether [other] is this crash. */
     fun fits(other: ImpactParams): Boolean = params == other.calculatedLike(params)
 }
@@ -15,13 +22,13 @@ data class Preset(val name: String, val leaves: Leaves, val outcome: String, val
  * comes from crashes of 40,000 particles.
  */
 val PRESETS = listOf(
-    Preset("One big moon", Leaves.MOON, "One, heavier than our Moon", 9, ImpactParams()),
-    Preset("Moon swarm", Leaves.MOONS, "Six or more, up to 0.7 Moons", 17, ImpactParams(angleDeg = 55f, velocity = 1.0f, massRatio = 0.25f)),
+    Preset("One big moon", Leaves.MOON, "One, heavier than our Moon", 9, ImpactParams(), "One, a bit lighter than ours"),
+    Preset("Moon swarm", Leaves.MOONS, "Six or more, up to 0.7 Moons", 17, ImpactParams(angleDeg = 55f, velocity = 1.0f, massRatio = 0.25f), "Three small ones, more forming"),
     Preset("Just a ring", Leaves.RING, "1.5 Moons of rock, no big lump", 12, ImpactParams(angleDeg = 30f, velocity = 1.1f, massRatio = 0.45f)),
     Preset("Theia survives", Leaves.THEIA, "She flies on, a bit smaller", 2, ImpactParams(angleDeg = 60f, velocity = 1.35f, massRatio = 0.18f)),
     Preset("Swallowed up", Leaves.NOTHING, "Next to nothing in orbit", 3, ImpactParams(angleDeg = 5f, velocity = 1.2f, massRatio = 0.13f)),
     Preset("Small and fast", Leaves.SPRAY, "Rock flies off, no Moon", 3, ImpactParams(angleDeg = 20f, velocity = 2.0f, massRatio = 0.05f)),
-    Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", 12, ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f)),
+    Preset("Equal halves", Leaves.SWARM, "3 Moons of rock in orbit", 12, ImpactParams(angleDeg = 40f, velocity = 1.02f, massRatio = 0.45f), "Nearly 4 Moons of rock in orbit"),
 )
 
 /** The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own. */

@@ -163,7 +163,7 @@ internal fun Rock(screen: Screen) {
     val params = screen.state.params
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Tick("Real rock", params.realRock, { screen.actions.setParams(params.copy(realRock = !params.realRock)) })
-        Txt("Melts and boils as measured", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        Txt("Melts and boils", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }
 }
 
