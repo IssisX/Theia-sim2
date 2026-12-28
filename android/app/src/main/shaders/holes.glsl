@@ -1,0 +1,61 @@
+// What black holes do to matter, see shared/hole.h. They act from launch on: until then all bodies only settle.
+#include "hole.h"
+
+bool holesAct() { return cfg.holes > 0u && st.velocityKeep == 1.0; }
+
+float holeMass(uint k) { return st.hole[k].mass + st.hole[k].swallowed; }
+
+// Where a hole is `ahead` of the moment that the solver has reached.
+vec3 holeAt(uint k, float ahead) {
+    return vec3(st.hole[k].x, st.hole[k].y, st.hole[k].z) +
+           ahead * (vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz) + 0.5 * ahead * vec3(st.hole[k].ax, st.hole[k].ay, st.hole[k].az));
+}
+
+// The pull of a hole, per mass, at `from` as seen from the hole, and in w the potential. Nobody stays nearer than its
+// reach for more than one step. Half as near the pull stops to grow and fades, so it never throws anyone. `quick`
+// becomes at least the inverse square of the time that the pull takes to turn matter around.
+vec4 holePull(uint k, vec3 from, inout float quick) {
+    float away = length(from), r = max(away, 0.5 * st.hole[k].reach), x = st.hole[k].horizon / r;
+    float m = holeMass(k), pull = m * holeGrip(x) / (r * r * r);
+    quick = max(quick, pull);
+    return vec4(-pull * from, m * holeDepth(x) / r - 0.5 * pull * (r - away) * (r + away));
+}
+
+vec4 holesPull(vec3 at, float ahead, inout float quick) {
+    vec4 sum = vec4(0.0);
+    for (uint k = 0u; k < cfg.holes; ++k) sum += holePull(k, at - holeAt(k, ahead), quick);
+    return sum;
+}
+
+// Matter falls past the holes for a while, or back for a negative one, in as many steps as its own way needs. So those
+// few that are close to a hole keep their energy without holding up all others.
+void fall(inout vec3 at, inout vec3 v, float time) {
+    if (!holesAct()) {
+        at += time * v;
+        return;
+    }
+    float quick = 0.0;
+    vec3 pull = holesPull(at, 0.0, quick).xyz;
+    float steps = clamp(ceil(abs(time) * sqrt(quick) / HOLE_FINE), 1.0, HOLE_FALLS), dt = time / steps;
+    for (float k = 1.0; k <= steps; ++k) {
+        v += 0.5 * dt * pull;
+        at += dt * v;
+        pull = holesPull(at, k * dt, quick).xyz;
+        v += 0.5 * dt * pull;
+    }
+}
+
+// Where a particle was when the tree was made, unless that was just now. What is near it has come along since, so that is
+// where the tree has it, however fast they all fly.
+vec3 placeInTree(uint i, bool justNow) {
+    vec3 at = pos[i].xyz, v = vel[i].xyz;
+    if (!justNow) fall(at, v, -(st.cycleTime + st.dt));
+    return at;
+}
+
+// Two holes pull each other as one does whose horizon is as wide as both together: that is the same from either side.
+vec4 holePair(uint k, uint other) {
+    vec3 from = holeAt(k, 0.0) - holeAt(other, 0.0);
+    float both = st.hole[k].horizon + st.hole[other].horizon, r = max(length(from), 0.5 * max(st.hole[k].reach, st.hole[other].reach));
+    return vec4(-from * holeGrip(both / r) / (r * r * r), holeDepth(both / r) / r);
+}

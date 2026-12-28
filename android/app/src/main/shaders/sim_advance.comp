@@ -4,6 +4,7 @@
 // the last partial sums into the state (pc.a of them at pc.b), notes which engine it was (pc.count) and arms the
 // snapshot pass.
 #include "sim_common.glsl"
+#include "holes.glsl"
 layout(local_size_x = 1) in;
 
 // Knuth two-sum: accumulates tiny increments into (hi, lo) without losing them.
@@ -32,6 +33,20 @@ void nextStep(bool lastOfCycle) {
     st.dtCandidate = 0x7F7FFFFFu;
 }
 
+// The holes' share of the sums over everything.
+void addHoles() {
+    for (uint k = 0u; k < cfg.holes; ++k) {
+        float m = holeMass(k);
+        vec3 x = holeAt(k, 0.0), v = vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz);
+        if (m == 0.0) continue;
+        st.kinetic += 0.5 * m * dot(v, v);
+        for (uint other = 0u; other < k; ++other) st.potential += m * holeMass(other) * holePair(k, other).w;
+        vec3 spin = m * cross(x, v) + vec3(st.hole[k].spinX, st.hole[k].spinY, st.hole[k].spinZ);
+        st.angX += spin.x; st.angY += spin.y; st.angZ += spin.z;
+        st.momX += m * v.x; st.momY += m * v.y; st.momZ += m * v.z;
+    }
+}
+
 void main() {
     if (pc.first == 0u) {
         nextStep(false);
@@ -55,6 +70,7 @@ void main() {
     st.angX = l.x; st.angY = l.y; st.angZ = l.z;
     st.shockPower = l.w;
     st.momX = p.x; st.momY = p.y; st.momZ = p.z;
+    if (holesAct()) addHoles();
     st.peakTempK = p.w;
     if (l.w > 0.0) { st.shockX = s.x / l.w; st.shockY = s.y / l.w; st.shockZ = s.z / l.w; }
     st.frontPower = w.w;

@@ -1,18 +1,35 @@
 // Second half-kick and radiative cooling of exposed matter. The last step of a cycle (pc.a = 1)
 // also applies the rest of the gravity kick, over the time the cycle really took.
 #include "sim_common.glsl"
+#include "holes.glsl"
+#ifdef STAR_GAS
+#include "gas.h"
+#endif
 layout(local_size_x = 64) in;
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
-    if (i >= cfg.n) return;
+    if (i >= cfg.n || pos[i].w == 0.0) return;
     float dt = st.dt;
     vec4 v = vel[i] + 0.5 * dt * acc[i];
     if (pc.a == 1u) v.xyz += (st.cycleTime + dt - st.openKick) * grav[i].xyz;
+    if (holesAct()) {
+        float quick = 0.0;
+        holesPull(pos[i].xyz, 0.0, quick);
+        uint limit = floatBitsToUint(clamp(HOLE_PACE / sqrt(max(quick, 1e-12)), 1e-7, 1.0));
+        if (limit < st.dtCandidate) atomicMin(st.dtCandidate, limit);
+    }
     v.xyz *= st.velocityKeep;
 
     uint mat = meta[i].y & 1u;
     float rho = thermo[i].x;
+#if defined(STAR_GAS)
+    // It loses no heat: light takes far longer to get out of that much gas than any of this lasts.
+    float added = max(gasEnergy(rho, GAS_COLDEST) - v.w, 0.0);
+    v.w += added;
+    vel[i] = v;
+    ledger[i] -= added;
+#else
 #ifdef MEASURED_ROCK
     RockRow row = rockRow(mat, rho);
     float floorU = row.least;
@@ -48,4 +65,5 @@ void main() {
     }
     vel[i] = v;
     ledger[i] += radiated - added;
+#endif
 }

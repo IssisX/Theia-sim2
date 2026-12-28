@@ -61,7 +61,7 @@ void visit(uint leaf) {
     vec4 size = packedSize(head.w);
     float rounding = 0.6 * length(size.xyz) / PACK_STEPS;
     uint near = inReach(scratch[k + 1u], from, size, rounding) << 4 | inReach(scratch[k + 2u], from, size, rounding);
-    near &= 255u << max(int((leaf + 1u) * TREE_ARITY - cfg.n), 0);  // the last leaf may have fewer than eight
+    near &= 255u << max(int((leaf + 1u) * TREE_ARITY - st.living), 0);  // the last leaf may have fewer than eight
     if (near == 0u) return;
     found += uint(bitCount(near));
     part = uvec4(part.yzw, leaf << 8 | near);
@@ -94,6 +94,10 @@ void main() {
     i = pc.first + gl_GlobalInvocationID.x;
     xi = pos[i].xyz;
     float h = pred[i].w;
+    if (i >= st.living) {
+        listHead[i] = uvec2(0u, floatBitsToUint(h));
+        return;
+    }
     grow = 2.0 * cfg.listReach;
     ri = grow * h;
     top = listRow(i, 0u);

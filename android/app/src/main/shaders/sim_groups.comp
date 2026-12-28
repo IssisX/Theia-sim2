@@ -39,6 +39,10 @@ bool next(inout Walk w, uint open) {
 void main() {
     if (gl_GlobalInvocationID.x >= pc.count) return;
     uint g = pc.first + gl_GlobalInvocationID.x;
+    if (g << GROUP_SHIFT >= st.living) {
+        group[g * GROUP_ROWS] = uvec4(0u);
+        return;
+    }
     uint self = cfg.level[GROUP_LEVEL].x + g;
     vec4 lo = boxMin(self);
     vec3 hi = boxMax(self).xyz;

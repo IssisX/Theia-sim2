@@ -20,11 +20,16 @@ constexpr double kEarthMoonAngMom = 0.1162946847;   // 3.5e34 kg m^2/s in code u
 // and to the solver a small world is a planet of much stiffer matter.
 constexpr double kMile = 1609.344 / kEarthRadiusM;  // in R_earth
 constexpr double kSmallLength = 500 * kMile;
+// Stars the same way: the Sun has a radius of one.
+constexpr double kStarLength = 6.957e8 / kEarthRadiusM;
+constexpr double kSunMass = 1.98841e30 / kEarthMassKg / (kStarLength * kStarLength * kStarLength);  // in the unit of stars
+constexpr double kLightSpeed = 299792458.0 / kVelocityMs;  // in the usual unit, see Unit::light()
 struct Unit {
     double length = 1;                                           // R_earth, and times kVelocityMs
     constexpr double mass() const { return length * length * length; }  // M_earth
     constexpr double energy() const { return length * length; }  // per mass, times kEnergyJkg. Pressures go with it
     constexpr double spin() const { return mass() * energy(); }  // angular momentum
+    constexpr double light() const { return kLightSpeed / length; }
 };
 
 constexpr double hours(double t) { return t * kTimeS / 3600.0; }

@@ -3,6 +3,7 @@
 #include <cassert>
 
 #include "core/rock.h"
+#include "core/shells.h"
 #include "core/units.h"
 
 namespace theia {
@@ -141,61 +142,6 @@ double integrate(double pc, double coreMass, double massCap, bool measured, bool
     return m;
 }
 
-// Particles of one material spread evenly over a sphere around the planet's center.
-struct Shell {
-    int material;
-    uint32_t count;
-    double r, rho;
-    float u;
-    double foundRho = 0, surface = 0;
-};
-
-// The solver's kernel for smoothing length 1, and the integral of W(x) x dx from x to its end.
-constexpr double kWendland = 21.0 / (16.0 * kPi);
-double kernel(double x) {
-    const double s = std::max(0.0, 1.0 - 0.5 * x);
-    return kWendland * s * s * s * s * (2.0 * x + 1.0);
-}
-double kernelTail(double x) {
-    const double s = std::max(0.0, 1.0 - 0.5 * x);
-    return kWendland * s * s * s * s * s * (4.0 - 6.0 * s + 16.0 / 7.0 * s * s);
-}
-
-// What the solver's sums over neighbors come to, which are the same all over a shell: the density with the smoothing
-// length that belongs to it, and the surface weight, the slope of the matter around it.
-void lookAround(std::vector<Shell>& shells, double particleMass) {
-    std::vector<double> h(shells.size());
-    // Calls `add` with the kernel's average over each shell in reach, as seen from shell `a`, and its slope outward.
-    auto around = [&](size_t a, auto add) {
-        const double least = 1e-3 * h[a];  // the particle in the middle is a shell too
-        const double ra = std::max(shells[a].r, least), ih = 1.0 / h[a];
-        for (const Shell& b : shells) {
-            const double rb = std::max(b.r, least), apart = std::abs(ra - rb), across = ra + rb;
-            if (apart * ih >= 2.0) continue;
-            const double share = 0.5 / (ra * rb);
-            const double mean = share * ih * (kernelTail(apart * ih) - kernelTail(across * ih));
-            const double slope = share * ih * ih * ih * (across * kernel(across * ih) - (ra - rb) * kernel(apart * ih)) - mean / ra;
-            add(b, mean, slope);
-        }
-    };
-    for (size_t a = 0; a < shells.size(); ++a) {
-        double rho = shells[a].rho;
-        for (int round = 0; round < 12; ++round) {
-            h[a] = kSmoothing * std::cbrt(particleMass / rho);
-            rho = 0;
-            around(a, [&](const Shell& b, double mean, double) { rho += particleMass * b.count * mean; });
-        }
-        shells[a].foundRho = rho;
-    }
-    for (size_t a = 0; a < shells.size(); ++a) {
-        // Iron only knows the way out of its core.
-        around(a, [&](const Shell& b, double, double slope) {
-            if (shells[a].material == kSilicate || b.material == kIron)
-                shells[a].surface -= particleMass * h[a] * b.count / b.foundRho * slope;
-        });
-    }
-}
-
 }  // namespace
 
 PlanetProfile solveProfile(double mass, double coreFraction, bool measuredRock, bool small) {
@@ -289,23 +235,7 @@ std::vector<ParticleInit> placeParticles(const PlanetProfile& p, uint32_t count,
             q.phase = phaseOf(m, q.foundRho, heat, q.tempK, evalTillotson(m, q.foundRho, s.u).pressure);
         }
 
-        // Fibonacci sphere with a random orientation per shell, so shells do not align.
-        const double a0 = 2.0 * kPi * rng.uniform();
-        const double cb = 2.0 * rng.uniform() - 1.0, sb = std::sqrt(std::max(0.0, 1.0 - cb * cb));
-        const double a1 = 2.0 * kPi * rng.uniform();
-        const double ca = std::cos(a1), sa = std::sin(a1);
-        constexpr double kGolden = 2.39996322972865332;
-        for (uint32_t k = 0; k < s.count; ++k) {
-            const double z = s.count == 1 ? 0.0 : 1.0 - (2.0 * k + 1.0) / s.count;
-            const double rho = std::sqrt(std::max(0.0, 1.0 - z * z));
-            const double phi = kGolden * k + a0;
-            const Vec3d d{rho * std::cos(phi), rho * std::sin(phi), z};
-            const Vec3d t{d.x * cb + d.z * sb, d.y, -d.x * sb + d.z * cb};  // tilt about y
-            const Vec3d w{t.x * ca - t.y * sa, t.x * sa + t.y * ca, t.z};   // spin about z
-            q.pos = toFloat(w * s.r);
-            q.surface = toFloat(w * s.surface);
-            out.push_back(q);
-        }
+        placeShell(s, q, rng, out);
     }
     assert(out.size() == count);
     return out;

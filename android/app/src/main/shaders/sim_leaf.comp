@@ -2,6 +2,7 @@
 // Tree leaves: bounds and multipole moments of each run of eight particles.
 #define POS_ACCESS readonly
 #define TREE_ACCESS
+#define MAKES_TREE
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
@@ -15,16 +16,22 @@ void main() {
     vec3 origin = pos[begin].xyz;  // sum offsets, not positions, to keep float precision far from the origin
     for (uint i = begin; i < end; ++i) {
         vec4 p = pos[i];
+        if (p.w == 0.0) break;  // the living come first
         lo = min(lo, p.xyz);
         hi = max(hi, p.xyz);
         com += p.w * (p.xyz - origin);
         m += p.w;
+    }
+    if (m == 0.0) {
+        nobody(k);
+        return;
     }
     com = origin + com / m;
     float r2max = 0.0;
     float qxx = 0.0, qxy = 0.0, qxz = 0.0, qyy = 0.0, qyz = 0.0, qzz = 0.0;
     for (uint i = begin; i < end; ++i) {
         vec4 p = pos[i];
+        if (p.w == 0.0) break;
         vec3 d = p.xyz - com;
         float r2 = dot(d, d);
         r2max = max(r2max, r2);

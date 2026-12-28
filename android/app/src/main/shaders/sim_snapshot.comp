@@ -10,7 +10,7 @@ void main() {
     if (i == 0u) snapHeader[st.snapSlot] = st;
     if (i >= cfg.n) return;
     uint o = (st.snapSlot * cfg.n + meta[i].x) * SNAPSHOT_WORDS;
-    uvec2 p = encodePosition(pos[i].xyz);
+    uvec2 p = pos[i].w == 0.0 ? uvec2(0xFFFFFFFFu, 0x7FFFFFFFu) : encodePosition(pos[i].xyz);  // swallowed: the farthest corner
     vec4 v = vel[i];
     float surface = length(surf[i].xyz);
     snapData[o] = p.x;

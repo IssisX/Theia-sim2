@@ -40,6 +40,10 @@ void main() {
     if (gl_GlobalInvocationID.x >= pc.count) return;
     uint leaf = pc.first + gl_GlobalInvocationID.x;
     uint block = leaf * LEAF_ROWS;
+    if (leaf << LEAF_SHIFT >= st.living) {
+        leaves[block] = uvec4(0u);
+        return;
+    }
     from = (leaf >> (GROUP_SHIFT - LEAF_SHIFT)) * GROUP_ROWS;
     uvec4 head = uvec4(LISTS_NONE);
     lists = group[from];

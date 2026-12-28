@@ -8,7 +8,7 @@ void main() {
     if (pc.a == 0u) {
         if (i < AXIS_ROWS) scratch[i] = uvec4(0u);
     } else if (pc.a == 1u) {
-        if (i >= cfg.n) return;
+        if (i >= cfg.n || pos[i].w == 0.0) return;
         uvec3 bin = uvec3(onAxes(pos[i].xyz));
         atomicAdd(scratch[bin.x].x, 1u);
         atomicAdd(scratch[bin.y].y, 1u);
