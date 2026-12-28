@@ -24,7 +24,7 @@ struct MaterialSet {
     float energyAt(int m, float rho, float tempK) const { return coldEnergy(m, rho) + mat[m].cv * tempK; }
 };
 
-// Built once; immutable afterwards.
-const MaterialSet& materials();
+// Built once; immutable afterwards. In the units of small worlds, or in the usual ones.
+const MaterialSet& materials(bool small = false);
 
 }  // namespace theia

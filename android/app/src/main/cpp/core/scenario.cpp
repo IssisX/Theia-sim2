@@ -77,7 +77,7 @@ ImpactParams sanitized(ImpactParams p) {
     p.velocity = fix(p.velocity, kMinVelocity, kMaxVelocity, 1.05f);
     p.massRatio = fix(p.massRatio, kMinMassRatio, kMaxMassRatio, 0.13f);
     p.coreFraction = fix(p.coreFraction, kMinCoreFraction, kMaxCoreFraction, 0.30f);
-    p.totalMass = fix(p.totalMass, 0.1f, 2.0f, 1.02f);
+    p.totalMass = p.small() ? kSmallMass : fix(p.totalMass, 0.1f, 2.0f, 1.02f);
     p.targetSpin = fix(p.targetSpin, -kMostSpin, kMostSpin, 0.0f);
     p.impactorSpin = fix(p.impactorSpin, -kMostSpin, kMostSpin, 0.0f);
     p.coolingBoost = fix(p.coolingBoost, 0.0f, 1.0e5f, 500.0f);
@@ -88,11 +88,12 @@ ImpactParams sanitized(ImpactParams p) {
 const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
     const ImpactParams p = sanitized(raw);
     const bool bodies = p.massRatio != builtRatio_ || p.coreFraction != builtCore_ || p.totalMass != builtMass_ ||
-                        p.measuredRock != builtMeasured_;
+                        p.measured() != builtMeasured_;
     const bool placement = bodies || p.seed != builtSeed_ || p.particleCount != builtCount_;
     if (bodies) {
-        target_ = solveProfile(double(p.totalMass) * (1.0 - p.massRatio), p.coreFraction, p.measuredRock);
-        impactor_ = solveProfile(double(p.totalMass) * p.massRatio, p.coreFraction, p.measuredRock);
+        const double mass = double(p.totalMass) / p.unit().mass();
+        target_ = solveProfile(mass * (1.0 - p.massRatio), p.coreFraction, p.measured(), p.small());
+        impactor_ = solveProfile(mass * p.massRatio, p.coreFraction, p.measured(), p.small());
     }
     if (placement) {
         const uint32_t n2 = uint32_t(std::lround(double(p.particleCount) * p.massRatio));
@@ -101,7 +102,7 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
         builtRatio_ = p.massRatio;
         builtCore_ = p.coreFraction;
         builtMass_ = p.totalMass;
-        builtMeasured_ = p.measuredRock;
+        builtMeasured_ = p.measured();
         builtSeed_ = p.seed;
         builtCount_ = p.particleCount;
         ++placement_;

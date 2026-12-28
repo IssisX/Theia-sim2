@@ -32,6 +32,13 @@ void decodeSnapshot(std::span<const uint32_t> words, ParticleFrame& out) {
     }
 }
 
+std::array<float, 6> decodeStress(uint32_t w0, uint32_t w1) {
+    const float unit = halfToFloat((w0 >> 30 | w1 >> 20 << 2) << 1) / 511.0f;
+    const auto share = [unit](uint32_t w, int at) { return unit * float(int32_t(w << (22 - at)) >> 22); };
+    const float xx = share(w0, 0), yy = share(w0, 10);
+    return {xx, yy, -xx - yy, share(w0, 20), share(w1, 0), share(w1, 10)};
+}
+
 void writeMembership(std::span<uint32_t> words, std::span<const uint8_t> membership) {
     for (size_t i = 0; i < membership.size(); ++i) {
         uint32_t& w = words[i * SNAPSHOT_WORDS + 5];

@@ -27,4 +27,15 @@ class CompareRowsTest {
         assertFalse(drift.badA)
         assertTrue(drift.badB)
     }
+
+    @Test
+    fun smallWorldsAreMeasuredByTheirOwnMass() {
+        val small = a.copy(params = a.params.copy(small = true), outcome = outcome.copy(diskMassLunar = 0.0167))
+        assertTrue(inputRows(a, a).none { it.label == "Worlds" })
+        val worlds = inputRows(a, small).first()
+        assertEquals(listOf("Worlds", "Earth size", "small, cold"), listOf(worlds.label, worlds.a, worlds.b))
+        assertEquals("Little world share", inputRows(small, small).single { "share" in it.label }.label)
+        val disk = outcomeRows(a, small).single { it.label == "Disk" }
+        assertEquals(listOf("1.60 Moons", "10 %"), listOf(disk.a, disk.b))
+    }
 }

@@ -49,10 +49,11 @@ SimSettings settingsFor(const Staging& staging) {
     s.target = {toFloat(staging.target.pos), float(staging.target.spin)};
     s.impactor = {toFloat(staging.impactor.pos), float(staging.impactor.spin)};
     s.particles = p.particleCount;
-    s.totalMass = p.totalMass;
+    s.totalMass = double(p.totalMass) / p.unit().mass();
+    s.small = p.small();
     s.coolingBoost = p.coolingBoost;
     s.shockEngine = p.shockEngine;
-    s.measuredRock = p.measuredRock;
+    s.measuredRock = p.measured();
     s.snapshotInterval = kFirstInterval;
     return s;
 }
@@ -63,6 +64,20 @@ double totalEnergy(const gpu::SimState& s) {
 }
 Vec3d angularMomentum(const gpu::SimState& s) { return {s.angX, s.angY, s.angZ}; }
 double dissipated(const gpu::SimState& s) { return double(s.dissipated) + s.dissipatedLo; }
+
+Outcome inEarths(Outcome o, const units::Unit& u) {
+    for (double* length : {&o.planetRadius, &o.rocheLimit, &o.escapeSpeed, &o.extent}) *length *= u.length;
+    for (double* mass : {&o.planetMass, &o.diskMassLunar, &o.moonSeedMassLunar}) *mass *= u.mass();
+    return o;
+}
+Clump inEarths(Clump c, const units::Unit& u) {
+    c.mass *= u.mass();
+    c.pos = c.pos * u.length;
+    c.vel = c.vel * u.length;
+    for (double* length : {&c.radius, &c.distance, &c.orbit.semiMajor, &c.orbit.periapsis, &c.orbit.apoapsis}) *length *= u.length;
+    c.orbit.energy *= u.energy();
+    return c;
+}
 
 Vec3f limited(const Vec3f& v, float most) {
     const float l = length(v);
@@ -599,21 +614,26 @@ void Engine::takeSnapshots(const gpu::SimState& st) {
     if (snapshotsTaken_ == st.snapCount) return;
     device_.invalidate(sim_->snapshotHeaders());
     device_.invalidate(sim_->snapshotData());
+    const bool small = sim_->settings().small;
+    if (small) device_.invalidate(sim_->snapshotStress());
     const auto* headers = sim_->snapshotHeaders().as<gpu::SimState>();
     for (; snapshotsTaken_ != st.snapCount; ++snapshotsTaken_) {
         const uint32_t k = snapshotsTaken_ % SNAPSHOT_SLOTS;
-        const uint32_t* words = sim_->snapshotData().as<uint32_t>() + size_t(k) * sim_->particles() * SNAPSHOT_WORDS;
+        const size_t before = size_t(k) * sim_->particles();
+        const uint32_t* words = sim_->snapshotData().as<uint32_t>() + before * SNAPSHOT_WORDS;
+        const uint32_t* stress = small ? sim_->snapshotStress().as<uint32_t>() + before * STRESS_WORDS : nullptr;
         watchBlasts(headers[k]);  // a picture can take several cycles, and the strongest need not be the last
-        intervalPending_ |= recorder_.append(clockOf(headers[k]), headers[k], words, blastWatch_.mark(blasts_));
+        intervalPending_ |= recorder_.append(clockOf(headers[k]), headers[k], words, blastWatch_.mark(blasts_), stress);
         if (!blasts_.empty() && recorder_.endTime() < blasts_.back().time + kBlastTail) recorder_.pinSince(blasts_.back().time - kBlastLead);
         analyzer_.submit(recorder_.back());
     }
     ackPending_ = true;
 }
 
+// Small worlds meet far slower than sound travels in rock. No front sets out that would shine or be heard.
 void Engine::watchBlasts(const gpu::SimState& st) {
     const double finished = clockOf(st) - st.cycleTime;
-    if (mode_ == RunMode::Staged || finished <= blastWatch_.time()) return;
+    if (mode_ == RunMode::Staged || sim_->settings().small || finished <= blastWatch_.time()) return;
     blastWatch_.feed(finished, st.frontPower, {st.frontX, st.frontY, st.frontZ}, shockScale_, blasts_);
     while (fronts_.size() > 1 && (fronts_[1].time <= shownTime() || fronts_.size() > 64)) fronts_.erase(fronts_.begin());
     fronts_.push_back({finished, st.frontPower});
@@ -625,7 +645,7 @@ void Engine::takeAnalysis() {
         if (r.event) {
             bookmarks_.push_back(*r.event);
             THEIA_LOGI("%s at %.2f h, %.2f lunar masses", r.event->type == ImpactEvent::Type::PeakImpact ? "Impact" : "Collision",
-                       units::hours(r.event->time), r.event->massLunar);
+                       units::hours(r.event->time), r.event->massLunar * builder_.staging().params.unit().mass());
             recorder_.pinNearest(r.event->time);
             if (const double soft = softHit(*r.event); mode_ == RunMode::Running && soft > 0) feel(soft);
         }
@@ -671,10 +691,10 @@ void Engine::applyStaging() {
     const ImpactParams old = builder_.staging().params;
     const double targetSpin = builder_.staging().target.spin, impactorSpin = builder_.staging().impactor.spin;
     const Staging& s = builder_.stage(p);
-    if (p.particleCount != sim_->particles()) applyParticleCount(p.particleCount);
+    if (!sim_->madeFor(p.particleCount, p.small())) applyParticleCount(p.particleCount);
     rebuild_ |= p.massRatio != old.massRatio || p.coreFraction != old.coreFraction || p.totalMass != old.totalMass ||
                 p.seed != old.seed || s.target.spin != targetSpin || s.impactor.spin != impactorSpin ||
-                p.coolingBoost != old.coolingBoost || p.shockEngine != old.shockEngine || p.measuredRock != old.measuredRock;
+                p.coolingBoost != old.coolingBoost || p.shockEngine != old.shockEngine || p.measured() != old.measured();
     if (rebuild_) work_ = Work::Upload;
     else if (work_ == Work::None && length(s.target.pos - placedTarget_) + length(s.impactor.pos - placedImpactor_) > 1e-9)
         work_ = Work::Translate;
@@ -692,7 +712,7 @@ void Engine::applyParticleCount(uint32_t n) {
         s.staging = device_.createBuffer(sim_->stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
         s.snapA = s.snapB = s.membership = s.crust = 0;
     }
-    recorder_.reset(n, options_.recorder, kFirstInterval);
+    recorder_.reset(n, options_.recorder, kFirstInterval, snapshotWords(sim_->settings().small));
     membership_.clear();
     if (renderer_) renderer_->bindSim(*sim_);
     rebuild_ = true;
@@ -763,8 +783,8 @@ void Engine::beginRun() {
     if (turned_[0] != 0 || turned_[1] != 0) markPlanets(turned_[0], turned_[1], 0);
     std::copy_n(turned_, 2, launched_);
     turned_[0] = turned_[1] = 0;
-    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
-    analyzer_.reset(materials_, sim_->config().particleMass, measuredRock());
+    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval, snapshotWords(sim_->settings().small));
+    analyzer_.reset(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small);
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
@@ -794,10 +814,10 @@ void Engine::beginRun() {
     launchNow_ = true;
     mode_ = RunMode::Running;
     const ImpactParams& p = s.params;
-    THEIA_LOGI("Start with %u particles: %.0f degrees, speed %.2f, Theia %.2f, iron %.2f, turning %.1f and %.1f times in 24 h, "
-               "cooling %.0f, seed %llu%s%s%s", p.particleCount,
+    THEIA_LOGI("Start with %u particles: %s%.0f degrees, speed %.2f, Theia %.2f, iron %.2f, turning %.1f and %.1f times in 24 h, "
+               "cooling %.0f, seed %llu%s%s%s", p.particleCount, p.small() ? "small, cold worlds, " : "",
                p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.targetSpin, p.impactorSpin, p.coolingBoost, static_cast<unsigned long long>(p.seed),
-               p.custom ? ", aimed by hand" : "", p.shockEngine ? ", shock engine" : "", p.measuredRock ? ", real rock" : "");
+               p.custom ? ", aimed by hand" : "", p.shockEngine && !p.small() ? ", shock engine" : "", p.measured() ? ", real rock" : "");
 }
 
 // --- Solver ---------------------------------------------------------------------------------------
@@ -958,8 +978,8 @@ void Engine::reset() {
     mode_ = RunMode::Staged;
     ++runId_;
     launchPending_ = launchNow_ = playing_ = false;
-    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
-    analyzer_.reset(materials_, sim_->config().particleMass, measuredRock());
+    recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval, snapshotWords(sim_->settings().small));
+    analyzer_.reset(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small);
     bookmarks_.clear();
     blasts_.clear();
     blastWatch_.reset();
@@ -1056,10 +1076,12 @@ void Engine::continueFrom(const Snapshot& at) {
         membership_[i] = uint8_t(at.words[i * SNAPSHOT_WORDS + 5] >> 24);
     }
     restoreState_.rho = std::move(f.rho);
+    const uint32_t* stress = at.words.get() + n * SNAPSHOT_WORDS;
+    restoreState_.stress.assign(stress, stress + (sim_->settings().small ? n * STRESS_WORDS : 0));
     restoreAt_ = at.state;
     work_ = Work::Restore;
 
-    analyzer_.resume(materials_, sim_->config().particleMass, measuredRock(), at);
+    analyzer_.resume(materials_, sim_->config().particleMass, measuredRock(), sim_->settings().small, at);
     clumps_ = at.clumps;
     outcome_ = at.outcome;
     analyzedAt_ = at.time;
@@ -1137,7 +1159,7 @@ void Engine::open(SavedRun run) {
     params_ = run.params;
     builder_.stage(sanitized(params_));
     const uint32_t n = uint32_t(run.materials.size());
-    if (n != sim_->particles()) applyParticleCount(n);
+    if (!sim_->madeFor(n, params_.small())) applyParticleCount(n);
     sim_->configure(settingsFor(builder_.staging()));
     materials_ = std::move(run.materials);
     if (renderer_) renderer_->setMaterials(materials_, measuredRock());
@@ -1148,7 +1170,7 @@ void Engine::open(SavedRun run) {
     aiming_ = grabbing_ = dragged_ = false;
     settleLeft_ = 0;
 
-    recorder_.reset(n, options_.recorder, run.interval);
+    recorder_.reset(n, options_.recorder, run.interval, snapshotWords(params_.small()));
     recorder_.adopt(std::move(run.moments));
     bookmarks_ = std::move(run.bookmarks);
     blasts_ = std::move(run.blasts);
@@ -1177,7 +1199,7 @@ void Engine::loadReplayFrame(Slot& s, uint32_t index) {
     auto load = [&](const Snapshot& snap, uint64_t& held, uint32_t* out) {
         const uint64_t key = snap.serial * 2 + snap.analyzed;  // the analysis adds the clump bytes
         if (held == key) return;
-        std::memcpy(out, snap.words.get(), recorder_.bytesPerSnapshot());
+        std::memcpy(out, snap.words.get(), size_t(sim_->particles()) * SNAPSHOT_WORDS * 4);
         held = key;
     };
     if (recorder_[k.a].serial * 2 + 1 != s.snapA) recorder_.prefetch(k.a);  // both at once, and as a whole
@@ -1208,6 +1230,7 @@ void Engine::updateScene(double dt) {
     } else {
         scene_ = sceneFromAnalysis(clumps_, outcome_, analyzedAt_, liveShown_);
     }
+    scene_.unit = builder_.staging().params.unit();
     auto fade = [&](float& v, uint32_t bit) {
         const float goal = overlays_ & bit ? 1.0f : 0.0f, step = float(dt) * 5.0f;
         v = goal > v ? std::min(goal, v + step) : std::max(goal, v - step);
@@ -1417,9 +1440,9 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sun = {sun.from.x, sun.from.y, sun.from.z, 1.0f};
     u.sunRight = {sun.right.x, sun.right.y, sun.right.z, 0};
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
-    // Data views color every single particle.
+    // Data views color every single particle. On small worlds nothing ever boils.
     const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
-    const bool clouds = vapor_ && !untouched && viewMode_ == VIEW_THERMAL && u.quality.y < 1;
+    const bool clouds = vapor_ && !untouched && !sim_->settings().small && viewMode_ == VIEW_THERMAL && u.quality.y < 1;
     const bool flares = shocks || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     if (clouds) {
@@ -1469,11 +1492,14 @@ void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
         u.net[k] = {net_.of[k].firstKnot, net_.of[k].knots, net_.of[k].firstCorner, net_.of[k].cells};
         u.homeHeat[k] = homeHeat_[k];
     }
-    u.light = sunlight_ ? gpu::Vec4f{2.7f, 0.07f, 1.0f, 0.0f} : gpu::Vec4f{1.9f, 0.30f, 0.0f, 0.0f};
+    const bool cold = sim_->settings().small;  // for too long to have kept air or lava
+    u.light = sunlight_ ? gpu::Vec4f{2.7f, 0.07f, cold ? 0.0f : 1.0f, 0.0f} : gpu::Vec4f{1.9f, 0.30f, 0.0f, 0.0f};
+    u.light.w = cold ? 0.0f : 1.0f;
 }
 
 float Engine::escapeRadius() const {
-    return float(2.0 * scene_.planetMass / (kEscapeSpeed * kEscapeSpeed));
+    const double speed = escapeSpeed(scene_.unit);
+    return float(2.0 * scene_.planetMass / (speed * speed));
 }
 
 Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) {
@@ -1730,6 +1756,7 @@ double Engine::angularDrift(const gpu::SimState& s) const {
 double Engine::frontStrength(double power) const { return std::min(std::sqrt(std::max(power, 0.0) / (0.6 * shockScale_)), 1.2); }
 
 double Engine::shownForce() const {
+    if (sim_->settings().small) return 0;
     if (mode_ == RunMode::Running) {  // the picture of a live run is a little behind what the solver knows
         const double t = shownTime();
         size_t i = 1;
@@ -1797,7 +1824,7 @@ void Engine::logPace() {
                    units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
                    double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
                    beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_, drawing, thermalStatus_, energyDrift(live_), angularDrift(live_),
-                   outcome_.diskMassLunar, outcome_.moonSeedMassLunar, passes.c_str());
+                   outcome_.diskMassLunar * scene_.unit.mass(), outcome_.moonSeedMassLunar * scene_.unit.mass(), passes.c_str());
     }
     logAt_ = now_;
     logTime_ = liveTime_;
@@ -1810,19 +1837,24 @@ void Engine::publish() {
     logPace();
     Published p;
     const Staging& s = builder_.staging();
+    const units::Unit unit = s.params.unit();
     p.params = params_;
     p.autoParticles = autoMeasured_ ? autoParticles_ : 0;
     p.hits = s.approach.hits;
     p.impactAngleDeg = s.approach.impactAngleDeg;
-    p.impactSpeedKms = units::kms(s.approach.impactSpeed);
+    p.impactSpeedKms = units::kms(s.approach.impactSpeed * unit.length);
     p.impactSpeedRatio = s.escapeSpeed > 0 ? s.approach.impactSpeed / s.escapeSpeed : 0;
-    p.missDistance = std::max(0.0, s.approach.closestApproach - s.contactDistance);
+    p.missDistance = std::max(0.0, s.approach.closestApproach - s.contactDistance) * unit.length;
     p.impactParameter = s.impactParameter;
-    p.angularMomentum = s.angularMomentum / units::kEarthMoonAngMom;
-    p.speedAtInfinityKms = units::kms(s.velocityAtInfinity);
+    p.angularMomentum = s.angularMomentum * unit.spin() / units::kEarthMoonAngMom;
+    p.speedAtInfinityKms = units::kms(s.velocityAtInfinity * unit.length);
     p.trackedId = trackId_;
     p.camera = snap_;
     p.bookmarks = bookmarks_;
+    for (ImpactEvent& e : p.bookmarks) {
+        e.massLunar *= unit.mass();
+        e.position = e.position * float(unit.length);
+    }
 
     Telemetry& t = p.telemetry;
     t.mode = mode_;
@@ -1847,13 +1879,14 @@ void Engine::publish() {
         for (const SceneBody& b : scene_.bodies) t.outcome.planetMass = std::max(t.outcome.planetMass, b.massLunar * units::kLunarMass);
         t.outcome.planetRadius = scene_.planetRadius;
         t.outcome.rocheLimit = scene_.roche;
+        t.outcome = inEarths(t.outcome, unit);
     } else {
         const gpu::SimState& st = shownState();
         const double mass = sim_->config().particleMass * double(sim_->particles());
         t.energyDriftPct = energyDrift(st);
         t.angularMomentumDriftPct = angularDrift(st);
-        t.angularMomentum = length(angularMomentum(st)) / units::kEarthMoonAngMom;
-        t.maxSpeedKms = units::kms(st.maxSpeed);
+        t.angularMomentum = length(angularMomentum(st)) * unit.spin() / units::kEarthMoonAngMom;
+        t.maxSpeedKms = units::kms(st.maxSpeed * unit.length);
         t.vaporPct = 100.0 * st.vaporMass / mass;
         t.meltPct = 100.0 * st.meltMass / mass;
         t.stepSeconds = st.dt * units::kTimeS;
@@ -1868,12 +1901,13 @@ void Engine::publish() {
             bodies = &near.clumps;
             t.outcome = near.outcome;
         }
-        p.bodies = *bodies;
+        t.outcome = inEarths(t.outcome, unit);
+        for (const Clump& c : *bodies) p.bodies.push_back(inEarths(c, unit));
         p.ordinals = bodyOrdinals(*bodies);
         p.result.hours = t.endHours;  // the solver may be ahead of that, but only what is recorded can be saved
         p.result.energyDriftPct = energyDrift(live_);
         p.result.angularMomentumDriftPct = angularDrift(live_);
-        p.result.outcome = outcome_;
+        p.result.outcome = inEarths(outcome_, unit);
         for (size_t i = 0; i < recorder_.size(); ++i)
             p.result.peakTempK = std::max(p.result.peakTempK, recorder_[i].outcome.peakTempK);
     }

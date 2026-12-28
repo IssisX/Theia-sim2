@@ -1,6 +1,7 @@
 // The engine as the app drives it: launch, recording, replay, branching, slingshot and windows.
 #include <filesystem>
 
+#include "core/snapshot.h"
 #include "core/units.h"
 #include "engine/engine.h"
 
@@ -595,6 +596,152 @@ TEST("engine/measured rock is settled with the start, and replay and saved runs 
     CHECK_LT(std::abs(b.telemetry().energyDriftPct - r.telemetry().energyDriftPct), 0.1);
     r.done();
     b.done();
+}
+
+TEST("engine/two small worlds are weighed and timed as what they are, hit without a shock front, and leave nothing behind") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) {
+        ImpactParams p = angled(45);
+        p.totalMass = kSmallMass;
+        p.velocity = 1.0f;
+        p.massRatio = 0.2f;
+        p.shockEngine = true;  // the switch stays as it is, but does nothing here
+        g.setParams(p);
+    });
+    r.launch();
+    r.frames(5);
+    const Published start = e.published();
+    CHECK(start.params.small());
+    CHECK(start.bodies.size() == 2);
+    if (start.bodies.size() != 2) return;
+    const double both = start.bodies[0].mass + start.bodies[1].mass;
+    std::printf("    %.4f lunar masses, %.0f and %.0f miles in radius, hit at %.2f km/s\n", both / units::kLunarMass,
+                start.bodies[0].radius / units::kMile, start.bodies[1].radius / units::kMile, start.impactSpeedKms);
+    CHECK_NEAR(both / kSmallMass, 1.0, 1e-3);
+    CHECK_NEAR(start.bodies[1].mass / both, 0.2, 1e-3);
+    CHECK(start.bodies[0].radius / units::kMile > 450 && start.bodies[0].radius / units::kMile < 600);
+    CHECK_NEAR(start.impactSpeedKms, 1.10, 0.02);
+    CHECK(r.runTo(1.6));
+    r.frames(5);
+    const Published after = e.published();
+    const FrameClock clock = e.frameClock();
+    std::printf("    %zu hits in the list, %u felt with %.2f; energy off by %.3f %%, hottest %.0f K\n", after.bookmarks.size(), clock.hits,
+                clock.strength[0], after.telemetry.energyDriftPct, after.telemetry.outcome.peakTempK);
+    CHECK(after.bookmarks.size() == 1 && clock.hits == 1 && clock.force == 0);
+    CHECK_LT(std::abs(after.telemetry.energyDriftPct), 0.5);
+    CHECK_LT(after.telemetry.outcome.peakTempK, 2500);
+
+    // The usual crash after it is the usual crash.
+    e.post([](Engine& g) {
+        g.reset();
+        g.setParams(angled(45));
+    });
+    r.frames(3);
+    CHECK(e.mode() == RunMode::Staged);
+    r.launch();
+    CHECK(r.runTo(0.85));
+    e.waitForAnalysis();
+    Rig usual;
+    usual.launch();
+    CHECK(usual.runTo(0.85));
+    usual.engine.waitForAnalysis();
+    checkSameRecording(r.engine.recorder(), usual.engine.recorder(), 25);
+    r.done();
+    usual.done();
+}
+
+TEST("engine/a run of small worlds opens among usual ones and the other way around, with as many particles") {
+    auto crash = [](bool small, double hours) {
+        Rig r;
+        r.engine.post([small](Engine& e) {
+            ImpactParams p = angled(45);
+            if (small) p.totalMass = kSmallMass;
+            e.setParams(p);
+        });
+        r.launch();
+        CHECK(r.runTo(hours));
+        return throughFile(r);
+    };
+    const SavedRun usual = crash(false, 0.3), small = crash(true, 0.3);
+    Rig r;
+    r.frames(3);
+    for (const SavedRun* run : {&small, &usual, &small}) {
+        open(r, *run);
+        r.frames(5);
+        const Published p = r.engine.published();
+        double lunar = 0;
+        for (const Clump& c : p.bodies) lunar += c.mass / units::kLunarMass;
+        const double end = r.engine.recorder().endTime(), both = double(run->params.totalMass) / units::kLunarMass;
+        std::printf("    %.3f lunar masses, energy off by %.3f %%", lunar, p.telemetry.energyDriftPct);
+        CHECK(p.params.small() == run->params.small());
+        CHECK_NEAR(lunar / both, 1.0, 0.01);
+        r.engine.post([](Engine& e) { e.resume(); });
+        CHECK(r.until([&] { return r.engine.recorder().endTime() > end + units::fromHours(0.2); }));
+        r.engine.post([](Engine& e) { e.pause(); });
+        r.frames(5);
+        const Published q = r.engine.published();
+        std::printf(", %.3f %% after going on\n", q.telemetry.energyDriftPct);
+        CHECK_LT(std::abs(q.telemetry.energyDriftPct), 0.3);
+        CHECK(q.bodies.size() == 2);
+    }
+    r.done();
+}
+
+// Without the stress in their rock they would first give way, and be tens of times farther off within minutes.
+TEST("engine/small worlds go on from a branch and from a file as the run that never stopped") {
+    Rig r;
+    r.engine.post([](Engine& e) {
+        ImpactParams p = angled(45);
+        p.totalMass = kSmallMass;
+        p.velocity = 1.0f;
+        e.setParams(p);
+    });
+    r.launch();
+    CHECK(r.runTo(1.5));
+    const SavedRun saved = throughFile(r);
+    const double from = r.engine.recorder().endTime();
+    r.engine.post([](Engine& e) { e.resume(); });
+    CHECK(r.runTo(1.7));
+    const SavedRun whole = throughFile(r);
+    CHECK(whole.moments.back().time > from && whole.params.small());
+
+    // How far particles are from where they were in the whole run, root of the mean square.
+    auto apart = [&](Rig& of) {
+        const Recorder& now = of.engine.recorder();
+        const Snapshot& at = now[now.size() - 1];
+        size_t b = 1;
+        while (b + 1 < whole.moments.size() && whole.moments[b].time < at.time) ++b;
+        const Snapshot *ends[] = {&whole.moments[b - 1], &whole.moments[b]};
+        ParticleFrame f[2], here;
+        for (int k = 0; k < 2; ++k) decodeSnapshot({ends[k]->words.get(), size_t(kParticles) * SNAPSHOT_WORDS}, f[k]);
+        decodeSnapshot({at.words.get(), size_t(kParticles) * SNAPSHOT_WORDS}, here);
+        const double span = ends[1]->time - ends[0]->time, t = (at.time - ends[0]->time) / span, t2 = t * t, t3 = t2 * t;
+        double sum = 0;
+        for (size_t i = 0; i < kParticles; ++i) {
+            const Vec3d was = toDouble(f[0].pos[i]) * (2 * t3 - 3 * t2 + 1) + toDouble(f[0].vel[i]) * ((t3 - 2 * t2 + t) * span) +
+                              toDouble(f[1].pos[i]) * (3 * t2 - 2 * t3) + toDouble(f[1].vel[i]) * ((t3 - t2) * span);
+            const Vec3d off = toDouble(here.pos[i]) - was;
+            sum += dot(off, off);
+        }
+        std::printf("    %.2f h after %.2f h: %.1e of 500 miles off\n", units::hours(at.time - from), units::hours(from), std::sqrt(sum / kParticles));
+        return std::sqrt(sum / kParticles);
+    };
+    r.engine.post([=](Engine& e) { e.scrubTo(units::hours(from)); });
+    r.frames(2);
+    r.engine.post([](Engine& e) { e.branchHere(); });
+    r.step();
+    CHECK(r.engine.recorder().endTime() < from + 1e-6);
+    CHECK(r.runTo(1.65));
+    CHECK_LT(apart(r), 1e-3);
+
+    Rig other;
+    open(other, saved);
+    other.engine.post([](Engine& e) { e.resume(); });
+    CHECK(other.runTo(1.65));
+    CHECK_LT(apart(other), 1e-3);
+    r.done();
+    other.done();
 }
 
 TEST("engine/saving does not change the run, and there is nothing to save before the start") {

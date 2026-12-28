@@ -38,6 +38,16 @@ class CrashesTest {
         }
     }
 
+    @Test fun `small worlds make another crash of the same angle and speed, and say what they are`() {
+        val small = PRESETS.filter { it.params.small }
+        assertEquals(listOf("Stuck", "Torn off"), small.map { it.name })
+        for (preset in small) {
+            assertTrue(PRESETS.none { it.fits(preset.params.copy(small = false)) })
+            assertNull(moonZone(preset.params))
+            assertEquals("Two small, cold worlds", ownText(preset.params))
+        }
+    }
+
     /** Moon masses in orbit 14 hours after a start with 10,000 particles, per mass of Theia: angle, speed, result. */
     private val measured = mapOf(
         0.05f to "35 1 0, 35 1.05 0.02, 35 1.15 0, 45 1 0.13, 45 1.05 0.12, 45 1.15 0.36, 55 1 0.34, " +

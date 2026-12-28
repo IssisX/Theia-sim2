@@ -140,15 +140,15 @@ internal fun HomeTop(screen: Screen) {
 internal fun HomeLines(screen: Screen) {
     val state = screen.state
     if (state.telemetry.mode != RunMode.STAGED) {
-        Facts(screen, results(state.telemetry))
+        Facts(screen, results(state))
         Lines(screen, listOf(particleLine(screen), Opening(Item.SETUP, "Crash", crashText(screen)) { RunSetup(screen) }))
     } else if (state.aiming) {
         AimPage(screen)
     } else {
         Hit(screen)
-        Rock(screen)
+        if (!screen.state.params.small) Rock(screen)
         Lines(screen, setupLines(screen) + particleLine(screen) + Opening(Item.PACE, "Sim speed", paceText(state.telemetry.speed)) { LivePace(screen, Modifier) })
-        if (meets(state.preview)) Txt(meetingText(state.preview), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        if (meets(state.preview)) Txt(meetingText(state.preview, state.params.small), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }
 }
 

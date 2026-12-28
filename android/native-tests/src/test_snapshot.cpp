@@ -10,7 +10,7 @@ namespace {
 
 struct Taken {
     gpu::SimState state;
-    std::vector<uint32_t> words;
+    std::vector<uint32_t> words, stress;
 };
 
 // Runs until the last cycle is the one that wrote a snapshot.
@@ -29,9 +29,37 @@ bool takeSnapshot(test::Sim& s, Taken& out) {
         const size_t words = size_t(s.sim.particles()) * SNAPSHOT_WORDS;
         const uint32_t* base = s.sim.snapshotData().as<uint32_t>() + slot * words;
         out = {header, std::vector<uint32_t>(base, base + words)};
+        if (s.sim.settings().small) {
+            dev.invalidate(s.sim.snapshotStress());
+            const size_t more = size_t(s.sim.particles()) * STRESS_WORDS;
+            const uint32_t* stress = s.sim.snapshotStress().as<uint32_t>() + slot * more;
+            out.stress.assign(stress, stress + more);
+        }
         return true;
     }
     return false;
+}
+
+// What the engine gives the solver to go on from a moment. `p`: any state of the run, for what is iron and whose it is.
+ParticleState stateOf(const Taken& snap, const test::Particles& p, float particleMass) {
+    ParticleFrame f;
+    decodeSnapshot(snap.words, f);
+    ParticleState state;
+    const size_t n = f.size();
+    state.posMass.resize(n);
+    state.velU.resize(n);
+    state.rho = f.rho;
+    state.material.resize(n);
+    state.stress = snap.stress;
+    for (size_t i = 0; i < n; ++i) {
+        state.posMass[i] = {f.pos[i].x, f.pos[i].y, f.pos[i].z, particleMass};
+        state.velU[i] = {f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
+    }
+    for (size_t k = 0; k < n; ++k) {
+        const uint32_t id = p.meta[k].id;
+        state.material[id] = (p.meta[k].bits & 3u) | (snap.words[id * SNAPSHOT_WORDS + 4] & 0xFFFF0000u);
+    }
+    return state;
 }
 
 bool halfClose(float decoded, float live) { return std::abs(decoded - live) <= std::abs(live) / 1500.0f + 1.0e-7f; }
@@ -101,23 +129,8 @@ TEST("snapshot/restore keeps total energy and stays stable") {
     Taken snap;
     CHECK(takeSnapshot(s, snap));
     if (snap.words.empty()) return;
-    const test::Particles p = s.particles();
-    ParticleFrame f;
-    decodeSnapshot(snap.words, f);
-    ParticleState state;
-    const size_t n = f.size();
-    state.posMass.resize(n);
-    state.velU.resize(n);
-    state.rho = f.rho;
-    state.material.resize(n);
-    for (size_t i = 0; i < n; ++i) {
-        state.posMass[i] = {f.pos[i].x, f.pos[i].y, f.pos[i].z, s.sim.config().particleMass};
-        state.velU[i] = {f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
-    }
-    for (size_t k = 0; k < n; ++k) {
-        const uint32_t id = p.meta[k].id;
-        state.material[id] = (p.meta[k].bits & 3u) | (snap.words[id * SNAPSHOT_WORDS + 4] & 0xFFFF0000u);
-    }
+    const ParticleState state = stateOf(snap, s.particles(), s.sim.config().particleMass);
+    const size_t n = state.rho.size();
 
     test::Sim r(test::Sim::defaults(4096), 0.05);
     test::gpu().device.immediate([&](VkCommandBuffer cmd) {
@@ -150,5 +163,77 @@ TEST("snapshot/restore keeps total energy and stays stable") {
     CHECK_LT(worst, 2e-3);
     CHECK(test::simTime(r.state()) > test::simTime(snap.state));
     CHECK(forgotten(test::simTime(r.state()) - test::simTime(snap.state)) == 0);
+    CHECK_VALIDATION();
+}
+
+// Rock that bears its own weight is under stress all the time. A run that goes on without it would first give way.
+TEST("snapshot/a run of small worlds goes on under the stress it was recorded with") {
+    ImpactParams crash = test::Sim::defaults(4096);
+    crash.totalMass = kSmallMass;
+    crash.velocity = 1.0f;
+    crash.massRatio = 0.2f;
+    test::Sim s(crash, 0.05);
+    s.start(6);
+    while (test::simTime(s.state()) < s.staging.approach.contactTime + units::fromHours(0.25)) s.cycles(4);
+    Taken snap;
+    CHECK(takeSnapshot(s, snap));
+    if (snap.words.empty()) return;
+    const size_t n = s.sim.particles();
+    const test::Particles p = s.particles();
+
+    // As the solver keeps it, see sim_hydro.glsl: what neighbors see first, then two rows for each particle.
+    const std::vector<Vec4f> rows = test::download<Vec4f>(*s.sim.arrays().stress, 3 * (n + 1));
+    double worst = 0;
+    int under = 0;
+    for (size_t k = 0; k < n; ++k) {
+        const Vec4f &a = rows[n + 1 + 2 * k], &b = rows[n + 2 + 2 * k];
+        const float live[] = {a.x, a.y, a.z, a.w, b.x, b.y};
+        const uint32_t* w = &snap.stress[p.meta[k].id * STRESS_WORDS];
+        const std::array<float, 6> got = decodeStress(w[0], w[1]);
+        double most = 0, off = 0;
+        for (int c = 0; c < 6; ++c) {
+            most = std::max(most, double(std::abs(live[c])));
+            off = std::max(off, double(std::abs(got[c] - live[c])));
+        }
+        under += most > 0;
+        if (off > 0) worst = std::max(worst, off / std::max(most, 1e-20));
+    }
+    std::printf("    %d of %zu particles under stress, recorded to %.2f %%\n", under, n, 100 * worst);
+    CHECK(under > 1000);
+    CHECK_LT(worst, 0.004);
+
+    // One goes on with it and one without, beside the run that never stopped.
+    test::Sim with(crash, 0.05), without(crash, 0.05);
+    ParticleState state = stateOf(snap, p, s.sim.config().particleMass);
+    for (test::Sim* r : {&with, &without}) {
+        test::gpu().device.immediate([&](VkCommandBuffer cmd) {
+            r->sim.recordRestore(cmd, r->upload, state, snap.state, test::simTime(snap.state) + 0.05);
+        });
+        r->cycles(1);  // force evaluation, dt = 0
+        state.stress.clear();
+    }
+    auto speeds = [n](const test::Sim& of) {
+        const test::Particles q = of.particles();
+        std::vector<Vec4f> v(n);
+        for (size_t k = 0; k < n; ++k) v[q.meta[k].id] = q.vel[k];
+        return v;
+    };
+    for (int k = 0; k < 4; ++k) {
+        for (test::Sim* r : {&s, &with, &without}) r->cycles(5);
+        const std::vector<Vec4f> never = speeds(s);
+        auto apart = [&](const test::Sim& r) {
+            const std::vector<Vec4f> v = speeds(r);
+            double sum = 0;
+            for (size_t i = 0; i < n; ++i) {
+                const double x = v[i].x - never[i].x, y = v[i].y - never[i].y, z = v[i].z - never[i].z;
+                sum += x * x + y * y + z * z;
+            }
+            return std::sqrt(sum / double(n));
+        };
+        const double a = apart(with), b = apart(without);
+        std::printf("    %.2f h later speeds are off by %.1e, without the stress by %.1e\n",
+                    units::hours(test::simTime(s.state()) - test::simTime(snap.state)), a, b);
+        CHECK_LT(a, 0.2 * b);
+    }
     CHECK_VALIDATION();
 }

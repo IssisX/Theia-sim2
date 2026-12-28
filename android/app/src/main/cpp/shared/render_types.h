@@ -137,7 +137,8 @@ struct FrameUniforms {
     VEC4 materialColor[4];
     VEC4 phaseColor[5];
     VEC4 turned[2];               // before the start: where each planet's axis stands, sine and cosine of its turn
-    VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, -
+    VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, w: 1 = lava
+                                  // lights up the canyons it runs in
     VEC4 world[2];                // Earth and Theia as they were built: radius, that of the core, spacing of the particles,
                                   // how far they have turned since the run began
     UVEC4 fitFrom[2];             // particles near the surface: first of the core, how many, first of the rock, how many

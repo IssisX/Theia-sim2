@@ -1,4 +1,4 @@
-// Turns impact parameters into two staged bodies in the center-of-mass frame.
+// Turns impact parameters into two staged bodies in the center-of-mass frame, in the unit of the parameters.
 #pragma once
 #include <array>
 #include <vector>
@@ -6,6 +6,7 @@
 #include "core/net.h"
 #include "core/orbit.h"
 #include "core/planet.h"
+#include "core/units.h"
 
 namespace theia {
 
@@ -14,7 +15,7 @@ struct ImpactParams {
     float velocity = 1.05f;       // contact speed in units of mutual escape speed
     float massRatio = 0.13f;      // impactor mass / total mass
     float coreFraction = 0.30f;   // iron mass fraction of both bodies
-    float totalMass = 1.02f;      // M_earth
+    float totalMass = 1.02f;      // M_earth, or kSmallMass
     // Turns in 24 hours before they meet: above 0 the way Theia goes around Earth, below against it. The axis always
     // stands upright on the grid plane, also when a launch by hand comes in at a slant. Straight in counts as with.
     float targetSpin = 0.0f, impactorSpin = 0.0f;
@@ -25,8 +26,14 @@ struct ImpactParams {
     Vec3f customPos{};            // impactor relative to target, R_earth
     Vec3f customVel{};            // impactor relative to target, code velocity
     bool shockEngine = false;     // shock fronts half as thick, for about a fifth more work
-    bool measuredRock = false;    // rock and iron melt and boil as measured, see shared/rock.h
+    bool measuredRock = false;    // rock and iron melt and boil as measured, see shared/rock.h. Not in small worlds
+
+    // Two worlds about as big as Pluto, long gone cold. Their own pull is too weak to crush rock, so its strength counts.
+    bool small() const { return totalMass < 0.05f; }
+    bool measured() const { return measuredRock && !small(); }
+    units::Unit unit() const { return {small() ? units::kSmallLength : 1.0}; }
 };
+constexpr float kSmallMass = float(1.02 * units::kSmallLength * units::kSmallLength * units::kSmallLength);
 
 constexpr float kMinAngle = 0.0f, kMaxAngle = 85.0f;
 constexpr float kMinVelocity = 0.8f, kMaxVelocity = 3.0f;

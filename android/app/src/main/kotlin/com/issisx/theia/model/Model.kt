@@ -17,7 +17,10 @@ enum class AimPlane { ORBITAL, SCREEN }
 /** Bit n of the native overlay mask is the entry with ordinal n. */
 enum class Overlay { GRID, ROCHE, ESCAPE, LABELS, TRAILS, SHOCKS }
 
-/** Impactor state relative to Earth, in Earth radii and code velocity units (7.91 km/s). */
+/**
+ * Impactor state relative to Earth, in Earth radii and code velocity units (7.91 km/s). Small worlds have units of their own,
+ * see units.h.
+ */
 data class CustomLaunch(
     val x: Float, val y: Float, val z: Float,
     val vx: Float, val vy: Float, val vz: Float,
@@ -46,7 +49,16 @@ data class ImpactParams(
     val shockEngine: Boolean = false,
     /** Rock and iron as measured, which take up heat to melt and to boil. Else simple formulas. Counts from the start of a run. */
     val realRock: Boolean = false,
+    /** Two cold worlds about as big as Pluto instead of Earth and Theia: their rock is stronger than their own pull. */
+    val small: Boolean = false,
 ) {
+    /** What the two are called. */
+    val target: String get() = if (small) "Big world" else "Earth"
+    val impactor: String get() = if (small) "Little world" else "Theia"
+
+    /** Moon masses of both together. */
+    val bothLunar: Double get() = if (small) 0.167 else 82.9
+
     /** This crash, calculated as [other] is: seed, particles, engine and kind of rock are the user's own, not part of a crash. */
     fun calculatedLike(other: ImpactParams) =
         copy(seed = other.seed, particles = other.particles, shockEngine = other.shockEngine, realRock = other.realRock)

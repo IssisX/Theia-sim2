@@ -11,8 +11,8 @@
 
 namespace theia {
 
-// The escape shell marks where this speed is just enough to get away from Earth.
-constexpr double kEscapeSpeed = units::fromMph(11000);
+// The escape shell marks where this speed is just enough to get away from Earth, or from the bigger one of small worlds.
+constexpr double escapeSpeed(const units::Unit& unit) { return units::fromMph(unit.length < 1 ? 1400 : 11000) / unit.length; }
 
 struct SceneBody {
     uint32_t id = 0;
@@ -26,9 +26,10 @@ struct SceneBody {
 };
 
 struct Scene {
+    units::Unit unit;                // what all of it is in. Labels tell it in miles and shares for small worlds
     double time = 0;                 // code units
     std::vector<SceneBody> bodies;   // Earth first
-    double planetMass = 1;           // M_earth
+    double planetMass = 1;
     float planetRadius = 1, roche = 0;
     float extent = 0;                // around Earth, almost all of the mass; 0 before launch
 
@@ -43,7 +44,7 @@ Scene sceneFromAnalysis(const std::vector<Clump>& clumps, const Outcome& outcome
 Scene sceneFromRecording(const Recorder& recorder, double time);
 
 // "EARTH", "THEIA", "CLUMP-1", "MOON-SEED", ...
-std::string bodyName(ClumpKind kind, uint32_t ordinal);
+std::string bodyName(ClumpKind kind, uint32_t ordinal, bool small = false);
 // Ordinals are assigned per kind in order of mass.
 std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps);
 

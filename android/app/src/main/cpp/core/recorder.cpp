@@ -12,9 +12,10 @@ constexpr size_t kLate = 8;
 
 }  // namespace
 
-void Recorder::reset(uint32_t particles, const Budget& budget, double interval) {
+void Recorder::reset(uint32_t particles, const Budget& budget, double interval, uint32_t words) {
     items_.clear();
     particles_ = particles;
+    words_ = words;
     interval_ = interval;
     const size_t block = std::max<size_t>(bytesPerSnapshot(), 1);
     const size_t storage = storageFor(budget.folder, budget.storage);
@@ -44,7 +45,8 @@ bool Recorder::thin() {
     return true;
 }
 
-bool Recorder::append(double time, const gpu::SimState& state, const uint32_t* words, const BlastWatch::Mark& watch) {
+bool Recorder::append(double time, const gpu::SimState& state, const uint32_t* words, const BlastWatch::Mark& watch,
+                      const uint32_t* stress) {
     bool thinned = items_.size() >= capacity_ && thin();
     Snapshot s;
     s.time = time;
@@ -58,10 +60,12 @@ bool Recorder::append(double time, const gpu::SimState& state, const uint32_t* w
         s.words = store_->take();
     }
     if (!s.words) {
-        s.words.reset(new uint32_t[size_t(particles_) * SNAPSHOT_WORDS]);
+        s.words.reset(new uint32_t[size_t(particles_) * words_]);
         s.spilled = true;
     }
-    std::memcpy(s.words.get(), words, bytesPerSnapshot());
+    const size_t seen = size_t(particles_) * SNAPSHOT_WORDS;
+    std::memcpy(s.words.get(), words, seen * 4);
+    if (stress) std::memcpy(s.words.get() + seen, stress, bytesPerSnapshot() - seen * 4);
     items_.push_back(std::move(s));
     return thinned;
 }
