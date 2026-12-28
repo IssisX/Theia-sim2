@@ -1757,6 +1757,98 @@ TEST("engine/shock waves and the shock inside are drawn each by itself, and noth
     r.done();
 }
 
+TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(3.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) { g.setOverlays(0); });
+    auto shows = [&](bool cloud) {
+        e.post([=](Engine& g) { g.setVapor(cloud); });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    auto red = [](const std::vector<uint8_t>& px) {
+        double sum = 0;
+        for (size_t i = 0; i < px.size(); i += 4) sum += std::max(int(px[i]) - int(px[i + 2]), 0);
+        return sum / double(px.size());
+    };
+    const auto live = shows(false), liveCloud = shows(true);
+    std::printf("    live at 3 h: %.3f of fire without, %.3f with\n", red(live), red(liveCloud));
+    CHECK(red(liveCloud) > 1.2 * red(live));
+    for (double hours : {0.3, 1.6, 2.2, 2.9}) {
+        e.post([=](Engine& g) { g.scrubTo(hours); });
+        r.frames(400);
+        const auto balls = shows(false), cloud = shows(true), again = shows(false), cloudAgain = shows(true);
+        std::printf("    %.1f h: %.3f of fire without, %.3f with\n", hours, red(balls), red(cloud));
+        CHECK(samePicture(balls, again));
+        CHECK(samePicture(cloud, cloudAgain));
+        CHECK(samePicture(balls, cloud) == (hours < 0.5));  // before the impact nothing boils
+    }
+    // Data colors belong to particles, and full softness shows all of them as glow.
+    for (uint32_t view : {VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
+        e.post([=](Engine& g) { g.setViewMode(view); });
+        CHECK(samePicture(shows(false), shows(true)));
+    }
+    e.post([](Engine& g) {
+        g.setViewMode(VIEW_THERMAL);
+        g.setSoftness(1);
+    });
+    CHECK(samePicture(shows(false), shows(true)));
+    r.done();
+}
+
+TEST("engine/hot rock that flies on beyond the vapor cloud is there as balls again") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) {
+        ImpactParams p = angled(20);
+        p.velocity = 2.5f;
+        p.massRatio = 0.3f;
+        p.measuredRock = true;
+        g.setParams(p);
+    });
+    r.launch();
+    CHECK(r.runTo(2.5));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) {
+        g.setOverlays(0);
+        g.snap(CameraSnap::Top);
+    });
+    r.frames(200);
+    auto shows = [&](bool cloud) {
+        e.post([=](Engine& g) { g.setVapor(cloud); });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    const auto balls = shows(false), cloud = shows(true);
+    // Rays that miss even the widest of the boxes around Earth.
+    const auto& view = e.camera().matrices();
+    const Vec3f from = view.eye - e.scene().earth().pos;
+    const float wide = VAPOR_CELL * float(VAPOR_SIDE << (VAPOR_BOXES - 1)) / 2, high = wide * VAPOR_HIGH / VAPOR_SIDE;
+    int there = 0, gone = 0;
+    for (size_t i = 0; i < balls.size() / 4; ++i) {
+        const Vec3f ray = view.rayThrough(float(i % 320) + 0.5f, float(i / 320) + 0.5f);
+        float in = 0, out = 1e9f;
+        for (auto [o, d, half] : {std::array{from.x, ray.x, wide}, std::array{from.y, ray.y, wide}, std::array{from.z, ray.z, high}}) {
+            in = std::max(in, std::min((-half - o) / d, (half - o) / d));
+            out = std::min(out, std::max((-half - o) / d, (half - o) / d));
+        }
+        if (in < out || balls[4 * i] < 40) continue;
+        ++there;
+        gone += cloud[4 * i] < balls[4 * i] / 2;
+    }
+    std::printf("    of %d dots with debris out there %d go dark with the cloud on\n", there, gone);
+    CHECK(there > 100);
+    CHECK(gone < there / 50);
+    r.done();
+}
+
 TEST("engine/debris rain burns where rock comes down, only when it is on, and nothing stays behind") {
     Rig r;
     Engine& e = r.engine;

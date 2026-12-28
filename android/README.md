@@ -79,6 +79,13 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   how fast is the simulation's own, and a landing is a shock that the solver noted at the surface, later than eleven minutes
   after a strong hit: before that it is the hit's own. The thin vapor that rock burns in is not simulated, and the fireball
   is smaller than a particle, so these are drawn. While rock rains the sun stands lower, so that the glow lights the scene.
+- **Vapor cloud:** rock too hot and too thin for drops is a glowing cloud that one can look into, not a heap of balls. Its
+  particles are summed up in three boxes of 64 x 64 x 40 cells around Earth, the finest cells 330 miles wide, and the
+  picture looks through them at a quarter of its size. They end ten Earth radii out, six above and below: what flies on
+  from there is balls again. Where the cloud is, how dense and how hot, and how it moves are the simulation's own. The wisps in it are finer than a cell, so these are drawn, but they drift and wind up at the speed that
+  the gas has. Of hot gas one sees the tops of its clouds, where rock condenses, at 2300 K and more the denser it is. Above
+  the critical point of rock, about 6200 K, nothing has a surface, so there it is cloud at any density, unless the planets
+  are cut open. The sun shines into it, a planet throws its shadow through it, and its light falls on the rocks around.
 - **Shock engine:** a box to tick, off at first. Artificial viscosity makes a shock by braking particles that approach each
   other, and it cannot tell a shock from matter that is gently squeezed. With the shock engine every particle also knows how
   the speed changes around it, and of a pair only the jump is braked that this does not explain (Frontiere, Raskin & Owen,
@@ -122,6 +129,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   soon as a slider moves, "My own" holds what it was moved to, also after a restart, so trying another crash costs nothing.
   Two more crashes stand below, between small, cold worlds: "Stuck" and "Torn off". The line "Worlds" switches any crash
   between Earth's size and small.
+- **Synestia:** one of the ready-made crashes, two halves that hit fast and nearly head-on while both turn as fast as they
+  can. They part, meet again, and what is left is no planet any more but a spinning, glowing doughnut of rock vapor (Lock &
+  Stewart 2017, doi:10.1002/2016JE005239). It takes real rock: with the simple one the vapor falls back within two hours. So
+  it ticks that box for itself, and the next crash has it as it was before.
 - **The Moon range** is an outline on the sliders for angle and speed: with both knobs in it, every crash tried left a
   Moon's mass or more in orbit. It moves with Theia's mass, reaches to grazing hits when Theia comes no faster than escape
   speed, and comes from 128 crashes of 10,000 particles over 14 hours. It is no forecast: other seeds and more particles
@@ -185,8 +196,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 135 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, engine | pass |
-| 106 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 137 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, engine | pass |
+| 109 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -226,6 +237,10 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Real rock off, against the version before it: three crashes, one with the shock engine | every recorded moment has the same bits |
 | Real rock without the limit of 2300 K for its glow | 0.2 instead of 5 % of all matter is vapor 8 hours after two equal halves met: it freezes out at once |
 | Cost of real rock, counted for the Adreno 750 with Mesa's compiler | 932 instead of 1,142 instructions for the pass that uses it most, half the reads there, 2 % more steps; not measured on the phone yet |
+| "Synestia" with 40,000 particles, to hour 9 | the halves meet again at hour 3.8. At hour 6 the inside turns as one, at 0.4 to 0.5 of the speed of an orbit, from 1.6 Earth radii on it orbits, and 13 Moon masses lie further out than 1.2 Earth radii, up to 1 to 2 Earth radii above the middle. It still glows at hour 9. With the simple rock and 12,000 particles it is one molten body at hour 7 |
+| Vapor cloud on and off, live and in the replay, thermal and data views, at full softness | on, there is 1.7 to 2.4 times as much fire in the picture while rock boils, and nothing changes before the impact, in data views and at full softness; off, the picture is what it was |
+| Hot debris beyond the cloud, 2.5 hours after the start of a crash at 2.5 times escape speed | with the cloud on it is as visible as with the cloud off |
+| Cost of the vapor cloud, counted for the Adreno 750 with Mesa's compiler | 519 instructions and 31 atomic additions for each particle in it, 364 instructions for each step of the look into it, at most 64 steps for one of 16 pixels; not measured on the phone yet |
 | Shock waves and shock inside, alone and together, at softness 0, 0.5 and 1, whole and cut open | each adds its own light; both switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
 | Sound of a usual impact at normal pace, made on a computer | half a second at its loudest, 10 dB quieter after two seconds, over after six; never beyond full scale; a second of it takes 17 ms of work. Not heard on a phone yet |
 | Going on from a moment in the middle of a hit | what came later is forgotten, the hit counts once and with its new strength |

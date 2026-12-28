@@ -34,6 +34,7 @@ data class AppSettings(
     val cutOpen: Boolean = false,
     val shockInside: Boolean = true,
     val debrisRain: Boolean = true,
+    val vaporCloud: Boolean = true,
     val sound: Boolean = true,
     val haptics: Boolean = true,
     /** Particle count measured for this device; 0 = not measured yet. */
@@ -41,6 +42,8 @@ data class AppSettings(
     val lastParams: ImpactParams = ImpactParams(),
     /** The last settings that were none of the ready-made crashes. */
     val own: ImpactParams? = null,
+    /** The box "Real rock" as set by hand, see [SimUiState.ownRock]. */
+    val ownRock: Boolean = false,
 )
 
 private val Context.settingsData by preferencesDataStore(
@@ -71,8 +74,10 @@ private object Keys {
     val cutOpen = booleanPreferencesKey("cut_open")
     val shockInside = booleanPreferencesKey("shock_inside")
     val debrisRain = booleanPreferencesKey("debris_rain")
+    val vaporCloud = booleanPreferencesKey("vapor_cloud")
     val sound = booleanPreferencesKey("sound")
     val haptics = booleanPreferencesKey("haptics")
+    val ownRock = booleanPreferencesKey("real_rock_by_hand")
     val autoParticles = intPreferencesKey("auto_particles")
     val autoParticlesMeasured = stringPreferencesKey("auto_particles_device")
 }
@@ -114,12 +119,14 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         cutOpen = this[Keys.cutOpen] ?: fallback.cutOpen,
         shockInside = this[Keys.shockInside] ?: fallback.shockInside,
         debrisRain = this[Keys.debrisRain] ?: fallback.debrisRain,
+        vaporCloud = this[Keys.vaporCloud] ?: fallback.vaporCloud,
         sound = this[Keys.sound] ?: fallback.sound,
         haptics = this[Keys.haptics] ?: fallback.haptics,
         autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesMeasured] == here }
             ?: fallback.autoParticles,
         lastParams = params(last),
         own = if (own.angle in this) params(own) else null,
+        ownRock = this[Keys.ownRock] ?: params(last).realRock,  // older versions had no crash that ticks the box by itself
     )
 }
 
@@ -157,12 +164,14 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.cutOpen] = settings.cutOpen
     this[Keys.shockInside] = settings.shockInside
     this[Keys.debrisRain] = settings.debrisRain
+    this[Keys.vaporCloud] = settings.vaporCloud
     this[Keys.sound] = settings.sound
     this[Keys.haptics] = settings.haptics
     this[Keys.autoParticles] = settings.autoParticles
     this[Keys.autoParticlesMeasured] = here
     write(settings.lastParams, last)
     settings.own?.let { write(it, own) }
+    this[Keys.ownRock] = settings.ownRock
 }
 
 private fun MutablePreferences.write(params: ImpactParams, keys: ParamKeys) {

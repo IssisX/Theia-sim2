@@ -94,6 +94,7 @@ private fun Effects(screen: Screen) {
         Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
         Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
         Tick("Debris rain", state.debrisRain, { actions.setDebrisRain(!state.debrisRain) })
+        Tick("Vapor cloud", state.vaporCloud, { actions.setVaporCloud(!state.vaporCloud) })
         // It is part of how a run is calculated, but this is where one looks for sharper shocks.
         if (state.lab.running == null && !state.params.small) Tick("Shock engine", state.params.shockEngine, { actions.setShockEngine(!state.params.shockEngine) })
         Tick("Sound", state.sound, { actions.setSound(!state.sound) })

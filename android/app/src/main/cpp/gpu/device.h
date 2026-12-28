@@ -13,6 +13,8 @@ namespace theia::vk {
 
 // Storage buffers that a shader stage may see. Some phone GPUs offer no more, and only they would notice.
 constexpr uint32_t kStageBuffers = 24;
+// Pictures likewise. This many every GPU has to offer.
+constexpr uint32_t kStageImages = 16;
 
 enum class Memory {
     Device,    // GPU only
@@ -34,7 +36,7 @@ struct Image {
     VkImageView view = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, depth = 1;
     uint32_t levels = 1;
 };
 
@@ -89,6 +91,10 @@ public:
     // each with its levels from fine to coarse. Shaders of `readers` can sample it then.
     Image createBox(uint32_t size, VkFormat format);
     void fillBox(VkCommandBuffer cmd, const Image& box, const Buffer& from, VkPipelineStageFlags2 readers);
+    // A block of dots, to be filled from a buffer again and again. `readers` have looked at the
+    // last filling and will look at this one.
+    Image createBlock(uint32_t w, uint32_t h, uint32_t d, VkFormat format, uint32_t levels = 1);
+    void fillBlock(VkCommandBuffer cmd, const Image& block, const Buffer& from, VkPipelineStageFlags2 readers);
     void destroy(Image& i);
 
     VkDescriptorSetLayout createSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
@@ -156,6 +162,7 @@ private:
     size_t pipelineBytes_ = 0;  // that are in the file
     bool hadPipelines_ = false;
     std::map<std::string, int> crashes_;  // of the driver, by the program it was translating
+    std::map<VkDescriptorSetLayout, uint32_t> images_;  // that a set brings along
     std::string error_;
     bool lost_ = false;
     int validationErrors_ = 0;

@@ -36,6 +36,7 @@ import com.issisx.theia.model.Leaves
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.Preset
 import com.issisx.theia.model.moonZone
+import com.issisx.theia.model.usual
 import kotlin.math.PI
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -45,13 +46,15 @@ import kotlin.math.sin
 @Composable
 internal fun Crashes(screen: Screen) {
     val params = screen.state.params
+    val usual = screen.state.usual
     fun take(it: ImpactParams) {
         if (screen.state.aiming) screen.actions.setAiming(false)
-        screen.actions.setParams(it.calculatedLike(params))
+        screen.actions.setParams(it)
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         val pick: @Composable (Preset, Modifier) -> Unit = { preset, modifier ->
-            Pick(preset.name, preset.outcome(params.realRock), preset.fits(params), modifier, { take(preset.params) }) { LeftPicture(preset.leaves) }
+            val next = preset.like(usual)
+            Pick(preset.name, preset.outcome(next.realRock), preset.fits(params), modifier, { take(next) }) { LeftPicture(preset.leaves) }
         }
         val (small, earthSize) = PRESETS.partition { it.params.small }
         Title("Pick what comes out")
@@ -60,7 +63,7 @@ internal fun Crashes(screen: Screen) {
                 pick(preset, modifier)
             } else {
                 val own = screen.state.own
-                Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let(::take) }) { HitPicture(own ?: params) }
+                Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let { take(it.calculatedLike(usual)) } }) { HitPicture(own ?: params) }
             }
         }
         Txt("Two small, cold worlds", size = 12.sp, color = Ink.soft, maxLines = 1, shadow = true)
@@ -174,6 +177,9 @@ private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
         Leaves.NOTHING -> drawCircle(THEIA, r * 0.55f, earth)
         Leaves.SPRAY -> for (k in 0..5) moon(-40f + 16f * k, 8.5f + 1.8f * (k * 2 % 5), 0.9f, THEIA)
         Leaves.SWARM -> for (k in 0..6) moon(51f * k + 10f, 8.5f + 0.9f * (k * 3 % 4), if (k % 3 == 0) 1.8f else 1.1f)
+        // Nothing is left of Earth but the doughnut, flat, and thinner in the middle.
+        Leaves.CLOUD -> for ((wide, high, color) in listOf(Triple(2.1f, 1.2f, THEIA), Triple(1.65f, 0.8f, Ink.amber), Triple(0.7f, 0.28f, THEIA)))
+            drawOval(color, earth - Offset(r * wide, r * high), Size(2 * r * wide, 2 * r * high))
         Leaves.STUCK -> moon(35f, 7.6f, 3.6f, THEIA)
         Leaves.TORN -> {
             moon(18f, 14f, 3.6f, THEIA)
