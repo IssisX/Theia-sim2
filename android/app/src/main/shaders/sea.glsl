@@ -43,6 +43,13 @@ uint seaCell(uint k, vec3 way, out vec3 middle) {
     middle = wayTo(side, (vec2(c) + 0.5) / float(cells));
     return ((k * 6u + side) * SEA_CELLS + c.y) * SEA_CELLS + c.x;
 }
+// The cell that lies `c` on a side of the box, or beyond its edge on the next one.
+uint seaCellBeside(uint k, uint side, ivec2 c, int cells, out vec3 way) {
+    way = wayTo(side, (vec2(c) + 0.5) / float(cells));
+    if (all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, ivec2(cells))))
+        return ((k * 6u + side) * SEA_CELLS + uint(c.y)) * SEA_CELLS + uint(c.x);
+    return seaCell(k, way, way);
+}
 uint seaRegion(uint k, vec3 way) {
     vec2 p;
     uint side = sideOf(way, p);

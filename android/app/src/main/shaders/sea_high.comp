@@ -31,13 +31,13 @@ void main() {
     }
     if (n >= SEA_BODIES * 6u * SEA_CELLS * SEA_CELLS) return;
     uint row = n / SEA_CELLS, side = row / SEA_CELLS, k = side / 6u, cells = seaCells(k);
-    vec2 at = vec2(n % SEA_CELLS, row % SEA_CELLS) + 0.5;
-    if (max(at.x, at.y) > float(cells)) return;
+    ivec2 at = ivec2(n % SEA_CELLS, row % SEA_CELLS);
+    if (!seaThere(k) || max(at.x, at.y) >= int(cells)) return;
     float some = 0.0, high = 0.0;
     for (int y = -2; y <= 2; ++y)
         for (int x = -2; x <= 2; ++x) {
             vec3 middle;
-            uint o = seaCell(k, wayTo(side % 6u, (at + vec2(x, y)) / float(cells)), middle) * SEA_WORDS;
+            uint o = seaCellBeside(k, side % 6u, at + ivec2(x, y), int(cells), middle) * SEA_WORDS;
             float say = exp(-0.35 * float(x * x + y * y)) / SUM_UNIT;
             some += say * float(sum[o]);
             high += say * float(sum[o + 8u]);
