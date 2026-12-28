@@ -1,0 +1,37 @@
+// The net over each layer of the planets as the particles hold it, see core/net.h and world_net.comp. Needs world.glsl.
+layout(std430, set = 0, binding = NET_BINDING) readonly buffer NetBlock { uint net[]; };
+layout(std430, set = 0, binding = KNOT_BINDING) readonly buffer KnotBlock { NetKnot knot[]; };
+layout(std430, set = 0, binding = CORNER_BINDING) readonly buffer CornerBlock { uint corner[]; };
+
+// The cell that a way from the center goes through, as its place in `corner`, and how far across it.
+uint cellOf(vec3 d, uvec4 part_, out vec2 across) {
+    vec3 a = abs(d);
+    uint side = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
+    vec2 p = side == 0u ? vec2(-d.z, -d.y) / a.x : side == 1u ? vec2(d.z, -d.y) / a.x : side == 2u ? vec2(d.x, d.z) / a.y :
+             side == 3u ? vec2(d.x, -d.z) / a.y : side == 4u ? vec2(d.x, -d.y) / a.z : vec2(-d.x, -d.y) / a.z;
+    p = (atan(p) / 0.785398 * 0.5 + 0.5) * float(part_.w);
+    uvec2 c = min(uvec2(max(p, vec2(0.0))), uvec2(part_.w - 1u));
+    across = clamp(p - vec2(c), 0.0, 1.0);
+    return part_.z + ((side * part_.w + c.y) * part_.w + c.x) * 6u;
+}
+
+// How far a particle is from where the skin above it would have it, and how closed that skin is there.
+vec3 strayed(uint kind, vec3 p, vec3 home_, out float closed) {
+    uvec4 part_ = fr.net[kind];
+    closed = 0.0;
+    if (part_.w == 0u) return vec3(0.0);
+    vec3 way = home_ / max(length(home_), 1e-4), skin = vec3(0.0);
+    vec2 x;
+    uint c = cellOf(way, part_, x);
+    uvec4 at = part_.x + uvec4(corner[c], corner[c + 2u], corner[c + 1u], corner[c + 5u]);
+    vec4 share = vec4((1.0 - x.x) * (1.0 - x.y), x.x * (1.0 - x.y), (1.0 - x.x) * x.y, x.x * x.y);
+    closed = 1.0;
+    for (int n = 0; n < 4; ++n) {
+        vec4 q = knot[at[n]].at;
+        skin += q.xyz * share[n];
+        closed = min(closed, q.w);
+        for (uint a = 0u; a < 4u; ++a) closed = min(closed, knot[part_.x + net[at[n] * NET_WORDS + 4u + a]].at.w);
+    }
+    float edge = (kind & 1u) != 0u ? fr.world[kind >> 1].y : fr.world[kind >> 1].x;
+    return p - skin - turnedBy(fitOf(kind), home_ - way * edge);
+}

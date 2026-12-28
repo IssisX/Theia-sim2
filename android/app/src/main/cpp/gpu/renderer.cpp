@@ -66,7 +66,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     publishLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
     liveLayout_ = layout({STORAGE, STORAGE}, CS);
     replayLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE}, CS);
-    frameLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, IMAGE, STORAGE, STORAGE, STORAGE, STORAGE}, VS | FS);
+    frameLayout_ = layout({UNIFORM, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE, IMAGE, STORAGE, STORAGE, STORAGE, STORAGE, STORAGE}, VS | FS);
     imageLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE, IMAGE}, FS);
     storageLayout_ = layout({STORAGE}, VS);
     bloomLayout_ = layout({IMAGE}, FS);
@@ -257,7 +257,7 @@ void Renderer::bindSim(const GpuSim& sim) {
         }
     }
     if (particlePool_) vkDestroyDescriptorPool(device_.handle(), particlePool_, nullptr);
-    particlePool_ = device_.createPool(6 * kFrameSlots, 34 * kFrameSlots, 4 * kFrameSlots, kFrameSlots);
+    particlePool_ = device_.createPool(6 * kFrameSlots, 35 * kFrameSlots, 4 * kFrameSlots, kFrameSlots);
     const GpuSim::View v = sim.view();
     for (Slot& s : slots_) {
         s.publish = device_.allocateSet(particlePool_, publishLayout_);
@@ -280,7 +280,7 @@ void Renderer::bindSim(const GpuSim& sim) {
                            {2, STORAGE, &depthSort_->outputValues()}, {3, STORAGE, &ramps_},
                            {4, STORAGE, &visible_}, {5, STORAGE, &lampGrid_}, {6, IMAGE},
                            {7, STORAGE, &s.homes}, {8, STORAGE, &worldFits_}, {9, STORAGE, &s.knots},
-                           {10, STORAGE, &knots_}};
+                           {10, STORAGE, &knots_}, {11, STORAGE, &s.corners}};
         f[6].image = &shadowMap_;
         f[6].sampler = nearest_;
         device_.write(s.frame, f);

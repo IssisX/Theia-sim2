@@ -24,6 +24,9 @@ float condensedShare(float rho) { return smoothstep(0.03, 0.11, rho); }
 // Cut open: how far a point lies above the plane through Earth's center that the planets move in.
 bool cutOpen() { return (fr.mode.y & LOOK_CUT) != 0u; }
 float aboveCut(vec3 p) { return p.z - fr.planet.z; }
+// Whether a ball of this radius is part of the face of a cut.
+bool onCut(vec3 p, float r) { return cutOpen() && aboveCut(p) > -2.2 * r; }
+const float CELL_REACH = 2.0;  // of the piece of that face which is nearest to such a ball, in its radii
 
 bool grounded() { return fr.groundLook.y > 0.0; }
 // Shocks, or rock that falls back, are in a picture of their own.

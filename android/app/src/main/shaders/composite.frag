@@ -72,12 +72,17 @@ Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D d
     Layer l = Layer(vec3(0.0), 1e6, 0.0, s.w);
     if (d > 0.0) l = Layer(textureLod(colors, at, 0.0).rgb, fr.range.x / d, 1.0, s.w);
     if (skin <= 0.0) return l;
+    float z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
+    if ((fr.mode.y & LOOK_WORLDS) != 0u && d > 0.0) {  // behind a planet that is whole, or running up to it
+        skin *= 1.0 - smoothstep(0.5, 1.5, (z - l.z) / ballRadius(0.0, false));
+        if (skin <= 0.0) return l;
+    }
 
     vec3 glow = textureLod(glows, at, 0.0).rgb / s.w;
     vec3 n = normalize(vec3(s.yz / s.w / (2.6 * ballRadius(0.0, false)), 1.0));
     vec3 sun = vec3(dot(fr.sun.xyz, fr.camRight.xyz), dot(fr.sun.xyz, fr.camUp.xyz), -dot(fr.sun.xyz, fr.camForward.xyz));
     float lit = max(dot(n, sun), 0.0), even = 0.18 * nightLight();
-    if (skin > 0.5) l.z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
+    if (skin > 0.5) l.z = z;
     if (grounded()) {
         vec3 ray = viewRay(vUv * 2.0 - 1.0);
         if (lit > 0.0) lit *= sunAt(fr.camPos.xyz + ray * (l.z / dot(ray, fr.camForward.xyz)));
@@ -138,9 +143,12 @@ vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
     float dense = mix(down, 2.0 * AIR_LEVEL * exp(min((1.0 - past) / AIR_HEIGHT, 0.5)) * smoothstep(-0.2, 0.2, far - nearest), by);
     vec3 n = mix(o + way * hit, p / max(past, 1e-3), by), sun = normalize(turnedBack(f, fr.sun.xyz));
     float up = dot(n, sun), toward = dot(ray, fr.sun.xyz);
+    vec3 entry = fr.camPos.xyz + ray * (dot(n - o, way) * scale);
+    if (cutOpen())  // neither over the half that is gone nor over the face
+        dense *= smoothstep(0.02, -0.02, aboveCut(entry) / size) * step(aboveCut(fr.camPos.xyz + ray * (far * scale)), -0.01);
     vec3 veil = 1.0 - exp(-airDepth(who) * much * dense);
     float glare = 0.30 * (1.0 + toward * toward) + 0.35 * pow(max(toward, 0.0), 6.0);
-    float lit = otherShade(who, fr.camPos.xyz + ray * (dot(n - o, way) * scale));
+    float lit = otherShade(who, entry);
     return color * (1.0 - veil) + airColor(who) * veil * sunThrough(who, up) * (fr.light.x * glare * lit);
 }
 

@@ -186,6 +186,38 @@ std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impacto
     return out;
 }
 
+std::array<Vec4f, 4> ScenarioBuilder::homeHeat() const {
+    std::array<Vec4f, 4> out{};
+    for (int k = 0; k < 4; ++k) {
+        const BodyState& b = k / 2 ? staging_.impactor : staging_.target;
+        const std::vector<ParticleInit>& particles = k / 2 ? impactorParticles_ : targetParticles_;
+        const bool iron = k % 2;
+        const double edge = iron ? b.coreRadius : b.radius, from = iron ? 0 : b.coreRadius;
+        const double apart = b.radius * std::cbrt(4.19 / std::max(double(particles.size()), 1.0));
+        // Least squares over the particles that have only their own kind around them, or over all if there are none.
+        double m[3][4]{};
+        for (const double margin : {1.6 * apart, 0.0}) {
+            for (uint32_t i = iron ? 0 : b.coreParticles, end = iron ? b.coreParticles : uint32_t(particles.size()); i < end; ++i) {
+                const double r = length(toDouble(particles[i].pos)), x = r * r / (edge * edge);
+                if (margin > 0 && (r < from + margin || (iron && r > edge - margin))) continue;
+                const double row[4] = {1, x, x * x, particles[i].tempK};
+                for (int y = 0; y < 3; ++y)
+                    for (int z = 0; z < 4; ++z) m[y][z] += row[y] * row[z];
+            }
+            if (m[0][0] >= 200) break;
+        }
+        for (int y = 0; y < 3; ++y) m[y][y] += 1e-9 * (m[0][0] + 1);
+        for (int y = 0; y < 3; ++y)
+            for (int o = 0; o < 3; ++o)
+                if (o != y) {
+                    const double f = m[o][y] / m[y][y];
+                    for (int z = y; z < 4; ++z) m[o][z] -= f * m[y][z];
+                }
+        out[k] = {float(m[0][3] / m[0][0]), float(m[1][3] / m[1][1]), float(m[2][3] / m[2][2]), 0.0f};
+    }
+    return out;
+}
+
 Net ScenarioBuilder::net(double targetTurned, double impactorTurned) const {
     Net out;
     uint32_t first = 0;

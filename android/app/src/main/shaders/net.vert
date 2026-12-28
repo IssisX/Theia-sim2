@@ -4,8 +4,10 @@
 #include "particle.glsl"
 #include "world.glsl"
 #include "relief.glsl"
-layout(std430, set = 0, binding = 9) readonly buffer NetBlock { uint net[]; };
-layout(std430, set = 0, binding = 10) readonly buffer KnotBlock { NetKnot knot[]; };
+#define NET_BINDING 9
+#define KNOT_BINDING 10
+#define CORNER_BINDING 11
+#include "net.glsl"
 
 layout(location = 0) out vec3 vHome;       // where on the round planet this is
 layout(location = 1) out vec4 vWay;        // the way that the ray has come from the eye; how far away the eye is along its axis

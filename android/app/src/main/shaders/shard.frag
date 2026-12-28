@@ -1,6 +1,6 @@
 #version 460
 // A handful of broken rocks, see shard.vert. Each is a ball with flat faces cut off at random, so no two are alike. Molten
-// drops keep round.
+// drops keep round. On a cut: the part of its face that is nearest to this particle.
 #include "particle.glsl"
 #include "light.glsl"
 #include "world.glsl"
@@ -14,6 +14,7 @@ layout(location = 4) flat in vec4 vShock;
 layout(location = 5) flat in vec4 vLamps;
 layout(location = 6) flat in vec4 vBody;
 layout(location = 7) flat in uvec2 vKind;
+layout(location = 8) flat in vec4 vCell;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outGlow;
 
@@ -24,9 +25,55 @@ vec3 faceAt(int j) {
 }
 vec3 turnBack(vec3 v) { return v + 2.0 * cross(vTurn.xyz, cross(vTurn.xyz, v) - vTurn.w * v); }
 
+// The face of a cut goes straight through the matter. Of all the cells that claim a spot of it the nearest one wins: depth
+// grows with the distance. While a planet is whole, its ground and its core end the cells where they lay at home.
+void cellFace() {
+    vec3 ray = viewRay(gl_FragCoord.xy * fr.target.zw * 2.0 - 1.0);
+    float s = (fr.planet.z - fr.camPos.z) / (abs(ray.z) < 1e-5 ? 1e-5 : ray.z);
+    if (s <= 0.0) discard;
+    uint who = vKind.y >> 1, f = fitOf(vKind.y);
+    bool sound = vBody.x > 0.5;
+    vec3 here = fr.camPos.xyz + ray * s, off = here - (fr.camPos.xyz - turnBack(vEye.xyz) * vCell.w), q = vCell.xyz + turnedBack(f, off);
+    float d2 = dot(off, off), reach = vCell.w * (sound ? CELL_REACH : 1.2), below = 1.0;
+    // The face as a flat map: the crust's paint, laid out on it.
+    vec3 flat_ = normalize(vec3(q.xy, 0.55 * fr.world[who].x));
+    vec4 map = paintAt(flat_, max(levelOf(flat_), 0.0));
+    if (d2 > reach * reach) discard;
+    if (sound) {
+        float far = length(q);
+        edge = iron ? fr.world[who].y : fr.world[who].x;
+        amp = iron ? 0.0 : edge;
+        middle = vec3(0.0);
+        torn = 0.0;
+        below = (groundAt(q, 0.0) - far) / fr.world[who].x;
+        if (below < 0.0) discard;
+        if (!iron && far < fr.world[who].y) d2 += reach * reach;  // rock in the core only shows where no iron is
+    }
+    gl_FragDepth = fr.range.x / max(s * dot(ray, fr.camForward.xyz) + d2, fr.range.x);
+
+    float day = max(fr.sun.z, 0.0), grain = 0.88 + 0.24 * map.r;
+    vec3 c;
+    if (fr.mode.x == VIEW_THERMAL) {
+        float kelvin = vOwn.x * (0.97 + 0.06 * map.r);
+        if (!iron) kelvin *= mix(0.42, 1.0, smoothstep(0.0, 0.03, below));  // the crust has cooled
+        vec4 g = sampleRamp(iron ? RAMP_IRON : RAMP_BLACKBODY, kelvin / RAMP_MAX_KELVIN);
+        vec3 glow = g.rgb * g.w * grain + vShock.rgb, rock = iron ? vec3(0.050, 0.075, 0.090) : theia ? vec3(0.20, 0.115, 0.07) : vec3(0.16, 0.135, 0.115);
+        glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));
+        c = glow + rock * grain * (fr.light.y + 0.5 * fr.light.x * day);
+    } else {
+        c = vOwn.rgb * (0.62 + 0.40 * day) * grain;
+    }
+    outColor = vec4(c * vOwn.w, 1.0);
+    outGlow = vec4(max(outColor.rgb, vec3(1e-3)), 1.0);
+}
+
 void main() {
     iron = (vKind.y & 1u) != 0u;
     theia = vKind.y > 1u;
+    if (vCell.w > 0.0) {
+        cellFace();
+        return;
+    }
     float free = vShock.w, thermal = fr.mode.x == VIEW_THERMAL ? 1.0 : 0.0;
     float molten = thermal * smoothstep(3200.0, 5200.0, vOwn.x);
     int rocks = free > 0.5 && vBody.w > 2.5 ? 4 : 1;
@@ -101,5 +148,5 @@ void main() {
     // Contact shading: the part of a lump that points into its body lies in the gap between neighbors.
     c *= mix(1.0, smoothstep(-0.25, 0.85, dot(n, vBody.xyz)), 0.6 * vLamps.w);
     outColor = vec4(c * vOwn.w, 1.0);
-    outGlow = outColor;
+    outGlow = vec4(max(outColor.rgb, vec3(1e-3)), 1.0);
 }

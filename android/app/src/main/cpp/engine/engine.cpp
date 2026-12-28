@@ -731,6 +731,7 @@ void Engine::markPlanets(double targetTurned, double impactorTurned, uint64_t pl
     homes_ = builder_.homes(targetTurned, impactorTurned);
     homes_.resize(2 * size_t(sim_->particles()));
     net_ = builder_.net(targetTurned, impactorTurned);
+    homeHeat_ = builder_.homeHeat();
     crustPlacement_ = placement;
     ++crustVersion_;
 }
@@ -1456,7 +1457,10 @@ void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
         u.fitFrom[k] = {first + iron - outerIron, outerIron, first + b.particles - outerRock, outerRock};
         first += b.particles;
     }
-    for (int k = 0; k < FITS; ++k) u.net[k] = {net_.of[k].firstKnot, net_.of[k].knots, net_.of[k].firstCorner, net_.of[k].cells};
+    for (int k = 0; k < FITS; ++k) {
+        u.net[k] = {net_.of[k].firstKnot, net_.of[k].knots, net_.of[k].firstCorner, net_.of[k].cells};
+        u.homeHeat[k] = homeHeat_[k];
+    }
     u.light = sunlight_ ? gpu::Vec4f{2.7f, 0.07f, 1.0f, 0.0f} : gpu::Vec4f{1.9f, 0.30f, 0.0f, 0.0f};
 }
 

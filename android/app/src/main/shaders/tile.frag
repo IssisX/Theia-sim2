@@ -35,7 +35,9 @@ void main() {
     if (past >= outer * outer || dot(own, own) > vForm.y * vForm.y) discard;
     if (amp > 0.0 && !findGround(vEye.xyz, vWay, along, past, outer, lod, t)) discard;
     r = vEye.xyz + vWay * t;
-    vec3 q = middle + r;
+    vec3 q = middle + r, ray = viewRay(gl_FragCoord.xy * fr.target.zw * 2.0 - 1.0);
+    vec3 here = fr.camPos.xyz + ray * (t * vForm.w / dot(ray, fr.camForward.xyz));
+    if (cutOpen() && aboveCut(here) > 0.0) discard;
     gl_FragDepth = fr.range.x / max(t * vForm.w, fr.range.x);
 
     // The crust is thin: deeper down it is the rock that the crust came from.
@@ -43,9 +45,7 @@ void main() {
     vec4 map = paintAt(q, lod), around = paintAt(q, lod + 3.0), slope = slopesAt(q, lod);
     vec3 plain = normalize(r), lean = iron ? vec3(0.0) : slope.xyz * 2.0 - 1.0;
     vec3 n = normalize(squareTo(f, normalize(plain + lean))), flat_ = normalize(squareTo(f, plain));
-    vec3 ray = viewRay(gl_FragCoord.xy * fr.target.zw * 2.0 - 1.0);
-    vec3 here = fr.camPos.xyz + ray * (t * vForm.w / dot(ray, fr.camForward.xyz));
     float open_ = dot(flat_, fr.sun.xyz) > -0.08 && amp > 0.0 ? openTo(normalize(turnedBack(f, fr.sun.xyz)), r, outer, lod) : 1.0;
     outColor = vec4(groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, vOwn, below, vShock, vLamps), 1.0);
-    outGlow = outColor;
+    outGlow = vec4(0.0);  // no liquid, as in net.frag
 }

@@ -122,6 +122,7 @@ struct FrameUniforms {
                                   // how far they have turned since the run began
     UVEC4 fitFrom[2];             // particles near the surface: first of the core, how many, first of the rock, how many
     UVEC4 net[4];                 // over rock and iron of Earth, then of Theia: first knot, how many, first corner, cells
+    VEC4 homeHeat[4];             // Kelvin in the same four as they were built: a + b r^2 + c r^4, r from 0 to 1
 };
 
 // What a knot of a net has found out.
