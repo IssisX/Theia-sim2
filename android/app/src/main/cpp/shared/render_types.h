@@ -42,6 +42,8 @@ namespace theia::gpu {
 #define GAS_DULL 1000.0f       // Kelvin where the ramp of gas begins
 #define GAS_DECADES 3.0f       // how many times ten times as hot it goes on
 #define MAX_STARS 8
+#define STAR_SPOTS 14
+#define STAR_ARCS 11
 #define STAR_VECS 7u              // what star_fit.comp finds out about each, see star.glsl
 #define SPACE_SKY 1024           // dots along each side of a box around the eye that holds the light of the Milky Way
 #define SPACE_GRAIN 128          // and of a block of patterns for the gas of stars, see space_grain.comp
@@ -184,6 +186,9 @@ struct FrameUniforms {
                                   // gas.vert, z: where its disc ends, in radii, w: -
     VEC4 starColor[MAX_STARS];    // of its light, w: how bright a point it is from afar
     UVEC4 starFrom[MAX_STARS];    // the particles that say how its outside lies: the first one and how many
+    VEC4 spot[STAR_SPOTS];        // on each star, see markStars() in gpu/space.h
+    VEC4 arc[STAR_ARCS];
+    VEC4 arcWay[STAR_ARCS];
     VEC4 sea;                     // x: 1 = there is a sea of lava, y: share of its particles that carry a raft of crust,
                                   // z: how wide a raft is, w: -
 };

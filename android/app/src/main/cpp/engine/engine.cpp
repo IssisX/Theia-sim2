@@ -1677,6 +1677,7 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     const std::vector<const BodyState*> solid = s.solid();
     u.mode.x = viewMode_ == VIEW_PHASE ? VIEW_THERMAL : viewMode_;  // all of it is plasma
     u.mode.y |= LOOK_SPACE;
+    markStars(u);
     u.gas = {float(kGasDims * units::kEarthMassKg * unit.mass() * meter * meter), float(kGasDense * loose * loose / m),
              u.gas.z, 0};
     // The outside of a star says how it lies in space. What makes it look like a star stays until that is gone.

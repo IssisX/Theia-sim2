@@ -3,28 +3,6 @@
 // render_common.glsl, and grainTex from space_grain.comp.
 const float GRAIN_MEAN = 0.45;  // of the pattern of boiling cells
 
-// Spots, mostly in pairs, on either side of the equator: the way to the middle, and how wide, in radii of the star.
-const int SPOTS = 14;
-const vec4 SPOT[SPOTS] = vec4[SPOTS](
-    vec4(-0.9118, -0.3319, 0.2419, 0.070), vec4(-0.8325, -0.5202, 0.1908, 0.042), vec4(-0.8595, -0.4192, 0.2924, 0.020),
-    vec4(-0.3253, -0.8937, -0.3090, 0.085), vec4(-0.1177, -0.9587, -0.2588, 0.048), vec4(-0.2100, -0.9097, -0.3584, 0.024),
-    vec4(0.4636, -0.8030, 0.3746, 0.050), vec4(0.5950, -0.7348, 0.3256, 0.034), vec4(0.9192, 0.3345, 0.2079, 0.080),
-    vec4(0.8283, 0.5379, 0.1564, 0.055), vec4(0.2532, 0.9448, -0.2079, 0.058), vec4(0.1029, 0.9794, -0.1736, 0.030),
-    vec4(-0.6040, 0.7198, 0.3420, 0.066), vec4(-0.7637, 0.5755, 0.2924, 0.042));
-
-// Fields that reach from one spot to the next hold arcs of glowing gas above them. The way to the middle of each, how far
-// apart its feet are, and which way one lies from the other. The last ones are large, dull and nowhere near a spot.
-const int ARCS = 11;
-const vec4 ARC[ARCS] = vec4[ARCS](
-    vec4(-0.8770, -0.4284, 0.2176, 0.19), vec4(-0.2229, -0.9320, -0.2857, 0.20), vec4(0.5309, -0.7712, 0.3512, 0.15),
-    vec4(0.8795, 0.4391, 0.1834, 0.21), vec4(0.1786, 0.9651, -0.1914, 0.16), vec4(-0.6881, 0.6517, 0.3192, 0.20),
-    vec4(0.5928, 0.5718, 0.5672, 0.40), vec4(-0.5365, 0.2293, 0.8121, 0.34), vec4(-0.7219, -0.6084, -0.3297, 0.46),
-    vec4(0.3946, 0.2300, -0.8896, 0.42), vec4(-0.9690, 0.2466, -0.0146, 0.44));
-const vec3 ALONG[ARCS] = vec3[ARCS](
-    vec3(0.3766, -0.8941, -0.2426), vec3(0.9298, -0.2913, 0.2248), vec3(0.8428, 0.4371, -0.3141), vec3(-0.3972, 0.8897, -0.2252),
-    vec3(-0.9513, 0.2191, 0.2171), vec3(-0.7230, -0.6534, -0.2246), vec3(-0.4730, -0.3228, 0.8198), vec3(-0.8427, -0.0940, -0.5302),
-    vec3(0.6893, -0.5905, -0.4197), vec3(0.8782, -0.3791, 0.2915), vec3(-0.1551, -0.6536, -0.7408));
-
 // `size`: how far apart two dots of the picture are there.
 vec4 grain(vec3 p, float size, float often) { return textureLod(grainTex, p * often, log2(max(size * often, 1e-6)) + log2(float(SPACE_GRAIN))); }
 
@@ -65,13 +43,13 @@ float surfaceAt(vec3 home, float size, vec4 swirls, float calm, float deep) {
     vec4 wide = grain(home, size, 0.55);
     float bright = 1.0 + (1.0 - calm) * (1.1 * swirls.b + 0.9 * swirls.g) + 0.85 * (wide.b - 0.5) + 0.55 * (wide.g - 0.35);
     if (calm > 0.0) bright += calm * (0.50 * boiling(home, size, 3.6) + 0.55 * boiling(home.yzx, size, 9.7)) * mix(0.55, 1.0, outside);
-    for (int k = 0; k < SPOTS && outside * calm > 0.0; ++k) {
-        vec3 to = out_ - SPOT[k].xyz;
-        float away = length(to) / SPOT[k].w;
+    for (int k = 0; k < STAR_SPOTS && outside * calm > 0.0; ++k) {
+        vec3 to = out_ - fr.spot[k].xyz;
+        float away = length(to) / fr.spot[k].w;
         if (away > 4.0) continue;
         vec3 way = to / max(length(to), 1e-5);
         float edge = away + 0.50 * (grain(home, size, 3.1).b - 0.5) + 0.12 * (grain(home, size, 9.0).a - 0.5);
-        float streaks = grain(way + 0.11 * float(k), size / SPOT[k].w, 1.3).a;  // from the middle out
+        float streaks = grain(way + 0.11 * float(k), size / fr.spot[k].w, 1.3).a;  // from the middle out
         float dark = mix(0.08, 0.22 + 0.75 * streaks, smoothstep(0.40, 0.50, edge + 0.3 * (streaks - 0.5)));
         float around = grain(home, size, 2.3).g * exp(-0.22 * edge * edge);  // the net of fields that holds a spot shines
         bright = mix(bright * (1.0 + 1.5 * around * outside * calm), dark, (1.0 - smoothstep(0.84, 1.04, edge + 0.4 * (streaks - 0.5))) * outside * calm);
@@ -173,16 +151,16 @@ Air airAt(uint k, vec3 ray, float dots) {
     if (b > rim + 1.0) return air;
     // Arcs. In front of the disc the ray meets them a little above it.
     float skin = b < rim ? along - air.facing * (rim + 0.05) : 1e9;
-    for (int j = 0; j < ARCS; ++j) {
-        float apart = ARC[j].w;
-        vec3 foot = ARC[j].xyz * (rim - 0.12 * apart), d = (eye + ray * min(dot(foot - eye, ray), skin) - foot) / apart;
+    for (int j = 0; j < STAR_ARCS; ++j) {
+        float apart = fr.arc[j].w;
+        vec3 foot = fr.arc[j].xyz * (rim - 0.12 * apart), d = (eye + ray * min(dot(foot - eye, ray), skin) - foot) / apart;
         float r2 = dot(d, d);
         if (r2 > 4.0) continue;
         // Between the poles of a magnet, one apart, the lines of the field are where this is the same.
-        vec3 one = d + 0.5 * ALONG[j], two = d - 0.5 * ALONG[j];
-        float flux = dot(one, ALONG[j]) / max(length(one), 1e-4) - dot(two, ALONG[j]) / max(length(two), 1e-4);
+        vec3 one = d + 0.5 * fr.arcWay[j].xyz, two = d - 0.5 * fr.arcWay[j].xyz;
+        float flux = dot(one, fr.arcWay[j].xyz) / max(length(one), 1e-4) - dot(two, fr.arcWay[j].xyz) / max(length(two), 1e-4);
         float line = sqrt(max(1.0 / (flux * flux + 1e-4) - 0.25, 0.0));  // how far from the poles it goes
-        float turned = atan(dot(cross(ARC[j].xyz, ALONG[j]), d), dot(ARC[j].xyz, d));
+        float turned = atan(dot(cross(fr.arc[j].xyz, fr.arcWay[j].xyz), d), dot(fr.arc[j].xyz, d));
         bool dull = j >= 6;
         vec4 pattern = grain(vec3(0.75 * line, 0.05 * turned, 0.137 * float(j)) + 0.3 * sway, 1.5 * size / apart * (1.0 + line), 1.0);
         float glow = (dull ? smoothstep(0.35, 0.80, pattern.g) : smoothstep(0.50, 0.74, pattern.a)) * exp(-2.2 * max(line - 0.4, 0.0));

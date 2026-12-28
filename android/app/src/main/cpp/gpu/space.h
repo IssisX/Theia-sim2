@@ -2,8 +2,12 @@
 // of the Milky Way and the grain of a star's surface are worked out once and kept as images.
 #pragma once
 #include "gpu/device.h"
+#include "shared/render_types.h"
 
 namespace theia {
+
+// Where spots and arcs of gas are on a star. A phone's GPU reads that much faster than what a shader itself holds in store.
+void markStars(gpu::FrameUniforms& u);
 
 class Space {
 public:

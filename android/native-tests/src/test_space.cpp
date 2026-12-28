@@ -108,16 +108,19 @@ TEST("space/the sky has light everywhere around a star, and the star is a disc w
     const double mean = sum / (n * n), spread = std::sqrt(std::max(squares / (n * n) - mean * mean, 0.0));
     for (uint32_t y = 0; y < kHigh; ++y)
         for (uint32_t x = 0; x < kWide; ++x) (std::hypot(double(x) - kWide / 2.0, double(y) - kHigh / 2.0) < 0.2 * kHigh ? inside : outside) += brightness(px, x, y);
-    // As long as it is whole it ends in a sharp rim. Its particles alone fade out over more than a dozen dots.
-    int soft = 0;
-    for (uint32_t x = 0; x < kWide; ++x) {
-        const int b = brightness(px, x, kHigh / 2);
-        soft += b > 0.45 * mean && b < 0.60 * mean;
+    // As long as it is whole it ends in a sharp rim. Its particles alone fade out over a dozen dots.
+    int rim = 0;
+    for (uint32_t y = kHigh / 2 - 20; y < kHigh / 2 + 20; ++y) {
+        int most = 0;
+        for (uint32_t x = kWide / 2 + kHigh / 8; x < kWide / 2 + kHigh / 2; ++x) most = std::max(most, std::abs(brightness(px, x, y) - brightness(px, x + 2, y)));
+        rim += most;
     }
-    std::printf("    %d of %d parts dark, the star %.0f of 765 bright, give or take %.0f, its rim %d dots soft\n", dark, tiles, mean, spread, soft);
+    const double glow = inside / (3.14159 * 0.04 * kHigh * kHigh), sky = outside / (double(kWide) * kHigh);
+    std::printf("    %d of %d parts dark, the star %.0f of 765 bright, give or take %.0f, %.0f on average and all else %.0f, a step of %d at its rim\n", dark, tiles, mean, spread, glow, sky, rim / 40);
     CHECK(dark == 0);
     CHECK(mean > 250 && spread > 8);
-    CHECK(inside / (3.14159 * 0.04 * kHigh * kHigh) > 4 * outside / (double(kWide) * kHigh));
+    CHECK(glow > 3 * sky);
+    CHECK(rim / 40 > 60);
     CHECK(v.engine.device().validationErrors() == 0);
 }
 

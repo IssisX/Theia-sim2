@@ -60,7 +60,7 @@ vec3 lightAt(vec2 uv, bool sky) {
     vec3 home = textureLod(homeTex, uv, 0.0).xyz / max(g.a, 1e-4);
     vec3 right = dFdx(home), down = dFdy(home);
     float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
-    vec2 size = vec2(sqrt(sum + apart), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-20)));
+    vec2 size = vec2(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)));
     bool glows = fr.mode.x == VIEW_THERMAL;
     // From the eye to the nearest hole, on to the next one and out into the sky. `from`: where light that goes straight
     // `way` would have come by.

@@ -15,7 +15,33 @@ constexpr uint32_t kImages = 7;  // the five targets, the sky, the grain
 
 struct Make { uint32_t seed, theia, side, size, from, to, level; };  // see box.glsl
 
+// Spots, mostly in pairs, on either side of the equator: the way to the middle, and how wide, in radii of the star.
+constexpr gpu::Vec4f kSpots[STAR_SPOTS] = {
+    {-0.9118f, -0.3319f, 0.2419f, 0.070f}, {-0.8325f, -0.5202f, 0.1908f, 0.042f}, {-0.8595f, -0.4192f, 0.2924f, 0.020f},
+    {-0.3253f, -0.8937f, -0.3090f, 0.085f}, {-0.1177f, -0.9587f, -0.2588f, 0.048f},
+    {-0.2100f, -0.9097f, -0.3584f, 0.024f}, {0.4636f, -0.8030f, 0.3746f, 0.050f}, {0.5950f, -0.7348f, 0.3256f, 0.034f},
+    {0.9192f, 0.3345f, 0.2079f, 0.080f}, {0.8283f, 0.5379f, 0.1564f, 0.055f}, {0.2532f, 0.9448f, -0.2079f, 0.058f},
+    {0.1029f, 0.9794f, -0.1736f, 0.030f}, {-0.6040f, 0.7198f, 0.3420f, 0.066f}, {-0.7637f, 0.5755f, 0.2924f, 0.042f}};
+// Fields that reach from one spot to the next hold arcs of glowing gas above them. The way to the middle of each, how far
+// apart its feet are, and which way one lies from the other. The last ones are large, dull and nowhere near a spot.
+constexpr gpu::Vec4f kArcs[STAR_ARCS] = {
+    {-0.8770f, -0.4284f, 0.2176f, 0.19f}, {-0.2229f, -0.9320f, -0.2857f, 0.20f}, {0.5309f, -0.7712f, 0.3512f, 0.15f},
+    {0.8795f, 0.4391f, 0.1834f, 0.21f}, {0.1786f, 0.9651f, -0.1914f, 0.16f}, {-0.6881f, 0.6517f, 0.3192f, 0.20f},
+    {0.5928f, 0.5718f, 0.5672f, 0.40f}, {-0.5365f, 0.2293f, 0.8121f, 0.34f}, {-0.7219f, -0.6084f, -0.3297f, 0.46f},
+    {0.3946f, 0.2300f, -0.8896f, 0.42f}, {-0.9690f, 0.2466f, -0.0146f, 0.44f}};
+constexpr gpu::Vec4f kArcWays[STAR_ARCS] = {
+    {0.3766f, -0.8941f, -0.2426f, 0}, {0.9298f, -0.2913f, 0.2248f, 0}, {0.8428f, 0.4371f, -0.3141f, 0},
+    {-0.3972f, 0.8897f, -0.2252f, 0}, {-0.9513f, 0.2191f, 0.2171f, 0}, {-0.7230f, -0.6534f, -0.2246f, 0},
+    {-0.4730f, -0.3228f, 0.8198f, 0}, {-0.8427f, -0.0940f, -0.5302f, 0}, {0.6893f, -0.5905f, -0.4197f, 0},
+    {0.8782f, -0.3791f, 0.2915f, 0}, {-0.1551f, -0.6536f, -0.7408f, 0}};
+
 }  // namespace
+
+void markStars(gpu::FrameUniforms& u) {
+    std::copy(std::begin(kSpots), std::end(kSpots), u.spot);
+    std::copy(std::begin(kArcs), std::end(kArcs), u.arc);
+    std::copy(std::begin(kArcWays), std::end(kArcWays), u.arcWay);
+}
 
 Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, VkFormat glow, VkFormat depth, VkFormat output)
     : device_(device), smooth_(smooth) {
