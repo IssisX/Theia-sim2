@@ -1,0 +1,88 @@
+#version 460
+// Paints the surface of a planet on the six sides of a box around it, once when the planet is made. Out come height, how
+// light the rock is, how open the crust is to the lava below, and its hue. world_relief.comp makes the maps of it that
+// tile.frag reads.
+#extension GL_GOOGLE_include_directive : require
+#include "rock.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) writeonly uniform image2DArray rough;
+layout(push_constant) uniform Push { uint seed; uint theia; uint side; } pc;
+#include "box.glsl"
+
+// A canyon from its middle out: a flat floor, steep walls, 1 at the rim. `x`: distance as a share of half its width.
+float canyon(float x) { return smoothstep(0.42, 1.0, x); }
+float flow(float x) { return x < 0.46 ? 1.0 - 0.5 * x / 0.46 : 0.5 * (1.0 - smoothstep(0.46, 0.95, x)); }
+
+void main() {
+    ivec3 at = ivec3(gl_GlobalInvocationID.xy, pc.side);
+    int size = imageSize(rough).x;
+    if (at.x >= size || at.y >= size) return;
+    vec3 d = wayOf(at, size);
+    uint s = pc.seed;
+    bool earth = pc.theia == 0u;
+
+    // Where the planet is still young and hot, 0 to 1.
+    float young = smoothstep(-0.20, 0.42, layered(d * 1.35, 4, 0.55, s + 1u) + (earth ? 0.10 : -0.10));
+    vec3 bent = d + 0.150 * swirl(d * 2.1, s + 20u) + 0.034 * swirl(d * 6.1, s + 21u) + 0.012 * swirl(d * 17.0, s + 22u) +
+                0.004 * swirl(d * 47.0, s + 27u);
+
+    // Three generations of cracks. The great ones part the slabs, the small ones only show where it is hot.
+    Piece great = pieceAt(bent * (earth ? 1.9 : 2.5), s + 30u);
+    Piece small = pieceAt((d + 0.045 * swirl(d * 7.0, s + 23u) + 0.012 * swirl(d * 23.0, s + 24u)) * 6.2, s + 31u);
+    Piece fine = pieceAt((d + 0.016 * swirl(d * 21.0, s + 25u)) * 19.0, s + 32u);
+    float vary = hills(d * 5.0, s + 2u), wander = hills(d * 14.0, s + 3u);
+    float openGreat = smoothstep(-0.42, 0.18, layered(d * 1.9, 2, 0.5, s + 4u) + 0.9 * (young - (earth ? 0.40 : 0.62)));
+    float openSmall = smoothstep(0.42, 0.95, young + 0.40 * vary);
+    float openFine = smoothstep(0.62, 1.05, young + 0.45 * wander + 0.2 * vary);
+    float wideGreat = 0.066 * (0.45 + 0.9 * clamp(0.5 + vary + 0.4 * wander, 0.0, 1.3)) * mix(0.35, 1.0, openGreat);
+    float wideSmall = 0.110 * (0.5 + 0.8 * clamp(0.5 + wander, 0.0, 1.2));
+    float xGreat = great.edge / wideGreat, xSmall = small.edge / wideSmall, xFine = fine.edge / 0.13;
+    // How far down the crust is open.
+    float cut = (1.0 - canyon(xGreat)) * openGreat, cutSmall = (1.0 - canyon(xSmall)) * openSmall;
+    float cutFine = (1.0 - canyon(xFine)) * openFine;
+    float rim = exp(-max(xGreat - 1.0, 0.0) * 0.9) * openGreat, rimSmall = exp(-max(xSmall - 1.0, 0.0) * 1.2) * openSmall;
+
+    // Lakes of lava between cliffs, with rafts of cold crust on them.
+    float level = layered(d * 2.7 + 5.0, 5, 0.5, s + 5u) + 0.35 * (young - 0.75) - (earth ? 0.0 : 0.10);
+    float lake = smoothstep(0.20, 0.232, level), shore = smoothstep(0.10, 0.20, level);
+    float raft = smoothstep(0.16, 0.24, small.edge + 0.05 * wander) * smoothstep(0.02, 0.05, fine.edge + 0.3 * max(small.edge - 0.3, 0.0));
+
+    // Height, in radii of the planet: swells, ridges, slabs that stand higher than others, and what has hit the planet.
+    float swells = layered(d * 1.5 - 7.0, 6, 0.52, s + 6u);
+    float ridges = crests(d * 3.3 + 0.12 * swirl(d * 3.0, s + 26u), 6, s + 7u);
+    float slab = float(great.id & 1023u) / 1023.0;
+    float old = 1.0 - 0.85 * smoothstep(0.25, 0.85, young);
+    vec2 pits = craters(d, 0.62, 0.30, s + 40u) + craters(d, 0.30, earth ? 0.26 : 0.55, s + 41u) * mix(old, 1.0, 0.3) +
+                craters(d, 0.14, earth ? 0.26 : 0.62, s + 42u) * old + craters(d, 0.066, earth ? 0.30 : 0.62, s + 43u) * old +
+                craters(d, 0.031, earth ? 0.28 : 0.55, s + 44u) * old;
+    float high = 0.016 * swells + 0.024 * (ridges - 0.3) * mix(1.0, 0.55, young) + 0.007 * (slab - 0.5) +
+                 0.0035 * layered(d * 22.0, 4, 0.55, s + 8u) + pits.x * (earth ? 0.22 : 0.30);
+    high += 0.006 * rim + 0.0025 * rimSmall;
+    // Lava lies still, and at one height wherever the crust is open.
+    const float LAVA = -0.034;
+    float bed = LAVA + 0.0012 * layered(d * 30.0, 3, 0.6, s + 11u);
+    high = mix(high, bed, max(cut, cutSmall * 0.55));
+    high -= 0.0045 * cutFine;
+    high = mix(high, LAVA + 0.012 + 0.0035 * raft, lake);
+
+    // How hot it is: the lower half of the range is the walls, the upper half the lava between them, up to the middle.
+    float heat = max(max(flow(xGreat) * openGreat, 0.85 * flow(xSmall) * openSmall), 0.62 * flow(xFine) * openFine);
+    float drift = pieceAt((d + 0.020 * swirl(d * 13.0, s + 28u) + 0.006 * swirl(d * 40.0, s + 29u)) * 30.0, s + 33u).edge;
+    float tear = 1.0 - smoothstep(0.02, 0.17, drift);  // between the plates of its skin
+    float lava = max(lake * (1.0 - raft), smoothstep(0.45, 0.60, heat));
+    heat = max(heat * (1.0 - lake), lake * mix(0.62 + 0.38 * smoothstep(0.0, 0.5, layered(d * 11.0, 3, 0.5, s + 12u) + 0.2), 0.12, raft));
+
+    // Fresh lava is black, old crust has gone pale with dust, and dust lies in the direction it was thrown.
+    float tone = 0.42 + 0.42 * (slab - 0.5) + 0.50 * swells + 0.20 * layered(d * 9.0, 4, 0.6, s + 9u) - 0.34 * young +
+                 0.34 * (ridges - 0.35) + 0.45 * pits.y;
+    tone = mix(tone, 0.06, max(lake, 0.7 * max(cut, cutSmall)));
+    tone -= 0.22 * rim + 0.10 * rimSmall + 0.10 * shore;
+    float hue = 0.5 + 0.9 * layered(d * 2.2 + 11.0, 4, 0.5, s + 10u) + 0.25 * (float((great.id >> 10) & 1023u) / 1023.0 - 0.5);
+
+    // Where it would crack next, once a blow shakes it: 1 in the middle of every crack that there could be.
+    float next = max(1.0 - smoothstep(0.0, 0.16, great.edge), max(0.92 * (1.0 - smoothstep(0.0, 0.20, small.edge)), 0.75 * (1.0 - smoothstep(0.0, 0.24, fine.edge))));
+    next = mix(next, tear, lava);  // it is open there already, and what tears is its skin
+    // Two in one: 32 steps of the hue, and between them this.
+    float both = floor(clamp(hue, 0.0, 1.0) * 31.0 + 0.5) + 0.96 * clamp(next, 0.0, 1.0);
+    imageStore(rough, at, vec4(high, clamp(tone, 0.0, 1.0), clamp(heat, 0.0, 1.0), both));
+}

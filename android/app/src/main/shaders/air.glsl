@@ -1,0 +1,31 @@
+// Sunlight around the planets while they are whole: the air over them, and the shadow that one throws on the other.
+// Needs world.glsl. All of it is worked out where a planet is a ball of radius 1.
+const float AIR_HEIGHT = 0.022;  // over which the air thins out
+const float AIR_LEVEL = 8.45;    // how much more of it lies along the ground than straight up: sqrt(pi / 2 / AIR_HEIGHT)
+
+// Dust and gas swallow blue first. Straight up from the ground.
+vec3 airDepth(uint who) { return who == 0u ? vec3(0.014, 0.034, 0.085) : vec3(0.010, 0.016, 0.024); }
+vec3 airColor(uint who) { return who == 0u ? vec3(0.72, 0.90, 1.0) : vec3(1.0, 0.66, 0.40); }
+
+// Air along a way that leaves the ground at an angle with this cosine, after Schuler (2012).
+float airAlong(float up) {
+    float a = AIR_LEVEL / ((AIR_LEVEL - 1.0) * abs(up) + 1.0);
+    if (up >= 0.0) return a;
+    float across = sqrt(max(1.0 - up * up, 0.0));
+    return 2.0 * AIR_LEVEL * exp(min((1.0 - across) / AIR_HEIGHT, 20.0)) * sqrt(across) - a;
+}
+float airOf(uint who) { return fr.light.z * smoothstep(0.35, 0.85, wholeShare(who * 2u * FIT_VECS)); }
+// What the air leaves of sunlight that comes in at this angle.
+vec3 sunThrough(uint who, float up) { return exp(-airDepth(who) * airOf(who) * airAlong(up)); }
+
+// Share of the sun that the other planet leaves for a point on this one.
+float otherShade(uint who, vec3 p) {
+    uint o = 1u - who, f = o * 2u * FIT_VECS;
+    float there = smoothstep(0.3, 0.7, wholeShare(f)), size = fr.world[o].x;
+    if (there <= 0.0) return 1.0;
+    vec3 from = turnedBack(f, p - fit[f].xyz) / size, way = turnedBack(f, fr.sun.xyz) / size;
+    float w = length(way), along = -dot(from, way) / w;
+    if (along <= 0.0) return 1.0;
+    float past = length(from + way * (along / w)), soft_ = 0.02 + 0.03 * along;
+    return 1.0 - there * (1.0 - smoothstep(1.0 - soft_, 1.0 + soft_, past));
+}

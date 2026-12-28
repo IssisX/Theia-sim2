@@ -27,6 +27,8 @@ namespace theia::gpu {
 #define FRONTS_NONE 0u         // not at all, the word holds the heating instead
 #define FRONTS_SHORT 1u        // build 94: eight bits each for time and energy
 #define FRONTS_NOTED 2u        // see front.glsl
+#define LOOK_WORLDS 4096u      // planets are drawn as closed worlds of rock until something breaks them, see world.glsl
+#define LOOK_SUN 8192u         // one sun that stands still: day, night, shadows and air
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
@@ -63,6 +65,13 @@ namespace theia::gpu {
 #define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
 
 #define FALLS_BACK 0.8f          // code time after a blast until rock that it threw up is back
+
+// Where a particle was when its planet was built, from the planet's center: 16 bits for each way, and 16 for how hot it
+// was there.
+#define HOME_REACH 2.0f          // Earth radii
+#define FITS 4                   // rock and iron of Earth, then of Theia
+#define FIT_VECS 8u              // center and how much of it is whole, the way from home to here, the way back, -
+#define FIT_SAMPLES 2048u
 
 struct FrameUniforms {
     MAT4 viewProj;
@@ -102,6 +111,10 @@ struct FrameUniforms {
     VEC4 materialColor[4];
     VEC4 phaseColor[5];
     VEC4 turned[2];               // before the start: where each planet's axis stands, sine and cosine of its turn
+    VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, -
+    VEC4 world[2];                // Earth and Theia as they were built: radius, that of the core, spacing of the particles,
+                                  // how far they have turned since the run began
+    UVEC4 fitFrom[2];             // particles near the surface: first of the core, how many, first of the rock, how many
 };
 
 // Screen-space-thick antialiased segment.

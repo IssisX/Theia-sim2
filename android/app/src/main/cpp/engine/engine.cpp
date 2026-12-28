@@ -241,7 +241,8 @@ std::vector<uint8_t> Engine::readPixels() {
 bool Engine::prepareTargets() {
     const float scale = options_.renderScale > 0 ? options_.renderScale : still_ ? 1.0f : governor_.plan().renderScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
-    if (!reconfigure_ && scale == scale_ && liquid == skinReady_) return true;
+    const bool worlds = worlds_ && camera_.flight() <= 0;
+    if (!reconfigure_ && scale == scale_ && liquid == skinReady_ && worlds == tiled_) return true;
     drain();
     if (device_.lost()) return false;
     if (reconfigure_ && swapchain_) {
@@ -252,7 +253,8 @@ bool Engine::prepareTargets() {
     reconfigure_ = false;
     scale_ = scale;
     skinReady_ = liquid;
-    renderer_->resize(width_, height_, scale, liquid);
+    tiled_ = worlds;
+    renderer_->resize(width_, height_, scale, liquid, worlds);
     camera_.setViewport(float(width_), float(height_));
     return true;
 }
@@ -298,6 +300,10 @@ bool Engine::frame(double now, int64_t showAt) {
     still_ = rested_ > kRest;
     const bool ready = prepareTargets();
     prepareSolver();
+    if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && renderer_->wantsWorlds(seed)) {
+        drain();
+        renderer_->makeWorlds(seed);
+    }
     advanceReplay(dt);
 
     std::optional<vk::Swapchain::Frame> output;
@@ -379,6 +385,7 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
     }
     if (s.crust != crustVersion_ && !crust_.empty()) {
         std::memcpy(renderer_->inputs(index).crust, crust_.data(), crust_.size());
+        std::memcpy(renderer_->inputs(index).homes, homes_.data(), homes_.size() * 4);
         s.crust = crustVersion_;
     }
     fillUniforms(index, view);
@@ -709,14 +716,17 @@ void Engine::prepareSolver() {
         builder_.particles(particles_);
         materials_.resize(particles_.size());
         for (size_t i = 0; i < particles_.size(); ++i) materials_[i] = particles_[i].material;
-        if (crustPlacement_ != builder_.placement()) setCrust(builder_.crust(), builder_.placement());
+        if (crustPlacement_ != builder_.placement()) markPlanets(0, 0, builder_.placement());
     }
     if (launchPending_ && work_ == Work::None && !drifted_ && settleLeft_ == 0 && !sim_->cycleInProgress()) beginRun();
 }
 
-void Engine::setCrust(std::vector<uint8_t> crust, uint64_t placement) {
-    crust_ = std::move(crust);
+// What is seen on the planets stays with their matter, for planets that have turned so far.
+void Engine::markPlanets(double targetTurned, double impactorTurned, uint64_t placement) {
+    crust_ = builder_.crust(targetTurned, impactorTurned);
     crust_.resize(sim_->particles(), kPlain);
+    homes_ = builder_.homes(targetTurned, impactorTurned);
+    homes_.resize(2 * size_t(sim_->particles()));
     crustPlacement_ = placement;
     ++crustVersion_;
 }
@@ -726,7 +736,7 @@ void Engine::beginRun() {
     const Staging& s = builder_.staging();
     renderer_->setMaterials(materials_);
     // So far the picture turned and not the planets. Now the matter at each place takes along what was seen there last.
-    if (turned_[0] != 0 || turned_[1] != 0) setCrust(builder_.crust(turned_[0], turned_[1]), 0);
+    if (turned_[0] != 0 || turned_[1] != 0) markPlanets(turned_[0], turned_[1], 0);
     std::copy_n(turned_, 2, launched_);
     turned_[0] = turned_[1] = 0;
     recorder_.reset(sim_->particles(), options_.recorder, kFirstInterval);
@@ -1108,7 +1118,7 @@ void Engine::open(SavedRun run) {
     if (renderer_) renderer_->setMaterials(materials_);
     turned_[0] = turned_[1] = 0;
     std::copy_n(run.turned, 2, launched_);
-    setCrust(builder_.crust(launched_[0], launched_[1]), 0);
+    markPlanets(launched_[0], launched_[1], 0);
     stageDirty_ = rebuild_ = drifted_ = launchPending_ = launchNow_ = false;
     aiming_ = grabbing_ = dragged_ = false;
     settleLeft_ = 0;
@@ -1341,7 +1351,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.roche = {scene_.roche, 0.1f, rocheFade_, gridFade_};
     u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 ? OVERLAY_GRID : 0u) |
                              (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
-                             (cutOpen_ ? LOOK_CUT : 0u),
+                             (cutOpen_ ? LOOK_CUT : 0u) | (tiled_ ? LOOK_WORLDS : 0u) | (sunlight_ ? LOOK_SUN : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
     u.range = {near, kFar, 1.0f / std::log(kFar / near), float(pacer_.shown())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
@@ -1349,6 +1359,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         const Vec3d& axis = k ? placedImpactor_ : placedTarget_;
         u.turned[k] = {float(axis.x), float(axis.y), float(std::sin(turned_[k])), float(std::cos(turned_[k]))};
     }
+    lookAtPlanets(u);
     if (mode_ == RunMode::Replay) {
         const Recorder::Bracket k = recorder_.bracket(playhead_);
         u.replay.x = float(k.fraction);
@@ -1391,7 +1402,13 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         u.rain.x = float(calm);
         u.rain.z = float(smoothstep(FALLS_BACK, 2 * FALLS_BACK, first)) * (1 - ground);
     }
-    const Sunlight sun = sunlight(m, toFloat(builder_.staging().approach.contactPos), ground, u.rain.z);
+    Sunlight sun = sunlight(m, toFloat(builder_.staging().approach.contactPos), ground, u.rain.z);
+    if (sunlight_ && ground <= 0) {
+        const float a = 0.10f, e = 0.32f;
+        sun.from = {std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
+        sun.right = normalize(cross(Vec3f{0, 0, 1}, sun.from));
+        sun.up = cross(sun.from, sun.right);
+    }
     u.sun = {sun.from.x, sun.from.y, sun.from.z, 1.0f};
     u.sunRight = {sun.right.x, sun.right.y, sun.right.z, 0};
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
@@ -1421,6 +1438,21 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     std::copy(pal.material.begin(), pal.material.end(), u.materialColor);
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
     *renderer_->inputs(index).uniforms = u;
+}
+
+void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
+    uint32_t first = 0;
+    for (int k = 0; k < 2; ++k) {
+        const BodyState& b = k ? builder_.staging().impactor : builder_.staging().target;
+        const double turned = mode_ == RunMode::Staged ? turned_[k] : launched_[k] + b.spin * shownTime();
+        u.world[k] = {float(b.radius), float(b.coreRadius), float(b.radius * std::cbrt(4.19 / std::max(double(b.particles), 1.0))),
+                      float(std::remainder(turned, 2 * kPi))};
+        // The outer part of either layer says how a planet lies in space.
+        const uint32_t iron = b.coreParticles, rock = b.particles - iron, outerIron = iron * 2 / 5, outerRock = rock * 2 / 5;
+        u.fitFrom[k] = {first + iron - outerIron, outerIron, first + b.particles - outerRock, outerRock};
+        first += b.particles;
+    }
+    u.light = sunlight_ ? gpu::Vec4f{2.7f, 0.07f, 1.0f, 0.0f} : gpu::Vec4f{1.9f, 0.30f, 0.0f, 0.0f};
 }
 
 float Engine::escapeRadius() const {
@@ -1454,6 +1486,8 @@ void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
 void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setShockInside(bool on) { shockInside_ = on; }
 void Engine::setDebrisRain(bool on) { debrisRain_ = on; }
+void Engine::setWorlds(bool on) { worlds_ = on; }
+void Engine::setSunlight(bool on) { sunlight_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }

@@ -4,6 +4,8 @@
 #include "balls.glsl"
 #include "light.glsl"
 #include "blast.glsl"
+#include "world.glsl"
+#include "air.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 layout(set = 1, binding = 2) uniform sampler2D bloomTex;
@@ -117,6 +119,38 @@ vec4 skinLayers() {
     return vec4(rock.color, rock.opacity > 0.0 ? fr.range.x / rock.z : 0.0);
 }
 
+// The air around a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
+vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
+    float much = airOf(who), size = fr.world[who].x;
+    uint f = who * 2u * FIT_VECS;
+    if (much <= 0.0) return color;
+    vec3 o = turnedBack(f, fr.camPos.xyz - fit[f].xyz) / size, way = turnedBack(f, ray) / size;
+    float scale = 1.0 / length(way);
+    way *= scale;
+    float nearest = -dot(o, way);
+    vec3 p = o + way * nearest;
+    float past = length(p);
+    if (nearest < 0.0 || past > 1.0 + 7.0 * AIR_HEIGHT) return color;
+    far /= scale;
+    float dense, up;
+    vec3 n;
+    if (past < 1.0) {
+        float in_ = sqrt(1.0 - past * past), hit = nearest - in_;
+        n = o + way * hit;
+        dense = airAlong(in_) * smoothstep(-0.10, -0.005, far - hit);
+    } else {
+        n = p / past;
+        dense = 2.0 * AIR_LEVEL * exp((1.0 - past) / AIR_HEIGHT) * smoothstep(-0.2, 0.2, far - nearest);
+    }
+    vec3 sun = normalize(turnedBack(f, fr.sun.xyz));
+    up = dot(n, sun);
+    float toward = dot(ray, fr.sun.xyz);
+    vec3 veil = 1.0 - exp(-airDepth(who) * much * dense);
+    float glare = 0.30 * (1.0 + toward * toward) + 0.35 * pow(max(toward, 0.0), 6.0);
+    float lit = past < 1.0 ? otherShade(who, fr.camPos.xyz + ray * (dot(n - o, way) * scale)) : 1.0;
+    return color * (1.0 - veil) + airColor(who) * veil * sunThrough(who, up) * (fr.light.x * glare * lit);
+}
+
 void main() {
     vec2 ndc = vUv * 2.0 - 1.0;
     vec3 ray = viewRay(ndc);
@@ -153,6 +187,8 @@ void main() {
         float through = grounded() && opacity > 1e-3 ? smoothstep(0.1, 0.3, volumeZ - ballZ) * (1.0 - smoothstep(0.7, 1.0, soft)) : 0.0;
         color = mix(color, litVolume(scene, ray, cosView), soft * (1.0 - through));
     }
+    if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && fr.mode.x == VIEW_THERMAL)
+        for (uint who = 0u; who < 2u; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
     color = color * fr.shock.w + front;
     if (fr.quality.z > 0.0 || frontsDrawn()) color += textureLod(bloomTex, vUv, 0.0).rgb * fr.output_.w;
     for (int k = 0; k < MAX_SHELLS; ++k) {
