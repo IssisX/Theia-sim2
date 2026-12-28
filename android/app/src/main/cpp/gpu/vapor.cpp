@@ -90,7 +90,7 @@ Vapor::~Vapor() {
 }
 
 void Vapor::gather(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buffer& counts) const {
-    vk::barrier(cmd, CS, VK_ACCESS_2_SHADER_WRITE_BIT, COPY, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vk::barrier(cmd, CS | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, COPY, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     const int32_t nowhere[] = {INT_MAX, INT_MAX, INT_MAX, INT_MIN, INT_MIN, INT_MIN};
     vkCmdUpdateBuffer(cmd, sums_.handle, 0, sizeof nowhere, nowhere);
     vkCmdFillBuffer(cmd, sums_.handle, sizeof nowhere, VK_WHOLE_SIZE, 0);
