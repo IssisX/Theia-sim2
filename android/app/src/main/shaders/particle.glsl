@@ -18,6 +18,9 @@ vec3 octDecodeN(vec2 e) {
     return normalize(n);
 }
 
+const uint UNDER_SEA = 1u << 15;  // in attr.z: the net over a sea of lava already shows this particle, but for the share in the
+                                      // top byte (of a cloud, instead of the crust), see sea_cover.comp
+
 // 1 inside a body, 0 for matter too thin to act as a fluid.
 float condensedShare(float rho) { return smoothstep(0.03, 0.11, rho); }
 

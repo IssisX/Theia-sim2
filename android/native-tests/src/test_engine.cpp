@@ -2035,6 +2035,66 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
     r.done();
 }
 
+TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(3.0));
+    e.post([](Engine& g) {
+        g.pause();
+        g.setOverlays(0);
+        g.setVapor(false);
+        g.setSoftness(0);
+    });
+    r.frames(3);
+    e.waitForAnalysis();
+    auto shows = [&](bool sea) {
+        e.post([=](Engine& g) { g.setSea(sea); });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    for (double hours : {0.3, 2.9}) {
+        e.post([=](Engine& g) { g.scrubTo(hours); });
+        r.frames(400);
+        for (uint32_t view : {VIEW_MATERIAL, VIEW_THERMAL}) {
+            e.post([=](Engine& g) { g.setViewMode(view); });
+            const auto balls = shows(false), sea = shows(true), again = shows(false), seaAgain = shows(true);
+            CHECK(samePicture(balls, again, 1));
+            CHECK(samePicture(sea, seaAgain, 1));
+            CHECK(samePicture(balls, sea) == (hours < 0.5));  // before the impact there is none
+        }
+    }
+
+    // The same crash with as much heat in all of it.
+    const SavedRun run = throughFile(r);
+    auto half = [](float x) { return ((std::bit_cast<uint32_t>(x) & 0x7FFFFFFFu) >> 13) - (112u << 10); };
+    std::vector<double> fire;
+    for (float heat : {0.12f, 0.05f, 0.01f}) {
+        SavedRun same = run;
+        for (Snapshot& m : same.moments) {
+            const size_t words = size_t(kParticles) * SNAPSHOT_WORDS;
+            auto heated = std::make_shared<uint32_t[]>(words);
+            std::copy_n(m.words.get(), words, heated.get());
+            for (size_t i = 0; i < words; i += SNAPSHOT_WORDS)
+                heated[i + 3] = (heated[i + 3] & 0xFFFFu) | half(heat) << 16;
+            m.words = heated;
+        }
+        open(r, same);
+        e.post([](Engine& g) {
+            g.setViewMode(VIEW_THERMAL);
+            g.scrubTo(2.9);
+        });
+        r.frames(400);
+        const auto px = shows(true);
+        double red = 0;
+        for (size_t i = 0; i < px.size(); i += 4) red += std::max(int(px[i]) - int(px[i + 2]), 0);
+        fire.push_back(red / double(px.size()));
+        std::printf("    %.1f MJ/kg of heat: %.3f of fire\n", heat * 62.6, fire.back());
+    }
+    CHECK(fire[1] < 0.95 * fire[0] && fire[2] < 0.95 * fire[1]);
+    r.done();
+}
+
 TEST("engine/hot rock that flies on beyond the vapor cloud is there as balls again") {
     Rig r;
     Engine& e = r.engine;

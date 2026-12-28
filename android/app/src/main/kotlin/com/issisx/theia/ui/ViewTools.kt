@@ -106,6 +106,7 @@ private fun Effects(screen: Screen) {
         if (!stars) Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
         if (!stars) Tick("Debris rain", state.debrisRain, { actions.setDebrisRain(!state.debrisRain) })
         if (!stars) Tick("Vapor cloud", state.vaporCloud, { actions.setVaporCloud(!state.vaporCloud) })
+        if (!stars && !state.params.small) Tick("Magma ocean", state.magmaOcean, { actions.setMagmaOcean(!state.magmaOcean) })
         // It is part of how a run is calculated, but this is where one looks for sharper shocks.
         if (state.lab.running == null && !state.params.small && !stars) Tick("Shock engine", state.params.shockEngine, { actions.setShockEngine(!state.params.shockEngine) })
         Tick("Sound", state.sound, { actions.setSound(!state.sound) })
@@ -115,6 +116,7 @@ private fun Effects(screen: Screen) {
         if (state.params.small) "Small worlds hit too slowly for shock waves" else "Shock engine: sharper shocks, a fifth slower",
         size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true,
     )
+    if (!stars && !state.params.small) Txt("Magma ocean: more Cooling grows a crust sooner", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
 }
 
 /** What is drawn besides the particles. */

@@ -86,6 +86,20 @@ namespace theia::gpu {
 #define VAPOR_LIST 10u           // which of the lists in publish_common.glsl names its particles
 #define VAPOR_ARGS 45u           // where the size of the work stands behind the draw commands, then how many there are
 
+// What is left of Earth and Theia after they have hit is drawn as one closed sea of lava each: a net around the middle of
+// its iron, as high as the matter reaches there, see sea.glsl.
+#define SEA_BODIES 2u
+#define SEA_CELLS 64u            // of that net, along a side of the box
+#define SEA_KNOTS ((SEA_CELLS + 1u) * (SEA_CELLS + 1u) * 6u)
+#define SEA_WORDS 11u            // for a cell: how much lies open there, sums over the uppermost: how much, height, Kelvin,
+                                 // how much of it is no old crust, light or paint (3); height of what lies open, how
+                                 // much gas hangs above, and how much there is down to a few particles below
+#define SEA_REGIONS 16u          // along a side of the box, each with a list of the rafts of crust around
+#define SEA_NEAR 18u             // words for a region: how many, then which
+#define SEA_RAFTS 1024u          // at most
+#define SEA_LIST 12u             // which of the lists in publish_common.glsl names its particles
+#define SEA_ARGS 49u             // where the size of the work stands behind the draw commands, then how many there are
+
 #define SHADOW_SIZE 1024
 #define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
 #define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
@@ -164,6 +178,8 @@ struct FrameUniforms {
                                   // stars there are, w: -
     VEC4 star[MAX_STARS];         // place, and radius when it was whole
     VEC4 starLook[MAX_STARS];     // x: how whole it is, 0 to 1, y, z, w: -
+    VEC4 sea;                     // x: 1 = there is a sea of lava, y: share of its particles that carry a raft of crust,
+                                  // z: how wide a raft is, w: -
 };
 
 // What a knot of a net has found out.
@@ -171,6 +187,18 @@ struct NetKnot {
     VEC4 at;     // place, and how much of the skin is whole around it
     VEC4 heat;   // Kelvin, that as a share of what it was at home, time since a shock and its energy, see shock.glsl
     VEC4 light;  // of hot matter around, or the paint of a data view; how much of the matter around has felt that shock
+};
+
+// What a knot of the net over a sea of lava has found out.
+struct SeaKnot {
+    VEC4 at;     // place, and how closed the sea is there
+    VEC4 way;    // which way it looks, Kelvin
+    VEC4 light;  // of hot matter around, or the paint of a data view, and how much gas hangs above
+};
+// A piece of crust drifts with the particle that carries it.
+struct SeaRaft {
+    VEC4 at;     // place, and how far it has sunk: a distance squared that is added to that of any point
+    UVEC4 own;   // how it moves, a number of its own, which body, Kelvin
 };
 
 // Screen-space-thick antialiased segment.
@@ -194,6 +222,9 @@ struct Glyph {
 static_assert(sizeof(LineSegment) == 80);
 static_assert(sizeof(Glyph) == 64);
 static_assert(sizeof(NetKnot) == 48);
+static_assert(sizeof(SeaKnot) == 48);
+static_assert(6 * SEA_REGIONS * SEA_REGIONS * SEA_NEAR >= 6 * SEA_CELLS * SEA_CELLS);  // sea_high.comp borrows the lists
+static_assert(sizeof(SeaRaft) == 32);
 }  // namespace theia::gpu
 #endif
 #endif

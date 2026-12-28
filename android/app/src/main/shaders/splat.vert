@@ -38,7 +38,8 @@ void main() {
     float share = 1.0, sound;
     if (fr.vapor.x > 0.0) share -= vaporShare(l.rho, l.tempK) * vaporReach(p.posH.xyz - fr.planet.xyz);  // the cloud shows it
     gone = gone || share <= 0.0;
-    if (!gone && (fr.mode.y & LOOK_WORLDS) != 0u && fr.quality.y < 1.0 && underSkin(id, p, sound)) {
+    if (!gone && (fr.mode.y & LOOK_WORLDS) != 0u && fr.quality.y < 1.0 &&
+        ((p.attr.z & UNDER_SEA) != 0u || underSkin(id, p, sound))) {
         share *= smoothstep(0.5, 1.0, fr.quality.y);
         gone = share <= 0.0;
     }

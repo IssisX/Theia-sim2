@@ -24,7 +24,7 @@ constexpr float kSoftScale = 0.5f;  // the glow is blurry by nature and gains no
 constexpr uint32_t kImages = 14;  // that a pass which reads the picture can see
 constexpr uint32_t kLists = 9;  // of balls to draw, see publish_common.glsl. The last four: rock and iron that the net does
                                 // not show, pieces of crust and then what is loose
-static_assert(VAPOR_ARGS * 4 == kLists * sizeof(VkDrawIndexedIndirectCommand) && VAPOR_LIST == kLists + 1);
+static_assert(VAPOR_ARGS * 4 == kLists * sizeof(VkDrawIndexedIndirectCommand) && VAPOR_LIST == kLists + 1 && SEA_LIST == VAPOR_LIST + 2 && SEA_ARGS == VAPOR_ARGS + 4);
 constexpr uint32_t kKnots = FITS * (6 * NET_CELLS * NET_CELLS + 2), kCorners = FITS * 36 * NET_CELLS * NET_CELLS;
 constexpr uint32_t kTorusVertices = 160 * 14 * 6;
 constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -172,7 +172,8 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     std::memcpy(ramps_.map, palette().ramps.data(), sizeof(Palette::ramps));
     vapor_ = std::make_unique<Vapor>(device, publishLayout_, frameLayout_, depthLayout_, ramps_, sampler_, kHdr);
     space_ = std::make_unique<Space>(device, frameLayout_, sampler_, kHdr, kDepth, outputFormat);
-    drawArgs_ = device.createBuffer(4 * (VAPOR_ARGS + 4),
+    sea_ = std::make_unique<Sea>(device, publishLayout_, frameLayout_, worldLayout_, coreLayout_, ballFormat_, kBallDepth);
+    drawArgs_ = device.createBuffer(4 * (SEA_ARGS + 4),
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                     vk::Memory::Device);
@@ -221,6 +222,7 @@ Renderer::~Renderer() {
     releaseParticles();
     vapor_.reset();
     space_.reset();
+    sea_.reset();
     const VkDevice d = device_.handle();
     for (Slot& s : slots_)
         for (vk::Buffer* b : {&s.uniforms, &s.lines, &s.glyphs, &s.ground}) device_.destroy(*b);
@@ -267,7 +269,7 @@ void Renderer::bindSim(const GpuSim& sim) {
         particles_ = n;
         constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         particlesOut_ = device_.createBuffer(VkDeviceSize(n) * sizeof(gpu::RenderParticle), kStorage, vk::Memory::Device);
-        visible_ = device_.createBuffer(VkDeviceSize(n) * 4 * (VAPOR_LIST + 2), kStorage, vk::Memory::Device);
+        visible_ = device_.createBuffer(VkDeviceSize(n) * 4 * (SEA_LIST + 2), kStorage, vk::Memory::Device);
         materials_ = device_.createBuffer(n + 4, kStorage, vk::Memory::Upload);
         indices_ = device_.createBuffer(VkDeviceSize(n) * 24, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
         auto* idx = indices_.as<uint32_t>();
@@ -455,11 +457,11 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     const VkDescriptorSet sets[] = {s.publish, live ? s.live : s.replay};
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
     const gpu::Vec4f quality = u->quality;
-    const bool listing = quality.y < 1 || frontsDrawn(*u), probing = u->ground.w > 0, lit = u->lamps.x > 0, clouds = u->vapor.x > 0;
+    const bool listing = quality.y < 1 || frontsDrawn(*u), probing = u->ground.w > 0, lit = u->lamps.x > 0, clouds = u->vapor.x > 0, sea = u->sea.x > 0;
     constexpr VkPipelineStageFlags2 kInUse = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
                                              VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
     constexpr VkAccessFlags2 kWrites = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    if (listing || probing || clouds) vk::barrier(cmd, kInUse, kWrites, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    if (listing || probing || clouds || sea) vk::barrier(cmd, kInUse, kWrites, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     if (listing) {  // empty draw lists
         VkDrawIndexedIndirectCommand none[kLists];
         for (uint32_t k = 0; k < kLists; ++k) none[k] = {0, 1, 0, int32_t(particles_ * 4 * k), 0};
@@ -468,6 +470,10 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     if (clouds) {
         const uint32_t none[4] = {0, 1, 1, 0};
         vkCmdUpdateBuffer(cmd, drawArgs_.handle, 4 * VAPOR_ARGS, sizeof none, none);
+    }
+    if (sea) {
+        const uint32_t none[4] = {0, 1, 1, 0};
+        vkCmdUpdateBuffer(cmd, drawArgs_.handle, 4 * SEA_ARGS, sizeof none, none);
     }
     if (probing) vkCmdFillBuffer(cmd, s.ground.handle, 0, VK_WHOLE_SIZE, 0);
     if (lit) vkCmdFillBuffer(cmd, lampGrid_.handle, 0, VK_WHOLE_SIZE, 0);
@@ -501,6 +507,10 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
         uint32_t most = 0;
         for (const auto& part : u->net) most = std::max(most, part.y);
         vkCmdDispatch(cmd, (most + 63) / 64, FITS, 1);
+        if (sea) {
+            sea_->lay(cmd, s.publish, drawArgs_);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, publishLivePL_, 0, 1, &s.publish, 0, nullptr);
+        }
         vk::computeBarrier(cmd);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, worldPieces_);
         vkCmdDispatch(cmd, (particles_ + 63) / 64, 2, 1);
@@ -671,6 +681,10 @@ void Renderer::drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool par
                 if (iron != (layer == 1) && (!iron || u->quality.w > 0)) continue;  // without a layer of its own iron goes with the rock
                 const gpu::UVec4& net = u->net[part];
                 vkCmdDrawIndexed(cmd, 36 * net.w * net.w, 1, net.z, int32_t(net.x), part);
+            }
+            if (layer == 0 && u->sea.x > 0) {
+                sea_->draw(cmd, s.frame, worldSet_, coreSet_[through ? 1 : 0], liquid_);
+                vkCmdBindDescriptorSets(cmd, GFX, tilePL_, 0, 3, sets, 0, nullptr);
             }
         }
         constexpr uint32_t kStride = sizeof(VkDrawIndexedIndirectCommand);
