@@ -35,6 +35,8 @@ struct Image {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
+    uint32_t levels = 1;
+    VkImageView sides = VK_NULL_HANDLE;  // of a box: all six at the finest level, for a shader to write
 };
 
 struct Binding {
@@ -73,6 +75,7 @@ public:
     uint32_t queueFamily() const { return family_; }
     const VkPhysicalDeviceProperties& properties() const { return props_; }
     double timestampPeriodNs() const { return props_.limits.timestampPeriod; }
+    float anisotropy() const { return anisotropy_; }  // the most that samplers can do, 1 = none
     bool canTimePictures() const { return timesPictures_; }  // whether a window takes the time a picture is meant for
     bool hasTimestamps() const { return timestampBits_ > 0; }
     uint64_t timestampMask() const { return timestampBits_ >= 64 ? ~0ull : (1ull << timestampBits_) - 1; }
@@ -83,10 +86,13 @@ public:
     void invalidate(const Buffer& b) const;  // make GPU writes visible to the CPU
     bool supports(VkFormat format, VkFormatFeatureFlags features) const;  // for optimally tiled images
     Image createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage);
+    // A cube map to be written by a shader, with all coarser levels.
+    Image createBox(uint32_t size, VkFormat format);
+    void coarsen(VkCommandBuffer cmd, const Image& box);  // fills them from what was written, then all can be sampled
     void destroy(Image& i);
 
     VkDescriptorSetLayout createSetLayout(std::span<const VkDescriptorSetLayoutBinding> bindings);
-    VkDescriptorPool createPool(uint32_t sets, uint32_t storage, uint32_t uniform, uint32_t sampled);
+    VkDescriptorPool createPool(uint32_t sets, uint32_t storage, uint32_t uniform, uint32_t sampled, uint32_t written = 0);
     VkDescriptorSet allocateSet(VkDescriptorPool pool, VkDescriptorSetLayout layout);
     void write(VkDescriptorSet set, std::span<const Binding> bindings);
     VkPipelineLayout createPipelineLayout(std::span<const VkDescriptorSetLayout> sets, uint32_t pushBytes,
@@ -100,6 +106,7 @@ public:
         enum class Blend { None, Premultiplied, Additive } blend = Blend::None;
         VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkFormat depthFormat = VK_FORMAT_UNDEFINED;  // set = tested and written, nearer is greater
+        bool frontOnly = false;                      // leaves out what turns its back on the eye
     };
     VkPipeline createGraphics(const GraphicsDesc& desc);
 
@@ -125,6 +132,8 @@ private:
     VkCommandBuffer beginImmediate();
     void endImmediate(VkCommandBuffer cmd);
     int findMemory(uint32_t bits, VkMemoryPropertyFlags flags) const;
+    void allocate(Image& im, const VkImageCreateInfo& ici);
+    VkImageView viewOf(const Image& im, VkImageViewType type, const VkImageSubresourceRange& range);
     VkShaderModule createModule(std::string_view name, bool literal);
     static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                                     VkDebugUtilsMessageTypeFlagsEXT types,
@@ -138,6 +147,7 @@ private:
     uint32_t family_ = 0;
     uint32_t timestampBits_ = 0;
     bool timesPictures_ = false;
+    float anisotropy_ = 1;
     VkPhysicalDeviceProperties props_{};
     VkPhysicalDeviceMemoryProperties memProps_{};
     VkCommandPool immediatePool_ = VK_NULL_HANDLE;
@@ -158,7 +168,8 @@ void barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2
 void computeBarrier(VkCommandBuffer cmd);
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
                 VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
-                VkAccessFlags2 dstAccess, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
+                VkAccessFlags2 dstAccess, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT, uint32_t level = 0,
+                uint32_t levels = VK_REMAINING_MIP_LEVELS);
 
 // SPIR-V compiled at build time and linked into the library: optimized, or word for word as in the source.
 std::span<const uint32_t> embeddedShader(std::string_view name, bool literal);

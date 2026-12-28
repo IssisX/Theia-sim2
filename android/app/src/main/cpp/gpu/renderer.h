@@ -1,5 +1,6 @@
 // HDR renderer: opaque lit balls, or depth-sorted SPH splats, or a blend of both, then bloom,
 // analytic shells, overlays and text. Passes that add nothing at the chosen softness are skipped.
+// The balls can be drawn as pieces of the planets that they are part of, see shaders/world.glsl.
 #pragma once
 #include <memory>
 #include <span>
@@ -36,7 +37,10 @@ public:
     void bindSim(const GpuSim& sim);  // after every change of the particle count
     // Before the first replay of a run. `measuredRock` as in SimSettings.
     void setMaterials(std::span<const uint32_t> materialById, bool measuredRock);
-    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, bool liquid);
+    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, bool liquid, bool worlds);
+    // The surfaces of Earth and Theia, for a pair of planets each. Whether they are not there yet, and makes them.
+    bool wantsWorlds(uint32_t seed) const { return worldSeed_ != seed || worldSize_ != wantedWorld_; }
+    void makeWorlds(uint32_t seed);
 
     // Per-slot CPU-visible inputs, safe to write once the slot's fence has signaled.
     struct SlotInputs {
@@ -45,6 +49,8 @@ public:
         gpu::Glyph* glyphs;
         uint8_t* clumpOf;       // clump slot per particle id
         uint8_t* crust;         // see core/crust.h, also per particle id
+        uint32_t* homes;        // see core/scenario.h, two words for each
+        uint32_t *knots, *corners;  // see core/net.h
         uint32_t *snapA, *snapB;
         const vk::Buffer* ground;  // see render_types.h, filled by the GPU while the eye stands on Earth
     };
@@ -78,27 +84,33 @@ private:
     uint32_t particles_ = 0;
     bool measuredRock_ = false;
 
-    VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_;
-    VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_;
-    VkPipeline publishLive_, publishReplay_, publishReplayRock_, lamps_, shadow_, ball_, ballGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
-    VkSampler sampler_, nearest_;
+    VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_;
+    VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_;
+    VkPipeline publishLive_, publishReplay_, publishReplayRock_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grid_, torus_, line_, text_;
+    VkSampler sampler_, nearest_, boxSampler_;
     VkFormat ballFormat_;
     vk::Image atlas_, shadowMap_;
 
     struct Slot {
-        vk::Buffer uniforms, lines, glyphs, ground, clumps, crust, snapA, snapB;
+        vk::Buffer uniforms, lines, glyphs, ground, clumps, crust, homes, knots, corners, fits, snapA, snapB;
         VkDescriptorSet publish = VK_NULL_HANDLE, live = VK_NULL_HANDLE, replay = VK_NULL_HANDLE,
                         frame = VK_NULL_HANDLE, lineSet = VK_NULL_HANDLE, glyphSet = VK_NULL_HANDLE;
     } slots_[kFrameSlots];
     VkDescriptorPool particlePool_ = VK_NULL_HANDLE, targetPool_ = VK_NULL_HANDLE;
-    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_;
+    vk::Buffer ramps_, particlesOut_, indices_, materials_, visible_, drawArgs_, lampGrid_, knots_;
     std::unique_ptr<RadixSort> depthSort_;
+
+    vk::Image worlds_[4];  // paint and slopes of Earth, then of Theia
+    uint32_t worldSeed_ = 0, worldSize_ = 0, wantedWorld_ = 0;  // size 0: none yet
+    VkDescriptorPool worldPool_ = VK_NULL_HANDLE;
+    VkDescriptorSet worldSet_ = VK_NULL_HANDLE;
 
     uint32_t width_ = 0, height_ = 0;  // of the ball layers
     vk::Image ballColor_[2], ballDepth_[2], ldr_;  // rock and iron, then both tone-mapped
     // The liquid skin, only while it is chosen: glow of the balls, then the shape and glow of each layer's
     // surface at most at half the display size, and one pair in between.
-    bool liquid_ = false;
+    bool liquid_ = false, tiled_ = false;
+    VkDescriptorSet coreSet_[2]{};  // what a piece of a planet looks through to: nothing, or the iron layer
     vk::Image ballGlow_[2], skinShape_[3], skinGlow_[3];
     vk::Image scene_, depth_, normal_, bloom_[kBloomLevels];  // the soft volume, at most half the display size
     vk::Image front_;  // light of shock fronts, half of that

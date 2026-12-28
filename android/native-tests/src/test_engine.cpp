@@ -238,7 +238,7 @@ std::vector<uint8_t> seenFromAbove(Rig& r, double hours) {
         e.snap(CameraSnap::Top);
         e.scrubTo(hours);
     });
-    r.frames(120);  // the camera takes its time
+    r.frames(400);  // the camera takes its time, and sharp mountains show the last hundredth of a dot
     return r.engine.readPixels();
 }
 
@@ -441,8 +441,9 @@ TEST("engine/a saved run opens as it was left, whatever the app was doing, and g
         CHECK_NEAR(q.telemetry.maxSpeedKms, l.maxSpeedKms, 0.05);
         const double d1 = meanDifference(seenFromAbove(r, 0.65), middle), d2 = meanDifference(seenFromAbove(r, 0.9), after);
         std::printf("    %s: the pictures differ by %.4f and %.4f of 255 on average\n", where, d1, d2);
-        CHECK_LT(d1, 0.05);
-        CHECK_LT(d2, 0.05);
+        // Two rocks can lie at the same depth in a dot. Another moment differs by more than 1.
+        CHECK_LT(d1, 0.1);
+        CHECK_LT(d2, 0.1);
         r.engine.post([](Engine& e) { e.goLive(); });
         r.frames(3);
         CHECK(r.engine.mode() == RunMode::Paused);
@@ -1355,6 +1356,109 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
             CHECK(covered(cut) > 0.3 * covered(plain));
             CHECK(closes(covered(both) / covered(cut)));
         }
+    r.done();
+}
+
+TEST("engine/real planets and sunlight change the picture each by itself, before and in a hit, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    e.post([](Engine& g) { g.setOverlays(0); });
+    auto shows = [&](bool worlds, bool sun) {
+        e.post([=](Engine& g) {
+            g.setWorlds(worlds);
+            g.setSunlight(sun);
+        });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    auto covered = [](const std::vector<uint8_t>& px) {
+        size_t n = 0;
+        for (size_t i = 0; i < px.size(); i += 4) n += px[i] + px[i + 1] + px[i + 2] > 12;
+        return double(n);
+    };
+    // The camera's last thousandths of the way turn wide soft glow by one step of brightness.
+    auto same = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        size_t different = 0;
+        for (size_t i = 0; i < a.size(); ++i) different += std::abs(int(a[i]) - int(b[i])) > 2;
+        return a.size() == b.size() && different < a.size() / 400;
+    };
+    for (double hour : {0.3, 0.95}) {
+        e.post([=](Engine& g) { g.scrubTo(hour); });
+        r.frames(400);  // the last thousandths of the camera's way there
+        for (uint32_t view : {VIEW_THERMAL, VIEW_MATERIAL})
+            for (int look = 0; look < 4; ++look) {
+                e.post([=](Engine& g) {
+                    g.setViewMode(view);
+                    g.setLiquidSkin(look == 1);
+                    g.setCutOpen(look == 2);
+                    g.setSoftness(look == 3 ? 1.0f : 0.0f);
+                });
+                const auto balls = shows(false, false), real = shows(true, false), lit = shows(true, true), dayBalls = shows(false, true);
+                CHECK(same(shows(false, false), balls));
+                CHECK(same(shows(true, true), lit));
+                CHECK(same(real, balls) == (look == 3));  // only glow: nothing solid is left to draw
+                CHECK(!same(lit, real));
+                CHECK(!same(dayBalls, balls));
+                // The crust lies where the balls are, without holes. Balls made liquid reach past the surface.
+                const double more = covered(real) / covered(balls);
+                std::printf("    %.2f h, view %u, look %d: %.3f times what the balls cover\n", hour, view, look, more);
+                CHECK(more > (look == 1 ? 0.75 : 0.9) && more < 1.2);
+            }
+    }
+    r.done();
+}
+
+TEST("engine/full softness lists nothing, however long it stays, and the planets come back whole") {
+    Rig r;
+    Engine& e = r.engine;
+    e.post([](Engine& g) { g.setOverlays(0); });
+    auto rests = [&](float softness, int atLeast) {
+        e.post([=](Engine& g) { g.setSoftness(softness); });
+        r.frames(atLeast);
+        for (int i = 0; i < 2000 && r.step(); ++i) {}
+        return e.readPixels();
+    };
+    const auto hard = rests(0, 100);
+    rests(1, 600);
+    CHECK(samePicture(rests(0, 100), hard));
+    r.done();
+}
+
+TEST("engine/the smallest Theia with next to no iron has a crust and can be cut open") {
+    Rig r;
+    Engine& e = r.engine;
+    ImpactParams p = angled(45);
+    p.particleCount = 2048;
+    p.massRatio = 0.02f;
+    p.coreFraction = 0.05f;
+    e.post([=](Engine& g) {
+        g.setParams(p);
+        g.setOverlays(0);
+    });
+    auto shows = [&](bool worlds, bool cut) {
+        e.post([=](Engine& g) {
+            g.setWorlds(worlds);
+            g.setCutOpen(cut);
+        });
+        r.frames(200);
+        return e.readPixels();
+    };
+    // One broken number blackens the whole picture through the bloom.
+    auto covered = [](const std::vector<uint8_t>& px) {
+        size_t n = 0;
+        for (size_t i = 0; i < px.size(); i += 4) n += px[i] + px[i + 1] + px[i + 2] > 12;
+        return double(n);
+    };
+    for (bool cut : {false, true}) {
+        const double balls = covered(shows(false, cut)), real = covered(shows(true, cut));
+        std::printf("    %.0f dots of balls, %.0f of real planets\n", balls, real);
+        CHECK(balls > 0 && real > 0.6 * balls);
+    }
     r.done();
 }
 

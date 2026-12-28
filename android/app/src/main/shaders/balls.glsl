@@ -9,7 +9,8 @@ vec4 ballLayers(vec2 uv) {
     vec4 rock = vec4(textureLod(rockTex, uv, 0.0).rgb, textureLod(rockDepthTex, uv, 0.0).r);
     if (fr.quality.w <= 0.0) return rock;
     float d = textureLod(ironDepthTex, uv, 0.0).r;
-    if (d <= 0.0) return rock;
+    // A piece of a planet knows how much of the core it lets through and already shows it.
+    if (d <= 0.0 || (d < rock.a && (fr.mode.y & LOOK_WORLDS) != 0u)) return rock;
     vec3 iron = textureLod(ironTex, uv, 0.0).rgb;
     if (d >= rock.a) return vec4(iron, d);
     float cover = fr.range.x / d - fr.range.x / rock.a;  // rock in front, in Earth radii

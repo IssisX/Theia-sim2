@@ -27,6 +27,8 @@ namespace theia::gpu {
 #define FRONTS_NONE 0u         // not at all, the word holds the heating instead
 #define FRONTS_SHORT 1u        // build 94: eight bits each for time and energy
 #define FRONTS_NOTED 2u        // see front.glsl
+#define LOOK_WORLDS 4096u      // planets are drawn as closed worlds of rock until something breaks them, see world.glsl
+#define LOOK_SUN 8192u         // one sun that stands still: day, night, shadows and air
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
@@ -63,6 +65,19 @@ namespace theia::gpu {
 #define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
 
 #define FALLS_BACK 0.8f          // code time after a blast until rock that it threw up is back
+
+// Where a particle was when its planet was built, from the planet's center: 16 bits for each way, and 16 for how hot it
+// was there.
+#define HOME_REACH 2.0f          // Earth radii
+#define FITS 4                   // rock and iron of Earth, then of Theia
+#define FIT_VECS 8u              // center and how much of it is whole, the way from home to here, the way back, -
+#define FIT_SAMPLES 2048u
+
+// The net over the outermost particles of each layer, see core/net.h.
+#define NET_NEAR 8u              // particles that hold a knot
+#define NET_WORDS 16u            // for a knot: the way to its home (3), -, its neighbors (4), the particles, their say above
+                                 // bit 24
+#define NET_CELLS 48u            // at most, along a side of the box
 
 struct FrameUniforms {
     MAT4 viewProj;
@@ -102,6 +117,19 @@ struct FrameUniforms {
     VEC4 materialColor[4];
     VEC4 phaseColor[5];
     VEC4 turned[2];               // before the start: where each planet's axis stands, sine and cosine of its turn
+    VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, -
+    VEC4 world[2];                // Earth and Theia as they were built: radius, that of the core, spacing of the particles,
+                                  // how far they have turned since the run began
+    UVEC4 fitFrom[2];             // particles near the surface: first of the core, how many, first of the rock, how many
+    UVEC4 net[4];                 // over rock and iron of Earth, then of Theia: first knot, how many, first corner, cells
+    VEC4 homeHeat[4];             // Kelvin in the same four as they were built: a + b r^2 + c r^4, r from 0 to 1
+};
+
+// What a knot of a net has found out.
+struct NetKnot {
+    VEC4 at;     // place, and how much of the skin is whole around it
+    VEC4 heat;   // Kelvin, that as a share of what it was at home, time since a shock and its energy, see shock.glsl
+    VEC4 light;  // of hot matter around, or the paint of a data view; how much of the matter around has felt that shock
 };
 
 // Screen-space-thick antialiased segment.
@@ -124,6 +152,7 @@ struct Glyph {
 #ifdef __cplusplus
 static_assert(sizeof(LineSegment) == 80);
 static_assert(sizeof(Glyph) == 64);
+static_assert(sizeof(NetKnot) == 48);
 }  // namespace theia::gpu
 #endif
 #endif

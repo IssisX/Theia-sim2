@@ -4,6 +4,8 @@
 #include "balls.glsl"
 #include "light.glsl"
 #include "blast.glsl"
+#include "world.glsl"
+#include "air.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 layout(set = 1, binding = 2) uniform sampler2D bloomTex;
@@ -70,12 +72,17 @@ Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D d
     Layer l = Layer(vec3(0.0), 1e6, 0.0, s.w);
     if (d > 0.0) l = Layer(textureLod(colors, at, 0.0).rgb, fr.range.x / d, 1.0, s.w);
     if (skin <= 0.0) return l;
+    float z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
+    if ((fr.mode.y & LOOK_WORLDS) != 0u && d > 0.0) {  // behind a planet that is whole, or running up to it
+        skin *= 1.0 - smoothstep(0.5, 1.5, (z - l.z) / ballRadius(0.0, false));
+        if (skin <= 0.0) return l;
+    }
 
     vec3 glow = textureLod(glows, at, 0.0).rgb / s.w;
     vec3 n = normalize(vec3(s.yz / s.w / (2.6 * ballRadius(0.0, false)), 1.0));
     vec3 sun = vec3(dot(fr.sun.xyz, fr.camRight.xyz), dot(fr.sun.xyz, fr.camUp.xyz), -dot(fr.sun.xyz, fr.camForward.xyz));
     float lit = max(dot(n, sun), 0.0), even = 0.18 * nightLight();
-    if (skin > 0.5) l.z = dot(fr.planet.xyz - fr.camPos.xyz, fr.camForward.xyz) + s.x / s.w;
+    if (skin > 0.5) l.z = z;
     if (grounded()) {
         vec3 ray = viewRay(vUv * 2.0 - 1.0);
         if (lit > 0.0) lit *= sunAt(fr.camPos.xyz + ray * (l.z / dot(ray, fr.camForward.xyz)));
@@ -117,6 +124,34 @@ vec4 skinLayers() {
     return vec4(rock.color, rock.opacity > 0.0 ? fr.range.x / rock.z : 0.0);
 }
 
+// The air around a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
+vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
+    float much = airOf(who), size = fr.world[who].x;
+    uint f = who * 2u * FIT_VECS;
+    if (much <= 0.0) return color;
+    vec3 o = turnedBack(f, fr.camPos.xyz - fit[f].xyz) / size, way = turnedBack(f, ray) / size;
+    float scale = 1.0 / length(way);
+    way *= scale;
+    float nearest = -dot(o, way);
+    vec3 p = o + way * nearest;
+    float past = length(p);
+    if (nearest < 0.0 || past > 1.0 + 7.0 * AIR_HEIGHT) return color;
+    far /= scale;
+    // Down to the ground, or past the planet: there and out again. Between mountains a ray can get by below the round shape.
+    float in_ = sqrt(max(1.0 - past * past, 0.0)), hit = nearest - in_, by = past < 1.0 ? smoothstep(0.0, 0.06, far - nearest) : 1.0;
+    float down = airAlong(in_) * smoothstep(-0.10, -0.005, far - hit);
+    float dense = mix(down, 2.0 * AIR_LEVEL * exp(min((1.0 - past) / AIR_HEIGHT, 0.5)) * smoothstep(-0.2, 0.2, far - nearest), by);
+    vec3 n = mix(o + way * hit, p / max(past, 1e-3), by), sun = normalize(turnedBack(f, fr.sun.xyz));
+    float up = dot(n, sun), toward = dot(ray, fr.sun.xyz);
+    vec3 entry = fr.camPos.xyz + ray * (dot(n - o, way) * scale);
+    if (cutOpen())  // neither over the half that is gone nor over the face
+        dense *= (1.0 - smoothstep(-0.02, 0.02, aboveCut(entry) / size)) * step(aboveCut(fr.camPos.xyz + ray * (far * scale)), -0.01);
+    vec3 veil = 1.0 - exp(-airDepth(who) * much * dense);
+    float glare = 0.30 * (1.0 + toward * toward) + 0.35 * pow(max(toward, 0.0), 6.0);
+    float lit = otherShade(who, entry);
+    return color * (1.0 - veil) + airColor(who) * veil * sunThrough(who, up) * (fr.light.x * glare * lit);
+}
+
 void main() {
     vec2 ndc = vUv * 2.0 - 1.0;
     vec3 ray = viewRay(ndc);
@@ -153,6 +188,8 @@ void main() {
         float through = grounded() && opacity > 1e-3 ? smoothstep(0.1, 0.3, volumeZ - ballZ) * (1.0 - smoothstep(0.7, 1.0, soft)) : 0.0;
         color = mix(color, litVolume(scene, ray, cosView), soft * (1.0 - through));
     }
+    if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && fr.mode.x == VIEW_THERMAL)
+        for (uint who = 0u; who < 2u; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
     color = color * fr.shock.w + front;
     if (fr.quality.z > 0.0 || frontsDrawn()) color += textureLod(bloomTex, vUv, 0.0).rgb * fr.output_.w;
     for (int k = 0; k < MAX_SHELLS; ++k) {

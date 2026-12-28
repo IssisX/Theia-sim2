@@ -17,6 +17,10 @@ data class SimUiState(
     val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
     /** How particles are drawn: 0 = hard solid balls, 1 = a soft glowing fluid. */
     val softness: Float = DEFAULT_SOFTNESS,
+    /** Planets are closed worlds with mountains and lava, until something breaks them. Else they are the balls they consist of. */
+    val realPlanets: Boolean = true,
+    /** One sun that stands still, with day and night, shadows, and air around the planets. Else it follows the viewer. */
+    val sunlight: Boolean = true,
     /** The balls close into one liquid surface. Softness fades it into the glow, so at 1 nothing is left of it. */
     val liquidSkin: Boolean = false,
     /** Everything above the plane of the orbits is left out, which shows the bodies from the inside. */
@@ -78,6 +82,8 @@ interface SimActions {
     fun setSoftness(softness: Float)
     fun setLiquidSkin(on: Boolean)
     fun setCutOpen(on: Boolean)
+    fun setRealPlanets(on: Boolean)
+    fun setSunlight(on: Boolean)
     fun setShockInside(on: Boolean)
     fun setDebrisRain(on: Boolean)
     /** Calculates sharper shocks from now on, in a run on its way too. Not while the lab runs, which has an engine of its own. */

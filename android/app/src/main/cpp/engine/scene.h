@@ -51,7 +51,7 @@ std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps);
 struct Sunlight { Vec3f from, right, up; };
 
 // `ground`: 0 = the eye is in orbit .. 1 = it stands on the ground. `night`: how far the sun has gone round to show what glows.
-Sunlight sunlight(const CameraMatrices& m, const Vec3f& contact, float ground, float night);
+Sunlight sunlight(const CameraMatrices& m, const Vec3f& contact, float ground, float night, bool still);
 
 struct ScenePaint {
     const Scene& scene;

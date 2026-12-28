@@ -147,6 +147,8 @@ public:
     void setCutOpen(bool on);          // the half above the plane of the orbits is left out
     void setShockInside(bool on);      // shock fronts shine through the rock
     void setDebrisRain(bool on);       // rock that falls back burns, flashes where it lands and lights up the night side
+    void setWorlds(bool on);           // planets are closed worlds of rock and lava until something breaks them
+    void setSunlight(bool on);         // one sun that stands still: day and night, shadows, and air around the planets
     void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
     void setNames(float left, float bottom);
     // Android can change the size of a dp and leave the surface as it is.
@@ -193,7 +195,7 @@ private:
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
         uint32_t probed = 0;     // for which landing it looked at the ground under the eye, 0 = none
-        uint64_t snapA = 0, snapB = 0, membership = 0, crust = 0;  // what the renderer's inputs hold
+        uint64_t snapA = 0, snapB = 0, membership = 0, crust = 0;  // what the renderer's inputs hold. crust: also homes and net
     };
     enum class Work : uint8_t { None, Upload, Translate, Restore };
 
@@ -208,7 +210,8 @@ private:
     double staminaPace(double particles) const;
     void measureParticleCount();
     void beginRun();
-    void setCrust(std::vector<uint8_t> crust, uint64_t placement);
+    void markPlanets(double targetTurned, double impactorTurned, uint64_t placement);
+    void lookAtPlanets(gpu::FrameUniforms& u) const;
     void continueFrom(const Snapshot& at);
     void recordPresent();
     void prepareSolver();
@@ -291,7 +294,10 @@ private:
     std::vector<ParticleInit> particles_;
     std::vector<uint32_t> materials_;
     std::vector<uint8_t> crust_;
-    uint64_t crustVersion_ = 1, crustPlacement_ = 0;  // the latter: the builder's it is for, 0 = none of them
+    std::vector<uint32_t> homes_;            // see ScenarioBuilder
+    Net net_;
+    std::array<Vec4f, FITS> homeHeat_{};
+    uint64_t crustVersion_ = 1, crustPlacement_ = 0;  // of both. The latter: the builder's it is for, 0 = none of them
     double turned_[2] = {};                  // how far each planet has turned on the setup page, in radians
     double launched_[2] = {};                // and how far when the run on screen began
     bool stageDirty_ = true, rebuild_ = true;
@@ -355,7 +361,7 @@ private:
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
-    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true;
+    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true, worlds_ = true, sunlight_ = true, tiled_ = false;
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known
     uint32_t landing_ = 0;   // counts them, and worlds. What a picture saw before is no news for a later one

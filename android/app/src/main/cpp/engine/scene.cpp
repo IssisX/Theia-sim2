@@ -406,13 +406,14 @@ const SceneBody* Scene::find(uint32_t id) const {
     return nullptr;
 }
 
-Sunlight sunlight(const CameraMatrices& m, const Vec3f& contact, float ground, float night) {
+Sunlight sunlight(const CameraMatrices& m, const Vec3f& contact, float ground, float night, bool still) {
     Vec3f from = normalize(m.right * -0.55f + m.up * 0.62f - m.forward * 0.62f);  // over the viewer's shoulder
+    if (still) from = {std::cos(0.32f) * std::cos(0.10f), std::cos(0.32f) * std::sin(0.10f), std::sin(0.32f)};
     if (ground > 0) {  // it stands still in the sky for who stands on Earth
         const Vec3f hit = normalize(contact);
         from = normalize(lerp(from, normalize(cross(Vec3f{0, 0, 1}, hit) * 0.75f + hit * 0.35f + Vec3f{0, 0, 0.55f}), ground));
     }
-    if (night > 0) from = normalize(lerp(from, normalize(m.right * -0.86f + m.up * 0.38f - m.forward * 0.20f), night));
+    if (night > 0 && !still) from = normalize(lerp(from, normalize(m.right * -0.86f + m.up * 0.38f - m.forward * 0.20f), night));
     const Vec3f right = normalize(cross(std::abs(from.z) < 0.9f ? Vec3f{0, 0, 1} : Vec3f{1, 0, 0}, from));
     return {from, right, cross(from, right)};
 }
