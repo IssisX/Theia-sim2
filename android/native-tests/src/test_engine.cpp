@@ -1009,6 +1009,38 @@ TEST("engine/in a scene that stands still no name is left on its way to another 
     r.done();
 }
 
+// Names stay where they are for as long as that is good enough. In a scene that is opened that must not mean: where those of the last one were.
+TEST("engine/a scene that is opened looks the same whatever was there before") {
+    using enum BodyType;
+    const auto seen = [](const std::vector<std::vector<PlacedBody>>& scenes) {
+        Rig r(1e6, 1 / 60.0);
+        for (const std::vector<PlacedBody>& bodies : scenes) {
+            ImpactParams p;
+            p.particleCount = 4000;
+            p.bodies = bodies;
+            r.engine.post([=](Engine& g) {
+                g.setParams(p);
+                g.snap(CameraSnap::Auto);
+            });
+            for (int i = 0; i < 3000 && r.step(); ++i) {}
+        }
+        CHECK(!r.step());  // and it comes to rest
+        const auto px = r.engine.readPixels();
+        r.done();
+        return px;
+    };
+    const std::vector<PlacedBody> six = {{Planet, 1}, {Planet, 0.7f, 0.3f, {3.2f, 0.1f, 0.4f}, {-0.6f, 0.1f, 0}}, {Planet, 0.5f, 0.3f, {-1.8f, 2.9f, -0.3f}, {0.3f, -0.5f, 0}},
+                                         {Planet, 0.6f, 0.3f, {-2.9f, -2.2f, 0.2f}, {0.4f, 0.4f, 0}}, {Planet, 0.3f, 0.3f, {1.5f, -4.1f, -0.5f}, {-0.2f, 0.6f, 0}},
+                                         {Planet, 0.4f, 0.3f, {4.9f, 2.6f, 0.1f}, {-0.5f, -0.2f, 0}}},
+                                  other = {{Planet, 1, 0.3f, {0, 6, 0}}, {Planet, 0.7f, 0.3f, {0, -6, 1}}, {Planet, 0.5f, 0.3f, {1, 0, 0}},
+                                           {Planet, 0.6f, 0.3f, {5, 1, 0}}, {Planet, 0.3f, 0.3f, {-5, 1, 2}}, {Planet, 0.4f, 0.3f, {-4, -4, 0}}};
+    const auto alone = seen({six}), after = seen({other, six});
+    size_t apart = 0;
+    for (size_t i = 0; i < alone.size(); ++i) apart += std::abs(int(alone[i]) - int(after[i])) > 30;
+    std::printf("    %zu of %zu numbers differ\n", apart, alone.size());
+    CHECK(alone.size() == after.size() && apart < alone.size() / 5000);
+}
+
 // What the GPU saw of the ground comes back pictures later, when the viewer may be somewhere else.
 TEST("engine/leaving the ground at once stays left, and coming back at once lands in the right place") {
     Rig r;
