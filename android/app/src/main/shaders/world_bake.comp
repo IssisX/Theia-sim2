@@ -47,12 +47,13 @@ void main() {
     // Height, in radii of the planet: swells, ridges, slabs that stand higher than others, and what has hit the planet.
     float swells = layered(d * 1.5 - 7.0, 6, 0.52, s + 6u);
     float ridges = crests(d * 3.3 + 0.12 * swirl(d * 3.0, s + 26u), 6, s + 7u);
-    float slab = float(great.id & 1023u) / 1023.0;
+    // Slabs meet at one height: a step between them would follow the dots of the map like a zipper.
+    float slab = float(great.id & 1023u) / 1023.0, inner = smoothstep(0.0, 0.07, great.edge);
     float old = 1.0 - 0.85 * smoothstep(0.25, 0.85, young);
     vec2 pits = craters(d, 0.62, 0.30, s + 40u) + craters(d, 0.30, earth ? 0.26 : 0.55, s + 41u) * mix(old, 1.0, 0.3) +
                 craters(d, 0.14, earth ? 0.26 : 0.62, s + 42u) * old + craters(d, 0.066, earth ? 0.30 : 0.62, s + 43u) * old +
                 craters(d, 0.031, earth ? 0.28 : 0.55, s + 44u) * old;
-    float high = 0.016 * swells + 0.024 * (ridges - 0.3) * mix(1.0, 0.55, young) + 0.007 * (slab - 0.5) +
+    float high = 0.016 * swells + 0.024 * (ridges - 0.3) * mix(1.0, 0.55, young) + 0.007 * (slab - 0.5) * inner +
                  0.0035 * layered(d * 22.0, 4, 0.55, s + 8u) + pits.x * (earth ? 0.22 : 0.30);
     high += 0.006 * rim + 0.0025 * rimSmall;
     // Lava lies still, and at one height wherever the crust is open.
@@ -70,7 +71,7 @@ void main() {
     heat = max(heat * (1.0 - lake), lake * mix(0.62 + 0.38 * smoothstep(0.0, 0.5, layered(d * 11.0, 3, 0.5, s + 12u) + 0.2), 0.12, raft));
 
     // Fresh lava is black, old crust has gone pale with dust, and dust lies in the direction it was thrown.
-    float tone = 0.42 + 0.42 * (slab - 0.5) + 0.50 * swells + 0.20 * layered(d * 9.0, 4, 0.6, s + 9u) - 0.34 * young +
+    float tone = 0.42 + 0.42 * (slab - 0.5) * smoothstep(0.0, 0.03, great.edge) + 0.50 * swells + 0.20 * layered(d * 9.0, 4, 0.6, s + 9u) - 0.34 * young +
                  0.34 * (ridges - 0.35) + 0.45 * pits.y;
     tone = mix(tone, 0.06, max(lake, 0.7 * max(cut, cutSmall)));
     tone -= 0.22 * rim + 0.10 * rimSmall + 0.10 * shore;

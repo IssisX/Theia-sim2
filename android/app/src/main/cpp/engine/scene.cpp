@@ -714,6 +714,21 @@ void goOn(Scene& s, double time) {
     s.middle += near->pos - from;
 }
 
+// The same moment as told by the one before it and the one after it. What there is comes from the nearer one.
+Scene between(const Scene& a, const Scene& b, double fraction) {
+    const float t = float(fraction);
+    Scene s = t < 0.5f ? a : b;
+    for (SceneBody& body : s.bodies) {
+        const SceneBody *x = a.find(body.id), *y = b.find(body.id);
+        if (!x || !y) continue;
+        body.pos = lerp(x->pos, y->pos, t);
+        body.vel = lerp(x->vel, y->vel, t);
+    }
+    s.middle = lerp(a.middle, b.middle, t);
+    s.extent = std::lerp(a.extent, b.extent, t);
+    return s;
+}
+
 }  // namespace
 
 Scene mixedFromStaging(const Staging& staging, double time) {
@@ -754,20 +769,33 @@ Scene mixedFromStaging(const Staging& staging, double time) {
     return s;
 }
 
-Scene mixedFromAnalysis(const Staging& staging, const std::vector<Clump>& clumps, const Outcome& outcome, double at,
-                        const gpu::SimState& live, double time) {
+Scene mixedFromAnalysis(const Staging& staging, const Recorder& recorder, const std::vector<Clump>& clumps, const Outcome& outcome,
+                        double at, const gpu::SimState& live, double time) {
     if (clumps.empty()) return mixedFromStaging(staging, time);
-    Scene s;
-    applyMixed(s, staging, outcome, time);
-    const std::vector<uint32_t> ordinals = bodyOrdinals(clumps, staging);
-    for (size_t i = 0; i < clumps.size(); ++i) s.bodies.push_back(bodyFrom(clumps[i], uint32_t(i + 1), ordinals[i]));
-    goOn(s, time - at);
-    // The solver tells where they are in every frame.
+    const auto seen = [&](const std::vector<Clump>& found, const Outcome& o, double from) {
+        Scene s;
+        applyMixed(s, staging, o, time);
+        const std::vector<uint32_t> ordinals = bodyOrdinals(found, staging);
+        for (size_t i = 0; i < found.size(); ++i) s.bodies.push_back(bodyFrom(found[i], uint32_t(i + 1), ordinals[i]));
+        goOn(s, time - from);
+        return s;
+    };
+    // The latest is often of a moment that the picture has yet to reach, and by then a star that is blown apart is far larger.
+    const Recorder::Bracket k = recorder.bracket(time);
+    const bool around = !recorder.empty() && !recorder[k.a].clumps.empty() && !recorder[k.b].clumps.empty();
+    Scene s = around ? between(seen(recorder[k.a].clumps, recorder[k.a].outcome, recorder[k.a].time),
+                               seen(recorder[k.b].clumps, recorder[k.b].outcome, recorder[k.b].time), k.fraction)
+                     : seen(clumps, outcome, at);
+    for (SceneBody& b : s.bodies) {  // which particles are whose is known as of the latest
+        const auto same = std::find_if(clumps.begin(), clumps.end(), [&](const Clump& c) { return c.id == b.id; });
+        b.slot = same == clumps.end() ? 0 : uint32_t(same - clumps.begin()) + 1;
+    }
+    // Where the holes are the solver tells in every frame.
     const float dt = float(time - (double(live.timeHi) + live.timeLo + live.holesAhead));
-    addHoles(s, staging, [&](const BodyState& b, size_t k) -> std::optional<SceneHole> {
-        SceneHole h = holeFrom(b.id, live.hole[k]);
+    addHoles(s, staging, [&](const BodyState& b, size_t i) -> std::optional<SceneHole> {
+        SceneHole h = holeFrom(b.id, live.hole[i]);
         if (h.mass <= 0) return {};
-        const Vec3f pull{live.hole[k].ax, live.hole[k].ay, live.hole[k].az};
+        const Vec3f pull{live.hole[i].ax, live.hole[i].ay, live.hole[i].az};
         h.pos += h.vel * dt + pull * (0.5f * dt * dt);
         h.vel += pull * dt;
         return h;

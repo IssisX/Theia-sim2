@@ -124,9 +124,9 @@ const SceneWatch::Member& SceneWatch::member(uint32_t id) const {
     return *std::find_if(members_.begin(), members_.end(), [id](const Member& m) { return m.id == id; });
 }
 
-// Where the densest matter of each body is and how it moves.
+// Where the densest matter of each body is.
 void SceneWatch::findCenters(const ParticleFrame& f) {
-    std::array<Vec3d, kMostBodies> pos{}, vel{};
+    std::array<Vec3d, kMostBodies> pos{};
     std::array<double, kMostBodies> weight{};
     std::array<uint32_t, kMostBodies> count{};
     std::array<uint8_t, kMostBodies + 1> at{};
@@ -136,7 +136,6 @@ void SceneWatch::findCenters(const ParticleFrame& f) {
         if (!l || f.rho[i] <= 0) continue;
         const double w = double(f.rho[i]) * f.rho[i];
         pos[l - 1u] += toDouble(f.pos[i]) * w;
-        vel[l - 1u] += toDouble(f.vel[i]) * w;
         weight[l - 1u] += w;
         ++count[l - 1u];
     }
@@ -144,7 +143,6 @@ void SceneWatch::findCenters(const ParticleFrame& f) {
         live_[l].count = count[l];
         if (!count[l]) continue;
         live_[l].pos = members_[live_[l].member].at = toFloat(pos[l] / weight[l]);
-        live_[l].vel = toFloat(vel[l] / weight[l]);
     }
     std::erase_if(live_, [&](const Live& l) {
         const Member& m = members_[l.member];
@@ -152,8 +150,11 @@ void SceneWatch::findCenters(const ParticleFrame& f) {
     });
 }
 
+// The pull of each body, and how it moves: as the half of its matter that is around its middle. The densest alone can be a
+// small star that sinks through a large one, and next to that the large one would seem to fly off.
 void SceneWatch::digWells(const ParticleFrame& f) {
     std::array<std::array<uint32_t, Well::kBins>, kMostBodies> count{};
+    std::array<std::array<Vec3d, Well::kBins>, kMostBodies> going{};
     std::array<uint8_t, kMostBodies + 1> at{};
     for (size_t l = 0; l < live_.size(); ++l) {
         at[live_[l].member + 1] = uint8_t(l + 1);
@@ -161,8 +162,21 @@ void SceneWatch::digWells(const ParticleFrame& f) {
         live_[l].well.inverse = float(1.0 / (live_[l].well.scale * live_[l].well.scale));
     }
     for (size_t i = 0; i < f.size(); ++i)
-        if (const uint8_t l = at[of_[i]]; l && f.rho[i] > 0) ++count[l - 1u][size_t(Well::binOf(squared(f.pos[i] - live_[l - 1u].pos) * live_[l - 1u].well.inverse))];
-    for (size_t l = 0; l < live_.size(); ++l) live_[l].well.dig(count[l], mass_);
+        if (const uint8_t l = at[of_[i]]; l && f.rho[i] > 0) {
+            const size_t bin = size_t(Well::binOf(squared(f.pos[i] - live_[l - 1u].pos) * live_[l - 1u].well.inverse));
+            ++count[l - 1u][bin];
+            going[l - 1u][bin] += toDouble(f.vel[i]);
+        }
+    for (size_t l = 0; l < live_.size(); ++l) {
+        live_[l].well.dig(count[l], mass_);
+        Vec3d sum;
+        uint32_t inner = 0;
+        for (size_t bin = 0; 2 * inner < live_[l].count; ++bin) {
+            sum += going[l][bin];
+            inner += count[l][bin];
+        }
+        live_[l].vel = toFloat(sum / double(inner));
+    }
 }
 
 // Every particle goes to the body that holds it best, or to none.

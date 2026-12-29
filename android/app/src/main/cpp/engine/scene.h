@@ -59,10 +59,10 @@ Scene sceneFromStaging(const Staging& s);
 Scene sceneFromAnalysis(const std::vector<Clump>& clumps, const Outcome& outcome, double analyzedAt, double time);
 Scene sceneFromRecording(const Recorder& recorder, double time);
 // The same for a scene of planets, stars and black holes. `live`: the latest the solver told. Without clumps the bodies go
-// their way from where they were staged.
+// their way from where they were staged. Once the recording knows the moments on both sides of `time`, both of them count.
 Scene mixedFromStaging(const Staging& s, double time);
-Scene mixedFromAnalysis(const Staging& s, const std::vector<Clump>& clumps, const Outcome& outcome, double analyzedAt,
-                        const gpu::SimState& live, double time);
+Scene mixedFromAnalysis(const Staging& s, const Recorder& recorder, const std::vector<Clump>& clumps, const Outcome& outcome,
+                        double analyzedAt, const gpu::SimState& live, double time);
 Scene mixedFromRecording(const Staging& s, const Recorder& recorder, double time);
 
 // "EARTH", "THEIA", "CLUMP-1", "MOON-SEED", "STAR 2", ...
