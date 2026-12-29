@@ -15,6 +15,7 @@ float visibility(float z) {
     }
     float free = mix(balls, splats, fr.quality.y);
     for (uint k = 0u; k < uint(fr.gas.w); ++k) {  // planets beside stars
+        if (dot(fr.globe[k].xyz - fr.camPos.xyz, fr.camForward.xyz) <= 0.0) continue;
         vec3 way, miss = pastGlobe(k, viewRay(uv * 2.0 - 1.0), way);
         float deep = 1.0 - dot(miss, miss);
         if (deep > 0.0 && fr.globeLook[k].w < 1.5 && z > dot(fr.globe[k].xyz + fr.globe[k].w * drawnOut(k, miss - way * sqrt(deep)) - fr.camPos.xyz, fr.camForward.xyz)) free = 0.0;

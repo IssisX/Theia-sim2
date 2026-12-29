@@ -1827,23 +1827,11 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u, const CameraMatrices& view) co
     for (size_t k = 0; k < planets.size(); ++k) {
         const SceneBody& b = *planets[k];
         const double earths = b.massLunar * units::kLunarMass * unit.mass();
-        // A black hole nearby draws it out, kneads it until it melts and tears it in the end: where `pull` is 1. What is left
-        // of it spreads along the way it goes.
-        const bool torn = b.kind == ClumpKind::Clump;
-        float pull = 0;
-        Vec3f along = view.up;
-        for (const SceneHole& h : scene_.holes) {
-            const Vec3f to = h.pos - b.pos;
-            const float one = b.radius * float(std::cbrt(h.mass / (b.massLunar * units::kLunarMass))) / std::max(length(to), 1e-6f);
-            if (one <= pull) continue;
-            pull = one;
-            along = normalize(torn ? b.vel - h.vel : to);
-        }
-        const float longer = 1 + 0.9f * smoothstep(0.35f, 1.0f, torn ? 1.0f : pull) + (torn ? 1.6f * smoothstep(1.0f, 2.2f, pull) : 0.0f);
+        const Tides tides = tidesOn(scene_, b);
         const float drawn = drawnRadius(view, scene_, b, pxPerDp_);
-        u.globe[k] = {b.pos.x, b.pos.y, b.pos.z, drawn / std::cbrt(longer)};
-        u.globeLook[k] = {b.radius / drawn, float(earths), float(b.id), torn ? 2.0f : smoothstep(0.35f, 0.8f, pull) + smoothstep(0.8f, 1.0f, pull)};
-        u.globeLong[k] = {along.x, along.y, along.z, longer};
+        u.globe[k] = {b.pos.x, b.pos.y, b.pos.z, drawn / std::cbrt(tides.longer)};
+        u.globeLook[k] = {b.radius / drawn, float(earths), float(b.id), tides.done};
+        u.globeLong[k] = {tides.along.x, tides.along.y, tides.along.z, tides.longer};
     }
     std::vector<SceneHole> holes = scene_.holes;
     std::sort(holes.begin(), holes.end(), [&](const SceneHole& a, const SceneHole& b) { return dot(a.pos - b.pos, ahead) < 0; });

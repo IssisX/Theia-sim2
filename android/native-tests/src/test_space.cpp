@@ -588,6 +588,66 @@ TEST("space/a planet by a black hole is seen where its name says, and as a ring 
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("space/a planet behind the eye hides no line") {
+    View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 8.0f, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    v.frames(60);
+    const Vec3f near = toFloat(e.staging().bodies[1].pos), far = toFloat(e.staging().bodies[2].pos);
+    const float radius = float(e.staging().bodies[1].radius);
+    int lit[2] = {};
+    for (const int beside : {0, 1}) {  // right in front of the near one or beside it, one looks at the way ahead of the far one
+        const Vec3f eye = near + Vec3f{60.0f * float(beside), 5, 0} * radius;
+        lookAt(e, far, length(eye - far), eye);
+        v.frames(6);
+        const std::vector<uint8_t> px = e.readPixels();
+        for (uint32_t x = kWide / 2 - 80; x < kWide / 2 - 10; ++x) lit[beside] += std::min(brightness(px, x, kHigh / 2 - 1), brightness(px, x, kHigh / 2)) > 360;
+    }
+    std::printf("    its dashes light up %d dots with a planet right behind the eye, %d with it beside\n", lit[0], lit[1]);
+    CHECK(lit[1] > 25 && std::abs(lit[0] - lit[1]) < 8);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// Three things one behind the other, and the first one lets light through: a black hole is tearing it.
+TEST("space/a planet behind a star is not seen, not even through what is left of another one") {
+    std::vector<uint8_t> px[2][3];
+    float done = 0;
+    for (const int there : {0, 1}) {
+        View v(4096, {{BodyType::Star, 1.0f}, {BodyType::Hole, 10.0f, 0.3f, {6.0f, 1.5f, 0}}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}},
+                      {BodyType::Planet, 300.0f, 0.3f, {-6.0f, there ? 0.0f : 60.0f, 0}}}, 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        v.frames(20);
+        e.post([](Engine& g) { g.snap(CameraSnap::Manual); g.start(); });  // there are no lines around bodies then
+        for (int i = 0; i < 400 && e.mode() == RunMode::Staged; ++i) v.frames(1);
+        e.post([](Engine& g) { g.pause(); });
+        v.frames(10);
+        const SceneBody* body = e.scene().find(e.staging().bodies[2].id);
+        CHECK(body);
+        if (!body) return;
+        done = tidesOn(e.scene(), *body).done;
+        for (const int k : {0, 1, 2}) {
+            lookAt(e, body->pos, 6 * body->radius, body->pos + Vec3f{1, 0.06f * float(k - 1), 0.05f * float(k - 1)});
+            v.frames(3);
+            px[there][k] = e.readPixels();
+        }
+        CHECK(e.device().validationErrors() == 0);
+    }
+    int differ = 0, bright = 0;
+    for (const int k : {0, 1, 2})
+        for (uint32_t y = 0; y < kHigh; ++y)
+            for (uint32_t x = 0; x < kWide; ++x) {
+                const int a = brightness(px[0][k], x, y), b = brightness(px[1][k], x, y);
+                differ += std::abs(a - b) > 24;
+                bright += a > 300;
+            }
+    std::printf("    torn by %.2f of 2, %d dots of the star seen, %d dots differ with a planet behind it\n", done, bright, differ);
+    CHECK(done > 1.2f && done < 2);
+    CHECK(bright > 1000);
+    CHECK(differ == 0);
+}
+
 // It goes the whole way with it, up to where nothing of it is left, and then shows what there is.
 TEST("space/the camera goes right up to a planet, stays with it and comes back when a black hole has it") {
     View v(2048, {{BodyType::Hole, 1e6f}, {BodyType::Star, 1.0f, 0.3f, {0, 400.0f, 0}}, {BodyType::Planet, 1.0f, 0.3f, {60.0f, 0, 0}, {-150.0f, 4.0f, 0}}}, 1);

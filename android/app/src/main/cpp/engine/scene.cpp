@@ -8,6 +8,22 @@
 #include "core/units.h"
 
 namespace theia {
+Tides tidesOn(const Scene& s, const SceneBody& b) {
+    const bool torn = b.kind == ClumpKind::Clump;  // what is left of it spreads along the way it goes
+    Tides t;
+    float pull = 0;
+    for (const SceneHole& h : s.holes) {
+        const Vec3f to = h.pos - b.pos;
+        const float one = b.radius * float(std::cbrt(h.mass / (b.massLunar * units::kLunarMass))) / std::max(length(to), 1e-6f);
+        if (one <= pull) continue;
+        pull = one;
+        t.along = normalize(torn ? b.vel - h.vel : to);
+    }
+    t.done = torn ? 2.0f : smoothstep(0.35f, 0.8f, pull) + smoothstep(0.8f, 1.0f, pull);
+    t.longer = 1 + 0.9f * smoothstep(0.35f, 1.0f, torn ? 1.0f : pull) + (torn ? 1.6f * smoothstep(1.0f, 2.2f, pull) : 0.0f);
+    return t;
+}
+
 float drawnRadius(const CameraMatrices& view, const Scene& s, const SceneBody& b, float dp) {
     const float earths = float(b.massLunar * units::kLunarMass * s.unit.mass()), depth = std::max(dot(b.pos - view.eye, view.forward), 1e-6f);
     return std::max(b.radius, dp * std::max(2.2f + 0.25f * std::log2(earths), 1.3f) * view.pixelSize(depth));
@@ -627,13 +643,13 @@ void trails(DrawList& d, const ScenePaint& p) {
         const bool hole = b.kind == ClumpKind::Hole;
         const float hidden = hole ? b.radius : 2 * b.radius;  // so near the body is in the way for good
         const bool alone = mixed && p.scene.unit.length > 1 && b.planetary();  // without particles: see globe.glsl
-        // The way of a hole is gone by the time it gets to its glowing disc, and that of a torn planet when it gets to its
-        // cloud: how much of it is left at a place.
+        // The way of a hole is gone by the time it gets to its glowing disc, and that of a planet that comes apart when it gets to
+        // the cloud of that: how much of it is left at a place.
         const std::optional<Oval> disc = ovalOf(d.camera(), p.scene, b);
-        const float cloud = alone && b.kind == ClumpKind::Clump ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : 0;
+        const float apart = alone ? std::clamp(2 * tidesOn(p.scene, b).done - 2, 0.0f, 1.0f) : 0, cloud = alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : 0;
         const auto left = [&](const Vec3f& at) {
             float x, y, depth;
-            if (cloud > 0) return std::clamp(length(at - path.back().pos) / cloud - 1.2f, 0.0f, 1.0f);
+            if (apart > 0) return 1 - apart * (1 - std::clamp(length(at - path.back().pos) / cloud - 1.2f, 0.0f, 1.0f));
             if (!disc || !d.camera().project(from0 + at, x, y, depth)) return 1.0f;
             return std::clamp((1 / disc->rim(x - disc->x, y - disc->y) - 1) / 0.35f, 0.0f, 1.0f);
         };
@@ -641,6 +657,18 @@ void trails(DrawList& d, const ScenePaint& p) {
         Vec3f from = path[0].pos;
         float f0 = 0, left0 = left(from);
         bool goesOn = false;
+        const auto go = [&](const Vec3f& to, float f1) {
+            const float left1 = left(to);
+            const bool inside = length(from - path.back().pos) < hidden;
+            const bool seen = f1 > 0 && left0 + left1 > 0 && !(hole && inside);
+            if (seen)
+                d.line(from0 + from, from0 + to, c.withAlpha(0.55f * left0 * f0 * f0), c.withAlpha(0.55f * left1 * f1 * f1),
+                       {0.6f + 2.6f * f0, 0.0f, inside || alone ? 1.0f : 0.8f}, goesOn);
+            goesOn = seen;
+            left0 = left1;
+            from = to;
+            f0 = f1;
+        };
         for (size_t i = 1; i < path.size(); ++i) {
             const Point &a = path[i - 1], &z = path[i];
             const float duration = float(z.time - a.time), speeds = length(a.vel) * length(z.vel);
@@ -652,16 +680,16 @@ void trails(DrawList& d, const ScenePaint& p) {
                 const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
                 // Newest end is widest and brightest.
                 const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
-                const float left1 = left(to);
-                const bool inside = length(from - path.back().pos) < hidden;
-                const bool seen = f1 > 0 && left0 + left1 > 0 && !(hole && inside);
-                if (seen)
-                    d.line(from0 + from, from0 + to, c.withAlpha(0.55f * left0 * f0 * f0), c.withAlpha(0.55f * left1 * f1 * f1),
-                           {0.6f + 2.6f * f0, 0.0f, inside || alone ? 1.0f : 0.8f}, goesOn);
-                goesOn = seen;
-                left0 = left1;
-                from = to;
-                f0 = f1;
+                if (apart > 0) {  // one piece can be far longer than that cloud is wide
+                    const Vec3f start = from;
+                    const float f = f0, away = length(start - path.back().pos), nearer = length(to - path.back().pos);
+                    for (const float edge : {2.2f * cloud, 1.2f * cloud}) {
+                        if (away <= edge || nearer >= edge) continue;
+                        const float share = (away - edge) / (away - nearer);
+                        go(lerp(start, to, share), std::lerp(f, f1, share));
+                    }
+                }
+                go(to, f1);
             }
         }
     }

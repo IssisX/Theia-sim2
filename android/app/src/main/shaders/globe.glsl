@@ -61,7 +61,7 @@ vec4 globeAt(uint k, vec3 miss, vec3 way, float size) {
         crumbs.rgb = crumbs.a * mix(glowOf(1350.0 + 2300.0 * smoothstep(0.35, 0.75, much + 0.25 * (bits.g - 0.42)) * exp(-0.7 * b * b / wide)), dot_, point);
     }
     if (point >= 1.0 || torn >= 1.0) return mix(vec4(dot_ * cover, cover), crumbs, torn);
-    lit.from = normalize(lit.from + 1e-6 * up);
+    lit.from /= max(length(lit.from), 1e-12);
     vec3 sun = lit.day.rgb / lit.all_.w;
     // Air and seas carry some of the day's heat to the poles and to the night side, bare rock keeps next to nothing of it. Rock
     // that boils does not get any hotter.
@@ -80,7 +80,8 @@ vec4 globeAt(uint k, vec3 miss, vec3 way, float size) {
     float sea = (1.0 - smoothstep(0.495, 0.505, high)) * big * (1.0 - smoothstep(300.0, 340.0, warm)) * (1.0 - cold);
     color = mix(color * relief, vec3(0.015, 0.055, 0.13), sea);
     vec3 light = color * sun * 2.6;
-    light += sun * sea * 0.8 * pow(max(dot(up, normalize(lit.from - way)), 0.0), 600.0);  // the star in the water
+    vec3 between_ = lit.from - way;  // nothing is left of that when the star is right behind
+    light += sun * sea * 0.8 * pow(max(dot(up, between_) / max(length(between_), 1e-6), 0.0), 600.0);  // the star in the water
     // Lava, in the basins first. The cooler it is the more plates of dark crust drift on it.
     float melts = smoothstep(1350.0, 2300.0, ground), level = mix(0.40, 0.68, melts), full = mix(0.30, 1.0, smoothstep(1500.0, 2700.0, ground));
     float open_ = (1.0 - smoothstep(-0.012, 0.012, high - level)) * smoothstep(1250.0, 1450.0, ground), plates = smoothstep(full, full + 0.16, fine.r + 0.5 * (high - 0.5));
