@@ -4,6 +4,7 @@
 #include "sim_common.glsl"
 #include "holes.glsl"
 layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 0) writeonly buffer FellBlock { vec4 fell[]; };  // see fall()
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
@@ -16,7 +17,19 @@ void main() {
     v.w = max(v.w, 0.0);
     if (opens) ledger[i] = 0.0;
     vec3 at = pos[i].xyz;
-    fall(at, v.xyz, dt);
+    vec3 more = fall(at, v.xyz, dt);
+    if (holesAct()) fell[i] = vec4(more, 0.0);
+    if (swallowed(at, dt)) {
+        // Gone, before it and its neighbors push each other again: all pushes so far both sides had. What it has goes to the
+        // hole at the end of the step, see sim_holes: place, speed and heat, less what that is still too much, see sim_kick.
+        vec3 push = 0.5 * dt * a.xyz;
+        pos[i] = vec4(1e6, 1e6, 1e6, 0.0);
+        vel[i] = vec4(v.xyz, v.w - dot(push, push));
+        pred[i].xyz = at;
+        aux[i].w = ON_ITS_WAY;
+        atomicAdd(st.living, 0xFFFFFFFFu);  // one less
+        return;
+    }
     pos[i].xyz = at;
     vel[i] = v;
 

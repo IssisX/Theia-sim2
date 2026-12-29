@@ -117,7 +117,7 @@ void GpuSim::release() {
     if (pool_) vkDestroyDescriptorPool(device_.handle(), pool_, nullptr);
     pool_ = VK_NULL_HANDLE;
     for (vk::Buffer* b : {&config_, &state_, &pos_, &vel_, &acc_, &pred_, &thermo_, &aux_, &grav_, &surf_, &meta_,
-                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &fronts_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &strain_, &strainOf_, &stress_, &stressOf_, &snapData_, &snapStress_,
+                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &fronts_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &strain_, &strainOf_, &fell_, &stress_, &stressOf_, &snapData_, &snapStress_,
                           &snapHeaders_})
         device_.destroy(*b);
 }
@@ -205,6 +205,7 @@ void GpuSim::configure(const SimSettings& s) {
         mates_ = particleBuffer(16);
         strain_ = particleBuffer(16);
         strainOf_ = particleBuffer(16);
+        fell_ = particleBuffer(16);
         meta_ = particleBuffer(8);
         metaTmp_ = particleBuffer(8);
         ledger_ = particleBuffer(4);
@@ -229,7 +230,7 @@ void GpuSim::configure(const SimSettings& s) {
         snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
         sort_ = std::make_unique<RadixSort>(device_, sortPipelines_, n, 30);
 
-        pool_ = device_.createPool(9, kSharedBuffers + 8 * kOwnBuffers, 1, 0);
+        pool_ = device_.createPool(10, kSharedBuffers + 9 * kOwnBuffers, 1, 0);
         set_ = device_.allocateSet(pool_, setLayout_);
         constexpr auto S = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         const vk::Buffer* order = &sort_->outputValues();
@@ -255,6 +256,9 @@ void GpuSim::configure(const SimSettings& s) {
         strainSet_ = device_.allocateSet(pool_, auxLayout_);
         const vk::Binding eb[] = {{0, S, &strain_}, {1, S, &strainOf_}};
         device_.write(strainSet_, eb);
+        fellSet_ = device_.allocateSet(pool_, auxLayout_);
+        const vk::Binding hb[] = {{0, S, &fell_}, {1, S, &fell_}};
+        device_.write(fellSet_, hb);
         snapSet_ = device_.allocateSet(pool_, auxLayout_);
         const vk::Binding sb[] = {{0, S, &snapData_}, {1, S, &snapHeaders_}};
         device_.write(snapSet_, sb);
@@ -543,14 +547,17 @@ void GpuSim::dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocat
 }
 
 // See sim_holes.comp.
-void GpuSim::recordHolePass(VkCommandBuffer cmd, bool drift) {
+void GpuSim::recordHolePass(VkCommandBuffer cmd, bool drift, bool sorted) {
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &fellSet_, 0, nullptr);
     SimPush push;
     if (!drift) {
         const uint32_t rows = HOLE_ROWS * cfg_.holes, partials = (cfg_.n + 63) / 64, tops = (partials + 63) / 64;
         push.a = 1;
+        push.first = sorted;
         dispatch(cmd, holes_, partials, push);
         vk::computeBarrier(cmd);
         push.a = 2;
+        push.first = 0;
         push.count = partials;
         push.b = partials * rows;
         dispatch(cmd, holes_, tops, push);
@@ -641,9 +648,10 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             break;
         }
         case Pass::Drift:
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &fellSet_, 0, nullptr);
             dispatch(cmd, kickdrift_, n, push);
             vk::computeBarrier(cmd);
-            if (cfg_.holes) recordHolePass(cmd, true);
+            if (cfg_.holes) recordHolePass(cmd, true, false);
             break;
         case Pass::Tree:
             dispatch(cmd, leaf_, cfg_.level[0].y);
@@ -735,7 +743,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
         case Pass::Kick:
             dispatch(cmd, settings_.stars ? kickGas_ : settings_.measuredRock ? kickRock_ : kick_, n, push);
             vk::computeBarrier(cmd);
-            if (cfg_.holes) recordHolePass(cmd, false);
+            if (cfg_.holes) recordHolePass(cmd, false, s.flag);  // scenes with holes sort in every last step
             break;
         case Pass::Clock:
             push.first = 0;

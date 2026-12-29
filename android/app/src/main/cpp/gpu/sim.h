@@ -162,7 +162,7 @@ private:
     void makeStress();
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
     uint32_t withWalkers(uint32_t count) const;
-    void recordHolePass(VkCommandBuffer cmd, bool drift);
+    void recordHolePass(VkCommandBuffer cmd, bool drift, bool sorted);
     void moveBodies(VkCommandBuffer cmd, std::span<const Vec3f> ways, bool shift);
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
     gpu::SimState beginning() const;
@@ -182,11 +182,11 @@ private:
         hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, path_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
-                    pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, stressSet_ = VK_NULL_HANDLE,
+                    pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, fellSet_ = VK_NULL_HANDLE, stressSet_ = VK_NULL_HANDLE,
                     snapSet_ = VK_NULL_HANDLE, snapStressSet_ = VK_NULL_HANDLE;
 
     vk::Buffer config_, state_, pos_, vel_, acc_, pred_, thermo_, aux_, grav_, surf_, meta_, metaTmp_, ledger_,
-        ledgerTmp_, paths_, fronts_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, strain_, strainOf_, stress_, stressOf_, snapData_, snapStress_, snapHeaders_;
+        ledgerTmp_, paths_, fronts_, nodes_, boxes_, cold_, scratch_, list_, listHead_, group_, leafLists_, mates_, strain_, strainOf_, fell_, stress_, stressOf_, snapData_, snapStress_, snapHeaders_;
 
     std::vector<Slice> plan_;  // the passes of the next cycle
     size_t cursor_ = 0;        // the pass at hand

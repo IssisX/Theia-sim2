@@ -43,7 +43,7 @@ layout(std430, set = 0, binding = 7) restrict buffer AuxBlock { vec4 aux[]; };  
 layout(std430, set = 0, binding = 8) restrict buffer GravBlock { vec4 grav[]; };      // gravity, potential
 layout(std430, set = 0, binding = 9) restrict buffer SurfBlock { vec4 surf[]; };      // outward normal * surface weight, exposure
 layout(std430, set = 0, binding = 10) restrict buffer MetaBlock { uvec2 meta[]; };    // particle id, material | phase << 8 | last shock << 16, see front.glsl. In small worlds that is how broken it is
-// What a black hole has swallowed has no mass any more, see sim_holes.comp.
+// What a black hole has swallowed has no mass any more, see sim_kickdrift.comp.
 layout(std430, set = 0, binding = 11) restrict buffer LedgerBlock { float ledger[]; };  // energy radiated in this cycle
 layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { uvec4 node[]; };  // see nodeA, nodeB
 layout(std430, set = 0, binding = 13) restrict TREE_ACCESS buffer BoxBlock { vec4 box[]; };    // see boxMin, boxMax

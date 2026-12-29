@@ -1,6 +1,9 @@
 // What black holes do to matter, see shared/hole.h. They act from launch on: until then all bodies only settle.
 #include "hole.h"
 
+// In aux.w of a particle that has been swallowed in this step and is not part of the hole yet.
+#define ON_ITS_WAY -1.0
+
 bool holesAct() { return cfg.holes > 0u && st.velocityKeep == 1.0; }
 
 float holeMass(uint k) { return st.hole[k].mass + st.hole[k].swallowed; }
@@ -31,14 +34,15 @@ vec4 holesPull(vec3 at, float ahead, inout float quick) {
 // few that are close to a hole keep their energy without holding up all others. In each step the pull is felt at the
 // beginning, in the middle and at the end, and in the middle a little farther along itself: that makes the error of a
 // step as small as the fourth power of its length (Chin 1997). What is swallowed never gets to the way out, where the
-// error of a simpler step would cancel.
-void fall(inout vec3 at, inout vec3 v, float time) {
+// error of a simpler step would cancel. Returns what `v` got beyond half of the pull at either end: the holes, which move in
+// such simple steps, get that back too, see sim_holes.
+vec3 fall(inout vec3 at, inout vec3 v, float time) {
     if (!holesAct()) {
         at += time * v;
-        return;
+        return vec3(0.0);
     }
     float quick = 0.0;
-    vec3 pull = holesPull(at, 0.0, quick).xyz;
+    vec3 pull = holesPull(at, 0.0, quick).xyz, before = v + 0.5 * time * pull;
     float steps = clamp(ceil(abs(time) * sqrt(quick) / HOLE_FINE), 1.0, HOLE_FALLS), dt = time / steps;
     for (float k = 1.0; k <= steps; ++k) {
         v += dt / 6.0 * pull;
@@ -49,6 +53,15 @@ void fall(inout vec3 at, inout vec3 v, float time) {
         pull = holesPull(at, k * dt, quick).xyz;
         v += dt / 6.0 * pull;
     }
+    return v - before - 0.5 * time * pull;
+}
+
+// Whether a hole takes in what is at `at`, `ahead` of the moment that the solver has reached.
+bool swallowed(vec3 at, float ahead) {
+    if (!holesAct()) return false;
+    for (uint k = 0u; k < cfg.holes; ++k)
+        if (st.hole[k].horizon > 0.0 && distance(at, holeAt(k, ahead)) < st.hole[k].reach) return true;
+    return false;
 }
 
 // Where a particle was when the tree was made, unless that was just now. What is near it has come along since, so that is

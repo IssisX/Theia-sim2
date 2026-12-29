@@ -1,5 +1,6 @@
 // The GPU solver against brute force, conservation through a giant impact, and determinism.
 #include <algorithm>
+#include <array>
 
 #include "core/materials.h"
 #include "core/units.h"
@@ -628,5 +629,118 @@ TEST("solver/planets far off the middle are as little work as in the middle") {
         }
         CHECK_LT(alone, groups / 50);
     }
+    CHECK_VALIDATION();
+}
+
+// Each push and pull has two sides. Once a hole had taken in a particle, its neighbors still got the push that they had from
+// it, for half of the next step, while it had not pushed back. And a hole got back a rougher sum of its pull than matter felt.
+TEST("solver/what falls into holes leaves no push and no pull behind that has only one side") {
+    // A hot block that bursts between two holes, and a cold one that hits it.
+    constexpr uint32_t kSide = 16, kParticles = kSide * kSide * kSide;
+    constexpr float kRho = 0.12f;  // that of rock
+    SimSettings settings;
+    settings.particles = kParticles;
+    settings.totalMass = 1e-3;
+    const float spacing = std::cbrt(float(settings.totalMass) / kParticles / kRho), wide = kSide * spacing;
+    gpu::Hole near{}, far{};
+    near.mass = 5.0f;
+    far.mass = 0.01f;  // two heavy ones would fall toward each other so hard that rounding hides the matter
+    near.horizon = far.horizon = 1e-9f;
+    near.reach = 0.25f * wide;
+    far.reach = 0.15f * wide;
+    near.x = -0.15f * wide;
+    far.x = 1.2f * wide;
+    settings.holes = {near, far};
+    vk::Device& device = test::gpu().device;
+    GpuSim sim(device, *test::gpu().sort);
+    sim.configure(settings);
+    vk::Buffer staging = device.createBuffer(sim.stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
+
+    ParticleState matter;
+    for (uint32_t i = 0; i < kParticles; ++i) {
+        const bool fast = i >= kParticles / 2;
+        const Vec3f at{spacing * float(i % kSide), spacing * (float(i / kSide % kSide) - 0.5f * kSide), spacing * float(i / kSide / kSide) + (fast ? 2.5f * spacing : 0)};
+        matter.posMass.push_back({at.x, at.y, at.z, sim.config().particleMass});
+        matter.velU.push_back({0, 0, fast ? -20.0f : 0, fast ? 0.02f : 4.0f});
+        matter.rho.push_back(kRho);
+        matter.material.push_back(kSilicate);
+    }
+    gpu::SimState at{};
+    std::copy(settings.holes.begin(), settings.holes.end(), at.hole);
+    auto restore = [&] { device.immediate([&](VkCommandBuffer cmd) { sim.recordRestore(cmd, staging, matter, at, 1e9); }); };
+    restore();
+
+    std::vector<Vec4f> pos, vel;
+    struct Sums { Vec3d momentum, spin; };
+    double most = 0;  // momentum of all matter, if nothing canceled out
+    auto sums = [&] {
+        pos = test::download<Vec4f>(*sim.arrays().pos, kParticles);
+        vel = test::download<Vec4f>(*sim.arrays().vel, kParticles);
+        at = test::download<gpu::SimState>(sim.stateBuffer(), 1)[0];
+        Sums s{};
+        double all = 0;
+        for (const gpu::Hole& h : at.hole) {
+            const Vec3d x{h.x, h.y, h.z}, v{h.vx, h.vy, h.vz};
+            const double m = double(h.mass) + h.swallowed;
+            s.momentum += v * m;
+            s.spin += cross(x, v) * m + Vec3d{h.spinX, h.spinY, h.spinZ};
+        }
+        for (uint32_t i = 0; i < kParticles; ++i) {
+            const double mass = pos[i].w;
+            const Vec3d one = Vec3d{vel[i].x, vel[i].y, vel[i].z} * mass;
+            s.momentum += one;
+            s.spin += cross(Vec3d{pos[i].x, pos[i].y, pos[i].z}, one);
+            all += length(one);
+        }
+        most = std::max(most, all);
+        return s;
+    };
+    auto swallowed = [&] { return double(at.hole[0].swallowed) + at.hole[1].swallowed; };
+    const Sums first = sums();
+    double push = 0, turn = 0;
+    int within = 0, shorter = 0, closing = 0;
+    // One step after the other: right after a hole has taken in something, and after the next push. Now and then a step in the
+    // middle of a cycle is followed by a much shorter one.
+    auto run = [&](int steps) {
+        for (int k = 0; k < steps; ++k) {
+            const double before = swallowed();
+            bool over = false, closes = false;
+            device.immediate([&](VkCommandBuffer cmd) {
+                if (k % 8 == 2) sim.recordTouches(cmd, std::array{gpu::Touch{at.timeHi, at.timeHi + 1.5f * at.dt, 0.55f * at.dt, 0}});
+                closes = sim.recordCycle(cmd, [&](const GpuSim::Slice& s) -> uint32_t {
+                    if (over) return 0;
+                    over = s.pass == GpuSim::Pass::Clock;
+                    return s.count;
+                });
+                if (closes) sim.recordHandover(cmd);
+            });
+            const Sums now = sums();
+            push = std::max(push, length(now.momentum - first.momentum) / most);
+            turn = std::max(turn, length(now.spin - first.spin) / (most * wide));
+            if (swallowed() > before) ++(closes ? closing : at.dt < 0.6f * at.dtPrev ? shorter : within);
+        }
+    };
+    run(1 + 4 * 12);
+    std::printf("    swallowed %.1f %% in %d steps within a cycle, %d before a shorter one and %d at its end: momentum off by %.1e, spin by %.1e\n",
+                100 * swallowed() / settings.totalMass, within, shorter, closing, push, turn);
+    CHECK(shorter > 0 && within > 0 && closing > 0 && at.hole[0].swallowed > 0 && at.hole[1].swallowed > 0);
+    CHECK_LT(push, 5e-5);  // lists of neighbors that are three steps old account for 1e-5
+    CHECK_LT(turn, 5e-5);
+
+    // Saved, and on from there.
+    const std::vector<test::Meta> meta = test::download<test::Meta>(*sim.arrays().meta, kParticles);
+    const std::vector<Vec4f> thermo = test::download<Vec4f>(*sim.arrays().thermo, kParticles);
+    for (uint32_t i = 0; i < kParticles; ++i) {
+        const uint32_t id = meta[i].id;
+        matter.posMass[id] = pos[i];
+        matter.velU[id] = vel[i];
+        matter.rho[id] = thermo[i].x;
+    }
+    restore();
+    run(1 + 4 * 3);
+    std::printf("    three cycles after it was saved: %.1f %%, momentum off by %.1e, spin by %.1e\n", 100 * swallowed() / settings.totalMass, push, turn);
+    CHECK_LT(push, 5e-5);  // lists of neighbors that are three steps old account for 1e-5
+    CHECK_LT(turn, 5e-5);
+    device.destroy(staging);
     CHECK_VALIDATION();
 }
