@@ -77,8 +77,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Stars and holes, calculated or painted:** calculated are where the gas goes, how dense and hot it is, and the way of
   light: a hole bends the picture of all that is behind it, its own disc included, as Einstein's formula has it. Painted are
   the sky, always the same Milky Way, and all that is finer than a particle: boiling cells, spots, arcs and corona of a star,
-  threads in the gas, and the glowing disc around a hole. That disc lights up while the hole takes gas in, and lies the way
-  that gas went around. On a busy phone the picture of stars is drawn smaller, down to 68 %, and brought to size.
+  threads in the gas, and the glowing disc around a hole. That disc grows from the inside out while the hole takes gas in,
+  fades over hours like the light of real stars that a hole has torn, and lies the way that gas went around. The recording
+  tells how much, so it is the same live and played back. Beside another hole it ends where the pull of that one wins.
+  On a busy phone the picture of stars is drawn smaller, down to 68 %, and brought to size.
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
@@ -254,7 +256,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 197 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their gas, light and sky, engine | pass |
+| 208 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |

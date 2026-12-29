@@ -5,10 +5,12 @@ namespace {
 constexpr double kHalfFov = 17.0 * kPi / 180.0;  // half angle across the smaller free dimension
 constexpr double kMaxPitch = 89.5 * kPi / 180.0;
 constexpr double kFlight = 1.3;  // seconds from orbit to the ground
+constexpr float kShadow = 2.598f;  // horizons, see lens.glsl
 }  // namespace
 
 // See lens.glsl. Nothing bends the way to the middle of a hole itself, where its name is.
-Vec3f CameraMatrices::seenAt(Vec3f p) const {
+Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed) const {
+    if (swallowed) *swallowed = false;
     for (const Vec4f& hole : holes) {
         const Vec3f rel = p - eye, to = Vec3f{hole.x, hole.y, hole.z} - eye;
         if (hole.w <= 0 || length(rel - to) < hole.w) continue;
@@ -20,14 +22,14 @@ Vec3f CameraMatrices::seenAt(Vec3f p) const {
         const float here = 1 / std::sqrt(along * along + q), there = 1 / std::sqrt(behind * behind + q), a = along * here, b = behind * there;
         const float both = a * b >= 0 ? (a + b) / q : (there * there - here * here) / (a - b);
         const float turn = hole.w * std::sqrt(q) / far * (there - here + behind * both);
+        if (swallowed && along > 0 && behind > 0 && passes < kShadow * hole.w) *swallowed = true;
         p = eye + (rel * (std::cos(turn) / far) + way * std::sin(turn)) * far;
     }
     return p;
 }
 
-bool CameraMatrices::project(const Vec3f& world, float& x, float& y, float& depth) const {
-    const Vec3f w = seenAt(world);
-    const Vec4f c = viewProj * Vec4f{w.x, w.y, w.z, 1};
+bool CameraMatrices::onDisplay(const Vec3f& seen, float& x, float& y, float& depth) const {
+    const Vec4f c = viewProj * Vec4f{seen.x, seen.y, seen.z, 1};
     depth = c.w;
     if (c.w < 1e-3f) return false;
     x = (c.x / c.w * 0.5f + 0.5f) * width;

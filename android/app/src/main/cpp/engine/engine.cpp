@@ -56,7 +56,6 @@ constexpr double kDazzled = 0.35;         // code time after a blast in which th
 constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
 constexpr double kGasDims = 0.034;        // m^2/kg, of light by the electrons of a star's gas
 constexpr double kGasDense = 3.0;         // optical depth of a particle at the mean density of its star, as it is drawn
-constexpr double kStarving = 1e-5;        // code mass per time that a black hole has to swallow for its disc to glow
 constexpr double kTouching = 1.0;         // code time after two bodies of a scene were close that their crash can last
 constexpr double kBlastLead = 0.15, kBlastTail = 1.0;  // code time around a blast that stays recorded as finely as it was
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
@@ -526,7 +525,7 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
     }
     fillUniforms(index, view);
     s.probed = camera_.grounded() ? landing_ : 0;
-    const Renderer::Counts counts = paintOverlays(index, view);
+    const Renderer::Counts counts = paintOverlays(index, view, dt);
     renderer_->recordPrepare(s.draw, index, replaying ? Renderer::Source::Replay : Renderer::Source::Live);
     RenderTargetInfo target;
     target.width = width_;
@@ -1456,6 +1455,13 @@ void Engine::updateScene(double dt) {
         scene_ = mode_ == RunMode::Staged ? mixedFromStaging(staging, 0)
                : mode_ == RunMode::Replay ? mixedFromRecording(staging, recorder_, playhead_)
                                           : mixedFromAnalysis(staging, recorder_, clumps_, outcome_, analyzedAt_, live_, liveShown_);
+        if (mode_ != RunMode::Staged) {
+            const std::array<Disc, MAX_POINTS> discs = discs_.at(recorder_, mode_ == RunMode::Replay ? nullptr : &live_, scene_.time);
+            const std::vector<const BodyState*> points = staging.points();
+            for (SceneHole& h : scene_.holes)
+                for (size_t k = 0; k < points.size(); ++k)
+                    if (points[k]->id == h.id) h.disc = discs[k];
+        }
     } else if (mode_ == RunMode::Replay) {
         Scene s = sceneFromRecording(recorder_, playhead_);
         if (s.hasEarth()) scene_ = std::move(s);  // the newest snapshots may still be in analysis
@@ -1807,9 +1813,9 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     std::sort(holes.begin(), holes.end(), [&](const SceneHole& a, const SceneHole& b) { return dot(a.pos - b.pos, ahead) < 0; });
     for (size_t k = 0; k < std::min(holes.size(), size_t(MAX_HOLES)); ++k) {
         const SceneHole& h = holes[k];
-        const Vec3f axis = length(h.axis) > 0 ? h.axis : Vec3f{0, 0, 1};
+        const Vec3f axis = h.disc.axis * std::max(h.disc.end, 1.0f);
         u.hole[k] = {h.pos.x, h.pos.y, h.pos.z, h.horizon};
-        u.holeDisc[k] = {axis.x, axis.y, axis.z, float(std::clamp(std::log10(std::max(double(h.feeding), 1e-12) / kStarving) / 4, 0.0, 1.0))};
+        u.holeDisc[k] = {axis.x, axis.y, axis.z, h.disc.glow};
     }
 }
 
@@ -1843,7 +1849,7 @@ float Engine::escapeRadius() const {
     return float(2.0 * scene_.planetMass / (speed * speed));
 }
 
-Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) {
+Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m, double dt) {
     const Renderer::SlotInputs in = renderer_->inputs(index);
     DrawList d;
     d.begin(in.lines, in.glyphs, m, pxPerDp_);
@@ -1864,6 +1870,8 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) 
     p.escapeRadius = escapeRadius();
     p.grounded = camera_.flight() >= 1;
     p.labelMemory = &labelMemory_;
+    p.labelGlide = &labelGlide_;
+    p.seconds = float(dt);
     paintScene(d, p);
     return {d.lineCount(), d.glyphCount(), true};
 }
@@ -1961,6 +1969,8 @@ Shot tightly(const Outlook& before, double least) {
 // Below, `ago` is how long before the shown moment, if everything had gone straight since then.
 template <class Thing>
 Vec3d placeOf(const Thing& x, double ago) { return toDouble(x.pos) - toDouble(x.vel) * ago; }
+// How far around a black hole there is something to see: its bent sky, and its disc once that has grown.
+double seenAround(const SceneHole& h) { return std::max(3.0 * kShadow, 0.8 * h.disc.end) * h.horizon; }
 
 // The matter of a scene, and a black hole or a planet beside stars as soon as that comes near: both are in the picture when
 // they are closest.
@@ -1976,7 +1986,7 @@ Shot closely(const Scene& scene, const Staging& s, bool stars, double least, dou
         shot.radius = wide;
     };
     for (const SceneHole& h : scene.holes)
-        take(placeOf(h, ago), 3.0 * kShadow * h.horizon, std::max({kClose * least, 12.0 * h.horizon, 1.1 * closestTo(s, h.id)}));
+        take(placeOf(h, ago), seenAround(h), std::max({kClose * least, 12.0 * h.horizon, 1.1 * closestTo(s, h.id)}));
     if (stars)  // its planets are none of its matter
         for (const SceneBody& b : scene.bodies)
             if (b.kind == ClumpKind::Planet) take(placeOf(b, ago), least, kClose * least);
@@ -2009,7 +2019,7 @@ Shot fromAfar(const Scene& scene, const Staging& s, double least, double ago) {
             take(p, b.radius, stays(p));
             known = std::max(known, stays(p) * (length(p - middle) + b.radius));
         }
-    for (const SceneHole& h : scene.holes) take(placeOf(h, ago), 3.0 * kShadow * h.horizon, stays(placeOf(h, ago)));
+    for (const SceneHole& h : scene.holes) take(placeOf(h, ago), seenAround(h), stays(placeOf(h, ago)));
     take(middle, kRoom * scene.extent, together * smoothstep(1.0, 1.25, scene.extent / known));  // what is torn and lies further out
     shot.radius = std::max(kMargin * shot.radius, std::max(1.6 * least, kNever * size));
     return shot;
