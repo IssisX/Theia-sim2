@@ -8,10 +8,11 @@ float bending(float away) {
 }
 
 // An eye that rests `here` horizons away from a hole sees light that has passed the hole nearer to it, as if from so much closer in.
-float closer(float here) { return sqrt(1.0 - 1.0 / max(here, 1.01)); }
+float closer(float here) { return sqrt(1.0 - 1.0 / max(here, 1.0001)); }
 
-// The angle whose half has the sine `x`, up to where a sine ends. From there on it goes on growing.
+// The angle whose half has the sine `x`, up to where a sine ends. From there on it goes on growing. All that is seen has less than 1.4.
 float twice(float x) {
+    x = min(x, 1.4);
     float y = x * x;
     return x * (2.0 + y * (0.33333 + y * (0.15 + y * 0.08929)));
 }
@@ -27,6 +28,14 @@ float turned(float here, float ahead, float beside) {
     float half_ = 0.5 * bending(max(away, SHADOW * 1.0002)) - twice(sqrt(0.5) / c) + twice(sqrt(0.5));
     float turn = twice(low / c) - twice(low) + half_ * side * side;
     return ahead > 0.0 ? bending(max(away * beside, SHADOW * 1.0002)) - turn : turn;
+}
+
+// How many horizons outside of the dark around the hole such light has passed. Behind the eye that goes on growing, to twice as far
+// as beside it. An eye nearer than 1.5 horizons sees the sky only in a cone straight away from the hole. At the horizon that
+// has closed, and from inside nothing is seen.
+float outside(float here, float ahead, float beside) {
+    float most = here / closer(here), away = most * (ahead < 0.0 ? 2.0 - beside : beside);
+    return here > 1.5 ? away - SHADOW : here > 1.0 ? away - 2.0 * most + SHADOW : -SHADOW;
 }
 
 // The angle by which something seems to be further away from a hole than it is. Its light passes the hole at the distance `p`,

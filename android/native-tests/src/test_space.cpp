@@ -629,8 +629,15 @@ TEST("space/the sky around a black hole is bent as the exact way of light says, 
     }
     const size_t exact = looks.size();
     for (double here : {1.7, 2.0, 2.2, 2.5, 3.3, 5.4, 18.0}) take(here, 89.99), take(here, 90.01);
-    const size_t deep = looks.size();
-    for (double here : {0.0, 0.7, 1.0, 1.01, 1.2, 1.5}) take(here, 170), take(here, 179.9);  // nearer than that the sky is a small round
+    // Up to where the dark goes, one percent to either side. Nearer than 1.5 horizons it goes on behind the eye.
+    const size_t rim = looks.size();
+    for (double here : {1.001, 1.01, 1.1, 1.3, 1.7, 2.5, 5.4, 18.0, 400.0}) {
+        const double wide = std::asin(1.5 * std::sqrt(3 * (1 - 1 / here)) / here) * 180 / kPi, last = here > 1.5 ? wide : 180 - wide, by = 0.01 * wide;
+        take(here, last - by), take(here, last + by);
+    }
+    const size_t inside = looks.size();
+    for (double here : {0.0, 1e-9, 0.2, 0.7, 0.9999, 1.0})
+        for (double degrees : {0, 30, 90, 150, 180}) take(here, degrees);
     const std::vector<Vec4f> turned = test::ask(kLensSpv, gpu::FrameUniforms{}, cases);
     double worst[2] = {};
     for (size_t i = 0; i < exact; ++i) {
@@ -641,13 +648,18 @@ TEST("space/the sky around a black hole is bent as the exact way of light says, 
             std::printf("    from %.1f horizons away at %.1f degrees: %.3f degrees, should be %.3f\n", looks[i].here, looks[i].angle, turned[i].x * 180 / kPi, want * 180 / kPi);
     }
     double edge = 0;
-    for (size_t i = exact; i < deep; i += 2) edge = std::max(edge, std::abs(double(turned[i].x) - turned[i + 1].x) * 180 / kPi);
+    for (size_t i = exact; i < rim; i += 2) edge = std::max(edge, std::abs(double(turned[i].x) - turned[i + 1].x) * 180 / kPi);
     std::printf("    %.1f percent off from 2.5 to 5 horizons away, %.1f from there on. Right beside the hole a step of %.3f degrees\n", 100 * worst[0], 100 * worst[1], edge);
     CHECK(exact > 80);
     CHECK_LT(worst[0], 0.03);
     CHECK_LT(worst[1], 0.015);
     CHECK_LT(edge, 0.1);  // no crease in the sky
-    for (size_t i = deep; i < looks.size(); ++i) CHECK(turned[i].x > 0 && turned[i].x < (looks[i].angle < 175 ? 2.5 : 0.03));
+    for (size_t i = rim; i < inside; ++i) {
+        const bool seen = turned[i].y > 0, should = (i - rim) % 2 == 1;
+        if (seen != should) std::printf("    from %.3f horizons away at %.2f degrees one sees %s\n", looks[i].here, looks[i].angle, seen ? "the sky" : "nothing");
+        CHECK(seen == should);
+    }
+    for (size_t i = inside; i < looks.size(); ++i) CHECK(turned[i].y < 0 && std::abs(turned[i].x) < 100);  // fallen in: dark all around
     CHECK_VALIDATION();
 }
 
@@ -689,6 +701,23 @@ TEST("space/right beside a black hole its haze and its disc go on all around the
     std::printf("    its disc glows with %.2f and reaches out to %.1f: light of %.1f beside the eye, %.2f more on one side\n", glowing.glow, glowing.end, light, disc);
     CHECK(light > 30);
     CHECK_LT(disc, 0.4 * light);
+    // Whoever falls in sees nothing any more, whichever way, and right in the middle too, where the hole is in no direction at all.
+    // Out again it is all there as before.
+    for (const float away : {0.95f, 0.4f, 1e-6f, 0.0f, -1e-6f, -0.4f})
+        for (const double yaw : {0.0, 0.5 * kPi}) {
+            const SceneHole& h = e.scene().holes[0];
+            const Vec3d back{std::cos(yaw), std::sin(yaw), 0};
+            const_cast<Camera&>(e.camera()).jumpTo({toDouble(h.pos) + Vec3d{0, 0, away * h.horizon} - back * 2.0, 2, yaw, 0});
+            v.frames(2);
+            const std::vector<uint8_t> px = e.readPixels();
+            size_t lit = 0;
+            for (size_t i = 0; i < px.size(); i += 4) lit += px[i] + px[i + 1] + px[i + 2] > 6;
+            if (lit) std::printf("    %g horizons from its middle %zu dots are lit\n", away, lit);
+            CHECK(lit == 0);
+        }
+    double again = 0;
+    step(6.0f, {0.5f, 0, -0.866f}, again);
+    CHECK_LT(std::abs(again - light), 0.02 * light);
     CHECK(e.device().validationErrors() == 0);
 }
 

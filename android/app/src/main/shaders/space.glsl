@@ -142,11 +142,7 @@ vec3 lightAt(vec2 uv, bool sky) {
         vec3 to = fr.hole[k].xyz - from;
         float along = dot(to, way), far = max(length(to), 1e-9), here = far / horizon, ahead = along / far;
         vec3 miss = to - way * along;
-        // How far away light would have passed the hole. Behind the eye that goes on growing, to twice as far as beside it. The dark
-        // ends at `rim` = 0. An eye nearer than 1.5 horizons sees the sky only in a cone straight away from the hole.
-        float near = length(miss), beside = here / closer(here), away = near * beside / far;
-        if (ahead < 0.0) away = 2.0 * beside - away;
-        float rim = away - (here > 1.5 ? SHADOW : 2.0 * beside - SHADOW), wide = max(fwidth(away), 1e-4);
+        float near = length(miss), rim = outside(here, ahead, near / far), wide = max(fwidth(rim), 1e-4);
         vec3 across = dFdx(miss), below = dFdy(miss);
         miss /= max(near, 1e-9);
         vec2 spread = vec2(dots);  // the angle between two dots, toward the hole and sideways. One before it has changed that
