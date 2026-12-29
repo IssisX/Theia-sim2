@@ -65,7 +65,8 @@ struct Forecast {
 };
 Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints);
 
-// The next two with a surface that come within `room` times the distance at which they touch, however fast they are.
-Meeting nextTouch(std::vector<Mover> bodies, double maxTime, double room);
+// All pairs with a surface that come within `room` times the distance at which they touch, however fast they are, in the order
+// in which they do. Those that are that close now and still come closer are the first, until they are as deep in each other.
+std::vector<Meeting> touches(std::vector<Mover> bodies, double maxTime, double room);
 
 }  // namespace theia

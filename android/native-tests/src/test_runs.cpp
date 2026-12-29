@@ -149,10 +149,11 @@ TEST("runs/a file gives back every value and every particle, even after it was d
         CHECK(std::memcmp(&kept, &t.outcome, sizeof kept) == 0 && same(s.watch, t.watch));
         CHECK(s.clumps.size() == t.clumps.size());
         for (size_t c = 0; c < t.clumps.size(); ++c) CHECK(same(s.clumps[c], t.clumps[c]));
-        // Not kept: how far the solver was inside a cycle, its work on snapshots, and when the next bodies of a scene will
-        // meet, which every frame finds out anew.
+        // Not kept: how far the solver was inside a cycle, its work on snapshots, and which bodies of a scene are about to meet,
+        // which every picture finds out anew.
         gpu::SimState u = s.state;
-        u.dtCandidate = u.approachAt = 0;
+        u.dtCandidate = 0;
+        std::fill(std::begin(u.touch), std::end(u.touch), gpu::Touch{});
         u.openKick = u.velocityKeep = u.snapNext = u.snapInterval = u.cycleTime = 0;
         u.snapCount = u.snapAck = u.dispatchX = u.dispatchY = u.dispatchZ = u.snapSlot = 0;
         CHECK(std::memcmp(&u, &t.state, sizeof u) == 0);

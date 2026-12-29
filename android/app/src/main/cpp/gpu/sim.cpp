@@ -345,7 +345,6 @@ void GpuSim::resetState(VkCommandBuffer cmd, const gpu::SimState& from, double n
     s.dissipatedLo = from.dissipatedLo;
     s.approachEnd = from.approachEnd;
     s.approachStep = from.approachStep;
-    s.approachAt = from.approachAt;
     s.engines = from.engines;
     s.living = from.living;
     std::copy(std::begin(from.hole), std::end(from.hole), std::begin(s.hole));
@@ -353,6 +352,7 @@ void GpuSim::resetState(VkCommandBuffer cmd, const gpu::SimState& from, double n
     constexpr size_t kCounters = offsetof(gpu::SimState, snapCount), kAfter = offsetof(gpu::SimState, dispatchX);
     updateState(cmd, 0, &s, kCounters);
     updateState(cmd, kAfter, reinterpret_cast<const char*>(&s) + kAfter, sizeof s - kAfter);
+    told_ = {};
 }
 
 // The state of a run that has not begun.
@@ -491,11 +491,22 @@ void GpuSim::recordSnapshot(VkCommandBuffer cmd, uint32_t taken) {
     vk::computeBarrier(cmd);
 }
 
-void GpuSim::recordApproach(VkCommandBuffer cmd, double at, double over, double speed, double density) {
+gpu::Touch GpuSim::touchOf(double at, double over, double speed, double density) const {
     const double support = 2.0 * kSmoothing * std::cbrt(cfg_.particleMass / density);
-    const float approach[] = {float(over + 2.0 * support / speed), float(kContactStep * support / speed), float(at)};
-    static_assert(offsetof(gpu::SimState, approachAt) == offsetof(gpu::SimState, approachEnd) + 8);
-    updateState(cmd, offsetof(gpu::SimState, approachEnd), approach, sizeof approach);
+    return {float(at), float(over + 2.0 * support / speed), float(kContactStep * support / speed)};
+}
+
+void GpuSim::recordTouches(VkCommandBuffer cmd, std::span<const gpu::Touch> touches) {
+    std::array<gpu::Touch, MAX_TOUCHES> all{};
+    std::copy_n(touches.begin(), std::min(touches.size(), all.size()), all.begin());
+    if (std::memcmp(&all, &told_, sizeof all) == 0) return;
+    told_ = all;
+    updateState(cmd, offsetof(gpu::SimState, touch), &all, sizeof all);
+}
+
+void GpuSim::recordGone(VkCommandBuffer cmd, uint32_t point) {
+    const gpu::Hole none{1e6f, 1e6f, 1e6f};  // as one that a black hole has swallowed
+    updateState(cmd, offsetof(gpu::SimState, hole) + point * sizeof none, &none, sizeof none);
 }
 
 void GpuSim::recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed) {

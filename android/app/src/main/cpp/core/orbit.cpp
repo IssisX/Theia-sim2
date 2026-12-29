@@ -211,34 +211,34 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     return out;
 }
 
-Meeting nextTouch(std::vector<Mover> bodies, double maxTime, double room) {
+std::vector<Meeting> touches(std::vector<Mover> bodies, double maxTime, double room) {
+    const size_t n = bodies.size();
+    std::vector<Meeting> out;
+    std::vector<bool> known(n * n, false);
     const auto solid = [](const Mover& m) { return m.radius > 0 && m.horizon <= 0 && !m.minor; };
-    std::vector<Vec3d> pull(bodies.size());
+    std::vector<Vec3d> pull(n);
     double pace = pullAll(bodies, pull), t = 0;
     for (int step = 0; step < kMostAhead && t < maxTime; ++step) {
         const double dt = std::min(kStepAhead * pace, maxTime - t);
-        Meeting next;
-        next.time = dt;
-        for (size_t i = 0; i < bodies.size(); ++i)
+        for (size_t i = 0; i < n; ++i)
             for (size_t k = 0; k < i; ++k) {
                 const Mover &a = bodies[k], &b = bodies[i];
-                if (!solid(a) || !solid(b)) continue;
+                if (known[i * n + k] || !solid(a) || !solid(b)) continue;
                 // Straight on for so short a time: |way + speed t| = close.
                 const Vec3d way = b.pos - a.pos, speed = b.vel - a.vel;
-                const double close = room * (a.radius + b.radius), far = dot(way, way) - close * close, in = dot(way, speed), fast = dot(speed, speed);
-                const double root = in * in - fast * far;
-                if (far <= 0 || in >= 0 || root < 0) continue;  // together already, or they do not meet
-                const double when = far / (-in + std::sqrt(root));
-                if (when < next.time) next = {int(k), int(i), true, when, close, std::sqrt(fast), (a.pos + b.pos) * 0.5};
+                const double touch = a.radius + b.radius, close = room * touch, d = length(way);
+                const double in = dot(way, speed), far = d * d - close * close, fast = dot(speed, speed), root = in * in - fast * far;
+                if (in >= 0 || root < 0 || d <= (2 - room) * touch) continue;  // on their way apart, past each other, or in each other
+                const double when = far > 0 ? far / (-in + std::sqrt(root)) : 0.0;
+                if (when >= dt) continue;
+                known[i * n + k] = true;
+                out.push_back({int(k), int(i), true, t + when, std::min(d, close), std::sqrt(fast), (a.pos + b.pos) * 0.5});
             }
-        if (next.a >= 0) {
-            next.time += t;
-            return next;
-        }
         pace = advance(bodies, pull, dt);
         t += dt;
     }
-    return {};
+    std::sort(out.begin(), out.end(), [](const Meeting& a, const Meeting& b) { return a.time < b.time; });
+    return out;
 }
 
 }  // namespace theia

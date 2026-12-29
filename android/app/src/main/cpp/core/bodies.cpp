@@ -27,6 +27,14 @@ constexpr double kCloudGone = 8.0;    // the same: from there on it is forgotten
 
 float squared(const Vec3f& v) { return dot(v, v); }
 
+// Fast bodies are far apart in one moment and through each other in the next. How near they came if both went straight, by the
+// ways from one to the other then and now.
+double nearest(const Vec3d& before, const Vec3d& now) {
+    const Vec3d step = now - before;
+    const double square = dot(step, step);
+    return length(before + step * (square > 0 ? std::clamp(-dot(before, step) / square, 0.0, 1.0) : 0.0));
+}
+
 }  // namespace
 
 int SceneWatch::Well::binOf(float square) {
@@ -114,8 +122,12 @@ void SceneWatch::restore(double time, double dissipated, std::span<const uint8_t
         });
         members_[m].gone = c == then.clumps.end();
         members_[m].torn = !members_[m].gone && c->kind != members_[m].kind;
-        if (!members_[m].gone) own[size_t(c - then.clumps.begin()) + 1] = uint8_t(m + 1);
-        else met_ = true;
+        if (members_[m].gone) {
+            met_ = true;
+            continue;
+        }
+        members_[m].at = toFloat(c->pos);
+        own[size_t(c - then.clumps.begin()) + 1] = uint8_t(m + 1);
     }
     for (size_t i = 0; i < membership.size(); ++i) of_[i] = own[membership[i]];
     have_ = true;
@@ -238,10 +250,13 @@ void SceneWatch::renameEaten() {
     }
 }
 
-// A planet beside stars does not come out of one again. So near to a black hole that this tears it apart, what is left of
-// it goes on as a cloud that stays small for long, compared to a star.
-void SceneWatch::look(Member& planet, std::span<const gpu::Hole> holes) const {
-    planet.gone |= std::any_of(live_.begin(), live_.end(), [&](const Live& l) { return double(length(l.pos - planet.at)) < l.well.most; });
+// A planet beside stars does not come out of one again, and once it is gone here the engine takes it out of the solver. So near
+// to a black hole that this tears it apart, what is left of it goes on as a cloud that stays small for long, compared to a star.
+void SceneWatch::look(Member& planet, const Vec3f& was, std::span<const gpu::Hole> holes) const {
+    planet.gone |= std::any_of(live_.begin(), live_.end(), [&](const Live& l) {
+        const Vec3d now = toDouble(l.pos - planet.at);
+        return nearest(have_ ? toDouble(l.was - was) : now, now) < l.well.most;
+    });
     planet.torn |= std::any_of(holes.begin(), holes.end(), [&](const gpu::Hole& h) {
         return h.horizon > 0 && double(length(Vec3f{h.x, h.y, h.z} - planet.at)) < planet.radius * std::cbrt((double(h.mass) + h.swallowed) / planet.mass);
     });
@@ -251,7 +266,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
     const size_t n = f.size();
     live_.clear();
     for (size_t m = 0; m < members_.size(); ++m)
-        if (members_[m].hole < 0 && !members_[m].gone) live_.push_back({m});
+        if (members_[m].hole < 0 && !members_[m].gone) live_.push_back({m, members_[m].at});
     for (int round = 0; round < kRounds; ++round) {
         findCenters(f);
         digWells(f);
@@ -276,6 +291,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
     for (size_t m = 0; m < members_.size(); ++m) {
         Member& b = members_[m];
         if (b.hole >= 0) {
+            const Vec3f was = b.at;
             const bool there = size_t(b.hole) < holes.size() && holes[size_t(b.hole)].mass > 0;
             if (there) {
                 const gpu::Hole& h = holes[size_t(b.hole)];
@@ -283,7 +299,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
                 b.at = {h.x, h.y, h.z};
             }
             if (b.kind == ClumpKind::Hole || !there) b.gone = !there;
-            else look(b, holes);
+            else look(b, was, holes);
         }
         if (!b.gone) who.push_back(m);
     }
@@ -447,17 +463,11 @@ void SceneWatch::track(double time, const Analysis& a, const Vec3f& shockCenter,
             if (!quietly && !p.touching) ready_.push_back({ImpactEvent::Type::Recollision, time, 0, lighter / units::kLunarMass, planet->at});
         };
         const auto comeBy = [&](double when) { ready_.push_back({ImpactEvent::Type::Flyby, when, 0, lighter / units::kLunarMass, p.at}); };
-        // Fast ones are far apart in one moment and through each other in the next. How near they came on the way from there.
-        const auto nearest = [&](const Vec3d& to) {
-            const Vec3d step = to - p.way;
-            const double square = dot(step, step);
-            return length(p.way + step * (square > 0 ? std::clamp(-dot(p.way, step) / square, 0.0, 1.0) : 0.0));
-        };
         const double before = length(p.way), was = dot(p.way, p.speed);  // below 0: they came closer
         if (!x || !y) {  // one of them is gone: into the other, or torn before it was closest. Or both, blown to bits
             p.lost = true;
             if (quietly || !have_) continue;
-            const bool near = nearest(p.way + p.speed * (time - lastTime_)) < 1.6 * (mx.radius + my.radius);
+            const bool near = nearest(p.way, p.way + p.speed * (time - lastTime_)) < 1.6 * (mx.radius + my.radius);
             if (planet && near && !planet->torn) fallIn();
             if (!hole && !planet && near && !p.touching) collide(lighter);
             if (!hole && near) crashed |= 1u << p.a | 1u << p.b;
@@ -476,7 +486,7 @@ void SceneWatch::track(double time, const Analysis& a, const Vec3f& shockCenter,
             }
         } else {
             const double touch = x->radius + y->radius;
-            const bool touches = (have_ && !quietly ? nearest(way) : apart) < kTouching * touch;
+            const bool touches = (have_ && !quietly ? nearest(p.way, way) : apart) < kTouching * touch;
             if (touches && planet) fallIn();
             else if (touches && !p.touching) collide(lighter);
             p.touching = touches || (p.touching && apart < 1.2 * touch);
