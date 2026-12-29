@@ -1,0 +1,374 @@
+#include "core/motion.h"
+
+#include "core/star.h"
+#include "core/units.h"
+#include "shared/gpu_types.h"
+#include "shared/hole.h"
+
+namespace theia {
+namespace {
+
+constexpr double kGraze = 0.5;       // sine of the angle at which what falls in hits, 30 degrees
+constexpr double kDeep = 0.5;        // as near to a black hole it comes, over where that tears it: nothing stays whole there
+constexpr double kClear = 1.6;       // what flies past stays so far off, over where they touch or one is torn,
+constexpr double kClearHole = 6.0;   // and so many horizons
+constexpr double kFleeting = 1.15;   // and is so much faster than what never comes back
+constexpr double kLastOrbit = 3.0;   // horizons: nearer than that nothing goes around a black hole
+constexpr double kSame = 0.004;      // places and speeds are kept with seven digits, so a way is found again only nearly
+constexpr double kOutOfReach = 1.3;  // over where they touch or one is torn
+
+struct Group {
+    std::vector<int> members;
+    double mass = 0;
+    Vec3d pos, vel;
+    int main = -1;  // its heaviest body
+};
+
+// Two of them that go by each other, and what they are together. `big` is the one with the heavier main.
+struct Joint { size_t big, small, both; };
+
+struct Tree {
+    std::vector<Group> groups;  // the bodies first
+    std::vector<Joint> joints;  // from the inside out
+};
+
+Tree treeOf(const std::vector<Mover>& bodies) {
+    Tree t;
+    std::vector<size_t> open;
+    for (size_t i = 0; i < bodies.size(); ++i) {
+        t.groups.push_back({{int(i)}, bodies[i].mass, bodies[i].pos, bodies[i].vel, int(i)});
+        open.push_back(i);
+    }
+    while (open.size() > 1) {
+        // Those that pull on each other hardest against all that would pull them apart, which goes by the cube of the distance.
+        double most = -1;
+        size_t x = 0, y = 1;
+        for (size_t i = 0; i < open.size(); ++i)
+            for (size_t k = i + 1; k < open.size(); ++k) {
+                const Group &a = t.groups[open[i]], &b = t.groups[open[k]];
+                const double d = std::max(length(a.pos - b.pos), 1e-9), hold = (a.mass + b.mass) / (d * d * d);
+                if (hold > most) most = hold, x = i, y = k;
+            }
+        Joint j{open[x], open[y], t.groups.size()};
+        const int a = t.groups[j.big].main, b = t.groups[j.small].main;
+        const double ma = bodies[size_t(a)].mass, mb = bodies[size_t(b)].mass;
+        if (mb > ma || (mb == ma && b < a)) std::swap(j.big, j.small);
+        Group both = t.groups[j.big];
+        const Group& small = t.groups[j.small];
+        const double share = small.mass / (both.mass + small.mass);
+        both.members.insert(both.members.end(), small.members.begin(), small.members.end());
+        both.mass += small.mass;
+        both.pos = lerp(both.pos, small.pos, share);
+        both.vel = lerp(both.vel, small.vel, share);
+        t.groups.push_back(std::move(both));
+        t.joints.push_back(j);
+        open[x] = j.both;
+        open.erase(open.begin() + ptrdiff_t(y));
+    }
+    return t;
+}
+
+// Where two bodies touch, or a black hole tears the other one, or what comes so near is lost.
+double reachOf(const Mover& a, const Mover& b) {
+    if (a.horizon > 0 && b.horizon > 0) return kLastOrbit * (a.horizon + b.horizon);
+    return a.horizon > 0 ? b.tornAt(a) : b.horizon > 0 ? a.tornAt(b) : a.radius + b.radius;
+}
+
+// How two groups pull on each other, as if each was in its middle.
+class Between {
+public:
+    Between(const std::vector<Mover>& bodies, const Group& a, const Group& b) : a_(bodies[size_t(a.main)]), b_(bodies[size_t(b.main)]) {
+        for (const Group* g : {&a, &b}) {
+            double far = 0;
+            for (int i : g->members) {
+                const Mover& m = bodies[size_t(i)];
+                all_.push_back(&m);
+                far = std::max(far, length(m.pos - g->pos));
+            }
+            wide_ += far;
+        }
+        inside_ = std::max(0.5 * (a_.radius + b_.radius), 1e-9);
+    }
+
+    double circle(double d) const { return std::sqrt(pull(d) * d); }
+
+    // What a way comes to at this distance, as in Motion. `turn`: 1 = counterclockwise, -1 = clockwise.
+    Vec3d share(Way way, double d, double turn) const {
+        if (way == Way::Circles) return {0, turn, 0};
+        if (way == Way::Rests || way == Way::ByHand) return {};
+        const double horizon = a_.horizon + b_.horizon, reach = reachOf(a_, b_);
+        const bool tears = horizon > 0 && !(a_.horizon > 0 && b_.horizon > 0), falls = way == Way::Falls;
+        // It swings by there, as fast as it can or so much slower that it gets nearer still.
+        const double wish = !falls ? std::max(kClear * (reach + wide_), kClearHole * horizon) : tears ? std::max(kDeep * reach, kLastOrbit * horizon) : reach;
+        const double at = std::min(wish, 0.9 * d), part = !falls ? 1 : tears ? std::min(kDeep * reach / at, 1.0) : kGraze;
+        const double fast = falls ? 1 : kFleeting, v2 = -2 * fast * fast * depth(d), energy = 0.5 * v2 + depth(d);
+        const double across = std::min(part * at * std::sqrt(std::max(2 * (energy - depth(at)), 0.0)) / d, std::sqrt(v2));
+        return Vec3d{-std::sqrt(v2 - across * across), turn * across, 0} / circle(d);
+    }
+
+private:
+    double pull(double d) const {  // on one of them as seen from the other
+        const double r = std::max(d, inside_);
+        double sum = 0;
+        for (const Mover* m : all_) sum += m->mass * double(holeGrip(float(std::min(m->horizon / r, 0.9))));
+        return sum * d / (r * r * r);
+    }
+    double depth(double d) const {  // energy of a unit of mass there, below 0
+        const double r = std::max(d, inside_);
+        double sum = 0;
+        for (const Mover* m : all_) sum += m->mass * double(holeDepth(float(std::min(m->horizon / r, 0.9))));
+        return sum / r - (d < r ? 0.5 * pull(r) / r * (r * r - d * d) : 0.0);
+    }
+
+    const Mover &a_, &b_;
+    std::vector<const Mover*> all_;
+    double wide_ = 0;    // how far both of them reach from their middles
+    double inside_ = 0;  // nearer than this they are no points any more
+};
+
+// Away from the big one, counterclockwise around it, and up.
+struct Frame {
+    Vec3d out, along, up;
+    explicit Frame(const Vec3d& way) {
+        const double d = length(way);
+        out = d > 1e-9 ? way / d : Vec3d{1, 0, 0};
+        along = normalize(cross(Vec3d{0, 0, 1}, out));
+        if (length(along) < 0.5) along = {0, 1, 0};  // straight above it
+        up = cross(out, along);
+    }
+    Vec3d told(const Vec3d& v) const { return {dot(v, out), dot(v, along), dot(v, up)}; }
+    Vec3d real(const Vec3d& s) const { return out * s.x + along * s.y + up * s.z; }
+};
+
+Vec3d sideways(double turn, double distance) { return {distance * std::cos(turn), distance * std::sin(turn), 0}; }
+constexpr double kGoldenTurn = 2.39996;  // one after the other finds its own direction
+
+int heaviestOf(const std::vector<Mover>& bodies) {
+    return int(std::max_element(bodies.begin(), bodies.end(), [](const Mover& a, const Mover& b) { return a.mass < b.mass; }) - bodies.begin());
+}
+
+// The body and all that circle it, and what circles those.
+std::vector<char> withCompany(const std::vector<Motion>& motions, size_t body) {
+    std::vector<char> along(motions.size(), 0);
+    along[body] = 1;
+    for (size_t round = 0; round < motions.size(); ++round)
+        for (size_t i = 0; i < motions.size(); ++i)
+            if (motions[i].host >= 0 && motions[i].way == Way::Circles && along[size_t(motions[i].host)]) along[i] = 1;
+    return along;
+}
+
+void moveAll(std::vector<Mover>& bodies, const std::vector<char>& which, const Vec3d& by) {
+    for (size_t i = 0; i < bodies.size(); ++i)
+        if (which[i]) bodies[i].pos += by;
+}
+
+// Writes places and speeds back, around the center of mass and at rest as a whole. Returns how far all went with that.
+Vec3d settle(ImpactParams& p, const std::vector<Mover>& bodies) {
+    double mass = 0;
+    Vec3d center, drift;
+    for (const Mover& m : bodies) mass += m.mass, center += m.pos * m.mass, drift += m.vel * m.mass;
+    for (size_t i = 0; i < bodies.size(); ++i) {
+        p.bodies[i].pos = toFloat(bodies[i].pos - center / mass);
+        p.bodies[i].vel = toFloat(bodies[i].vel - drift / mass);
+    }
+    p.bodies = sanitized(p).bodies;  // nothing is faster than light
+    return center / -mass;
+}
+
+// Two balls cannot be in one place, while a black hole may well be inside one. Those that were moved give way to the others
+// as one, and then what is still in the way gives way to what is heavier.
+void makeRoom(std::vector<Mover>& bodies, const std::vector<char>& moved) {
+    for (const bool together : {true, false})
+        for (int round = 0; round < 40; ++round) {
+            bool free = true;
+            for (size_t i = 0; i < bodies.size(); ++i)
+                for (size_t k = 0; k < bodies.size(); ++k) {
+                    const Mover &a = bodies[i], &b = bodies[k];
+                    if (i == k || a.horizon > 0 || b.horizon > 0) continue;
+                    if (together ? !moved[i] || moved[k] : a.mass > b.mass || (a.mass == b.mass && i < k)) continue;
+                    const Vec3d way = a.pos - b.pos;
+                    const double d = length(way), least = 1.02 * kApart * reachOf(a, b);
+                    if (d >= least) continue;
+                    const Vec3d out = (d > 1e-6 ? way / d : sideways(kGoldenTurn * double(i), 1)) * (1.001 * least - d);
+                    if (together) moveAll(bodies, moved, out);
+                    else bodies[i].pos += out;
+                    free = false;
+                }
+            if (free) break;
+        }
+}
+
+// Far enough out to be seen as what it is before anything happens to it.
+double startOf(const Mover& a, const Mover& b) {
+    return std::max((a.horizon > 0 || b.horizon > 0 ? 2.0 : 3.0) * reachOf(a, b), 3.0 * std::max(a.radius, b.radius));
+}
+
+// Around the heaviest, and the heavier the nearer.
+void layOut(std::vector<Mover>& bodies) {
+    std::vector<size_t> order(bodies.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return bodies[a].mass > bodies[b].mass; });
+    double out = 0;
+    for (size_t k = 0; k < order.size(); ++k) {
+        Mover& m = bodies[order[k]];
+        out = k ? std::max(1.35 * out, 1.1 * startOf(bodies[order[0]], m)) : 0;
+        m.pos = sideways(kGoldenTurn * double(k), out);
+    }
+}
+
+}  // namespace
+
+std::vector<Motion> motionsOf(const std::vector<Mover>& bodies) {
+    const Tree t = treeOf(bodies);
+    std::vector<Motion> out(bodies.size());
+    for (const Joint& j : t.joints) {
+        const Group &a = t.groups[j.big], &b = t.groups[j.small];
+        const Vec3d way = b.pos - a.pos;
+        const double d = std::max(length(way), 1e-9);
+        const Between pull(bodies, a, b);
+        Motion& m = out[size_t(b.main)];
+        m.host = a.main;
+        m.share = Frame(way).told(b.vel - a.vel) / pull.circle(d);
+        for (const Way w : {Way::Rests, Way::Circles, Way::Falls, Way::Passes}) {
+            const Vec3d s = pull.share(w, d, m.share.y < 0 ? -1 : 1);
+            if (length(m.share - s) > kSame * std::max(1.0, length(s))) continue;
+            m.way = w;
+            break;
+        }
+    }
+    return out;
+}
+
+void follow(std::vector<Mover>& bodies, const std::vector<Motion>& motions) {
+    if (bodies.empty()) return;
+    const Tree t = treeOf(bodies);
+    std::vector<Vec3d> speed(t.groups.size());  // the last one is all of them, at rest
+    for (auto j = t.joints.rbegin(); j != t.joints.rend(); ++j) {
+        const Group &a = t.groups[j->big], &b = t.groups[j->small];
+        Motion m = motions[size_t(b.main)];
+        if (m.host < 0) {  // it was the heaviest until now, and the one that is has done the same about it
+            m = motions[size_t(heaviestOf(bodies))];
+            m.share.z = -m.share.z;
+        }
+        const Vec3d way = b.pos - a.pos;
+        const double d = std::max(length(way), 1e-9);
+        const Between pull(bodies, a, b);
+        const Vec3d share = m.way == Way::ByHand ? m.share : pull.share(m.way, d, m.share.y < 0 ? -1 : 1);
+        const Vec3d v = Frame(way).real(share) * pull.circle(d);
+        speed[j->big] = speed[j->both] - v * (b.mass / (a.mass + b.mass));
+        speed[j->small] = speed[j->both] + v * (a.mass / (a.mass + b.mass));
+    }
+    for (size_t i = 0; i < bodies.size(); ++i) bodies[i].vel = speed[i];
+}
+
+std::vector<Mover> moversOf(const ImpactParams& p) {
+    const units::Unit unit = p.unit();
+    std::vector<Mover> out;
+    double mass = 0;
+    Vec3d center;
+    for (const PlacedBody& b : p.bodies) {
+        Mover m{toDouble(b.pos), toDouble(b.vel), massOf(b, unit)};
+        if (b.type == BodyType::Hole) m.horizon = horizonOf(m.mass, unit);
+        else m.radius = b.type == BodyType::Star ? starRadius(m.mass) : planetRadius(b.mass) / unit.length;
+        mass += m.mass;
+        center += m.pos * m.mass;
+        out.push_back(m);
+    }
+    for (Mover& m : out) m.pos -= center / mass;
+    return out;
+}
+
+Vec3d putBody(ImpactParams& p, size_t body, const Vec3d& to, const std::vector<Motion>& motions) {
+    std::vector<Mover> bodies = moversOf(p);
+    const std::vector<char> along = withCompany(motions, body);
+    const double far = length(to), most = 0.6 * double(kSceneReach);
+    moveAll(bodies, along, (far > most ? to * (most / far) : to) - bodies[body].pos);
+    makeRoom(bodies, along);
+    follow(bodies, motions);
+    return settle(p, bodies);
+}
+
+void throwBody(ImpactParams& p, size_t body, const Vec3d& share) {
+    std::vector<Mover> bodies = moversOf(p);
+    std::vector<Motion> motions = motionsOf(bodies);
+    if (motions[body].host < 0) return;
+    motions[body].way = Way::ByHand;
+    motions[body].share = share;
+    follow(bodies, motions);
+    settle(p, bodies);
+}
+
+void setWay(ImpactParams& p, size_t body, Way way) {
+    std::vector<Mover> bodies = moversOf(p);
+    std::vector<Motion> motions = motionsOf(bodies);
+    motions[body].way = way;
+    follow(bodies, motions);
+    settle(p, bodies);
+}
+
+Vec3d weighBody(ImpactParams& p, size_t body, float mass) {
+    const std::vector<Mover> old = moversOf(p);
+    const std::vector<Motion> motions = motionsOf(old);
+    p.bodies[body].mass = mass;
+    p.bodies = sanitized(p).bodies;
+    std::vector<Mover> bodies = moversOf(p);
+    for (size_t k = 0; k < bodies.size(); ++k) {
+        if (k == body) continue;
+        const double was = length(old[k].pos - old[body].pos) / reachOf(old[k], old[body]);
+        const Vec3d way = bodies[k].pos - bodies[body].pos;
+        const double d = length(way), least = std::min(was, kOutOfReach) * reachOf(bodies[k], bodies[body]);
+        if (d >= least || d <= 0) continue;
+        const bool heavier = bodies[body].mass >= bodies[k].mass;
+        moveAll(bodies, withCompany(motions, heavier ? k : body), way * ((heavier ? 1 : -1) * (least / d - 1)));
+    }
+    makeRoom(bodies, std::vector<char>(bodies.size(), 0));
+    follow(bodies, motions);
+    return settle(p, bodies);
+}
+
+bool addBody(ImpactParams& p, BodyType type) {
+    const auto many = [&](BodyType t) { return size_t(std::count_if(p.bodies.begin(), p.bodies.end(), [t](const PlacedBody& b) { return b.type == t; })); };
+    if (p.bodies.size() >= kMostBodies || (type == BodyType::Hole && many(type) >= MAX_HOLES)) return false;
+    const bool stars = p.stars();
+    std::vector<Motion> motions = motionsOf(moversOf(p));
+    PlacedBody b{type};
+    if (type == BodyType::Hole) b.mass = stars ? 1e5f : float(318 / units::kSunEarths);  // as heavy as Jupiter
+    if (type == BodyType::Planet && std::any_of(p.bodies.begin(), p.bodies.end(), [](const PlacedBody& o) { return o.type == BodyType::Planet && o.mass == 1; })) b.mass = 0.5f;
+    p.bodies.push_back(b);
+    motions.push_back({0, Way::Falls, {-1, 1, 0}});
+    std::vector<Mover> bodies = moversOf(p);
+    if (stars != p.stars() && bodies.size() > 1) {
+        layOut(bodies);
+        for (Motion& m : motions) m = {0, Way::Circles, {0, 1, 0}};
+    } else if (bodies.size() > 1) {
+        const std::vector<Mover> before(bodies.begin(), bodies.end() - 1);
+        Mover& fresh = bodies.back();
+        const Mover& main = before[size_t(heaviestOf(before))];
+        double start = 0;
+        for (const Mover& o : before) start = std::max(start, startOf(o, fresh));
+        for (int round = 0; round < 60; ++round) {
+            fresh.pos = main.pos + sideways(kGoldenTurn * double(before.size() - 1 + size_t(round)), start * (1 + 0.1 * round));
+            if (std::none_of(before.begin(), before.end(), [&](const Mover& o) { return length(o.pos - fresh.pos) < kOutOfReach * reachOf(o, fresh); })) break;
+        }
+    }
+    follow(bodies, motions);
+    settle(p, bodies);
+    return true;
+}
+
+bool removeBody(ImpactParams& p, size_t body) {
+    ImpactParams left = p;
+    left.bodies.erase(left.bodies.begin() + ptrdiff_t(body));
+    left.bodies = sanitized(left).bodies;
+    if (!left.scene()) return false;
+    std::vector<Motion> motions = motionsOf(moversOf(p));
+    motions.erase(motions.begin() + ptrdiff_t(body));
+    std::vector<Mover> bodies = moversOf(left);
+    if (left.stars() != p.stars()) layOut(bodies);
+    follow(bodies, motions);
+    settle(left, bodies);
+    p = left;
+    return true;
+}
+
+}  // namespace theia

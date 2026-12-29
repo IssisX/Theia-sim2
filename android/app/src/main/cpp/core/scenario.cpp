@@ -74,8 +74,8 @@ BodyState bodyOf(const PlanetProfile& p, float turns, const std::vector<Particle
     return b;
 }
 
-// How long before the bodies of a scene meet it can be told where they go, and how close they may be put to each other.
-constexpr double kForeseen = 60.0, kForeseenStars = 120.0, kApart = 1.05;
+// How long before the bodies of a scene meet it can be told where they go.
+constexpr double kForeseen = 60.0, kForeseenStars = 120.0;
 
 // Matter that comes close to a black hole orbits it so fast that nobody could follow every turn, so it is swallowed from
 // there on: where a turn takes 2 pi times this long, or in any case at three horizons, inside of which no orbit lasts.
@@ -97,16 +97,26 @@ std::vector<const BodyState*> Staging::solid() const {
     if (bodies.empty()) return {&target, &impactor};
     std::vector<const BodyState*> out;
     for (const BodyState& b : bodies)
-        if (b.type != BodyType::Hole) out.push_back(&b);
+        if (b.solid()) out.push_back(&b);
     return out;
 }
+
+std::vector<const BodyState*> Staging::points() const {
+    std::vector<const BodyState*> out;
+    for (const BodyState& b : bodies)
+        if (!b.solid()) out.push_back(&b);
+    return out;
+}
+
+double massOf(const PlacedBody& b, const units::Unit& unit) { return double(b.mass) * (b.type == BodyType::Planet ? 1.0 : units::kSunEarths) / unit.mass(); }
+double planetRadius(double earths) { return 1.033 * std::pow(earths, 0.27); }
+double horizonOf(double mass, const units::Unit& unit) { return 2.0 * mass / (unit.light() * unit.light()); }
 
 ImpactParams sanitized(ImpactParams p) {
     auto fix = [](float v, float lo, float hi, float def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
     const bool stars = p.stars();
     uint32_t holes = 0;
-    // A planet weighs less than a particle of a star.
-    std::erase_if(p.bodies, [&](const PlacedBody& b) { return (stars && b.type == BodyType::Planet) || (b.type == BodyType::Hole && ++holes > MAX_HOLES); });
+    std::erase_if(p.bodies, [&](const PlacedBody& b) { return b.type == BodyType::Hole && ++holes > MAX_HOLES; });
     if (p.bodies.size() > kMostBodies) p.bodies.resize(kMostBodies);
     // Alone, black holes have nothing that could be seen.
     if (std::all_of(p.bodies.begin(), p.bodies.end(), [](const PlacedBody& b) { return b.type == BodyType::Hole; })) p.bodies.clear();
@@ -116,7 +126,8 @@ ImpactParams sanitized(ImpactParams p) {
                                             : fix(b.mass, kLightestHole, stars ? kHeaviestHole : kHeaviestNearPlanets, 1.0f);
         b.coreFraction = fix(b.coreFraction, kMinCoreFraction, kMaxCoreFraction, 0.30f);
         for (float* v : {&b.pos.x, &b.pos.y, &b.pos.z}) *v = fix(*v, -kSceneReach, kSceneReach, 0.0f);
-        for (float* v : {&b.vel.x, &b.vel.y, &b.vel.z}) *v = fix(*v, -300.0f, 300.0f, 0.0f);
+        const float light = float(p.unit().light());
+        for (float* v : {&b.vel.x, &b.vel.y, &b.vel.z}) *v = fix(*v, -light, light, 0.0f);
     }
     p.angleDeg = fix(p.angleDeg, kMinAngle, kMaxAngle, 45.0f);
     p.velocity = fix(p.velocity, kMinVelocity, kMaxVelocity, 1.05f);
@@ -204,13 +215,14 @@ const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
 const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
     const units::Unit unit = p.unit();
     const bool stars = p.stars();
-    const auto massOf = [&](const PlacedBody& b) { return double(b.mass) * (b.type == BodyType::Planet ? 1.0 : units::kSunEarths) / unit.mass(); };
     Staging& s = staging_;
     s = {};
     s.params = p;
+    // Beside a star a planet weighs less than a particle does.
+    const auto solid = [&](const PlacedBody& b) { return b.type == (stars ? BodyType::Star : BodyType::Planet); };
     size_t solids = 0;
     for (const PlacedBody& b : p.bodies)
-        if (b.type != BodyType::Hole) s.mass += massOf(b), ++solids;
+        if (solid(b)) s.mass += massOf(b, unit), ++solids;
 
     // Every particle weighs the same, so each body gets its share of them.
     const double particleMass = s.mass / p.particleCount;
@@ -223,14 +235,23 @@ const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
     uint32_t given = 0;
     size_t k = 0;
     for (const PlacedBody& b : p.bodies) {
-        const double mass = massOf(b);
+        const double mass = massOf(b, unit);
         if (b.type == BodyType::Hole) {
             BodyState hole;
             hole.type = b.type;
             hole.mass = mass;
-            hole.radius = 2.0 * mass / (unit.light() * unit.light());
+            hole.radius = horizonOf(mass, unit);
             hole.reach = reachOf(hole, stars);
             s.bodies.push_back(hole);
+            continue;
+        }
+        if (!solid(b)) {
+            BodyState planet;
+            planet.mass = mass;
+            planet.radius = planetRadius(b.mass) / unit.length;
+            planet.reach = 2 * planet.radius;
+            planet.point = true;
+            s.bodies.push_back(planet);
             continue;
         }
         Part& part = parts_[k];
@@ -311,9 +332,9 @@ const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
     }
     s.angularMomentum = length(spin);
 
-    const std::vector<const BodyState*> solid = s.solid();
-    s.target = *solid[0];
-    if (solids > 1) s.impactor = *solid[1];
+    const std::vector<const BodyState*> made = s.solid();
+    s.target = *made[0];
+    if (solids > 1) s.impactor = *made[1];
     s.forecast = forecast(movers, stars ? kForeseenStars : kForeseen, 240);
     const Meeting& m = s.forecast.first;
     if (m.a < 0) return s;
