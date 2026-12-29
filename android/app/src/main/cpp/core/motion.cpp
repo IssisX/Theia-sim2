@@ -23,47 +23,105 @@ struct Group {
     int main = -1;  // its heaviest body
 };
 
-// Two of them that go by each other, and what they are together. `big` is the one with the heavier main.
-struct Joint { size_t big, small, both; };
+// Two of them that go by each other, and what they are together. `big` is the one with the heavier main. `by`: the body of
+// either side whose motion tells how they do it.
+struct Joint { size_t big, small, both; int by; };
+
+bool has(const Group& g, int body) { return std::find(g.members.begin(), g.members.end(), body) != g.members.end(); }
 
 struct Tree {
     std::vector<Group> groups;  // the bodies first
     std::vector<Joint> joints;  // from the inside out
-};
+    std::vector<size_t> open;   // groups that go by none yet
 
-Tree treeOf(const std::vector<Mover>& bodies) {
-    Tree t;
-    std::vector<size_t> open;
-    for (size_t i = 0; i < bodies.size(); ++i) {
-        t.groups.push_back({{int(i)}, bodies[i].mass, bodies[i].pos, bodies[i].vel, int(i)});
-        open.push_back(i);
+    explicit Tree(const std::vector<Mover>& of) : bodies(of) {
+        for (size_t i = 0; i < of.size(); ++i) {
+            groups.push_back({{int(i)}, of[i].mass, of[i].pos, of[i].vel, int(i)});
+            open.push_back(i);
+        }
     }
-    while (open.size() > 1) {
-        // Those that pull on each other hardest against all that would pull them apart, which goes by the cube of the distance.
-        double most = -1;
-        size_t x = 0, y = 1;
-        for (size_t i = 0; i < open.size(); ++i)
-            for (size_t k = i + 1; k < open.size(); ++k) {
-                const Group &a = t.groups[open[i]], &b = t.groups[open[k]];
-                const double d = std::max(length(a.pos - b.pos), 1e-9), hold = (a.mass + b.mass) / (d * d * d);
-                if (hold > most) most = hold, x = i, y = k;
-            }
-        Joint j{open[x], open[y], t.groups.size()};
-        const int a = t.groups[j.big].main, b = t.groups[j.small].main;
-        const double ma = bodies[size_t(a)].mass, mb = bodies[size_t(b)].mass;
-        if (mb > ma || (mb == ma && b < a)) std::swap(j.big, j.small);
-        Group both = t.groups[j.big];
-        const Group& small = t.groups[j.small];
+    size_t with(int body) const {
+        return *std::find_if(open.begin(), open.end(), [&](size_t g) { return has(groups[g], body); });
+    }
+    bool heavier(size_t a, size_t b) const {
+        const int i = groups[a].main, k = groups[b].main;
+        return bodies[size_t(i)].mass > bodies[size_t(k)].mass || (bodies[size_t(i)].mass == bodies[size_t(k)].mass && i < k);
+    }
+    // How hard they pull on each other against all that would pull them apart, which goes by the cube of the distance.
+    double hold(size_t a, size_t b) const {
+        const double d = std::max(length(groups[a].pos - groups[b].pos), 1e-9);
+        return (groups[a].mass + groups[b].mass) / (d * d * d);
+    }
+    void join(size_t a, size_t b, int by = -1) {
+        Joint j{a, b, groups.size(), by};
+        if (heavier(b, a)) std::swap(j.big, j.small);
+        Group both = groups[j.big];
+        const Group& small = groups[j.small];
         const double share = small.mass / (both.mass + small.mass);
         both.members.insert(both.members.end(), small.members.begin(), small.members.end());
         both.mass += small.mass;
         both.pos = lerp(both.pos, small.pos, share);
         both.vel = lerp(both.vel, small.vel, share);
-        t.groups.push_back(std::move(both));
-        t.joints.push_back(j);
-        open[x] = j.both;
-        open.erase(open.begin() + ptrdiff_t(y));
+        if (by < 0) j.by = small.main;
+        groups.push_back(std::move(both));
+        joints.push_back(j);
+        std::replace(open.begin(), open.end(), a, j.both);
+        open.erase(std::find(open.begin(), open.end(), b));
     }
+
+private:
+    const std::vector<Mover>& bodies;
+};
+
+// Those that hold each other hardest go by each other first. Two balls that fly at each other count as holding as hard as others
+// would have to pull to make them miss.
+Tree treeOf(const std::vector<Mover>& bodies) {
+    Tree t(bodies);
+    while (t.open.size() > 1) {
+        double most = -1;
+        size_t x = 0, y = 0;
+        for (size_t i = 0; i < t.open.size(); ++i)
+            for (size_t k = i + 1; k < t.open.size(); ++k) {
+                const Group &a = t.groups[t.open[i]], &b = t.groups[t.open[k]];
+                const Vec3d way = b.pos - a.pos, v = b.vel - a.vel;
+                const double wide = bodies[size_t(a.main)].radius + bodies[size_t(b.main)].radius, left = -dot(way, v) / std::max(dot(v, v), 1e-30);
+                double hold = t.hold(t.open[i], t.open[k]);
+                if (left > 0 && length(way + v * left) < wide) hold = std::max(hold, 2 * wide / (length(way) * left * left));
+                if (hold > most) most = hold, x = t.open[i], y = t.open[k];
+            }
+        t.join(x, y);
+    }
+    return t;
+}
+
+// After an edit: who goes by whom stays as `motions` tell. Or else a black hole that is brought near two stars would have one of
+// them go by itself, as many times faster than a circle as it was about the other star. Only what was moved goes by who holds
+// it hardest where it is now, with all that goes by it, or by all others as one where none of those is heavier.
+Tree treeOf(const std::vector<Mover>& bodies, const std::vector<Motion>& motions, int moved = -1) {
+    Tree t(bodies);
+    bool looks = moved >= 0 && motions[size_t(moved)].host >= 0;
+    const auto along = [&](int i) {
+        while (i >= 0 && i != moved) i = motions[size_t(i)].host;
+        return i >= 0;
+    };
+    std::vector<int> order;
+    for (int i = 0; i < int(bodies.size()); ++i)
+        if (motions[size_t(i)].host >= 0 && !(looks && i == moved)) order.push_back(i);
+    std::sort(order.begin(), order.end(), [&](int a, int b) {
+        return looks && along(a) != along(b) ? along(a) : motions[size_t(a)].order < motions[size_t(b)].order;
+    });
+    for (const int i : order) {
+        if (looks && !along(i)) {
+            const size_t it = t.with(moved);
+            size_t by = it;
+            double most = t.hold(t.with(i), t.with(motions[size_t(i)].host));
+            for (const size_t g : t.open)
+                if (g != it && t.heavier(g, it) && t.hold(g, it) > most) most = t.hold(g, it), by = g;
+            if (by != it) t.join(by, it, moved), looks = false;
+        }
+        t.join(t.with(motions[size_t(i)].host), t.with(i), i);
+    }
+    if (looks && t.open.size() > 1) t.join(t.open[0], t.open[1], moved);
     return t;
 }
 
@@ -217,6 +275,31 @@ void layOut(std::vector<Mover>& bodies) {
     }
 }
 
+// Gives them the speeds with which each does what it did, wherever they are now, and rest as a whole. `thrown`: whose share is new.
+void follow(std::vector<Mover>& bodies, const Tree& t, const std::vector<Motion>& motions, int thrown = -1) {
+    for (Mover& m : bodies) m.vel = {};  // as seen from the middle of the group that each is in so far
+    for (const Joint& j : t.joints) {
+        const Group &a = t.groups[j.big], &b = t.groups[j.small];
+        const Course c = courseOf(bodies, a, b);
+        const bool turned = has(a, j.by);  // it goes by the other one, but has become the heavier one of the two
+        const Motion& m = motions[size_t(j.by)];
+        const double turn = m.share.y < 0 ? -1 : 1;
+        Vec3d v;  // of the small one as seen from the big one
+        if (m.way != Way::ByHand) {
+            v = c.real(Between(bodies, a, b).share(m.way, c.distance, turn)) * c.circle;
+        } else if (j.by != thrown && has(turned ? b : a, m.host)) {
+            // Whatever else there is, by hand stays as it is about that body, and only as many times faster as a circle there is.
+            const Mover &body = bodies[size_t(j.by)], &host = bodies[size_t(m.host)];
+            const Course alone = courseOf(bodies, t.groups[size_t(m.host)], t.groups[size_t(j.by)]);
+            v = (alone.real(m.alone) * alone.circle - body.vel + host.vel) * (turned ? -1.0 : 1.0);
+        } else {
+            v = c.real({m.share.x, m.share.y, turned ? -m.share.z : m.share.z}) * (m.circle > 0 ? std::min(c.circle, m.circle) : c.circle);
+        }
+        for (const int i : a.members) bodies[size_t(i)].vel -= v * (b.mass / (a.mass + b.mass));
+        for (const int i : b.members) bodies[size_t(i)].vel += v * (a.mass / (a.mass + b.mass));
+    }
+}
+
 }  // namespace
 
 std::vector<Motion> motionsOf(const std::vector<Mover>& bodies) {
@@ -229,6 +312,10 @@ std::vector<Motion> motionsOf(const std::vector<Mover>& bodies) {
         Motion& m = out[size_t(b.main)];
         m.host = a.main;
         m.share = c.told(b.vel - a.vel) / c.circle;
+        const Course alone = courseOf(bodies, t.groups[size_t(a.main)], t.groups[size_t(b.main)]);
+        m.alone = alone.told(bodies[size_t(b.main)].vel - bodies[size_t(a.main)].vel) / alone.circle;
+        m.circle = c.circle;
+        m.order = int(j.both);
         for (const Way w : {Way::Rests, Way::Circles, Way::Falls, Way::Passes}) {
             const Vec3d s = pull.share(w, c.distance, m.share.y < 0 ? -1 : 1);
             if (length(m.share - s) > kSame * std::max(1.0, length(s))) continue;
@@ -244,26 +331,6 @@ Course courseOf(const std::vector<Mover>& bodies, size_t body) {
     for (const Joint& j : t.joints)
         if (t.groups[j.small].main == int(body)) return courseOf(bodies, t.groups[j.big], t.groups[j.small]);
     return {};
-}
-
-void follow(std::vector<Mover>& bodies, const std::vector<Motion>& motions) {
-    if (bodies.empty()) return;
-    const Tree t = treeOf(bodies);
-    std::vector<Vec3d> speed(t.groups.size());  // the last one is all of them, at rest
-    for (auto j = t.joints.rbegin(); j != t.joints.rend(); ++j) {
-        const Group &a = t.groups[j->big], &b = t.groups[j->small];
-        Motion m = motions[size_t(b.main)];
-        if (m.host < 0) {  // it was the heaviest until now, and the one that is has done the same about it
-            m = motions[size_t(heaviestOf(bodies))];
-            m.share.z = -m.share.z;
-        }
-        const Course c = courseOf(bodies, a, b);
-        const Vec3d share = m.way == Way::ByHand ? m.share : Between(bodies, a, b).share(m.way, c.distance, m.share.y < 0 ? -1 : 1);
-        const Vec3d v = c.real(share) * c.circle;
-        speed[j->big] = speed[j->both] - v * (b.mass / (a.mass + b.mass));
-        speed[j->small] = speed[j->both] + v * (a.mass / (a.mass + b.mass));
-    }
-    for (size_t i = 0; i < bodies.size(); ++i) bodies[i].vel = speed[i];
 }
 
 std::vector<Mover> moversOf(const ImpactParams& p) {
@@ -290,7 +357,7 @@ Vec3d putBody(ImpactParams& p, size_t body, const Vec3d& to, const std::vector<M
     const double far = length(to), most = 0.6 * double(kSceneReach);
     moveAll(bodies, along, (far > most ? to * (most / far) : to) - bodies[body].pos);
     makeRoom(bodies, along);
-    follow(bodies, motions);
+    follow(bodies, treeOf(bodies, motions, int(body)), motions);
     return settle(p, bodies);
 }
 
@@ -300,7 +367,7 @@ void throwBody(ImpactParams& p, size_t body, const Vec3d& share) {
     if (motions[body].host < 0) return;
     motions[body].way = Way::ByHand;
     motions[body].share = share;
-    follow(bodies, motions);
+    follow(bodies, treeOf(bodies, motions), motions, int(body));
     settle(p, bodies);
 }
 
@@ -308,7 +375,7 @@ void setWay(ImpactParams& p, size_t body, Way way) {
     std::vector<Mover> bodies = moversOf(p);
     std::vector<Motion> motions = motionsOf(bodies);
     motions[body].way = way;
-    follow(bodies, motions);
+    follow(bodies, treeOf(bodies, motions), motions);
     settle(p, bodies);
 }
 
@@ -318,17 +385,25 @@ Vec3d weighBody(ImpactParams& p, size_t body, float mass) {
     p.bodies[body].mass = mass;
     p.bodies = sanitized(p).bodies;
     std::vector<Mover> bodies = moversOf(p);
-    for (size_t k = 0; k < bodies.size(); ++k) {
-        if (k == body) continue;
-        const double was = length(old[k].pos - old[body].pos) / reachOf(old[k], old[body]);
-        const Vec3d way = bodies[k].pos - bodies[body].pos;
-        const double d = length(way), least = std::min(was, kOutOfReach) * reachOf(bodies[k], bodies[body]);
-        if (d >= least || d <= 0) continue;
-        const bool heavier = bodies[body].mass >= bodies[k].mass;
-        moveAll(bodies, withCompany(motions, heavier ? k : body), way * ((heavier ? 1 : -1) * (least / d - 1)));
+    const Tree t = treeOf(bodies, motions);
+    for (const Joint& j : t.joints) {
+        const Group &a = t.groups[j.big], &b = t.groups[j.small];
+        const bool heavier = has(a, int(body));
+        if (!heavier && !has(b, int(body))) continue;
+        // What goes by each other gives way as one.
+        const Vec3d at = bodies[body].pos, out = normalize(bodies[size_t((heavier ? b : a).main)].pos - at);
+        double far = 0;
+        for (const int k : (heavier ? b : a).members) {
+            const double was = length(old[size_t(k)].pos - old[body].pos) / reachOf(old[size_t(k)], old[body]);
+            const double least = std::min(was, kOutOfReach) * reachOf(bodies[size_t(k)], bodies[body]);
+            const Vec3d way = bodies[size_t(k)].pos - at;
+            const double ahead = dot(way, out), lacks = least * least - dot(way, way);
+            if (lacks > 0) far = std::max(far, std::sqrt(ahead * ahead + lacks) - ahead);
+        }
+        for (const int k : b.members) bodies[size_t(k)].pos += out * (heavier ? far : -far);
     }
     makeRoom(bodies, std::vector<char>(bodies.size(), 0));
-    follow(bodies, motions);
+    follow(bodies, treeOf(bodies, motions), motions);
     return settle(p, bodies);
 }
 
@@ -343,21 +418,24 @@ bool addBody(ImpactParams& p, BodyType type) {
     p.bodies.push_back(b);
     motions.push_back({0, Way::Falls, {-1, 1, 0}});
     std::vector<Mover> bodies = moversOf(p);
-    if (stars != p.stars() && bodies.size() > 1) {
+    if (stars != p.stars()) {
         layOut(bodies);
-        for (Motion& m : motions) m = {0, Way::Circles, {0, 1, 0}};
-    } else if (bodies.size() > 1) {
-        const std::vector<Mover> before(bodies.begin(), bodies.end() - 1);
+        follow(bodies, treeOf(bodies), std::vector<Motion>(bodies.size(), {0, Way::Circles, {0, 1, 0}}));
+        settle(p, bodies);
+        return true;
+    }
+    if (bodies.size() > 1) {
+        const std::vector<Mover> others(bodies.begin(), bodies.end() - 1);
         Mover& fresh = bodies.back();
-        const Mover& main = before[size_t(heaviestOf(before))];
+        const Mover& main = others[size_t(heaviestOf(others))];
         double start = 0;
-        for (const Mover& o : before) start = std::max(start, startOf(o, fresh));
+        for (const Mover& o : others) start = std::max(start, startOf(o, fresh));
         for (int round = 0; round < 60; ++round) {
-            fresh.pos = main.pos + sideways(kGoldenTurn * double(before.size() - 1 + size_t(round)), start * (1 + 0.1 * round));
-            if (std::none_of(before.begin(), before.end(), [&](const Mover& o) { return length(o.pos - fresh.pos) < kOutOfReach * reachOf(o, fresh); })) break;
+            fresh.pos = main.pos + sideways(kGoldenTurn * double(others.size() - 1 + size_t(round)), start * (1 + 0.1 * round));
+            if (std::none_of(others.begin(), others.end(), [&](const Mover& o) { return length(o.pos - fresh.pos) < kOutOfReach * reachOf(o, fresh); })) break;
         }
     }
-    follow(bodies, motions);
+    follow(bodies, treeOf(bodies, motions, int(bodies.size()) - 1), motions);
     settle(p, bodies);
     return true;
 }
@@ -368,10 +446,17 @@ bool removeBody(ImpactParams& p, size_t body) {
     left.bodies = sanitized(left).bodies;
     if (!left.scene()) return false;
     std::vector<Motion> motions = motionsOf(moversOf(p));
+    const bool lonely = std::any_of(motions.begin(), motions.end(), [&](const Motion& m) { return m.host == int(body); });
     motions.erase(motions.begin() + ptrdiff_t(body));
+    for (Motion& m : motions) m.host = m.host == int(body) ? -1 : m.host - (m.host > int(body));
     std::vector<Mover> bodies = moversOf(left);
-    if (left.stars() != p.stars()) layOut(bodies);
-    follow(bodies, motions);
+    const bool anew = left.stars() != p.stars();
+    if (anew) {
+        layOut(bodies);
+        for (Mover& m : bodies) m.vel = {};
+        for (Motion& m : motions) m.host = -1, m.circle = 0;
+    }
+    follow(bodies, anew || lonely ? treeOf(bodies) : treeOf(bodies, motions), motions);
     settle(left, bodies);
     p = left;
     return true;

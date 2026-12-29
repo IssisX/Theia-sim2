@@ -185,7 +185,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   of eight ready-made scenes, from two giant holes that merge between three stars to six worlds that fall together, or from
   your own. "Planet", "Star" and "Black hole" put another body in. A tap on a body, in the picture or in the list, opens how
   heavy it is and what it does about the one it goes by: falls in, circles, flies past, let go. It keeps doing that, however
-  you drag it or change what it goes by, and whatever circles it comes along. Its arrow throws it. Dashed lines show the ways
+  you drag it or change what it goes by, and whatever circles it comes along. What the others do about each other stays as it
+  is, whatever is added, dragged or made heavier: two stars that are about to crash still crash when a black hole is put beside
+  them. Its arrow throws it. Dashed lines show the ways
   until the first two meet, at which speed that is, and the ring in which a hole tears. Who only circles is shown once around. Of two that meet far later the last time around is shown too.
   Bodies cannot be put into each other.
   Every planet wears a surface with mountains and cracks, air and, once it is hit, a sea of lava of its own. Each shows another
@@ -266,7 +268,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 255 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 256 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -344,7 +346,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Earth past a hole as heavy as Jupiter, with the simple and with real rock, 4,096 particles | 36 and 35 % still hold together after 45 minutes, 28 and 26 % leave; energy drift 0.01 % |
 | Two Earths that crash into each other right before such a hole and fall in, 4,096 particles | energy off by 0.3 %, before it was 2.7 % |
 | An Earth that falls into such a hole from one side, 4,000 particles | the hole goes on with the planet's momentum, 0.0004 % of it is missing; before 0.6 % |
-| A star thrown at a hole of 1,000 Suns at more than half the speed of light, 4,096 particles | 94 % of it is swallowed, energy off by 0.005 %; before, it flew through the hole, and energy was off by 4 % |
+| A star thrown at a hole of 1,000 Suns at more than half the speed of light, 4,096 particles | 94 % of it is swallowed, energy off by 0.005 %; before, it flew through the hole, and energy was off by 4 %. A hole that is lost in the width of one particle still goes right through |
+| 25,248 random edits of the 17 ready-made scenes: add, remove, weigh, drag | of the arrows that have nothing to do with an edit, 0.9 % change, all where something so heavy pushes others apart, at most twofold; before, 27 % did, up to 1,266 times |
 | 48 random scenes of the Sandbox, 3,000 particles, 1 to 9 simulated hours | energy off by 0.6 % at most, 0.1 % on average |
 | A scene that goes on from a branch or out of a file, against the run that never stopped | 35 moments, at most 0.0007 radii of the Sun apart |
 | The ready-made scenes with 10,000 particles, one run each | what stands under their names |
