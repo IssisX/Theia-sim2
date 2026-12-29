@@ -76,9 +76,9 @@ void main() {
             listHead[i] = uvec2(0u, floatBitsToUint(serves));
             return;
         }
-        serves *= cfg.listReach;
         grow = 2.0 * cfg.listReach;
-        ri = 2.0 * serves;
+        ri = grow * serves;
+        serves *= cfg.listReach / SPARE;
         looks = leafKnows();
     }
     xi = pos[i].xyz;

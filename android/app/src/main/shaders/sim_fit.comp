@@ -71,5 +71,5 @@ void main() {
     reachOut();
     lookAround();
     // Half as far at most, the rest is for the next cycle.
-    listHead[i] = uvec2(sure + within > ROOM ? 0u : floatBitsToUint(grow), floatBitsToUint(comers > ROOM ? cfg.listReach * h : 0.5 * ri / SPARE));
+    listHead[i] = uvec2(sure + within > ROOM ? 0u : floatBitsToUint(grow), floatBitsToUint((comers > ROOM ? cfg.listReach * h : 0.5 * ri) / SPARE));
 }

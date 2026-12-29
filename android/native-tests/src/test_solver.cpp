@@ -1,6 +1,7 @@
 // The GPU solver against brute force, conservation through a giant impact, and determinism.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <random>
 
 #include "core/materials.h"
@@ -598,7 +599,7 @@ TEST("solver/the lists have room for the largest particle count") {
 
 // Matter that is torn apart is crowded in places, so lists run over there, and what is far off reaches across half of the scene, so
 // whole groups have too many leaves near by. All of these once searched the tree one by one, which took longer than all else.
-TEST("solver/also in scattered matter every list holds whoever is near, and next to nobody searches alone") {
+TEST("solver/also in scattered matter every list holds whoever may come near, and next to nobody searches alone") {
     constexpr uint32_t n = 24000;
     constexpr double kCloud = 40;  // so many times as wide as the ball in its middle, which is as heavy
     SimSettings settings;
@@ -636,9 +637,9 @@ TEST("solver/also in scattered matter every list holds whoever is near, and next
 
     const auto heads = test::download<test::Meta>(*sim.arrays().listHead, n);  // entries, and what the list serves
     const auto list = test::download<uint32_t>(*sim.arrays().list, size_t(n + 63) / 64 * 64 * LIST_ROWS * 4);
-    const auto pos = test::download<Vec4f>(*sim.arrays().pos, n), pred = test::download<Vec4f>(*sim.arrays().pred, n);
-    double push = 0, lost = 0, worst = 0;
-    uint32_t wrong = 0;
+    const auto pos = test::download<Vec4f>(*sim.arrays().pos, n);
+    auto reach = [&](uint32_t k) { return 2.0 * std::bit_cast<float>(heads[k].bits); };  // the furthest its kernel gets before the next lists
+    uint32_t pairs = 0, missing = 0, wrong = 0;
     for (uint32_t i = 0; i < n; ++i) {
         const uint32_t entries = heads[i].id;
         if (entries > 4 * LIST_ROWS) {
@@ -650,28 +651,20 @@ TEST("solver/also in scattered matter every list holds whoever is near, and next
         for (uint32_t e = 0; e < entries; ++e) own.push_back(list[4 * ((size_t(i >> 6) * LIST_ROWS + (e >> 2)) * 64 + (i & 63u)) + (e & 3u)]);
         std::sort(own.begin(), own.end());
         wrong += std::adjacent_find(own.begin(), own.end()) != own.end() || (entries && own.back() >= n);
-        double all = 0, missed = 0;
         for (uint32_t j = 0; j < n; ++j) {
             const double r = length(Vec3d{pos[i].x, pos[i].y, pos[i].z} - Vec3d{pos[j].x, pos[j].y, pos[j].z});
-            if (r >= 2 * std::max(pred[i].w, pred[j].w)) continue;
-            double pair = 0;  // the slopes of both kernels
-            for (double h : {double(pred[i].w), double(pred[j].w)}) pair += r * std::pow(std::max(1 - 0.5 * r / h, 0.0), 3) / std::pow(h, 5);
-            all += pair;
-            if (!std::binary_search(own.begin(), own.end(), j)) missed += pair;
+            if (r >= std::max(reach(i), reach(j))) continue;
+            ++pairs;
+            missing += !std::binary_search(own.begin(), own.end(), j);
         }
-        push += all;
-        lost += missed;
-        worst = std::max(worst, missed / all);
     }
     std::printf("    of %u groups %u are near too many leaves, of %u leaves %u, of %u particles %u search alone; "
-                "lists lack %.1e of all push, of one particle's %.1e at most\n",
-                groups, lostGroups, leaves, lostLeaves, n, alone, lost / push, worst);
+                "of %u pairs lists lack %u\n", groups, lostGroups, leaves, lostLeaves, n, alone, pairs, missing);
     CHECK(lostGroups > groups / 20);  // else this would show nothing
     CHECK_LT(lostLeaves, leaves / 20);
     CHECK_LT(alone, n / 200);
     CHECK_LT(wrong, 1);
-    CHECK_LT(lost / push, 1e-7);
-    CHECK_LT(worst, 1e-3);
+    CHECK_LT(missing, 1);
     CHECK_VALIDATION();
 }
 

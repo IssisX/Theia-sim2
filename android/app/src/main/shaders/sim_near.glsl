@@ -5,7 +5,10 @@
 #include "sim_pack.glsl"
 
 const uint ROOM = 4u * LIST_ROWS;
-const float SPARE = 1.05;  // a list from the queue reaches so much further than the longest kernel it serves, for what moves within a cycle
+// How much further a list reaches at least than the kernels it is made for, its own and those of others, for what moves until
+// the next one is made. Until then none may grow by more than cfg.listReach / SPARE. So also a neighbor that has given up its
+// margin for want of room knows whoever may reach it: the push between two is never felt by one of them alone.
+const float SPARE = 1.05;
 
 uint i;
 vec3 xi;
