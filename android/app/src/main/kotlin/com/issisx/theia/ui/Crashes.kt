@@ -90,10 +90,10 @@ internal fun Crashes(screen: Screen) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(if (picked != null) "In tests" else "My own", size = 11.sp, color = Ink.amber, maxLines = 1, shadow = true)
-            Txt(picked?.outcome(params.realRock) ?: ownText(params), size = 11.sp, color = Ink.text, maxLines = 1, shadow = true)
+            Txt(picked?.outcome(params.realRock) ?: ownText(params), size = 11.sp, color = Ink.text, shadow = true)
         }
         if (picked != null) {
-            Txt("There after about ${if (picked.hour == 1) "an hour" else "${picked.hour} hours"} on the clock", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+            Txt("There after about ${if (picked.hour == 1) "an hour" else "${picked.hour} hours"} on the clock", size = 11.sp, color = Ink.soft, shadow = true)
         }
     }
 }

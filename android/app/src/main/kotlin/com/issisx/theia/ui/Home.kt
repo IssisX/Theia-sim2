@@ -39,7 +39,6 @@ import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.kind
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
@@ -201,9 +200,8 @@ private fun Clock(screen: Screen, scrub: Scrub, control: (@Composable (Modifier)
     val shown = scrub.hours ?: t.hours
     val replay = t.mode == RunMode.REPLAY
     val event = state.bookmarks.firstOrNull { abs(it.hours - shown) < 1.0 / 120 }
-    val time = formatHours(shown)
     Big(
-        screen, if (replay) "Replay, hours" else "Hours", time, First * min(1f, 5f / time.length),  // days fit as well
+        screen, if (replay) "Replay, hours" else "Hours", formatHours(shown), First,
         color = if (replay || scrub.hours != null) Ink.amber else Ink.text,
         note = when {
             scrub.factor < 1f -> "fine ${paceText(scrub.factor)}"
@@ -226,7 +224,7 @@ private fun Pace(screen: Screen) {
     val t = screen.state.telemetry
     val memory = screen.memory
     if (t.mode == RunMode.REPLAY) {
-        Big(screen, "Replay speed", paceText(memory.replayDirection * memory.replaySpeed), Third) { ReplaySpeeds(screen, it) }
+        Big(screen, "Replay speed", paceText(memory.replayDirection * memory.replaySpeed), Third, least = 96.dp.forWords) { ReplaySpeeds(screen, it) }
         return
     }
     val reached = if (t.mode == RunMode.RUNNING) reachedPace(t.rate, t.speed) else null

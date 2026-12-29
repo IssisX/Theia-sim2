@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -146,7 +147,7 @@ private fun RunRow(run: Experiment, picked: Boolean, screen: Screen) {
     val pressed by interaction.collectIsPressedAsState()
     Row(
         Modifier
-            .height(RunHeight)
+            .heightIn(min = RunHeight)
             .clip(Corner)
             .background(Ink.field(pressed))
             .semantics {
@@ -158,9 +159,9 @@ private fun RunRow(run: Experiment, picked: Boolean, screen: Screen) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Txt(run.name, size = 14.sp, color = if (picked) Ink.amber else Ink.text, weight = FontWeight.SemiBold, maxLines = 1, shadow = true)
-            Txt("${savedAt(run.savedAtMillis)}, ${sizeText(run)}", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+            Txt(run.name, size = 14.sp, color = if (picked) Ink.amber else Ink.text, weight = FontWeight.SemiBold, shadow = true)
+            Txt("${savedAt(run.savedAtMillis)}, ${sizeText(run)}", size = 11.sp, color = Ink.soft, shadow = true)
         }
         // The line under the name says what there is to load.
         LoadButton("Load", run, screen, Modifier.width(LoadWidth.forWords))
@@ -242,17 +243,19 @@ internal fun CompareScreen(
                 Txt("Compare runs", Modifier.weight(1f), size = 17.sp, weight = FontWeight.SemiBold)
                 IconButton(Glyph.CLOSE, "Close comparison", { screen.memory.comparing = false })
             }
+            val runs = listOf("A" to a, "B" to b)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Spacer(Modifier.weight(1f))
-                for ((tag, run) in listOf("A" to a, "B" to b)) {
+                for ((tag, run) in runs) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Txt("Run $tag", size = 11.sp, color = Ink.soft)
-                        Box(Modifier.height(36.dp)) {
-                            Txt(run.name, size = 13.sp, weight = FontWeight.SemiBold, maxLines = 2)
-                        }
-                        LoadButton("Load $tag", run, screen, Modifier.fillMaxWidth())
+                        Txt(run.name, size = 13.sp, weight = FontWeight.SemiBold)
                     }
                 }
+            }
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.weight(1f))
+                for ((tag, run) in runs) LoadButton("Load $tag", run, screen, Modifier.weight(1f))
             }
             Scrolling(rememberScrollState(), Modifier.padding(top = 8.dp, bottom = 12.dp), gap = 0.dp) {
                 Section("Inputs", inputRows(a, b))
@@ -293,7 +296,6 @@ private fun Value(text: String, row: CompareRow, bar: Float?, bad: Boolean, modi
             size = 13.sp,
             weight = if (row.differs) FontWeight.SemiBold else FontWeight.Normal,
             color = if (bad) Ink.red else if (row.differs) Ink.text else Ink.faint,
-            maxLines = 1,
         )
         if (bar != null) {
             Canvas(Modifier.fillMaxWidth().height(4.dp)) {
