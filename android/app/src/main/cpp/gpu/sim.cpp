@@ -345,6 +345,7 @@ void GpuSim::resetState(VkCommandBuffer cmd, const gpu::SimState& from, double n
     s.dissipatedLo = from.dissipatedLo;
     s.approachEnd = from.approachEnd;
     s.approachStep = from.approachStep;
+    s.approachAt = from.approachAt;
     s.engines = from.engines;
     s.living = from.living;
     std::copy(std::begin(from.hole), std::end(from.hole), std::begin(s.hole));
