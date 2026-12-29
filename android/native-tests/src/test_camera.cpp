@@ -485,6 +485,112 @@ TEST("camera/the texts of a scene cover no star, no line and not each other") {
     }
 }
 
+// Five to eight bodies, how they are going to move, who meets whom, and the page of the scene builder beside them: there is not
+// much room left. Once around, on the large screen and on the cover.
+TEST("camera/names that have little room make room for each other, and stay where they are") {
+    using enum BodyType;
+    const std::vector<PlacedBody> scenes[] = {
+        {{Hole, 4.3e6f, 0.3f, {-190, 0, 0}, {0, -40.82f, 0}}, {Hole, 4.3e6f, 0.3f, {190, 0, 0}, {0, 40.82f, 0}},
+         {Star, 10, 0.3f, {-430, -330, 30}, {33, 33, 0}}, {Star, 14, 0.3f, {60, 620, 20}, {14, -62, 0}}, {Star, 0.6f, 0.3f, {324, -600, 54}, {11.4f, 57.2f, 0}}},
+        {{Hole, 4.3e6f}, {Star, 14, 0.3f, {315.3f, 97.5f, 0}, {-12.8f, 41.4f, 0}}, {Star, 5, 0.3f, {73.2f, 321.8f, 0}, {-42.2f, 9.6f, 0}},
+         {Star, 14, 0.3f, {-242.1f, 224.3f, 0}, {-29.4f, -31.8f, 0}}, {Star, 5, 0.3f, {-315.3f, -97.5f, 0}, {12.8f, -41.4f, 0}},
+         {Star, 14, 0.3f, {-73.2f, -321.8f, 0}, {42.2f, -9.6f, 0}}, {Star, 5, 0.3f, {242.1f, -224.3f, 0}, {29.4f, 31.8f, 0}}},
+        {{Star, 1.6f, 0.3f, {0.4f, 0.08f, -0.1f}}, {Star, 1, 0.3f, {5.1f, 0.88f, 0.5f}, {0, 0.12f, 0}}, {Star, 0.7f, 0.3f, {-1.4f, 5.08f, -0.6f}, {-0.12f, 0, 0}},
+         {Star, 1.2f, 0.3f, {-5.1f, -0.92f, 0.2f}, {0, -0.12f, 0}}, {Star, 0.5f, 0.3f, {2.7f, -4.72f, -0.9f}, {0.12f, 0, 0.05f}},
+         {Star, 0.8f, 0.3f, {-3.5f, -5.52f, 0.6f}, {0.1f, -0.1f, 0}}, {Star, 0.6f, 0.3f, {4.7f, 5.48f, -0.3f}, {-0.1f, 0.1f, 0}}},
+        {{Planet, 1, 0.3f, {0.1f, -0.52f, -0.07f}}, {Planet, 0.06f, 0.3f, {2.6f, 0.28f, 0.53f}, {-0.87f, 0.15f, -0.17f}},
+         {Planet, 0.1f, 0.3f, {-3.1f, -2.12f, 0.83f}, {0.7f, 0.17f, -0.16f}}, {Planet, 0.05f, 0.3f, {1.3f, -4.92f, -1.07f}, {-0.39f, 0.67f, 0.16f}},
+         {Planet, 0.12f, 0.3f, {-3.3f, 3.38f, -0.87f}, {0.26f, -0.53f, 0.11f}}, {Planet, 0.08f, 0.3f, {6.1f, -2.72f, 1.43f}, {-0.6f, 0.12f, -0.13f}},
+         {Planet, 0.15f, 0.3f, {2.3f, 6.28f, 0.43f}, {-0.07f, -0.6f, -0.04f}}, {Planet, 0.06f, 0.3f, {-7.5f, -2.92f, -1.07f}, {0.58f, 0.09f, 0.08f}}}};
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr int kTurn = 720, kLook = 15;
+    int pictures = 0, through = 0, crossing = 0, covered = 0, missing = 0, moves = 0, back = 0;
+    for (const std::vector<PlacedBody>& bodies : scenes) {
+        ImpactParams params;
+        params.particleCount = 4000;
+        params.bodies = bodies;
+        ScenarioBuilder builder;
+        const Staging& staging = builder.stage(params);
+        const Scene scene = mixedFromStaging(staging, 0);
+        float far = 0;
+        for (const SceneBody& b : scene.bodies) far = std::max(far, length(b.pos) + b.radius);
+        for (const Panels& p : {kLayouts[10], kLayouts[11]}) {
+            std::array<uint8_t, 64> memory{}, last{}, before{};
+            uint32_t least = 1000000, most = 0;
+            for (int step = 0; step < kTurn; ++step) {
+                Camera camera = cameraFor(p, 1.0);
+                camera.setMost(1e5);
+                camera.jumpTo({{}, camera.framingDistance(far, 1.0), 2 * kPi * step / kTurn, 0.45});
+                const CameraMatrices m = camera.matrices();
+                const auto draw = [&](uint32_t overlays) {
+                    DrawList d;
+                    d.begin(lines.data(), glyphs.data(), m, 3.1f);
+                    ScenePaint paint{scene};
+                    paint.overlays = overlays;
+                    paint.staging = &staging;
+                    paint.building = true;
+                    paint.labelMemory = &memory;
+                    paintScene(d, paint);
+                    return std::pair(d.lineCount(), d.glyphCount());
+                };
+                const uint32_t others = draw(0).second;
+                const auto [lineCount, letters] = draw(OVERLAY_LABELS);
+                least = std::min(least, letters - others);
+                most = std::max(most, letters - others);
+                for (size_t id = 1; id <= bodies.size(); ++id) {
+                    moves += step > 0 && (memory[id] & 15) != (last[id] & 15);
+                    back += step > 1 && (memory[id] & 15) != (last[id] & 15) && (memory[id] & 15) == (before[id] & 15);
+                }
+                before = std::exchange(last, memory);
+                if (step % kLook) continue;
+                ++pictures;
+                struct Line { float ax, ay, bx, by; };
+                std::vector<Line> leaders;
+                for (uint32_t i = 0; i < lineCount; ++i)
+                    if (lines[i].extra.x == 1) leaders.push_back({lines[i].a.x, lines[i].a.y, lines[i].b.x, lines[i].b.y});
+                const auto side = [](const Line& l, float x, float y) { return (l.bx - l.ax) * (y - l.ay) - (l.by - l.ay) * (x - l.ax); };
+                const auto cross = [&](const Line& a, const Line& b) {
+                    return side(a, b.ax, b.ay) * side(a, b.bx, b.by) < 0 && side(b, a.ax, a.ay) * side(b, a.bx, a.by) < 0;
+                };
+                bool cut = false, over = false;
+                for (size_t i = 0; i < leaders.size(); ++i) {
+                    for (size_t k = 0; k < i; ++k) over |= cross(leaders[i], leaders[k]);
+                    for (uint32_t k = 0; k < letters; ++k) {
+                        const auto& r = glyphs[k].rect;
+                        const float x0 = r.x + 0.3f * r.z, y0 = r.y + 0.3f * r.w, x1 = r.x + 0.7f * r.z, y1 = r.y + 0.7f * r.w;
+                        cut |= cross(leaders[i], {x0, y0, x1, y1}) || cross(leaders[i], {x0, y1, x1, y0});
+                    }
+                }
+                through += cut;
+                crossing += over;
+                for (uint32_t i = 0; i < letters; ++i) {
+                    const auto& a = glyphs[i].rect;
+                    for (const SceneBody& b : scene.bodies) {
+                        float x, y, depth;
+                        if (m.project(b.pos, x, y, depth)) covered += std::hypot(a.x + a.z / 2 - x, a.y + a.w / 2 - y) < b.radius / m.pixelSize(depth);
+                    }
+                    for (uint32_t k = i + 1; k < letters; ++k) {
+                        const auto& b = glyphs[k].rect;
+                        covered += std::min(a.x + a.z, b.x + b.z) - std::max(a.x, b.x) > 0.6f * std::min(a.z, b.z) &&
+                                   std::min(a.y + a.w, b.y + b.w) - std::max(a.y, b.y) > 0.3f * std::min(a.w, b.w);
+                    }
+                }
+            }
+            missing += least < most;
+        }
+    }
+    std::printf("    in %d pictures: a line through a text in %d, lines across each other in %d, %d letters on bodies or letters\n", pictures, through,
+                crossing, covered);
+    std::printf("    %d names change their place %.1f times in a turn, %d times right back\n", 2 * (5 + 7 + 7 + 8), double(moves) / (2 * (5 + 7 + 7 + 8)), back);
+    CHECK(through < pictures / 40);
+    CHECK(crossing < pictures / 40);
+    CHECK(covered == 0);
+    CHECK(missing == 0);
+    CHECK(moves < 14 * 2 * (5 + 7 + 7 + 8));
+    CHECK(back < 10);
+}
+
 // Two holes with discs around each other, and a star that comes by: the bright discs are no place for a name.
 TEST("camera/the names of black holes keep off their glowing discs") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
