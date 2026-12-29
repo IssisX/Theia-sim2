@@ -68,29 +68,22 @@ vec3 lightAt(vec2 uv, bool sky) {
     // From the eye to the nearest hole, on to the next one and out into the sky. `from`: where light that goes straight
     // `way` would have come by.
     vec3 eye = fr.camPos.xyz, look = viewRay(uv * 2.0 - 1.0), from = eye, way = look, color = vec3(0.0);
-    float left = 1.0, passed = -1e9;
+    float left = 1.0, passed = -1e9, hides[MAX_POINTS];  // how much each planet hides there
     uint planet = 0u;
     for (uint k = 0u; k <= MAX_HOLES; ++k) {
         float horizon = k < MAX_HOLES ? fr.hole[k].w : 0.0, next = horizon > 0.0 ? dot(fr.hole[k].xyz - eye, fr.camForward.xyz) : 1e9;
-        // What is in front of that hole. Planets, the nearest first, and those behind them that have a star or its gas in between:
-        vec4 ball = vec4(0.0), rest = vec4(0.0);
-        float ballFar = 1e9, restFar = 1e9;
+        // What is in front of that hole. Planets, the nearest first, before the gas there and behind it:
+        vec4 layers = vec4(0.0), last = vec4(0.0);
+        uint first = planet;
         for (; planet < uint(fr.gas.w); ++planet) {
             vec3 toward, miss = pastGlobe(planet, look, toward);
-            float far = dot(fr.globe[planet].xyz - eye, fr.camForward.xyz), size = max(max(length(dFdx(miss)), length(dFdy(miss))), 1e-5);
+            float far = globeDepth(planet), size = max(max(length(dFdx(miss)), length(dFdy(miss))), 1e-5);
             if (far > next) break;
+            hides[planet] = 0.0;
             if (far <= 0.0 || length(miss) > 1.25 + max(fr.globeLook[planet].w - 1.0, 0.0) * 2.0 + size) continue;
             vec4 one = globeAt(planet, miss, toward, size);
-            if (one.a <= 0.0) continue;
-            bool behind = restFar < 1e9 || (z > ballFar && z < far);
-            for (uint j = 0u; !behind && ballFar < 1e9 && j < uint(fr.space.z); ++j) behind = starDepth(j) > ballFar && starDepth(j) < far;
-            if (behind) {
-                restFar = min(restFar, far);
-                under(rest, one);
-            } else {
-                ballFar = min(ballFar, far);
-                under(ball, one);
-            }
+            hides[planet] = one.a;
+            if (far < z) under(layers, one); else under(last, one);
         }
         // Stars and their gas.
         Air star = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
@@ -101,8 +94,7 @@ vec3 lightAt(vec2 uv, bool sky) {
             if (far <= passed || far > next) continue;
             Air air = airAt(j, look, dots);
             float seen = z < 0.995 * far - 1.3 * fr.star[j].w ? 1.0 - g.a : 1.0;  // how far away gas is is known to a few in a thousand
-            if (far > ballFar) seen *= 1.0 - ball.a;
-            if (far > restFar) seen *= 1.0 - rest.a;
+            for (uint i = first; i < planet && globeDepth(i) < far; ++i) seen *= 1.0 - hides[i];
             around += seen * air.around;
             over += seen * air.over;
             if (air.calm <= 0.0) continue;
@@ -138,11 +130,8 @@ vec3 lightAt(vec2 uv, bool sky) {
         vec3 size = vec3(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)), 0.0);
         size.z = size.x / row;
         vec4 gas = z > passed && z <= next ? gasAt(g, was, size, star) : vec4(0.0);
-        vec4 layers = ballFar < z ? ball : vec4(0.0);
-        if (restFar < z) under(layers, rest);
         under(layers, gas);
-        if (ballFar >= z) under(layers, ball);
-        if (restFar >= z) under(layers, rest);
+        under(layers, last);
         color += left * (layers.rgb + (1.0 - gas.a) * around);
         left *= 1.0 - layers.a;
         if (horizon <= 0.0) break;

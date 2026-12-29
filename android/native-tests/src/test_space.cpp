@@ -495,21 +495,22 @@ TEST("space/a planet beside a star has a day and a night, is dark before that st
         float mx, my, depth;
         CHECK(m.project(at, mx, my, depth));
         const float way = dot(sun, m.right) > 0 ? 1.0f : -1.0f;
-        double sum[3] = {};
-        int many[3] = {};
+        double sum[4] = {};
+        int many[4] = {};
         for (uint32_t y = uint32_t(my - 2 * dots); y < uint32_t(my + 2 * dots); ++y)
             for (uint32_t x = uint32_t(mx - 2 * dots); x < uint32_t(mx + 2 * dots); ++x) {
                 const float right = (float(x) + 0.5f - mx) / dots, away = std::hypot(right, (float(y) + 0.5f - my) / dots);
-                const int part = away > 1.25f && away < 1.8f ? 2 : away > 0.95f ? 3 : right * way > 0.3f ? 0 : right * way < -0.3f ? 1 : 3;
-                if (part == 3) continue;
+                const int part = away > 1.25f && away < 1.8f ? 2 : away > 1.015f && away < 1.035f && right * way > 0.5f ? 3 : away > 0.95f ? 4 : right * way > 0.3f ? 0 : right * way < -0.3f ? 1 : 4;
+                if (part == 4) continue;
                 ++many[part], sum[part] += brightness(px, x, y) / 3.0;
                 if (part == 0) red[k - 1] += px[4 * (size_t(y) * kWide + x)], blue[k - 1] += px[4 * (size_t(y) * kWide + x) + 2];
             }
-        const double day = sum[0] / many[0], night = sum[1] / many[1], sky = sum[2] / many[2];
-        std::printf("    %.0f radii from its star: light of %.0f of 255 by day, %.0f by night, %.0f beside it, red %.2f of blue\n", length(bodies[0].pos - b.pos), day,
-                    night, sky, red[k - 1] / blue[k - 1]);
+        const double day = sum[0] / many[0], night = sum[1] / many[1], sky = sum[2] / many[2], air = sum[3] / many[3];
+        std::printf("    %.0f radii from its star: light of %.0f of 255 by day, %.0f by night, %.0f in the air above its rim, %.0f beside it, red %.2f of blue\n",
+                    length(bodies[0].pos - b.pos), day, night, air, sky, red[k - 1] / blue[k - 1]);
         CHECK(day > 40 && day > 3 * night);
         CHECK(night < sky + 5);  // it hides what is behind it
+        if (k == 2) CHECK(air > sky + 20);
     }
     CHECK(red[0] > 3 * blue[0]);     // molten rock
     CHECK(blue[1] > 0.8 * red[1]);  // seas, land and clouds
@@ -609,13 +610,13 @@ TEST("space/a planet behind the eye hides no line") {
     CHECK(e.device().validationErrors() == 0);
 }
 
-// Three things one behind the other, and the first one lets light through: a black hole is tearing it.
-TEST("space/a planet behind a star is not seen, not even through what is left of another one") {
+// All on one line: two planets, a red star, and a large planet behind it. Another star lies beside that line, between the first two.
+// From so far away the planets are points of light, or dark ones before a star, and at their rims one half sees what is behind.
+TEST("space/a planet behind a star is not seen, not even at the rim of others before it") {
     std::vector<uint8_t> px[2][3];
-    float done = 0;
     for (const int there : {0, 1}) {
-        View v(4096, {{BodyType::Star, 1.0f}, {BodyType::Hole, 10.0f, 0.3f, {6.0f, 1.5f, 0}}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}},
-                      {BodyType::Planet, 300.0f, 0.3f, {-6.0f, there ? 0.0f : 60.0f, 0}}}, 1);
+        View v(4096, {{BodyType::Star, 0.3f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {4.5f, 5.0f, 0}},
+                      {BodyType::Planet, 1.0f, 0.3f, {3.0f, 0, 0}}, {BodyType::Planet, 300.0f, 0.3f, {-6.0f, there ? 0.0f : 60.0f, 0}}}, 1);
         if (!v.ok) return;
         Engine& e = v.engine;
         v.frames(20);
@@ -623,28 +624,26 @@ TEST("space/a planet behind a star is not seen, not even through what is left of
         for (int i = 0; i < 400 && e.mode() == RunMode::Staged; ++i) v.frames(1);
         e.post([](Engine& g) { g.pause(); });
         v.frames(10);
-        const SceneBody* body = e.scene().find(e.staging().bodies[2].id);
+        const SceneBody* body = e.scene().find(e.staging().bodies[1].id);
         CHECK(body);
         if (!body) return;
-        done = tidesOn(e.scene(), *body).done;
         for (const int k : {0, 1, 2}) {
-            lookAt(e, body->pos, 6 * body->radius, body->pos + Vec3f{1, 0.06f * float(k - 1), 0.05f * float(k - 1)});
+            lookAt(e, body->pos, 14, body->pos + Vec3f{14, 0.02f * float(k - 1), 0.02f * float(k - 1)});
             v.frames(3);
             px[there][k] = e.readPixels();
         }
         CHECK(e.device().validationErrors() == 0);
     }
-    int differ = 0, bright = 0;
+    int differ = 0, dark = 0;
     for (const int k : {0, 1, 2})
-        for (uint32_t y = 0; y < kHigh; ++y)
-            for (uint32_t x = 0; x < kWide; ++x) {
+        for (uint32_t y = kHigh / 2 - 8; y < kHigh / 2 + 8; ++y)
+            for (uint32_t x = kWide / 2 - 8; x < kWide / 2 + 8; ++x) {
                 const int a = brightness(px[0][k], x, y), b = brightness(px[1][k], x, y);
                 differ += std::abs(a - b) > 24;
-                bright += a > 300;
+                dark += a < 60;
             }
-    std::printf("    torn by %.2f of 2, %d dots of the star seen, %d dots differ with a planet behind it\n", done, bright, differ);
-    CHECK(done > 1.2f && done < 2);
-    CHECK(bright > 1000);
+    std::printf("    %d dots are dark where the first two pass before the star, %d differ with a planet behind it\n", dark, differ);
+    CHECK(dark > 15);
     CHECK(differ == 0);
 }
 

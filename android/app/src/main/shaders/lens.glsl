@@ -66,6 +66,8 @@ vec3 wayTo(vec3 look, float far) {
     return look;
 }
 
+float globeDepth(uint k) { return dot(fr.globe[k].xyz - fr.camPos.xyz, fr.camForward.xyz); }
+
 // How light that is seen to come from `look` passes planet k beside stars: from its middle to where it is nearest, in radii of
 // the planet. A black hole nearby draws planets out: all this is in a space where it is still round, and so is `way`.
 vec3 rounded(uint k, vec3 v) { return v + fr.globeLong[k].xyz * (dot(fr.globeLong[k].xyz, v) * (1.0 / fr.globeLong[k].w - 1.0)); }
