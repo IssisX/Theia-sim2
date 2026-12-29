@@ -9,7 +9,7 @@ layout(local_size_x = 64) in;
 void main() {
     uint n = gl_GlobalInvocationID.x;
     const uint ROW = SEA_CELLS + 1u;
-    if (n >= SEA_BODIES * SEA_KNOTS) return;
+    if (n >= fr.worlds.x * SEA_KNOTS) return;
     uint row = n / ROW, side = row / ROW, k = side / 6u;
     if (!seaThere(k)) {
         sea[n] = SeaKnot(vec4(0.0), vec4(0.0), vec4(0.0));

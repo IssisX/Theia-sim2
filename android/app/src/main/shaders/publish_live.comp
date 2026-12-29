@@ -15,10 +15,10 @@ void main() {
     vec4 now = path[o + 6u], surface = path[o + 7u];
     uint flags = uint(surface.w);
     if (now.x <= 0.0) {
-        publishGone(i, now.w, flags & 3u);
+        publishGone(i, now.w, flags & 15u);
         return;
     }
-    vec4 turned = fr.turned[(flags >> 1) & 1u];
+    vec4 turned = fr.turned[(flags >> 1) & 7u];
     mat2 turn = mat2(turned.w, turned.z, -turned.z, turned.w);
     p.xy = turned.xy + turn * (p.xy - turned.xy);
     surface.xy = turn * surface.xy;
@@ -27,6 +27,6 @@ void main() {
     // Time from the shown moment to the latest one.
     float share = fr.range.w, ahead = max(1.0 - share, 0.0) * path[o + 2u].w + min(2.0 - share, 1.0) * path[o + 4u].w;
     vec3 shock = front == 0u ? vec3(0.0) : vec3(frontAge(front) - ahead, frontEnergy(front), 1.0);
-    publish(i, p, now.w, v, now.x, now.y, shock, flags & 3u, (flags >> 8) & 7u, clump, surface.xyz, length(surface.xyz),
+    publish(i, p, now.w, v, now.x, now.y, shock, flags & 15u, (flags >> 8) & 7u, clump, surface.xyz, length(surface.xyz),
             fr.replay.x);
 }

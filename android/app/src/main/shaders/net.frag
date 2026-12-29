@@ -21,7 +21,7 @@ void main() {
     if (vPlace.w < 0.5) discard;
     uint who = vPart >> 1;
     iron = (vPart & 1u) != 0u;
-    theia = who == 1u;
+    standOn(who);
     edge = iron ? fr.world[who].y : fr.world[who].x;
     middle = vec3(0.0);
     amp = iron ? 0.0 : edge;
@@ -40,7 +40,7 @@ void main() {
     gl_FragDepth = fr.range.x / max(t * vWay.w, fr.range.x);
 
     vec4 map = paintAt(r, lod), around = paintAt(r, lod + 3.0), slope = slopesAt(r, lod);
-    vec3 plain = normalize(r), lean = iron ? vec3(0.0) : slope.xyz * 2.0 - 1.0;
+    vec3 plain = normalize(r), lean = iron ? vec3(0.0) : slope.xyz;
     vec3 n = normalize(vOut * normalize(plain + lean)), flat_ = normalize(vOut * plain);
     vec3 ray = viewRay(gl_FragCoord.xy * fr.target.zw * 2.0 - 1.0);
     float open_ = dot(flat_, fr.sun.xyz) > -0.08 && amp > 0.0 ? openTo(normalize(fr.sun.xyz * vOut), r, outer, lod) : 1.0;

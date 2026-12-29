@@ -167,9 +167,12 @@ float airHere() {
 
 // The air of a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
 vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
-    float much = airOf(who), size = fr.world[who].x, top = 1.0 + 7.0 * AIR_HEIGHT;
-    if (who == 0u && grounded() && fr.quality.y < 1.0) much *= airHere();
     uint f = who * 2u * FIT_VECS;
+    float size = fr.world[who].x, top = 1.0 + 7.0 * AIR_HEIGHT;
+    vec3 to = fit[f].xyz - fr.camPos.xyz, beside = cross(to, ray);
+    if (dot(beside, beside) > 4.0 * size * size) return color;  // most of the picture: far beside it, however much tides stretch it
+    float much = airOf(who);
+    if (who == 0u && grounded() && fr.quality.y < 1.0) much *= airHere();
     if (much <= 0.0) return color;
     vec3 o = turnedBack(f, fr.camPos.xyz - fit[f].xyz) / size, way = turnedBack(f, ray) / size;
     float scale = 1.0 / length(way);
@@ -209,17 +212,20 @@ vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
 }
 
 // How much rock lies over the eye on the ground, in Earth radii: so much more was found under it than a moment ago, or
-// Theia has just come down on it.
+// another planet has just come down on it.
 float rockOver() {
     if (!grounded()) return -1.0;
     float most = fr.groundLook.w > 0.0 ? fr.groundLook.w : -1.0;
-    if ((fr.mode.y & LOOK_WORLDS) != 0u && distance(fr.camPos.xyz, fit[fitOf(2u)].xyz) < 1.5 * fr.world[1].x) {
-        float closed;
-        vec3 h = homeAt(2u, fr.camPos.xyz);
-        strayed(2u, fr.camPos.xyz, h, closed);
-        // net.vert draws nothing for an eye below that, and closer than range.x there are holes in it.
-        if (closed > 0.1) most = max(most, fr.world[1].x * (1.0 + RELIEF_HIGH) + 1.4 * fr.range.x - length(h));
-    }
+    if ((fr.mode.y & LOOK_WORLDS) != 0u)
+        for (uint who = 1u; who < fr.worlds.x; ++who) {
+            uint kind = 2u * who;
+            if (distance(fr.camPos.xyz, fit[fitOf(kind)].xyz) >= 1.5 * fr.world[who].x) continue;
+            float closed;
+            vec3 h = homeAt(kind, fr.camPos.xyz);
+            strayed(kind, fr.camPos.xyz, h, closed);
+            // net.vert draws nothing for an eye below that, and closer than range.x there are holes in it.
+            if (closed > 0.1) most = max(most, fr.world[who].x * (1.0 + RELIEF_HIGH) + 1.4 * fr.range.x - length(h));
+        }
     return most;
 }
 
@@ -274,7 +280,7 @@ void main() {
         ballZ = mix(ballZ, fr.range.x, rock);
     }
     if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && fr.mode.x == VIEW_THERMAL)
-        for (uint who = 0u; who < 2u; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
+        for (uint who = 0u; who < fr.worlds.x; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
     color = color * fr.shock.w + front;
     if (fr.quality.z > 0.0 || frontsDrawn()) color += textureLod(bloomTex, vUv, 0.0).rgb * fr.output_.w;
     for (int k = 0; k < MAX_SHELLS; ++k) {

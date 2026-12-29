@@ -29,7 +29,7 @@ void main() {
         atomicAdd(sum[o + 8u], int(w * r / seaReach(k) * SUM_UNIT + 0.5));
         return;
     }
-    if (n >= SEA_BODIES * 6u * SEA_CELLS * SEA_CELLS) return;
+    if (n >= fr.worlds.x * 6u * SEA_CELLS * SEA_CELLS) return;
     uint row = n / SEA_CELLS, side = row / SEA_CELLS, k = side / 6u, cells = seaCells(k);
     ivec2 at = ivec2(n % SEA_CELLS, row % SEA_CELLS);
     if (!seaThere(k) || max(at.x, at.y) >= int(cells)) return;

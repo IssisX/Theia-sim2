@@ -56,7 +56,7 @@ void cellFace() {
         float kelvin = vOwn.x * (0.97 + 0.06 * map.r);
         if (!iron) kelvin *= mix(0.42, 1.0, smoothstep(0.0, 0.03, below));  // the crust has cooled
         vec4 g = sampleRamp(iron ? RAMP_IRON : RAMP_BLACKBODY, kelvin / RAMP_MAX_KELVIN);
-        vec3 glow = g.rgb * g.w * grain + vShock.rgb, rock = iron ? vec3(0.050, 0.075, 0.090) : theia ? vec3(0.20, 0.115, 0.07) : vec3(0.16, 0.135, 0.115);
+        vec3 glow = g.rgb * g.w * grain + vShock.rgb, rock = iron ? vec3(0.050, 0.075, 0.090) : (theia ? vec3(0.20, 0.115, 0.07) : vec3(0.16, 0.135, 0.115)) * rockTint();
         glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));
         c = glow + rock * grain * (fr.light.y + 0.5 * fr.light.x * day);
     } else {
@@ -68,7 +68,7 @@ void cellFace() {
 
 void main() {
     iron = (vKind.y & 1u) != 0u;
-    theia = vKind.y > 1u;
+    standOn(vKind.y >> 1);
     edge = iron ? fr.world[vKind.y >> 1].y : fr.world[vKind.y >> 1].x;
     if (vCell.w > 0.0) {
         cellFace();
@@ -120,21 +120,21 @@ void main() {
     // Plates, cracks and knobs all around, as on a small world of its own.
     float lod = max(log2(float(textureSize(earthPaint, 0).x) * (theia ? 0.5 : 1.0) / (1.5 * vBody.w)), 0.0);
     vec4 map = paintAt(at, lod);
-    vec3 lean = slopesAt(at, lod).xyz * 2.0 - 1.0, ray = viewRay(gl_FragCoord.xy * fr.target.zw * 2.0 - 1.0);
+    vec3 lean = slopesAt(at, lod).xyz, ray = viewRay(gl_FragCoord.xy * fr.target.zw * 2.0 - 1.0);
     n = turnBack(normalize(n + (lean - n * dot(lean, n)) * mix(0.9, 0.3, molten)));
     float facing = max(-dot(n, ray), 0.0);
 
     float day = max(dot(n, fr.sun.xyz), 0.0) * mix(1.0, smoothstep(-0.25, 0.45, dot(vBody.xyz, fr.sun.xyz)), vLamps.w);
     if ((fr.mode.y & LOOK_SUN) != 0u && day > 0.0) {
         vec3 p = fr.camPos.xyz + ray * (best * vEye.w / dot(ray, fr.camForward.xyz));
-        for (uint who = 0u; who < 2u; ++who) day *= otherShade(who, p);
+        for (uint who = 0u; who < fr.worlds.x; ++who) day *= shadeOf(who, p);
     }
     vec3 c;
     if (thermal > 0.0) {
         // Domes that rise out of a sea of lava steeper than its net can follow lose their heat as it does, see sea.frag.
         bool dome = fr.sea.x > 0.0 && !iron && free < 0.5;
         float kelvin = (dome ? vOwn.x / sqrt(1.0 + vOwn.x * vOwn.x / (3700.0 * 3700.0)) : vOwn.x) * (0.86 + 0.28 * vary);
-        vec3 rock = iron ? vec3(0.050, 0.075, 0.090) : theia ? mix(vec3(0.055, 0.030, 0.020), vec3(0.30, 0.18, 0.105), map.r) : mix(vec3(0.030, 0.027, 0.027), vec3(0.24, 0.20, 0.165), map.r);
+        vec3 rock = iron ? vec3(0.050, 0.075, 0.090) : (theia ? mix(vec3(0.055, 0.030, 0.020), vec3(0.30, 0.18, 0.105), map.r) : mix(vec3(0.030, 0.027, 0.027), vec3(0.24, 0.20, 0.165), map.r)) * rockTint();
         // It cools from the outside: plates form on it, and in the cracks between them it goes on glowing.
         float plates = 1.0 - smoothstep(dome ? 2900.0 : 2100.0, 4600.0, dome ? vOwn.x : kelvin);
         float seam = max(smoothstep(0.10, 0.55, map.g * map.g), 0.85 * smoothstep(0.40, 0.95, map.a));

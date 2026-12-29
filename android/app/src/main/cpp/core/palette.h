@@ -8,7 +8,8 @@ namespace theia {
 
 struct Palette {
     std::array<Vec4f, RAMP_COUNT * RAMP_SAMPLES> ramps;  // linear sRGB, w = intensity
-    std::array<Vec4f, 4> material;                       // indexed by MaterialId, linear
+    std::array<Vec4f, 4> material;                       // rock and iron of the first two bodies, linear
+    std::array<Vec4f, FITS - 4> others;                  // and of all others in a scene
     std::array<Vec4f, 5> phase;                          // indexed by PHASE_*, linear
 };
 const Palette& palette();
