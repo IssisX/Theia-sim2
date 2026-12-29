@@ -791,12 +791,18 @@ void handles(DrawList& d, Tags& tags, const ScenePaint& p) {
     tags.put(wishes, way.empty() || fast.empty() ? way + fast : way + ", " + fast, 10.5f, kAmber);
 }
 
-// Does a way lead so far that it can be seen? Who stays in place has only a speck of one.
-bool leadsAway(const DrawList& d, std::span<const Vec3f> path) {
+// A way ahead from where it leaves its body, or the mark that shows where a small one is. Nothing is left of one that never does.
+std::vector<Vec3f> leaving(const DrawList& d, std::span<const Vec3f> path, float radius, float mark) {
     float x, y, depth;
-    if (path.size() < 2 || !d.camera().project(path[0], x, y, depth)) return path.size() > 1;
-    const float speck = d.dp(2) * d.camera().pixelSize(depth);
-    return std::any_of(path.begin(), path.end(), [&](const Vec3f& at) { return length(at - path[0]) > speck; });
+    if (path.empty() || !d.camera().project(path[0], x, y, depth)) return {path.begin(), path.end()};
+    const float size = d.camera().pixelSize(depth), clear = std::max(radius, mark * size) + d.dp(4) * size;
+    const auto next = std::find_if(path.begin(), path.end(), [&](const Vec3f& at) { return length(at - path[0]) > clear; });
+    if (next == path.end()) return {};
+    const Vec3f last = *(next - 1), from = last - path[0], step = *next - last;
+    const float a = dot(step, step), b = dot(from, step), c = dot(from, from) - clear * clear;
+    std::vector<Vec3f> way{last + step * ((std::sqrt(std::max(b * b - a * c, 0.0f)) - b) / a)};
+    way.insert(way.end(), next, path.end());
+    return way;
 }
 
 // Where the bodies of a scene are going to go until two of them meet, and what happens there.
@@ -814,9 +820,9 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     for (size_t i = 0; i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
         const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));
-        if (!leadsAway(d, path)) continue;
-        d.polyline(path, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
-        for (size_t k = 8; k < path.size(); k += 8) tags.takeLine(path[k - 8], path[k]);
+        const std::vector<Vec3f> way = leaving(d, path, float(s.bodies[i].radius), d.dp(p.building ? 9.0f : 5.0f));
+        d.polyline(way, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
+        for (size_t k = 8; k < way.size(); k += 8) tags.takeLine(way[k - 8], way[k]);
     }
     if (m.a < 0) return;
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
