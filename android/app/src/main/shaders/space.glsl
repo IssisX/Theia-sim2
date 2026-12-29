@@ -174,10 +174,11 @@ vec3 lightAt(vec2 uv, bool sky) {
             color += left * threadAt(k, rim, ahead, wide, -miss, aim);
         }
         left *= smoothstep(-wide, wide, rim);
-        float turn = turned(here, ahead, near / far), less = cos(turn) - 1.0, side = sin(turn), on = dot(way, aim), by = dot(way, miss);
+        float turn = turned(here, ahead, near / far), on = dot(way, aim), by = dot(way, miss);
+        vec2 arc = turning(turn);
         float reach = dot(fr.hole[k].xyz - from, way);
         vec3 nearest = from + way * reach;
-        way = normalize(way + aim * (on * less - by * side) + miss * (by * less + on * side));
+        way = normalize(way + aim * (on * arc.x - by * arc.y) + miss * (by * arc.x + on * arc.y));
         // Light that has turned far goes on from there. Had it come straight, what lies on that side of the hole would be seen beside it too.
         from = nearest - way * (reach > 0.0 ? reach * (1.0 - smoothstep(0.8, 1.4, turn)) : reach);
         turnedBy = max(turnedBy, turn);

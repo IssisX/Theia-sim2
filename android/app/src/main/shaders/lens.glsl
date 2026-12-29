@@ -17,6 +17,15 @@ float twice(float x) {
     return x * (2.0 + y * (0.33333 + y * (0.15 + y * 0.08929)));
 }
 
+// Cosine less one and sine of an angle. Those of a GPU may be off by 1/2048, and then light that turns by little seems to come from
+// a dot and a half further on. These are right to the last digits there, and to 0.00005 for any angle.
+vec2 turning(float angle) {
+    float x = 0.5 * angle - 3.14159265 * round(0.15915494 * angle), y = x * x;
+    float s = x * (1.0 - y * (1.6666667e-1 - y * (8.3333333e-3 - y * (1.9841270e-4 - y * 2.7557319e-6))));
+    float c = 1.0 - y * (0.5 - y * (4.1666667e-2 - y * (1.3888889e-3 - y * 2.4801587e-5)));
+    return vec2(-2.0 * s * s, 2.0 * s * c);
+}
+
 // By how much light has turned when it gets to such an eye. `ahead` and `beside`: cosine and sine of the angle between the hole
 // and where it is seen to come from. Light that has not been nearest to the hole yet has only turned by a little (the rule of
 // Beloborodov, 2002). All other light is still going to turn by as much as light seen the other way around already has.
@@ -46,8 +55,9 @@ float outside(float here, float ahead, float beside) {
 // Only near the eye the way is taken as straight: lengths toward the hole are longer there than sideways, and what the camera
 // follows would not stay in the middle of the picture.
 vec2 pulled(float by, float past, float size, float reach) {
-    float away = length(vec2(past, by)), full = tan(min(turned(away / size, past / away, by / away), 1.2));
-    float mid = past + by * full / (1.0 + sqrt(1.0 + full * full));  // its two straight ends meet a bit behind the hole
+    float away = length(vec2(past, by)), turn = 0.5 * min(turned(away / size, past / away, by / away), 1.2), y = turn * turn;
+    float bow = turn * (15.0 - y) / (15.0 - 6.0 * y), full = 2.0 * bow / (1.0 - bow * bow);  // tangents of half the turn and of all of it
+    float mid = past + by * bow;  // its two straight ends meet a bit behind the hole
     float far = length(vec2(mid, by)), here = mid / far, root = length(vec2(reach - mid, by)), there = (reach - mid) / root;
     // Right beside the eye the two nearly cancel. This way no digits get lost.
     float both = here * there >= 0.0 ? here + there : by * by * reach * (2.0 * mid - reach) / (root * root * far * far * (here - there));
@@ -83,10 +93,11 @@ vec3 seenAt(vec3 p, out mat2 drawn, out vec2 shade, out float shadeOf) {
         float pull = size / far * max(0.5 * away * dot(between, between) + 0.5 * b * b * (1.0 / dist - 1.0 / away) * smoothstep(0.0, 1.0, far / dist), 0.0);
         // The farther it turns the farther out it passes, so something right behind a hole is seen as a ring. Close by it turns by more.
         float passes = 0.5 * (b + sqrt(b * b + 4.0 * front * pull)), over = min(size / passes, 1e3);
-        float turn = pull / passes * (1.0 + 0.2125 * over * (1.0 + along / dist) * (1.0 + last / away)), c = cos(turn), s = sin(turn);
-        seen += rel * (c - 1.0) + way * s;
+        float turn = pull / passes * (1.0 + 0.2125 * over * (1.0 + along / dist) * (1.0 + last / away));
+        vec2 arc = turning(turn);
+        seen += rel * arc.x + way * arc.y;
         float high = clamp(1.0 / (1.0 + front * pull / (passes * passes) * (1.0 + over * (2.0 + 9.0 * over * over))), 0.3, 1.0);
-        passes = b * c + along * s;
+        passes = b + b * arc.x + along * arc.y;
         float wide = clamp(passes / b, 0.2, 6.0);
         // high along m, wide across it
         vec2 m = vec2(dot(way, fr.camRight.xyz), dot(way, fr.camUp.xyz));
