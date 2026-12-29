@@ -46,7 +46,7 @@ struct Scene {
     // Of a scene of planets, stars and black holes. There the extent goes around the middle of what is to be seen.
     bool mixed = false;
     std::vector<SceneHole> holes;
-    Vec3f middle{};
+    Vec3f middle{}, drift{};         // where that is, and how it moves
 
     bool hasEarth() const { return !bodies.empty(); }
     const SceneBody& earth() const { return bodies.front(); }
@@ -58,7 +58,7 @@ Scene sceneFromStaging(const Staging& s);
 Scene sceneFromAnalysis(const std::vector<Clump>& clumps, const Outcome& outcome, double analyzedAt, double time);
 Scene sceneFromRecording(const Recorder& recorder, double time);
 // The same for a scene of planets, stars and black holes. `live`: the latest the solver told. Without clumps the bodies go
-// their way from where they were staged. Once the recording knows the moments on both sides of `time`, both of them count.
+// their way from where they were staged. As soon as the recording has got to `time`, it tells the same as in a replay.
 Scene mixedFromStaging(const Staging& s, double time);
 Scene mixedFromAnalysis(const Staging& s, const Recorder& recorder, const std::vector<Clump>& clumps, const Outcome& outcome,
                         double analyzedAt, const gpu::SimState& live, double time);

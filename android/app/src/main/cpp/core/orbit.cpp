@@ -127,9 +127,14 @@ void moveOn(std::vector<Mover>& bodies, double time) {
     std::vector<Vec3d> pull(bodies.size());
     double pace = pullAll(bodies, pull), left = std::abs(time);
     for (int k = 0; k < kMost && left > 0; ++k) {
-        const double dt = k + 1 == kMost ? left : std::min(kStep * pace, left);
+        // Close to a black hole there are not enough of the finest steps. Then all are longer: one leap at the end would throw a
+        // body anywhere.
+        const double dt = std::min(std::max(kStep * pace, left / (kMost - k)), left);
         pace = advance(bodies, pull, std::copysign(dt, time));
         left -= dt;
+        for (const Mover& hole : bodies)
+            for (Mover& b : bodies)
+                if (b.horizon < hole.horizon && length(b.pos - hole.pos) < hole.horizon) b.pos = hole.pos, b.vel = hole.vel;
     }
 }
 

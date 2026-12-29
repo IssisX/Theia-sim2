@@ -144,7 +144,9 @@ TEST("runs/a file gives back every value and every particle, even after it was d
     for (size_t i = 0; i < b.moments.size(); ++i) {
         const Snapshot &s = a.moments[i], &t = b.moments[i];
         CHECK(s.time == t.time && s.pinned == t.pinned && s.fronts == t.fronts && t.analyzed && !t.spilled && sameWords(s, t));
-        CHECK(std::memcmp(&s.outcome, &t.outcome, sizeof s.outcome) == 0 && same(s.watch, t.watch));
+        Outcome kept = s.outcome;
+        kept.drift = t.outcome.drift;  // not kept either, but found again: see below
+        CHECK(std::memcmp(&kept, &t.outcome, sizeof kept) == 0 && same(s.watch, t.watch));
         CHECK(s.clumps.size() == t.clumps.size());
         for (size_t c = 0; c < t.clumps.size(); ++c) CHECK(same(s.clumps[c], t.clumps[c]));
         // Not kept: how far the solver was inside a cycle, and its work on snapshots.
@@ -168,6 +170,36 @@ TEST("runs/a file gives back every value and every particle, even after it was d
         CHECK(sameWords(r[i], a.moments[i]) && (i == 0 || r[i].serial > r[i - 1].serial));
     }
     CHECK(r[20].serial > r[19].serial && r[20].words[5] == 7);
+}
+
+TEST("runs/a file does not hold how the middle of a scene moves, but it is found again") {
+    const Folder folder;
+    std::atomic<float> progress;
+    for (const int moments : {1, 2, 3, 7}) {
+        SavedRun a = example(size_t(moments));
+        double t = 0;
+        for (Snapshot& s : a.moments) {
+            s.time = t += 0.1 + 0.05 * double(&s - a.moments.data());
+            s.outcome.middle = {moments > 2 ? t * t : 5 * t, 3 * t, 1};
+            s.outcome.wholePercent = s.outcome.swallowedPercent = 0;
+        }
+        CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
+        SavedRun b;
+        CHECK(readRun(folder.file(), b) == RunFile::Ok && b.moments.size() == size_t(moments));
+        for (const Snapshot& s : b.moments) {
+            const Vec3d is = s.outcome.drift, should = moments > 2 ? Vec3d{2 * s.time, 3, 0} : moments > 1 ? Vec3d{5, 3, 0} : Vec3d{};
+            CHECK_LT(length(is - should), 1e-9);
+        }
+        // While nothing is loose yet, the bodies tell it better.
+        Clump hole = a.moments[0].clumps[0], heavy = hole, light = hole;
+        hole.kind = ClumpKind::Hole;
+        heavy.mass = 3, heavy.vel = {8, 0, 0}, light.mass = 1, light.vel = {0, 4, 0};
+        a.moments[0].clumps = {hole, heavy, light};
+        a.moments[0].outcome.wholePercent = 60, a.moments[0].outcome.swallowedPercent = 40;
+        CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
+        CHECK(readRun(folder.file(), b) == RunFile::Ok);
+        CHECK_LT(length(b.moments[0].outcome.drift - Vec3d{6, 1, 0}), 1e-9);
+    }
 }
 
 TEST("runs/moments of small worlds bring the stress in their rock along") {

@@ -429,6 +429,79 @@ TEST("scenes/a small star that sinks through a large one leaves the large one wh
     }
 }
 
+TEST("scenes/the picture widens with the cloud that a star throws off, not with the first particle") {
+    ImpactParams p;
+    p.particleCount = 4000;
+    p.bodies = {star(1)};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    std::vector<ParticleInit> laid;
+    builder.particles(laid);
+    std::vector<uint32_t> material;
+    for (const ParticleInit& q : laid) material.push_back(q.material);
+    const auto wide = [&](size_t away) {  // so many of them fly off, twice as far out as the star reaches
+        ParticleFrame f;
+        f.resize(laid.size());
+        for (size_t i = 0; i < laid.size(); ++i) {
+            const bool gone = i % (laid.size() / 400) == 0 && i / (laid.size() / 400) < away;
+            const Vec3f out = normalize(laid[i].pos + Vec3f{1e-6f, 0, 0});
+            f.pos[i] = gone ? out * 2.0f : laid[i].pos;
+            f.vel[i] = gone ? out * 3.0f : Vec3f{};
+            f.rho[i] = laid[i].foundRho;
+            f.u[i] = laid[i].u;
+        }
+        SceneWatch watch;
+        watch.reset(s, material, float(s.mass / double(laid.size())));
+        Analysis a;
+        watch.analyze(f, {}, a);
+        std::printf("    %.2f %% on their way out: %.3f Sun radii wide\n", a.outcome.escapingPercent, a.outcome.extent);
+        CHECK_NEAR(a.outcome.escapingPercent, 100.0 * double(away) / double(laid.size()), 0.01);
+        return a.outcome.extent;
+    };
+    const double still = wide(0);
+    CHECK_NEAR(wide(1), still, 0.02 * still);
+    CHECK(wide(200) > 2.5 * still);
+}
+
+TEST("scenes/played back, a body goes its way evenly while another one is lost") {
+    ImpactParams p;
+    p.particleCount = 4000;
+    p.bodies = {star(1), {BodyType::Star, 1.0f, 0.3f, {6.0f, 0, 0}, {}}};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    Recorder r;
+    const std::vector<uint32_t> words(8 * SNAPSHOT_WORDS);
+    r.reset(8, {size_t(1) << 20}, 1.0);
+    const auto moment = [&](double time, std::initializer_list<uint32_t> bodies) {
+        r.append(time, {}, words.data());
+        Snapshot& x = *r.find(r.back().serial);
+        for (uint32_t id : bodies) {
+            Clump c;
+            c.id = id;
+            c.kind = ClumpKind::Star;
+            c.mass = 1e-6;  // too little to pull at the other one
+            c.radius = 1;
+            c.pos = {id == 1 ? time : 40.0, 0, 0};
+            c.vel = {id == 1 ? 1.0 : 0.0, 0, 0};
+            x.clumps.push_back(c);
+        }
+        x.outcome.middle = {2 * time, 0, 0};
+        x.outcome.drift = {2, 0, 0};
+        x.outcome.extent = 1;
+        x.analyzed = true;
+    };
+    moment(1, {1, 2});
+    moment(2, {1});
+    for (int i = 0; i <= 10; ++i) {
+        const double t = 1 + 0.1 * i;
+        const Scene q = mixedFromRecording(s, r, t);
+        CHECK_NEAR(q.find(1)->pos.x, t, 1e-5);
+        CHECK_NEAR(q.middle.x, 2 * t, 1e-5);
+        CHECK_NEAR(q.drift.x, 2, 1e-5);
+        CHECK((q.find(2) != nullptr) == (i < 5));
+    }
+}
+
 TEST("scenes/matter that gets away from a giant hole is told by its true pull") {
     // Four particles far apart around a hole of one, so light that they are none of its concern. Two of them just as fast
     // as matter that falls in from far away and comes out again, a little more and a little less.
