@@ -889,6 +889,40 @@ TEST("space/live, time goes evenly where a star is torn, and its matter is where
     CHECK(e.device().validationErrors() == 0);
 }
 
+// Who rides along with a planet is so near to it that its own trail bends wherever it is not where the recorded moments have it.
+TEST("space/live, a planet is right where it is played back, also when a black hole pulls it hard") {
+    View v(4096, {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {0, 120.0f, 0}, {-12.0f, 3.0f, 0}},
+                  {BodyType::Planet, 8.0f, 0.3f, {60.0f, 20.0f, 0}, {-45.0f, -28.0f, 0}}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(20);
+    e.post([](Engine& g) { g.start(); });
+    struct Look { double time; Vec3f at; };
+    std::vector<Look> live;
+    float radius = 0;
+    for (int i = 0; i < 2000 && e.frameClock().hours < 0.2; ++i) {
+        e.frame(v.now += 1.0 / 60);
+        const SceneBody* planet = e.scene().find(3);
+        if (!planet || e.scene().time <= 0) continue;
+        radius = planet->radius;
+        live.push_back({e.scene().time, planet->pos});
+    }
+    e.waitForAnalysis();
+    double off = 0;
+    for (const Look& l : live) {
+        e.post([&](Engine& g) { g.scrubTo(l.time * units::hours(1.0)); });
+        v.frames(1);
+        const SceneBody* planet = e.scene().find(3);
+        if (!planet) continue;
+        CHECK_NEAR(e.scene().time, l.time, 1e-6);
+        off = std::max(off, double(length(planet->pos - l.at) / radius));
+    }
+    std::printf("    in %zu pictures it is at most %.3f of its radii from where it is played back\n", live.size(), off);
+    CHECK(live.size() > 40);
+    CHECK_LT(off, 0.2);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("space/what is blown apart is told and framed live as the player does it") {
     View v(4096, {{BodyType::Star, 1.0f, 0.3f, {-1.9f, 0, 0}, {1.65f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.9f, 0, 0}, {-1.65f, 0, 0}}});
     if (!v.ok) return;

@@ -609,6 +609,12 @@ Vec3f between(const Vec3f& p0, const Vec3f& v0, const Vec3f& p1, const Vec3f& v1
     return p0 * (2 * t3 - 3 * t2 + 1) + v0 * ((t3 - 2 * t2 + t) * duration) + p1 * (3 * t2 - 2 * t3) + v1 * ((t3 - t2) * duration);
 }
 
+// How fast it goes along that way there.
+Vec3f speedBetween(const Vec3f& p0, const Vec3f& v0, const Vec3f& p1, const Vec3f& v1, float t, float duration) {
+    if (duration <= 0) return v0;
+    return (p1 - p0) * (6 * t * (1 - t) / duration) + v0 * ((1 - t) * (1 - 3 * t)) + v1 * (t * (3 * t - 2));
+}
+
 // Puts a body where it is between two recorded moments, if both of them know it.
 bool settle(SceneBody& body, const Snapshot& a, const Snapshot& b, const Recorder::Bracket& k) {
     const auto match = [&](const Snapshot& x) -> const Clump* {
@@ -1088,6 +1094,20 @@ SceneHole holeFrom(uint32_t id, const gpu::Hole& h) {
     return {id, {h.x, h.y, h.z}, {h.vx, h.vy, h.vz}, h.horizon, h.reach, double(h.mass) + h.swallowed, {}};
 }
 
+// The same between two moments, `t` of the way from one to the other, if it is there.
+std::optional<SceneHole> holeBetween(uint32_t id, const gpu::Hole& from, const gpu::Hole& to, float t, float duration) {
+    const SceneHole x = holeFrom(id, from), y = holeFrom(id, to);
+    if (x.mass <= 0) return {};
+    if (y.mass <= 0) return t < 0.5f ? std::optional(x) : std::nullopt;
+    SceneHole h = y;
+    h.pos = between(x.pos, x.vel, y.pos, y.vel, t, duration);
+    h.vel = speedBetween(x.pos, x.vel, y.pos, y.vel, t, duration);
+    h.horizon = std::lerp(x.horizon, y.horizon, t);
+    h.reach = std::lerp(x.reach, y.reach, t);
+    h.mass = std::lerp(x.mass, y.mass, double(t));
+    return h;
+}
+
 // The black holes of a scene that are still there, and the planets beside its stars, each at its shown place.
 template <class Place>
 void addHoles(Scene& s, const Staging& staging, const Place& place) {
@@ -1212,9 +1232,18 @@ Scene mixedFromAnalysis(const Staging& staging, const Recorder& recorder, const 
         const auto same = std::find_if(clumps.begin(), clumps.end(), [&](const Clump& c) { return c.id == b.id; });
         b.slot = same == clumps.end() ? 0 : uint32_t(same - clumps.begin()) + 1;
     }
-    // Where the holes are the solver tells in every frame.
-    const float dt = float(time - (double(live.timeHi) + live.timeLo + live.holesAhead));
+    // Holes and planets are where they are going to be played back: between the recorded moments, and after the last of them on the
+    // way to where the solver is. That is up to two cycles ahead, too far to tell from there alone where they were.
+    const double now = double(live.timeHi) + live.timeLo + live.holesAhead;
+    const float dt = float(time - now);
+    const Recorder::Bracket k = recorder.bracket(time);
+    const bool known = !recorder.empty() && recorder[k.a].time <= time && (k.b != k.a || (dt <= 0 && now > recorder[k.a].time));
     addHoles(s, staging, [&](const BodyState& b, size_t i) -> std::optional<SceneHole> {
+        if (known) {
+            const Snapshot& from = recorder[k.a];
+            if (k.b != k.a) return holeBetween(b.id, from.state.hole[i], recorder[k.b].state.hole[i], float(k.fraction), float(k.duration));
+            return holeBetween(b.id, from.state.hole[i], live.hole[i], float((time - from.time) / (now - from.time)), float(now - from.time));
+        }
         SceneHole h = holeFrom(b.id, live.hole[i]);
         if (h.mass <= 0) return {};
         const Vec3f pull{live.hole[i].ax, live.hole[i].ay, live.hole[i].az};
@@ -1229,21 +1258,11 @@ Scene mixedFromRecording(const Staging& staging, const Recorder& recorder, doubl
     if (recorder.empty()) return mixedFromStaging(staging, time);
     const Recorder::Bracket k = recorder.bracket(time);
     const Snapshot &a = recorder[k.a], &b = recorder[k.b];
-    const float t = float(k.fraction), dt = float(k.duration);
     std::optional<Scene> told = fromMoments(staging, recorder, time);
     Scene s = told ? std::move(*told) : mixedFromStaging(staging, time);
     s.holes.clear();
-    addHoles(s, staging, [&](const BodyState& body, size_t i) -> std::optional<SceneHole> {
-        const SceneHole x = holeFrom(body.id, a.state.hole[i]), y = holeFrom(body.id, b.state.hole[i]);
-        if (x.mass <= 0) return {};
-        if (y.mass <= 0) return k.fraction < 0.5 ? std::optional(x) : std::nullopt;
-        SceneHole h = y;
-        h.pos = between(x.pos, x.vel, y.pos, y.vel, t, dt);
-        h.vel = lerp(x.vel, y.vel, t);
-        h.horizon = std::lerp(x.horizon, y.horizon, t);
-        h.reach = std::lerp(x.reach, y.reach, t);
-        h.mass = std::lerp(x.mass, y.mass, k.fraction);
-        return h;
+    addHoles(s, staging, [&](const BodyState& body, size_t i) {
+        return holeBetween(body.id, a.state.hole[i], b.state.hole[i], float(k.fraction), float(k.duration));
     });
     return s;
 }
