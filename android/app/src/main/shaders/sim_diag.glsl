@@ -17,7 +17,7 @@ void main() {
             if (m == 0.0) continue;
             float heat = m * max(aux[i].w, 0.0), front = m * frontPower(i);
             e += m * vec4(0.5 * dot(v.xyz, v.xyz), v.w, 0.5 * grav[i].w, ledger[i]);
-            if (holesAct()) e.z += m * holesPull(q.xyz, 0.0, none).w;
+            if (holesAct()) e.z += m * holesPull(q.xyz, 0.0, 0.0, none).w;
             l += vec4(m * cross(q.xyz, v.xyz), heat);
             p.xyz += m * v.xyz;
             p.w = max(p.w, aux[i].y);

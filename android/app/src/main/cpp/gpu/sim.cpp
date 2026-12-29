@@ -67,6 +67,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     const VkDescriptorSetLayout layouts[] = {setLayout_, auxLayout_};
     layout_ = device.createPipelineLayout(layouts, sizeof(SimPush), VK_SHADER_STAGE_COMPUTE_BIT);
     kickdrift_ = device.createCompute("sim_kickdrift.comp", layout_);
+    kickdriftHoles_ = device.createCompute("sim_kickdrift_holes.comp", layout_);
     axes_ = device.createCompute("sim_axes.comp", layout_);
     keys_ = device.createCompute("sim_keys.comp", layout_);
     gather_ = device.createCompute("sim_gather.comp", layout_);
@@ -104,7 +105,7 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
 
 GpuSim::~GpuSim() {
     release();
-    for (VkPipeline p : {kickdrift_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, densityGas_, gravity_,
+    for (VkPipeline p : {kickdrift_, kickdriftHoles_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, densityGas_, gravity_,
                          hydro_, hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, path_})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
@@ -117,7 +118,7 @@ void GpuSim::release() {
     if (pool_) vkDestroyDescriptorPool(device_.handle(), pool_, nullptr);
     pool_ = VK_NULL_HANDLE;
     for (vk::Buffer* b : {&config_, &state_, &pos_, &vel_, &acc_, &pred_, &thermo_, &aux_, &grav_, &surf_, &meta_,
-                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &fronts_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &strain_, &strainOf_, &stress_, &stressOf_, &snapData_, &snapStress_,
+                          &metaTmp_, &ledger_, &ledgerTmp_, &paths_, &fronts_, &nodes_, &boxes_, &cold_, &scratch_, &list_, &listHead_, &group_, &leafLists_, &mates_, &strain_, &strainOf_, &fell_, &stress_, &stressOf_, &snapData_, &snapStress_,
                           &snapHeaders_})
         device_.destroy(*b);
 }
@@ -209,6 +210,7 @@ void GpuSim::configure(const SimSettings& s) {
         metaTmp_ = particleBuffer(8);
         ledger_ = particleBuffer(4);
         ledgerTmp_ = particleBuffer(4);
+        fell_ = device_.createBuffer(16 * (1 + VkDeviceSize(n + 63) / 64 * MAX_POINTS), kStorage | kCopy, vk::Memory::Device);  // see sim_holes.comp
         paths_ = particleBuffer(16 * PATH_VEC4S);
         fronts_ = particleBuffer(16);
         scratch_ = particleBuffer(16 * kGatherArrays);
@@ -229,7 +231,7 @@ void GpuSim::configure(const SimSettings& s) {
         snapHeaders_ = device_.createBuffer(sizeof(gpu::SimState) * SNAPSHOT_SLOTS, kStorage, vk::Memory::Readback);
         sort_ = std::make_unique<RadixSort>(device_, sortPipelines_, n, 30);
 
-        pool_ = device_.createPool(9, kSharedBuffers + 8 * kOwnBuffers, 1, 0);
+        pool_ = device_.createPool(10, kSharedBuffers + 9 * kOwnBuffers, 1, 0);
         set_ = device_.allocateSet(pool_, setLayout_);
         constexpr auto S = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         const vk::Buffer* order = &sort_->outputValues();
@@ -255,6 +257,9 @@ void GpuSim::configure(const SimSettings& s) {
         strainSet_ = device_.allocateSet(pool_, auxLayout_);
         const vk::Binding eb[] = {{0, S, &strain_}, {1, S, &strainOf_}};
         device_.write(strainSet_, eb);
+        fellSet_ = device_.allocateSet(pool_, auxLayout_);
+        const vk::Binding hb[] = {{0, S, &fell_}, {1, S, &fell_}};
+        device_.write(fellSet_, hb);
         snapSet_ = device_.allocateSet(pool_, auxLayout_);
         const vk::Binding sb[] = {{0, S, &snapData_}, {1, S, &snapHeaders_}};
         device_.write(snapSet_, sb);
@@ -303,7 +308,7 @@ void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool 
     vkCmdUpdateBuffer(cmd, config_.handle, 0, sizeof cfg_, &cfg_);
     vkCmdFillBuffer(cmd, acc_.handle, 0, VK_WHOLE_SIZE, 0);
     for (const vk::Buffer* b : {&thermo_, &surf_}) vkCmdFillBuffer(cmd, b->handle, seen ? 16 * n : 0, VK_WHOLE_SIZE, 0);
-    for (const vk::Buffer* b : {&grav_, &ledger_, &listHead_, &mates_}) vkCmdFillBuffer(cmd, b->handle, 0, VK_WHOLE_SIZE, 0);
+    for (const vk::Buffer* b : {&grav_, &ledger_, &listHead_, &mates_, &fell_}) vkCmdFillBuffer(cmd, b->handle, 0, VK_WHOLE_SIZE, 0);
     strainKnown_ = false;
     stressKnown_ = stressTaken_ = stressed;
     if (stressed) {  // everybody's own, behind what neighbors see of it. The void has none
@@ -544,6 +549,7 @@ void GpuSim::dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocat
 
 // See sim_holes.comp.
 void GpuSim::recordHolePass(VkCommandBuffer cmd, bool drift) {
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &fellSet_, 0, nullptr);
     SimPush push;
     if (!drift) {
         const uint32_t rows = HOLE_ROWS * cfg_.holes, partials = (cfg_.n + 63) / 64, tops = (partials + 63) / 64;
@@ -641,7 +647,8 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             break;
         }
         case Pass::Drift:
-            dispatch(cmd, kickdrift_, n, push);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &fellSet_, 0, nullptr);
+            dispatch(cmd, cfg_.holes ? kickdriftHoles_ : kickdrift_, n, push);
             vk::computeBarrier(cmd);
             if (cfg_.holes) recordHolePass(cmd, true);
             break;

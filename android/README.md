@@ -266,7 +266,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 249 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 252 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -339,9 +339,12 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | View from the ground on a computer's processor, 30,000 particles, 1160 by 1080 | balls: a picture takes about as long as from orbit, about five times as long while Theia fills the sky; mountains and sky: about four times as long as from orbit |
 | A star like the Sun left alone, at rest and in flight, 4,096 particles, 1.6 simulated hours | keeps its radius within 1 %, 10 million K in its middle; energy drift at most 0.12 % |
 | A star that passes a hole of 100,000 Suns, 4,096 particles, against what the setup page foretells | nearest at 14.1 radii of the Sun after 0.705 hours, foretold 14.0 and 0.706: torn, a quarter still holds together, 39 % leaves for good. At 74.8, outside of the ring, it stays whole |
-| A star that a hole of 10 million Suns swallows, 4,096 particles | all of its mass and all but 0.03 % of its momentum are the hole's, energy off by 0.12 %; a branch from before brings it back |
+| A star that a hole of 10 million Suns swallows, 4,096 particles | all of its mass and momentum are the hole's, energy off by 0.001 %; a branch from before brings it back |
 | Two Suns that fall into each other, and two that hit head-on at 6.5 million mph, 4,096 particles | one star of 1.86 Suns, 6.8 % leaves; everything leaves, 164 million K at the hottest |
 | Earth past a hole as heavy as Jupiter, with the simple and with real rock, 4,096 particles | 36 and 35 % still hold together after 45 minutes, 28 and 26 % leave; energy drift 0.01 % |
+| Two Earths that crash into each other right before such a hole and fall in, 4,096 particles | energy off by 0.3 %, before it was 2.7 % |
+| An Earth that falls into such a hole from one side, 4,000 particles | the hole goes on with the planet's momentum, 0.0004 % of it is missing; before 0.6 % |
+| 48 random scenes of the Sandbox, 3,000 particles, 1 to 9 simulated hours | energy off by 0.6 % at most, 0.1 % on average |
 | A scene that goes on from a branch or out of a file, against the run that never stopped | 35 moments, at most 0.0007 radii of the Sun apart |
 | The ready-made scenes with 10,000 particles, one run each | what stands under their names |
 | Pictures of scenes with GPU memory that starts out full of garbage and with every step that Vulkan leaves open, also saved, opened, played back and branched | a value nobody had set and an overflow are fixed, nothing else found. How fast stars are on the phone is not measured yet |
