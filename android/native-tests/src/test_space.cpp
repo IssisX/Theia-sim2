@@ -1170,6 +1170,132 @@ TEST("space/the camera goes on with whatever has the star that it followed, a bl
     }
 }
 
+// One scene can be a hundred times as wide as another: from where the camera was left a star may be a dot, or behind the eye.
+TEST("space/a scene that is picked or opened is seen whole once, wherever the camera was left, and no slider moves it") {
+    const auto with = [](std::vector<PlacedBody> bodies) {
+        ImpactParams p;
+        p.particleCount = 2048;
+        p.bodies = std::move(bodies);
+        return p;
+    };
+    const ImpactParams planets = with({}), wide = with({{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {92.83f, 0, 0}, {-1.375f, 7.649f, 0}}}),
+                       close = with({{BodyType::Star, 1.0f}, {BodyType::Star, 1.0f, 0.3f, {3.386f, 0, 0}, {-0.05532f, 0.2744f, 0}}});
+    View v(2048, {}, 0.28f);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    const auto set = [&](const ImpactParams& p, bool picked) {
+        e.post([=](Engine& g) { g.setParams(p, picked); });
+        v.frames(60);
+    };
+    const auto snap = [&](CameraSnap s) {
+        e.post([=](Engine& g) { g.snap(s); });
+        v.frames(80);
+    };
+    const auto same = [](const CameraPose& a, const CameraPose& b, double off) {
+        return length(a.target - b.target) <= off * b.distance && std::abs(a.distance / b.distance - 1) <= off && std::abs(a.yaw - b.yaw) <= off &&
+               std::abs(a.pitch - b.pitch) <= off;
+    };
+    // Whether it is right where the button for this view would bring it, or on Manual where Auto would from the same side.
+    const auto whole = [&](const char* what, CameraSnap view) {
+        const CameraPose is = e.camera().pose();
+        const bool kept = e.published().camera == view;
+        snap(view == CameraSnap::Manual ? CameraSnap::Auto : view);
+        const CameraPose best = e.camera().pose();
+        std::printf("    %s: %.2f away, the button for that %.2f\n", what, is.distance, best.distance);
+        snap(view);
+        return kept && same(is, best, 0.01);
+    };
+    v.frames(60);
+    const auto turn = [&] {
+        e.post([](Engine& g) {
+            g.touchDown(100, 100);
+            g.touchMove(130, 90);
+            g.touchUp(0, 0);
+        });
+        v.frames(20);
+    };
+    turn();
+    set(wide, true);
+    CHECK(whole("Manual, a star far from a black hole", CameraSnap::Manual));
+    set(close, true);
+    CHECK(whole("Manual, two Suns close together", CameraSnap::Manual));
+    set(planets, true);
+    CHECK(whole("Manual, two planets", CameraSnap::Manual));
+
+    // What somebody has placed stays there for the next crash of planets, which is as large, and for all that the sliders do.
+    e.post([](Engine& g) { g.pinch(1.7f, 0, 0); });
+    v.frames(60);
+    CameraPose mine = e.camera().pose();
+    ImpactParams other = planets;
+    other.velocity = 1.4f;
+    set(other, true);
+    CHECK(same(e.camera().pose(), mine, 1e-6));
+    set(close, true);
+    e.post([](Engine& g) { g.pinch(1.7f, 0, 0); });
+    v.frames(60);
+    mine = e.camera().pose();
+    other = close;
+    other.bodies[1].vel.y = 0.31f;
+    set(other, false);
+    CHECK(same(e.camera().pose(), mine, 1e-6));
+
+    // The other views go along, and one that was with something of the scene before shows all of the new one.
+    for (const CameraSnap view : {CameraSnap::Impact, CameraSnap::Disk}) {
+        set(planets, true);
+        snap(view);
+        set(wide, true);
+        CHECK(whole(view == CameraSnap::Impact ? "Impact" : "Disk", view));
+    }
+    for (const CameraSnap view : {CameraSnap::Track, CameraSnap::Ground}) {
+        set(planets, true);
+        snap(view);
+        CHECK(e.published().camera == view);
+        set(wide, true);
+        CHECK(whole(view == CameraSnap::Track ? "with Theia" : "from the ground", CameraSnap::Auto));
+    }
+
+    // The next start is seen whole as well where fingers have moved the camera during the run, else from as near as the last one.
+    const auto start = [&] {
+        e.post([](Engine& g) { g.start(); });
+        for (int i = 0; i < 1000 && units::hours(e.recorder().endTime()) < 0.1; ++i) v.frames(1);
+    };
+    const auto closer = [&] {
+        e.post([](Engine& g) { g.pinch(4, 0, 0); });
+        v.frames(60);
+    };
+    const auto again = [&] {
+        e.post([](Engine& g) { g.pause(), g.reset(); });
+        v.frames(60);
+        CHECK(e.mode() == RunMode::Staged && e.published().camera == CameraSnap::Manual);
+    };
+    set(close, true);
+    start();
+    closer();
+    again();
+    CHECK(whole("Manual, after a run one has gone closer to", CameraSnap::Manual));
+    closer();
+    mine = e.camera().pose();
+    start();
+    again();
+    CHECK(same(e.camera().pose(), mine, 1e-6));
+    start();
+    turn();
+    again();
+    CHECK(whole("Manual, started from close by and turned since", CameraSnap::Manual));
+
+    SavedRun run;
+    set(close, true);
+    start();
+    e.post([&](Engine& g) { g.pause(), run = g.capture(), g.reset(); });
+    v.frames(1);
+    set(wide, true);
+    snap(CameraSnap::Manual);
+    e.post([&](Engine& g) { g.open(run); });
+    v.frames(20);
+    CHECK(e.mode() == RunMode::Paused && whole("Manual, a run out of a file", CameraSnap::Manual));
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("space/the surface of a star is as fine with few particles as with many") {
     double fine[2] = {};  // how much one dot differs from the next
     for (const int many : {0, 1}) {

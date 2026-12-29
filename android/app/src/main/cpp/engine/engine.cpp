@@ -815,7 +815,7 @@ void Engine::waitForAnalysis() {
 
 // --- Staging --------------------------------------------------------------------------------------
 
-void Engine::setParams(const ImpactParams& p) {
+void Engine::setParams(const ImpactParams& p, bool picked) {
     if (mode_ != RunMode::Staged) {  // all of a crash is settled by now, but not how the rest of it is calculated
         params_.shockEngine = p.shockEngine;
         sim_->useShockEngine(p.shockEngine);
@@ -827,6 +827,9 @@ void Engine::setParams(const ImpactParams& p) {
         choose(-1);
         namesAnew_ = true;
     }
+    // Crashes of planets are all of one size, so a camera that somebody has placed stays where it is. A scene can be a hundred times
+    // as wide as the one before: from the old place one of its bodies is a dot, or behind the camera.
+    unseen_ |= p.scene() != params_.scene() || (picked && p.scene());
     params_ = p;
     stageDirty_ = true;
     lastEdit_ = now_;
@@ -941,6 +944,8 @@ void Engine::markPlanets(double targetTurned, double impactorTurned, uint64_t pl
 
 void Engine::beginRun() {
     drain();
+    closeUp_.reset();
+    if (snap_ == CameraSnap::Manual && !startInSight()) closeUp_ = camera_.goal();
     const Staging& s = builder_.staging();
     renderer_->setMaterials(materials_, measuredRock());
     // So far the picture turned and not the planets. Now the matter at each place takes along what was seen there last.
@@ -1392,6 +1397,7 @@ SavedRun Engine::capture(bool present) {
 void Engine::open(SavedRun run) {
     if (run.moments.empty()) return;
     drain();
+    unseen_ |= params_.scene() || run.params.scene();
     params_ = run.params;
     builder_.stage(sanitized(params_));
     const uint32_t n = uint32_t(run.materials.size());
@@ -1606,6 +1612,9 @@ void Engine::updateCamera(double dt) {
             if (with) track(with->id);
             else snap(CameraSnap::Auto);
         }
+        const bool unseen = !stageDirty_ && std::exchange(unseen_, false);
+        if (unseen && (snap_ == CameraSnap::Track || snap_ == CameraSnap::Ground)) snap(CameraSnap::Auto);  // what it was with is gone
+        else if (unseen && (snap_ == CameraSnap::Impact || snap_ == CameraSnap::Disk)) snap(snap_);
         if (autoFrame_ && !grabbing_) {
             const double k = cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0;
             if (scene_.mixed) frameScene(k, passed);
@@ -1629,7 +1638,7 @@ void Engine::updateCamera(double dt) {
                 followPos_ += (b->pos - followPos_) * (scene_.unit.length > 1 && b->planetary() ? 1.0f : float(ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt)));
                 camera_.carry(toDouble(followPos_ - was));
             }
-            if (newScene_ && snap_ == CameraSnap::Manual && !planetInSight()) {  // else the start would be a black screen
+            if (snap_ == CameraSnap::Manual && (unseen || (newScene_ && !startInSight()))) {
                 if (scene_.mixed) frameScene(1.0, 0);
                 else frameAll(1.0);
                 cameraReady_ = false;
@@ -2151,6 +2160,18 @@ bool Engine::planetInSight() const {
         if (x > -reach && x < m.width + reach && y > -reach && y < m.height + reach) return true;
     }
     return false;
+}
+
+// Whether the next start is seen from where fingers have left the camera. Planets are as large as before, so one of them is enough: with
+// none it would be a black screen. A scene has often come together by then and begins much wider than that. There all of it has to be in
+// the picture, or as much as somebody wanted who had come closer before the last start and has not touched the camera since.
+bool Engine::startInSight() const {
+    if (!scene_.mixed) return planetInSight();
+    const CameraPose& here = camera_.goal();
+    if (closeUp_ && length(here.target - closeUp_->target) < 1e-3 * here.distance && std::abs(here.distance / closeUp_->distance - 1) < 1e-3 &&
+        std::abs(std::remainder(here.yaw - closeUp_->yaw, 2 * kPi)) < 1e-3 && std::abs(here.pitch - closeUp_->pitch) < 1e-3)
+        return planetInSight();
+    return std::all_of(scene_.bodies.begin(), scene_.bodies.end(), [this](const SceneBody& b) { return inPicture(b); });
 }
 
 // Whether the middle of a body lies in the part that no panel covers.
