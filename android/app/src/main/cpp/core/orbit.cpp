@@ -155,6 +155,13 @@ void moveOn(std::vector<Mover>& bodies, double time) {
                 const Vec3d from = before[i].pos - before[h].pos, way = bodies[i].pos - bodies[h].pos - from;
                 const double nearest = std::clamp(-dot(from, way) / std::max(dot(way, way), 1e-30), 0.0, 1.0);
                 if (length(from + way * nearest) >= bodies[h].horizon) continue;
+                // It brings its speed along: a hole that has fallen towards a heavy one does not go on like that.
+                double own = 0, more = 0;
+                for (size_t k = 0; k < n; ++k)
+                    if (in[k] == h) own += bodies[k].mass;
+                    else if (in[k] == i) more += bodies[k].mass;
+                bodies[h].pos = lerp(bodies[h].pos, bodies[i].pos, more / (own + more));
+                bodies[h].vel = lerp(bodies[h].vel, bodies[i].vel, more / (own + more));
                 std::replace(in.begin(), in.end(), i, h);
                 caught = true;
             }

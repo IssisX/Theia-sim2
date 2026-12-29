@@ -17,6 +17,8 @@ enum class Way : uint8_t {
     Rests,    // let go: it falls straight in
 };
 
+constexpr double kFastest = 3.0;  // times the speed of a circle: as fast as a finger can throw a body
+
 struct Motion {
     int host = -1;  // the body it goes by. -1: none, as it is the heaviest, and all others go by it
     Way way = Way::ByHand;
@@ -47,10 +49,11 @@ struct Course {
 Course courseOf(const std::vector<Mover>& bodies, const std::vector<Motion>& motions, size_t body);
 
 // --- Edits of a scene, which leave the center of mass of its bodies at the origin and at rest ---------------------
-// Each is given what the bodies did so far, and tells what they do now. Who goes by whom stays like that, whoever pulls harder.
-// Only a body that comes along or is dragged somewhere else goes by who holds it hardest there. So two stars that dance around
-// each other still do after a black hole was put beside them and made lighter again, though places and speeds alone tell of the
-// hole.
+// Each is given what the bodies did so far, and tells what they do now. Who goes by whom stays like that, whoever pulls harder:
+// two stars that dance around each other still do after a black hole was put beside them and made lighter again, though places
+// and speeds alone tell of the hole. Only what an edit is about goes by who holds it hardest where it is now: a body that comes
+// along, one that is dragged to where another one holds it far harder than its own does, one that is left behind like that by
+// the one it goes by, and one that is told to circle where nothing can.
 // Those that move anything return how far everything else went with that, as the origin did not stay where it was.
 
 // The bodies as they are staged, but for the radius of a planet, see planetRadius().

@@ -1,7 +1,5 @@
 #include "engine/bench.h"
 
-#include <utility>
-
 namespace theia {
 namespace {
 
@@ -10,8 +8,7 @@ constexpr float kBeside = 8.0f;      // dp around the disc of a large one
 constexpr float kFills = 0.17f;      // of the picture: a finger on a disc wider than that turns the view
 constexpr float kRim = 9.0f, kGap = 7.0f;  // dp
 constexpr double kLong = 0.4;        // of the way to the host: the arrow of a body that circles it
-constexpr double kFastest = 3.0;     // times as fast as that
-constexpr double kSnaps = 0.08;      // the same: so near to a circle or to rest it is meant
+constexpr double kSnaps = 0.08;      // times the speed of a circle: so near to one or to rest it is meant
 constexpr float kEdgeOn = 0.12f;     // slope of a line of sight below which the plane of the orbits is only a line
 constexpr double kFar = 3.0;         // camera distances: further off nobody means to put anything
 
@@ -75,7 +72,7 @@ bool Bench::down(const CameraMatrices& m, float pxPerDp, const ImpactParams& p, 
     const std::optional<Vec3d> at = under(m, x, y, pos);
     if (!at) return false;
     offset_ = pos - *at;
-    before_ = motions(p);
+    moved_ = false;
     held_ = Held::Body;
     return true;
 }
@@ -86,9 +83,11 @@ std::optional<Vec3d> Bench::move(const CameraMatrices& m, float pxPerDp, ImpactP
     const size_t body = size_t(under_);
     const std::vector<Mover> bodies = moversOf(p);
     if (held_ == Held::Body) {
-        const std::optional<Vec3d> at = under(m, x, y, bodies[body].pos);
-        if (!at || before_.size() != bodies.size()) return {};
-        return edit(p, before_, [&](std::vector<Motion>& now) { return putBody(p, body, *at + offset_, now); });
+        if (!std::exchange(moved_, true) || p.bodies != told_.bodies) begin(p), place_ = bodies[body].pos;
+        // On the level where the finger has found it, whatever it had to get out of the way for since then.
+        const std::optional<Vec3d> at = under(m, x, y, place_ + shift_);
+        if (!at) return {};
+        return again(p, [&](std::vector<Motion>& now) { return putBody(p, body, *at + offset_ - shift_, now); });
     }
     const Course c = courseOf(bodies, motions(p), body);
     const std::optional<Root> root = rootOf(m, pxPerDp, bodies[body], c.distance);
@@ -115,12 +114,9 @@ bool Bench::remove(ImpactParams& p) {
 }
 
 Vec3d Bench::weigh(ImpactParams& p, float mass) {
-    if (weighed_.body != chosen || p.bodies != told_.bodies) weighed_ = {chosen, {p.bodies, motions(p)}, {}};
-    told_ = weighed_.before;
-    p.bodies = told_.bodies;
-    const Vec3d shift = weighBody(p, size_t(chosen), mass, told_.motions);
-    told_.bodies = p.bodies;
-    return shift - std::exchange(weighed_.shift, shift);
+    if (weighed_ != chosen || p.bodies != told_.bodies) begin(p);
+    weighed_ = chosen;
+    return again(p, [&](std::vector<Motion>& now) { return weighBody(p, size_t(chosen), mass, now); });
 }
 
 void Bench::setWay(ImpactParams& p, Way way) {

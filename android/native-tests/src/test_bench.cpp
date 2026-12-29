@@ -240,6 +240,51 @@ TEST("bench/what the bodies were told is remembered from one edit to the next, t
     CHECK(bench.remove(p) && !bench.remove(p) && p.bodies.size() == 1);
 }
 
+TEST("bench/a star that is dragged out of a crowd or taken away leaves the others as they are, whichever way the finger goes") {
+    // Six stars that drift past each other. The last one goes by the fourth, but does not circle it.
+    ImpactParams crowd;
+    crowd.bodies = {{kStar, 1.6f}, {kStar, 1}, {kStar, 0.7f}, {kStar, 1.2f}, {kStar, 0.5f}, {kStar, 0.8f}};
+    const Vec3f at[] = {{0, 0, 0}, {4.7f, 0.8f, 0.6f}, {-1.8f, 5, -0.5f}, {-5.5f, -1, 0.3f}, {2.3f, -4.8f, -0.8f}, {-3.9f, -5.6f, 0.7f}};
+    const Vec3f fast[] = {{0, 0, 0}, {0, 0.12f, 0}, {-0.12f, 0, 0}, {0, -0.12f, 0}, {0.12f, 0, 0}, {0.1f, -0.1f, 0}};
+    for (size_t i = 0; i < 6; ++i) crowd.bodies[i].pos = at[i], crowd.bodies[i].vel = fast[i];
+    const auto speed = [](const ImpactParams& p, size_t i) { return toDouble(p.bodies[i].vel) - toDouble(p.bodies[0].vel); };
+    ImpactParams last;
+    for (const int steps : {1, 7, 60}) {
+        ImpactParams p = crowd;
+        Bench bench;
+        bench.open = true;
+        CHECK(bench.motions(p)[5].host == 3 && bench.motions(p)[5].way == Way::ByHand && bench.motions(p)[3].host == 0);
+        CameraMatrices m = look(150, 0.9);
+        const Point from = seen(m, p.bodies[3].pos);
+        CHECK(bench.down(m, kDp, p, from.x, from.y));
+        for (int k = 1; k <= steps; ++k) {  // right across the others in circles, and at the end to where it goes in one step as well
+            const float t = float(k) / float(steps), turn = 6.2832f * 3 * t, wide = 300 * (1 - t);
+            const std::optional<Vec3d> shift = bench.move(m, kDp, p, from.x - 330 * t + wide * std::sin(turn), from.y + 40 * t + wide * (1 - std::cos(turn)));
+            CHECK(shift.has_value());
+            if (shift) m = Hand::moved(m, *shift);
+        }
+        bench.up(false, false);
+        const double far = length(toDouble(p.bodies[3].pos) - toDouble(p.bodies[5].pos));
+        double off = 0;
+        for (const size_t i : {1, 2, 4, 5}) off = std::max(off, length(speed(p, i) - speed(crowd, i)) / length(speed(crowd, i)));
+        std::printf("    in %d steps to %.1f from the one that went by it, which goes by %d now; the speeds of the others are off by %.1e\n", steps, far, bench.motions(p)[5].host, off);
+        CHECK(far > 25 && bench.motions(p)[5].host != 3 && bench.motions(p)[5].way == Way::ByHand);
+        CHECK_LT(off, 1e-3);
+        for (size_t i = 0; i < 6 && !last.bodies.empty(); ++i) {
+            CHECK_LT(length(p.bodies[i].pos - last.bodies[i].pos), 0.02f);
+            CHECK_LT(length(p.bodies[i].vel - last.bodies[i].vel), 1e-3f);
+        }
+        last = p;
+    }
+    // Taken away it leaves them alone just as well.
+    ImpactParams p = crowd;
+    Bench bench;
+    bench.open = true;
+    bench.chosen = 3;
+    CHECK(bench.remove(p) && bench.motions(p)[4].host == 0);
+    for (const size_t i : {1, 2, 4, 5}) CHECK_LT(length(speed(p, i - (i > 3)) - speed(crowd, i)), 1e-3 * length(speed(crowd, i)));
+}
+
 TEST("bench/the slider of a mass goes back the way it came, from wherever a finger has put the bodies") {
     // Two giant holes that circle each other and a star that comes in, all of them pushed far apart on the way.
     ImpactParams p;

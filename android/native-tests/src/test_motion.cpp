@@ -1,4 +1,6 @@
 // What the bodies of a scene do about each other, and the edits that keep it.
+#include <array>
+
 #include "check.h"
 #include "core/motion.h"
 #include "core/units.h"
@@ -278,6 +280,83 @@ TEST("motion/two stars keep doing what they do about each other while a black ho
     CHECK_LT(length(around() - was), 1e-4 * length(was));
 }
 
+TEST("motion/what is dragged past others that go by the same star, inward or outward, still circles it, and so do they") {
+    // For one turn, from how near to how far over what it is now. A pair within its way pulls it back and forth.
+    const auto looksRound = [](const char* what, const ImpactParams& p, const std::vector<Motion>& m) {
+        for (size_t i = 0; i < m.size(); ++i) {
+            if (m[i].way != Way::Circles || m[i].host < 0) continue;
+            const size_t host = size_t(m[i].host);
+            const double d = apart(p, i, host);
+            double least = d, most = d;
+            std::vector<Mover> go = moversOf(p);
+            for (int k = 0; k < 200; ++k) {
+                moveOn(go, 2 * kPi * d / m[i].circle / 200);
+                const double now = length(go[i].pos - go[host].pos);
+                least = std::min(least, now);
+                most = std::max(most, now);
+            }
+            std::printf("    %s: body %zu, %.1f from %zu, gets %.2f times as near and %.2f times as far\n", what, i + 1, d, host + 1, least / d, most / d);
+            CHECK(least > 0.9 * d && most < 1.3 * d);
+        }
+    };
+    const PlacedBody sun{kStar, 1};
+    const struct { const char* what; std::vector<PlacedBody> bodies; size_t body; double to; } cases[] = {
+        {"the outer one of three stars, right beside the first", {sun, {kStar, 1, 0.3f, {20, 0, 0}}, {kStar, 1, 0.3f, {-80, 0, 0}}}, 2, -4},
+        {"one of a close pair, out past the third", {sun, {kStar, 1, 0.3f, {4, 0, 0}}, {kStar, 0.9f, 0.3f, {-20, 0, 0}}}, 1, 80},
+        {"one of a close pair, out past a planet", {sun, {kStar, 0.8f, 0.3f, {4, 0, 0}}, {kPlanet, 1, 0.3f, {-20, 0, 0}}}, 1, 80},
+        {"a planet, from outside a pair to one of the two", {sun, {kStar, 0.8f, 0.3f, {20, 0, 0}}, {kPlanet, 1, 0.3f, {-80, 0, 0}}}, 2, -4}};
+    for (const auto& c : cases) {
+        ImpactParams p = sceneOf(c.bodies);
+        std::vector<Motion> m = motionsOf(p);
+        for (const size_t i : {size_t(1), size_t(2)}) setWay(p, i, Way::Circles, m);
+        looksRound("before", p, m);
+        putBody(p, c.body, moversOf(p)[0].pos + Vec3d{c.to, 0, 0}, m);
+        CHECK(m[1].host == 0 && m[2].host == 0);
+        looksRound(c.what, p, m);
+    }
+    // A planet far around two stars that are about to meet. One of them is dragged away: the planet comes along, the other star does not.
+    ImpactParams p = sceneOf({sun, {kStar, 0.9f, 0.3f, {8, 0, 0}}, {kPlanet, 1, 0.3f, {0, 40, 0}}});
+    std::vector<Motion> m = motionsOf(p);
+    setWay(p, 1, Way::Rests, m);
+    setWay(p, 2, Way::Circles, m);
+    putBody(p, 0, moversOf(p)[0].pos + Vec3d{-300, 0, 0}, m);
+    CHECK(m[1].host == 0 && m[2].host == 0 && apart(p, 0, 1) > 300);
+    CHECK_NEAR(apart(p, 0, 2), 40, 1e-3);
+    looksRound("the star that it goes by is dragged away from the other one", p, m);
+}
+
+TEST("motion/a star that is put beside another one goes by that one, also when both are as heavy") {
+    // Wherever each of three equal stars stands in the list: the second goes by the first, and is dragged to 3 beside the third.
+    for (const auto& [first, second, third] : {std::array<size_t, 3>{0, 1, 2}, {0, 2, 1}, {1, 2, 0}, {2, 1, 0}}) {
+        ImpactParams p = sceneOf({{kStar, 1}, {kStar, 1}, {kStar, 1}});
+        p.bodies[second].pos = {4, 0, 0};
+        p.bodies[third].pos = {20, 0, 0};
+        std::vector<Motion> m = motionsOf(p);
+        const auto pair = [&](size_t a, size_t b) { return m[a].host == int(b) || m[b].host == int(a); };
+        CHECK(pair(first, second));
+        const auto to = [&](double x) { putBody(p, second, moversOf(p)[first].pos + Vec3d{x, 0, 0}, m); };
+        to(4.2);
+        CHECK(pair(first, second));
+        to(17);
+        CHECK(pair(second, third));
+        CHECK_NEAR(apart(p, second, third), 3, 1e-3);
+    }
+    // Only what the finger has moved goes over. But what is told to circle can do that only where it is: about the star that was
+    // put beside it, or from far out about the other two as one.
+    ImpactParams p = sceneOf({{kStar, 2}, {kStar, 1, 0.3f, {40, 0, 0}}, {kPlanet, 1, 0.3f, {48, 0, 0}}});
+    std::vector<Motion> m = motionsOf(p);
+    CHECK(m[1].host == 0 && m[2].host == 1);
+    putBody(p, 0, moversOf(p)[1].pos + Vec3d{12, 0, 0}, m);
+    CHECK(m[1].host == 0 && m[2].host == 1);
+    setWay(p, 2, Way::Circles, m);
+    CHECK(m[2].host == 0 && m[2].way == Way::Circles);
+    p = sceneOf({{kStar, 2}, {kStar, 1, 0.3f, {40, 0, 0}}, {kPlanet, 1, 0.3f, {48, 0, 0}}});
+    m = motionsOf(p);
+    setWay(p, 2, Way::Circles, m);
+    putBody(p, 2, moversOf(p)[1].pos + Vec3d{160, 0, 0}, m);
+    CHECK(m[1].host == 0 && m[2].host == 0 && m[2].way == Way::Circles);
+}
+
 TEST("motion/what has come along comes nearer when it is made lighter, until a finger puts something elsewhere, and nothing jumps") {
     // A star, two that dance around each other, one that falls by a giant hole, two planets. To each of them comes a black hole.
     const std::vector<PlacedBody> scenes[] = {{{kStar, 1}},
@@ -323,7 +402,7 @@ TEST("motion/what has come along comes nearer when it is made lighter, until a f
     }
 }
 
-TEST("motion/what went by a body that is taken away goes by whoever that went by, and no faster than it was") {
+TEST("motion/what went by a body that is taken away goes on about whoever that went by, but nothing flies apart") {
     // A giant hole, two stars that circle it, and by the first of them a planet that circles it and one that flies by it fast.
     ImpactParams p = sceneOf({{kHole, 1e6f}, {kStar, 1, 0.3f, {400, 0, 0}}, {kPlanet, 1, 0.3f, {402, 0, 0}}, {kPlanet, 1, 0.3f, {400, 3, 0}}, {kStar, 1, 0.3f, {-500, 0, 0}}});
     setWay(p, 1, Way::Circles);
@@ -334,11 +413,10 @@ TEST("motion/what went by a body that is taken away goes by whoever that went by
     CHECK(m[1].host == 0 && m[4].host == 0);
     CHECK(m[2].host == 1 && m[2].way == Way::Circles && m[3].host == 1 && m[3].way == Way::ByHand);
     const auto between = [&](size_t a, size_t b) { return toDouble(p.bodies[a].vel) - toDouble(p.bodies[b].vel); };
-    const double fast = length(between(3, 1));
-    const Vec3d other = between(4, 0);
+    const Vec3d by = between(3, 0), other = between(4, 0);
     CHECK(removeBody(p, 1, m));
     CHECK(m[1].host == 0 && m[1].way == Way::Circles && m[2].host == 0 && m[2].way == Way::ByHand && m[3].host == 0 && m[3].way == Way::Circles);
-    CHECK_NEAR(length(between(2, 0)), fast, 0.01 * fast);
+    CHECK_LT(length(between(2, 0) - by), 1e-3 * length(by));
     CHECK_LT(length(between(3, 0) - other), 1e-4 * length(other));
 
     // Without the hole in the middle a ring of stars goes by its heaviest one, and does not fly apart.
