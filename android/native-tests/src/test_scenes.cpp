@@ -253,6 +253,18 @@ TEST("scenes/two planets that crash into each other right before a hole keep the
     v.done();
 }
 
+TEST("scenes/a star that is much faster than a black hole could make it does not fly through the hole") {
+    // At more than half the speed of light it needs less than one long step from here to there.
+    Unseen v({hole(1000), star(1, {-60, 0, 0}, {200, 0, 0})});
+    if (!v.ok) return;
+    v.begin();
+    CHECK(v.runTo(0.2));
+    v.tell("it should be past the hole");
+    CHECK(v.telemetry().outcome.swallowedPercent > 90);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.1);
+    v.done();
+}
+
 TEST("scenes/a giant black hole takes a star whole, keeps the books, and gives it back when time runs back") {
     const std::vector<PlacedBody> bodies = {hole(1e7f), star(1, {430.89f, 0, 0}, {-110.78f, 38.51f, 0})};
     Unseen v(bodies);

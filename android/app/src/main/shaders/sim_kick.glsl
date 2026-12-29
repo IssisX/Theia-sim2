@@ -20,6 +20,7 @@ void main() {
         v.w -= dot(off, off);
         float quick = 0.0;
         holesPull(pos[i].xyz, 0.0, 0.0, quick);
+        for (uint k = 0u; k < cfg.holes; ++k) quick = max(quick, haste(k, pos[i].xyz, v.xyz));
         uint limit = floatBitsToUint(clamp(HOLE_PACE / sqrt(max(quick, 1e-12)), 1e-7, 1.0));
         if (limit < st.dtCandidate) atomicMin(st.dtCandidate, limit);
     }

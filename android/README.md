@@ -344,6 +344,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Earth past a hole as heavy as Jupiter, with the simple and with real rock, 4,096 particles | 36 and 35 % still hold together after 45 minutes, 28 and 26 % leave; energy drift 0.01 % |
 | Two Earths that crash into each other right before such a hole and fall in, 4,096 particles | energy off by 0.3 %, before it was 2.7 % |
 | An Earth that falls into such a hole from one side, 4,000 particles | the hole goes on with the planet's momentum, 0.0004 % of it is missing; before 0.6 % |
+| A star thrown at a hole of 1,000 Suns at more than half the speed of light, 4,096 particles | 94 % of it is swallowed, energy off by 0.005 %; before, it flew through the hole, and energy was off by 4 % |
 | 48 random scenes of the Sandbox, 3,000 particles, 1 to 9 simulated hours | energy off by 0.6 % at most, 0.1 % on average |
 | A scene that goes on from a branch or out of a file, against the run that never stopped | 35 moments, at most 0.0007 radii of the Sun apart |
 | The ready-made scenes with 10,000 particles, one run each | what stands under their names |
