@@ -1737,6 +1737,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const Palette& pal = palette();
     std::copy(pal.material.begin(), pal.material.end(), u.materialColor);
     std::copy(pal.others.begin(), pal.others.end(), u.materialColor + pal.material.size());
+    if (builder_.staging().solid().size() > 2)  // their cores have one color, as the legend says
+        for (size_t k = 1; k < FITS; k += 2) u.materialColor[k] = pal.material[1];
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
     if (scene_.mixed) u.gas.z = float(topSpeed());
     if (stars) lookIntoSpace(u);

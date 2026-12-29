@@ -17,7 +17,8 @@ Vec4f gasColor(double kelvin);  // of a star's gas, w: how brightly it glows
 
 constexpr uint32_t kGasLegend = VIEW_PHASE + 1;  // in place of a view: how hot the gas of a star is
 
-// Tone-mapped sRGB (0xAARRGGBB) of a ramp position, for user-interface legends.
+// Tone-mapped sRGB (0xAARRGGBB) of a ramp position, for user-interface legends. Of materials, the first four stand from 0 to 1
+// and those of the other bodies of a scene behind them.
 uint32_t legendColor(uint32_t viewMode, float position, bool iron);
 
 float srgbToLinear(float c);

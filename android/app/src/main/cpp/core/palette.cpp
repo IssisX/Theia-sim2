@@ -137,7 +137,11 @@ uint32_t legendColor(uint32_t viewMode, float x, bool iron) {
             c = {toneMap(c.x * c.w), toneMap(c.y * c.w), toneMap(c.z * c.w), 1};
             break;
         case VIEW_VELOCITY: c = at(RAMP_VELOCITY); break;
-        case VIEW_MATERIAL: c = p.material[size_t(std::clamp(int(x * 4.0f), 0, 3))]; break;
+        case VIEW_MATERIAL: {
+            const size_t k = size_t(std::clamp(int(x * 4.0f), 0, FITS - 1));
+            c = k < p.material.size() ? p.material[k] : p.others[k - p.material.size()];
+            break;
+        }
         default: c = p.phase[size_t(std::clamp(int(x * 5.0f), 0, 4))]; break;
     }
     auto byte = [](float v) { return uint32_t(std::clamp(linearToSrgb(v), 0.0f, 1.0f) * 255.0f + 0.5f); };

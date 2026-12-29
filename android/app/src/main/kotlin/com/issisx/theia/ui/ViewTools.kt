@@ -154,10 +154,14 @@ internal fun Legend(bands: List<LegendBand>, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (band in bands) {
             if (isCategorical(band.colors.size, band.labels)) {
-                for (i in band.colors.indices) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Canvas(Modifier.size(8.dp)) { drawRect(band.colors[i]) }
-                        Txt(band.labels[i], Modifier.padding(start = 6.dp), size = 11.sp, maxLines = 1, shadow = true)
+                // Many stand in two columns, or they would hide a good part of a small picture.
+                val n = band.colors.size
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (column in band.colors.indices.chunked(if (n > 5) (n + 1) / 2 else n)) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        for (i in column) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Canvas(Modifier.size(8.dp)) { drawRect(band.colors[i]) }
+                            Txt(band.labels[i], Modifier.padding(start = 6.dp), size = 11.sp, maxLines = 1, shadow = true)
+                        }
                     }
                 }
             } else if (band.labels.isNotEmpty()) {

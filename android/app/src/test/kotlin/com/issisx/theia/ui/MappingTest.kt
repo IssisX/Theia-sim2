@@ -204,6 +204,7 @@ class MappingTest {
     @Test
     fun legendsAreKeysOrScales() {
         assertTrue(isCategorical(3, listOf("Solid", "Melt", "Vapor")))
+        assertTrue(isCategorical(4, listOf("Star 1, outside", "Star 1, core", "Star 2, outside", "Star 2, core")))
         assertFalse(isCategorical(4, listOf("300 K", "3,000 K", "6,000 K", "10,000 K")))
         assertFalse(isCategorical(4, listOf("Slow", "Fast")))
     }

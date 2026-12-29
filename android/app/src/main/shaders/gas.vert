@@ -38,7 +38,7 @@ void main() {
     vec3 light;
     float clear = 1.0;
     if (fr.mode.x == VIEW_MATERIAL) {
-        light = fr.materialColor[p.attr.z & 3u].rgb * mix(1.2, 0.35 + 1.1 * facing, edge);
+        light = fr.materialColor[p.attr.z & 15u].rgb * mix(1.2, 0.35 + 1.1 * facing, edge);
     } else if (fr.mode.x == VIEW_VELOCITY) {
         light = sampleRamp(RAMP_VELOCITY, seen.y / fr.gas.z).rgb * mix(1.0, 0.5 + 0.6 * facing, edge);
     } else {
