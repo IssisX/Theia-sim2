@@ -43,7 +43,8 @@ float surfaceAt(vec3 home, float size, vec4 swirls, float calm, float deep) {
     vec4 wide = grain(home, size, 0.55);
     float bright = 1.0 + (1.0 - calm) * (1.1 * swirls.b + 0.9 * swirls.g) + 0.85 * (wide.b - 0.5) + 0.55 * (wide.g - 0.35);
     if (calm > 0.0) bright += calm * (0.50 * boiling(home, size, 3.6) + 0.55 * boiling(home.yzx, size, 9.7)) * mix(0.55, 1.0, outside);
-    for (int k = 0; k < STAR_SPOTS && outside * calm > 0.0; ++k) {
+    float marked = outside * calm * (1.0 - smoothstep(0.03, 0.12, size));  // spots smaller than a dot do not make it black
+    for (int k = 0; k < STAR_SPOTS && marked > 0.0; ++k) {
         vec3 to = out_ - fr.spot[k].xyz;
         float away = length(to) / fr.spot[k].w;
         if (away > 4.0) continue;
@@ -52,7 +53,7 @@ float surfaceAt(vec3 home, float size, vec4 swirls, float calm, float deep) {
         float streaks = grain(way + 0.11 * float(k), size / fr.spot[k].w, 1.3).a;  // from the middle out
         float dark = mix(0.08, 0.22 + 0.75 * streaks, smoothstep(0.40, 0.50, edge + 0.3 * (streaks - 0.5)));
         float around = grain(home, size, 2.3).g * exp(-0.22 * edge * edge);  // the net of fields that holds a spot shines
-        bright = mix(bright * (1.0 + 1.5 * around * outside * calm), dark, (1.0 - smoothstep(0.84, 1.04, edge + 0.4 * (streaks - 0.5))) * outside * calm);
+        bright = mix(bright * (1.0 + 1.5 * around * marked), dark, (1.0 - smoothstep(0.84, 1.04, edge + 0.4 * (streaks - 0.5))) * marked);
     }
     return max(bright, 0.03);
 }
@@ -66,12 +67,7 @@ float strandsAt(vec4 swirls, float calm, inout float share) {
 // Darker is cooler, and so redder. `hot`: 0 like the Sun, 1 so hot that it stays almost white.
 vec3 tinted(float bright, float hot) { return pow(vec3(bright), mix(vec3(0.75, 1.20, 1.85), vec3(0.45, 1.00, 1.50), hot)); }
 
-// Stars as star_fit.comp has found them, STAR_VECS each: the middle and how whole it is. The way back to where matter was at
-// first, a row each, with how much shorter that makes things, how far in front of the eye it is, and how much a black hole
-// before it stretches it. Where its middle is seen, how a black hole stretches it there, and where what is left of it is seen.
-layout(std430, set = 0, binding = 8) readonly buffer FitBlock { vec4 fit[]; };
-float starDepth(uint k) { return fit[k * STAR_VECS + 2u].w; }
-vec3 toHome(uint o, vec3 v) { return vec3(dot(fit[o + 1u].xyz, v), dot(fit[o + 2u].xyz, v), dot(fit[o + 3u].xyz, v)); }
+#include "fit.glsl"
 
 // What is seen of a star where a ray passes it, as long as it is whole.
 struct Air {
@@ -81,20 +77,24 @@ struct Air {
     vec3 home;     // which of its matter should be there
     float front;   // how far in front of the eye that would be
     float deep;    // 1 where the star is cut open and one looks at its inside
-    float bare;    // 1 where the half that is taken away was, and nothing is behind it
     vec3 around;   // light of its thin and hot air: a red rim, a glow and pale rays that go far out
-    vec3 over;     // arcs of gas, which stand above the disc as well
+    vec3 over;     // what lies above its disc as well: arcs of gas, and the glow of a small one
 };
 // `ray`: the way the light seems to come, `dots`: how far apart two dots of the picture are.
 Air airAt(uint k, vec3 ray, float dots) {
-    Air air = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0));
+    Air air = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
     uint o = k * STAR_VECS;
     vec3 color = fr.starColor[k].rgb, to = fit[o + 6u].xyz - fr.camPos.xyz;
-    // From afar it is a bright point, and an eye sees that wider than it is. In dp:
+    // From afar it is a bright point, and an eye sees that wider than it is. In dp. That lies over a small disc as well, or that
+    // would be a dark spot in its own glow.
     float along = dot(to, ray), radius = fr.star[k].w;
     if (along > 0.0) {
-        float wide = 0.5 * fr.camPos.w * fr.output_.y / (along * fr.output_.z), out_ = length(ray * along - to) * wide;
-        if (out_ < 200.0) air.around = (fr.starColor[k].w * (1.0 - smoothstep(6.0, 40.0, wide * radius))) * mix(color, vec3(1.0), 0.25) * (2.4 / (1.0 + 0.10 * out_ * out_) * exp(-0.03 * out_));
+        float dp = 0.5 * fr.camPos.w * fr.output_.y / (along * fr.output_.z), disc = dp * radius, out_ = max(dp * length(ray * along - to), disc);
+        if (out_ < 200.0) {
+            vec3 glow = (fr.starColor[k].w * (1.0 - smoothstep(6.0, 40.0, disc))) * mix(color, vec3(1.0), 0.25) * (2.4 / (1.0 + 0.10 * out_ * out_) * exp(-0.03 * out_));
+            air.over = glow * (1.0 - smoothstep(3.0, 8.0, disc));
+            air.around = glow - air.over;
+        }
     }
     float whole_ = fit[o].w, rim = fr.starLook[k].z;
     to = fit[o + 4u].xyz - fr.camPos.xyz;
@@ -134,7 +134,6 @@ Air airAt(uint k, vec3 ray, float dots) {
             air.disc = met ? 1.0 - smoothstep(-0.8, 0.8, (length(air.home) - rim) / size) : 0.0;
             air.facing = 1.0;
             air.deep = 1.0;
-            air.bare = 1.0 - air.disc;
         }
     }
     vec3 way = off / max(b, 1e-4);
@@ -157,6 +156,7 @@ Air airAt(uint k, vec3 ray, float dots) {
     if (b > rim + 1.0) return air;
     // Arcs. In front of the disc the ray meets them a little above it.
     float skin = b < rim ? along - air.facing * (rim + 0.05) : 1e9;
+    vec3 arcs = vec3(0.0);
     for (int j = 0; j < STAR_ARCS; ++j) {
         float apart = fr.arc[j].w;
         vec3 foot = fr.arc[j].xyz * (rim - 0.12 * apart), d = (eye + ray * min(dot(foot - eye, ray), skin) - foot) / apart;
@@ -170,8 +170,8 @@ Air airAt(uint k, vec3 ray, float dots) {
         bool dull = j >= 6;
         vec4 pattern = grain(vec3(0.75 * line, 0.05 * turned, 0.137 * float(j)) + 0.3 * sway, 1.5 * size / apart * (1.0 + line), 1.0);
         float glow = (dull ? smoothstep(0.35, 0.80, pattern.g) : smoothstep(0.50, 0.74, pattern.a)) * exp(-2.2 * max(line - 0.4, 0.0));
-        air.over += (there * glow * (1.0 - smoothstep(2.5, 4.0, r2)) * (1.0 - smoothstep(0.0, 0.22, air.facing))) * (dull ? vec3(0.85, 0.20, 0.08) : vec3(1.20, 0.72, 0.34));
+        arcs += (there * glow * (1.0 - smoothstep(2.5, 4.0, r2)) * (1.0 - smoothstep(0.0, 0.22, air.facing))) * (dull ? vec3(0.85, 0.20, 0.08) : vec3(1.20, 0.72, 0.34));
     }
-    if (b > rim) air.over *= smoothstep(0.0, 0.004 + size, b - rim);
+    air.over += arcs * (b > rim ? smoothstep(0.0, 0.004 + size, b - rim) : 1.0);
     return air;
 }

@@ -591,6 +591,42 @@ TEST("camera/names that have little room make room for each other, and stay wher
     CHECK(back < 10);
 }
 
+// It does not run across the face of its body, and a way without any length would still be drawn, as a speck as wide as its line.
+TEST("camera/a way ahead begins where it leaves the body, and who stays in place has none") {
+    using enum BodyType;
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    // How many lines there are, and how near to the first body the nearest of them begins, in its radii.
+    const auto ways = [&](std::vector<PlacedBody> bodies) {
+        ImpactParams params;
+        params.particleCount = 4000;
+        params.bodies = std::move(bodies);
+        ScenarioBuilder builder;
+        const Staging& staging = builder.stage(params);
+        const Scene scene = mixedFromStaging(staging, 0);
+        Camera camera = cameraFor(kLayouts[10], 1.0);
+        camera.setMost(1e5);
+        camera.jumpTo({{}, camera.framingDistance(9, 1.0), 0.3, 0.45});
+        DrawList d;
+        d.begin(lines.data(), glyphs.data(), camera.matrices(), 3.1f);
+        ScenePaint paint{scene};
+        paint.staging = &staging;
+        paintScene(d, paint);
+        float nearest = 1e9f;
+        for (uint32_t i = 0; i < d.lineCount(); ++i)
+            if (lines[i].extra.x == 0)
+                nearest = std::min(nearest, length(Vec3f{lines[i].a.x, lines[i].a.y, lines[i].a.z} - scene.bodies[0].pos) / scene.bodies[0].radius);
+        return std::pair(d.lineCount(), nearest);
+    };
+    const auto alone = ways({{Star, 0.3f}}), planet = ways({{Star, 1}, {Planet, 1, 0.3f, {6, 0, 0}, {0, 0.41f, 0}}}),
+               stars = ways({{Star, 1}, {Star, 1, 0.3f, {6, 0, 0}, {0, 0.41f, 0}}});
+    std::printf("    a star alone: %u lines; with a planet: %u, the nearest at %.2f radii; with a second star: %u, the nearest at %.2f\n", alone.first,
+                planet.first, planet.second, stars.first, stars.second);
+    CHECK(alone.first == 0);
+    CHECK(planet.first > 20 && planet.second > 3);
+    CHECK(stars.first > 40 && stars.second > 1.05f && stars.second < 1.6f);
+}
+
 // Two holes with discs around each other, and a star that comes by: the bright discs are no place for a name.
 TEST("camera/the names of black holes keep off their glowing discs") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);

@@ -973,6 +973,42 @@ TEST("engine/spinning planets turn before the start, and in the run they go on f
     r.done();
 }
 
+// A name on its way to another place is a movement like any other: the picture goes on until it is there.
+TEST("engine/in a scene that stands still no name is left on its way to another place") {
+    using enum BodyType;
+    Rig r(1e6, 1 / 60.0);
+    Engine& e = r.engine;
+    ImpactParams p;
+    p.bodies = {{Hole, 4.3e6f}, {Star, 6, 0.3f, {200, 0, 0}, {0, 53, 0}}, {Star, 3, 0.3f, {-60, 190, 0}, {-50, -16, 0}}, {Star, 10, 0.3f, {-100, -210, 0}, {42, -20, 0}}};
+    e.post([=](Engine& g) { g.setParams(p); });
+    r.launch();
+    CHECK(r.runTo(1.5));
+    e.post([](Engine& g) {
+        g.pause();
+        g.snap(CameraSnap::Manual);
+    });
+    const auto resting = [&] {
+        for (int i = 0; i < 2000 && r.step(); ++i) {}
+        return e.readPixels();
+    };
+    resting();
+    int moments = 0, on = 0;
+    size_t most = 0;
+    for (double hours = 1.5; hours > 0; hours -= 0.05, ++moments) {
+        e.post([=](Engine& g) { g.scrubTo(hours); });
+        const auto first = resting();
+        e.post([=](Engine& g) { g.scrubTo(hours); });
+        const auto second = resting();
+        size_t apart = 0;
+        for (size_t i = 0; i < first.size(); ++i) apart += std::abs(int(first[i]) - int(second[i])) > 30;
+        most = std::max(most, apart);
+        on += apart > 30;
+    }
+    std::printf("    %d of %d pictures at rest change when they are drawn again, the worst in %zu numbers\n", on, moments, most);
+    CHECK(moments == 30 && on == 0);
+    r.done();
+}
+
 // What the GPU saw of the ground comes back pictures later, when the viewer may be somewhere else.
 TEST("engine/leaving the ground at once stays left, and coming back at once lands in the right place") {
     Rig r;
@@ -2078,6 +2114,43 @@ TEST("engine/shock waves and the shock inside are drawn each by itself, and noth
     std::printf("    a blast in the center of Earth: %zu of %zu bright dots went dark\n", missing, lit);
     CHECK(lit > plain.size() / 4 / 20 && missing * 100 < lit);
     r.done();
+}
+
+// While a front goes through a particle, what is noted of it changes from moment to moment. The picture of a run knows as much
+// of that as the picture of its replay.
+TEST("engine/the flash of a hit is as bright live as played back") {
+    for (const double hours : {0.71, 0.85}) {
+        Rig r;
+        Engine& e = r.engine;
+        e.post([](Engine& g) { g.setOverlays(OVERLAY_SHOCKS); });
+        r.launch();
+        CHECK(r.until([&] { return e.published().telemetry.hours >= hours; }));
+        e.post([](Engine& g) {
+            g.pause();
+            g.snap(CameraSnap::Manual);
+        });
+        r.frames(3);
+        e.waitForAnalysis();
+        const auto resting = [&] {
+            for (int i = 0; i < 2000 && r.step(); ++i) {}
+            return e.readPixels();
+        };
+        const auto live = resting();
+        const double at = r.telemetry().hours;
+        e.post([=](Engine& g) { g.scrubTo(at); });
+        r.frames(20);
+        const auto played = resting();
+        e.post([](Engine& g) { g.setOverlays(0); g.setShockInside(false); });
+        const auto dark = resting();
+        double apart = 0, flash = 0;
+        for (size_t i = 0; i < live.size(); ++i) {
+            apart += std::abs(int(live[i]) - int(played[i]));
+            flash += std::abs(int(played[i]) - int(dark[i]));
+        }
+        std::printf("    at %.3f h live and played back are %.2f of 255 apart, with and without shocks %.2f\n", at, apart / double(live.size()), flash / double(live.size()));
+        CHECK(flash > 0 && apart < 0.1 * flash);
+        r.done();
+    }
 }
 
 TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and nothing stays behind") {

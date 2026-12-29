@@ -791,6 +791,20 @@ void handles(DrawList& d, Tags& tags, const ScenePaint& p) {
     tags.put(wishes, way.empty() || fast.empty() ? way + fast : way + ", " + fast, 10.5f, kAmber);
 }
 
+// A way ahead from where it leaves its body, or the mark that shows where a small one is. Nothing is left of one that never does.
+std::vector<Vec3f> leaving(const DrawList& d, std::span<const Vec3f> path, float radius, float mark) {
+    float x, y, depth;
+    if (path.empty() || !d.camera().project(path[0], x, y, depth)) return {path.begin(), path.end()};
+    const float size = d.camera().pixelSize(depth), clear = std::max(radius, mark * size) + d.dp(4) * size;
+    const auto next = std::find_if(path.begin(), path.end(), [&](const Vec3f& at) { return length(at - path[0]) > clear; });
+    if (next == path.end()) return {};
+    const Vec3f last = *(next - 1), from = last - path[0], step = *next - last;
+    const float a = dot(step, step), b = dot(from, step), c = dot(from, from) - clear * clear;
+    std::vector<Vec3f> way{last + step * ((std::sqrt(std::max(b * b - a * c, 0.0f)) - b) / a)};
+    way.insert(way.end(), next, path.end());
+    return way;
+}
+
 // Where the bodies of a scene are going to go until two of them meet, and what happens there.
 void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Staging& s = *p.staging;
@@ -806,8 +820,9 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     for (size_t i = 0; i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
         const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));
-        d.polyline(path, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
-        for (size_t k = 8; k < path.size(); k += 8) tags.takeLine(path[k - 8], path[k]);
+        const std::vector<Vec3f> way = leaving(d, path, float(s.bodies[i].radius), d.dp(p.building ? 9.0f : 5.0f));
+        d.polyline(way, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
+        for (size_t k = 8; k < way.size(); k += 8) tags.takeLine(way[k - 8], way[k]);
     }
     if (m.a < 0) return;
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
@@ -1158,8 +1173,6 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     auto memory = [&](size_t slot) { return p.labelMemory ? &(*p.labelMemory)[slot] : nullptr; };
     const size_t slots = p.labelMemory ? p.labelMemory->size() - 3 : 1;  // the last three are for the rings and the forecast
     const auto glide = [&](size_t slot) { return s.mixed && p.labelGlide ? &(*p.labelGlide)[slot] : nullptr; };
-    if (p.labelGlide)
-        for (TagGlide& t : *p.labelGlide) t.before = std::exchange(t.drawn, false);
     // Where many names have little room, on the small screen beside a page, a name has to do without the mass.
     const CameraMatrices& cam = d.camera();
     const float room = (cam.freeR - cam.freeL) * (cam.freeB - cam.freeT);
@@ -1246,6 +1259,8 @@ static void planets(DrawList& d, const Scene& s) {
 
 void paintScene(DrawList& d, const ScenePaint& p) {
     const Scene& s = p.scene;
+    if (p.labelGlide)
+        for (TagGlide& t : *p.labelGlide) t.before = std::exchange(t.drawn, false);
     if ((p.overlays & OVERLAY_TRAILS) && p.history) {
         trails(d, p);
         if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
