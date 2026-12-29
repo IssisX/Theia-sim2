@@ -19,8 +19,7 @@ layout(set = 1, binding = 6) uniform sampler3D grainTex;   // see space_grain.co
 // that is, and how far apart its top and bottom would be. `star`: what a star that is whole is like there.
 vec4 gasAt(vec4 g, vec3 home, vec3 size, Air star) {
     if (g.a < 0.002 || fr.mode.x != VIEW_THERMAL) return g;
-    // Where another star has struck, or has come between, it looks like stirred gas, while the rest of the star is still whole.
-    float calm = star.calm * (1.0 - smoothstep(0.28, 0.50, length(home - star.home) * (1.0 - 0.5 * star.deep)));
+    float calm = star.calm;
     g *= 1.0 - calm * star.bare;
     if (g.a < 0.002) return vec4(0.0);
     // Where there is enough of it gas looks as if it had a surface. That of a star ends in a sharp rim, and the few particles
@@ -70,8 +69,9 @@ vec3 lightAt(vec2 uv, bool sky) {
     for (uint k = 0u; k <= MAX_HOLES; ++k) {
         float horizon = k < MAX_HOLES ? fr.hole[k].w : 0.0, next = horizon > 0.0 ? dot(fr.hole[k].xyz - eye, fr.camForward.xyz) : 1e9;
         // What is in front of that hole.
-        Air star = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
-        vec3 around = vec3(0.0), over = vec3(0.0);
+        Air star = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0));
+        vec3 around = vec3(0.0), over = vec3(0.0), sums = vec3(0.0);
+        float most = 0.0, all_ = 0.0;
         for (uint j = 0u; glows && j < uint(fr.space.z); ++j) {
             float far = starDepth(j);
             if (far <= passed || far > next) continue;
@@ -79,7 +79,22 @@ vec3 lightAt(vec2 uv, bool sky) {
             float seen = z < far - 1.3 * fr.star[j].w ? 1.0 - g.a : 1.0;
             around += seen * air.around;
             over += seen * air.over;
-            if (air.calm > 0.0 && air.disc >= star.disc) star = air;
+            if (air.calm <= 0.0) continue;
+            // Where another star has struck, or has come between, there is other gas than there should be, and it looks stirred,
+            // while the rest of the star is still whole. So where two of them cover each other, the gas tells whose it is.
+            float other = length(home - air.home);
+            air.calm *= 1.0 - smoothstep(0.28, 0.50, other * (1.0 - 0.5 * air.deep));
+            float fits = air.calm / (0.05 + other + abs(z - air.front) / fr.star[j].w);
+            if (fits > most || (fits == most && air.disc >= star.disc)) star = air;
+            most = max(most, fits);
+            fits *= fits;
+            sums += fits * vec3(air.calm, air.disc, air.facing);
+            all_ += fits;
+        }
+        if (all_ > 0.0) {
+            star.calm = sums.x / all_;
+            star.disc = sums.y / all_;
+            star.facing = sums.z / all_;
         }
         color += left * over;
         if (z > passed && z <= next) {
