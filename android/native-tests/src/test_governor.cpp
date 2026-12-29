@@ -196,3 +196,43 @@ TEST("governor/constant input never flaps") {
             }
         }
 }
+
+TEST("governor/a scene with stars gets softer where its pictures would hardly come, and only there") {
+    // What a picture costs goes with its dots. 61 ms at 0.68: a black hole beside a star on a Galaxy Z Fold 6 (APK 263).
+    const auto watch = [](Governor& g, double ms, double stir, double seconds, int* changes = nullptr) {
+        Governor::Plan p = g.plan();
+        for (double t = 0; t < seconds; t += 1.0 / p.targetFps) {
+            const double s = p.renderScale / Governor::kScales[Governor::kStarry];
+            Governor::Input in = frame(ms * (0.15 + 0.85 * s * s), true);
+            in.dt = std::min(1.0 / p.targetFps, 0.1);  // as the engine tells it
+            in.stars = in.behind = true;
+            in.stir = stir;
+            const Governor::Plan next = g.update(in);
+            if (changes && t > seconds / 2) *changes += next.renderScale != p.renderScale || next.targetFps != p.targetFps;
+            p = next;
+        }
+        return p;
+    };
+    constexpr float kFine = Governor::kScales[Governor::kStarry], kSoftest = Governor::kScales[Governor::kSoft];
+    for (double ms = 2; ms < 130; ms *= 1.1)
+        for (double stir : {5.0, 1000.0}) {
+            Governor g;
+            int changes = 0;
+            const Governor::Plan p = watch(g, ms, stir, 80, &changes);
+            const double s = p.renderScale / kFine, cost = ms * (0.15 + 0.85 * s * s);
+            if (stir < 100 && std::fmod(std::log(ms / 2) / std::log(1.1) + 0.01, 4) < 0.1)
+                std::printf("    %5.1f ms a picture at %.2f: %.0f pictures/s at %.2f, physics %.0f ms/s\n", ms, kFine, p.targetFps, p.renderScale, p.solverMs * p.targetFps);
+            CHECK(changes == 0);
+            CHECK(p.renderScale >= kSoftest);
+            CHECK(ms > 22 || p.renderScale >= kFine);
+            CHECK(p.targetFps >= (ms < 40 ? 20 : ms < 62 ? 12 : 6));
+            CHECK((cost + p.solverMs) * p.targetFps < 1001);
+            CHECK(p.solverMs * p.targetFps > (stir < 100 ? 499 : 332));
+        }
+    Governor g;
+    CHECK(watch(g, 61, 5, 20).renderScale == kSoftest);
+    CHECK(watch(g, 8, 5, 20).renderScale == kFine);  // the hole is far away again
+    watch(g, 61, 5, 20);
+    run(g, frame(3, true), 1);  // planets in between
+    CHECK(watch(g, 8, 5, 0.5).renderScale == kFine);
+}

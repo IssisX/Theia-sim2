@@ -359,8 +359,7 @@ bool Engine::prepareTargets() {
     const Governor::Plan& plan = governor_.plan();
     const float fixed = options_.renderScale;
     const bool stars = builder_.staging().params.stars();
-    const float coarsest = stars ? Governor::kScales[Governor::kStarry] : 0.0f;
-    const float scale = fixed > 0 ? fixed : still_ ? 1.0f : std::max(plan.renderScale, coarsest);
+    const float scale = fixed > 0 ? fixed : still_ ? 1.0f : plan.renderScale;
     const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : still_ ? 1.0f : plan.glowScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
@@ -417,6 +416,7 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.drawMs = drawMs_;
     gov.drawShare = 0.85;
     gov.glow = glow();
+    gov.stars = builder_.staging().params.stars();
     gov.simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
     gov.thermalStatus = thermalStatus_;
@@ -695,10 +695,12 @@ void Engine::collect(Slot& s) {
         if (const size_t sort = size_t(GpuSim::Pass::Sort); count[sort] > 0) bestSortNs_ = std::min(bestSortNs_, time[sort] / count[sort]);
         constexpr uint32_t kPictureEnd = kStamps - 1;
         const double solve = ns(t[0], t[marks + 1]) * 1e-6, draw = s.drawn ? ns(t[kPictureStamp], t[kPictureEnd]) * 1e-6 : 0;
+        const uint64_t end = t[s.drawnLast ? kPictureEnd : marks + 1];
         if (s.drawn && s.still) {
             // Says nothing about how long a picture takes when they have to come fast.
         } else if (s.drawn) {
-            const double fresh = drawMs_ > 0 ? 0.15 : 1.0;
+            // Over about a tenth of a second, also where few pictures come in that time.
+            const double fresh = drawMs_ > 0 ? std::clamp(ns(gpuEnd_, end) * 1e-9 / 0.11, 0.15, 0.5) : 1.0;
             drawMs_ += (draw - drawMs_) * fresh;
             for (uint32_t p = 0; p < Renderer::kParts; ++p) partMs_[p] += (ns(t[kPictureStamp + p], t[kPictureStamp + p + 1]) * 1e-6 - partMs_[p]) * fresh;
             gpuMs_ += (solve + draw - gpuMs_) * (gpuMs_ > 0 ? 0.15 : 1.0);
@@ -706,7 +708,6 @@ void Engine::collect(Slot& s) {
             hiddenMs_ += (solve - hiddenMs_) * 0.25;
         }
         if (s.expectedMs > 0) budget_.correct((solve + draw - s.expectedMs) * 1e6);
-        const uint64_t end = t[s.drawnLast ? kPictureEnd : marks + 1];
         if (gpuEnd_) idleMs_ += (std::clamp(ns(gpuEnd_, end) * 1e-6 - solve - draw, 0.0, 100.0) - idleMs_) * 0.15;
         gpuEnd_ = end;
     }

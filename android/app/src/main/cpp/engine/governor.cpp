@@ -10,7 +10,8 @@ namespace {
 constexpr double kGpuUtilization = 0.95;  // of the time, where nobody waits for more
 constexpr double kDotsPerPicture = 2;     // a movement this small from one picture to the next looks even
 constexpr double kFewerAfter = 1;         // seconds
-constexpr float kRates[] = {60, 40, 30, 20, 15, 10, 5};  // pictures per second that suit displays of 60 and 120 Hz
+constexpr double kRoom = 1.1;             // times what more pictures need has to be there before they come
+constexpr float kRates[] = {60, 40, 30, 20, 15, 12, 10, 7.5f, 6, 5};  // pictures per second that suit displays of 60 and 120 Hz
 
 // Android slows the chips by itself long before the phone gets too hot, so the app gives way only
 // once it reports severe heat, and then little by little. Below that it comes back, slowly, so a long
@@ -50,7 +51,7 @@ const Governor::Plan& Governor::update(const Input& in) {
         const bool lags = in.simulating && in.behind, calm = lags && in.stir < kDotsPerPicture * enough;
         const float most = calm ? std::min(fps, enough) : fps;
         const double fit = in.drawMs > 0 ? 1000.0 * part * (!in.simulating ? 1.0 : calm ? 0.5 : lags ? 2.0 / 3.0 : 0.75) / in.drawMs : 1e9;
-        const auto fits = [&](float r) { return r <= most && r <= (r > rate_ ? fit / 1.1 : fit); };
+        const auto fits = [&](float r) { return r <= most && r <= (r > rate_ ? fit / kRoom : fit); };
         float rate = kRates[std::size(kRates) - 1];
         if (fits(fps)) {
             rate = fps;
@@ -77,24 +78,35 @@ const Governor::Plan& Governor::update(const Input& in) {
 
     // Resolution follows the drawing cost, one notch at a time and never flapping.
     const double allowed = 1000.0 / std::max(plan_.targetFps, std::min(60.0f, in.displayHz)) * (in.simulating ? 0.30 : 0.70);
+    // A scene with stars stays where rims and points of light are still fine, unless 20 pictures per second would take more than
+    // half of the time then. Without physics: unless 30 of them would take more than all of it.
+    const double longest = 1000.0 / kRoom * part * (in.simulating ? 0.5 / 20 : 1.0 / 30);
+    const auto grown = [&](int from) {
+        return in.drawMs * (1.0 + in.drawShare * (std::pow(kScales[from + 1] / kScales[from], 2) - 1.0));
+    };
+    if (!in.stars) stars_ = kStarry;
     sinceChange_ += in.dt;
     const int coarsest = in.glow > 0 ? 0 : kSharp;
-    const bool canGrow = scale_ + 1 < int(std::size(kScales));
-    const double grown = canGrow ? in.drawMs * (1.0 + in.drawShare * (std::pow(kScales[scale_ + 1] / kScales[scale_], 2) - 1.0)) : 0;
+    const bool canGrow = scale_ + 1 < int(std::size(kScales)), softer = scale_ <= stars_ && stars_ > kSoft && in.stars && in.drawMs > longest;
     heavy_ = in.drawMs > allowed ? heavy_ + in.dt : 0;
-    light_ = canGrow && in.drawMs > 0 && grown < allowed * 0.8 ? light_ + in.dt : 0;
+    light_ = canGrow && in.drawMs > 0 && grown(scale_) < allowed * 0.8 ? light_ + in.dt : 0;
+    roomy_ = stars_ < kStarry && grown(stars_) < longest * 0.8 ? roomy_ + in.dt : 0;
     if (scale_ < coarsest) {
         scale_ = coarsest;
         heavy_ = light_ = sinceChange_ = 0;
-    } else if (heavy_ > 0.4 && scale_ > coarsest && sinceChange_ > 0.8) {
-        --scale_;
+    } else if (heavy_ > 0.4 && (scale_ > coarsest || softer) && sinceChange_ > 0.8) {
+        stars_ -= softer;
+        scale_ -= scale_ > coarsest;
         heavy_ = light_ = sinceChange_ = 0;
     } else if (light_ > 2.5 && sinceChange_ > 4.0) {
         ++scale_;
         heavy_ = light_ = sinceChange_ = 0;
+    } else if (roomy_ > 2.5 && sinceChange_ > 4.0) {
+        ++stars_;
+        roomy_ = sinceChange_ = 0;
     }
     plan_.glowScale = kScales[scale_];
-    plan_.renderScale = in.glow < 1 ? kScales[std::max(scale_, kSharp)] : plan_.glowScale;
+    plan_.renderScale = kScales[in.glow < 1 ? std::max(scale_, kSharp) : in.stars ? std::max(scale_, stars_) : scale_];
     return plan_;
 }
 
