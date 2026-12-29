@@ -25,6 +25,8 @@ struct SceneBody {
     float radius = 0;
     double massLunar = 0, distance = 0;
     OrbitalElements orbit;
+    // In a scene of stars: a planet, or what a black hole has left of one. What is left of all stars has the first name.
+    bool planetary() const { return kind == ClumpKind::Planet || (kind == ClumpKind::Clump && id > 1); }
 };
 
 struct SceneHole {
@@ -64,6 +66,19 @@ Scene mixedFromStaging(const Staging& s, double time);
 Scene mixedFromAnalysis(const Staging& s, const Recorder& recorder, const std::vector<Clump>& clumps, const Outcome& outcome,
                         double analyzedAt, const gpu::SimState& live, double time);
 Scene mixedFromRecording(const Staging& s, const Recorder& recorder, double time);
+
+// What the black holes of a scene do to a planet beside its stars. On its way in one is drawn out and kneaded until it melts, and
+// torn where they pull on its two sides as differently as its own weight can just hold together.
+struct Tides {
+    float done = 0;         // 0 = nothing .. 1 = it has melted .. 2 = it is torn
+    float longer = 1;       // than wide: how many times
+    Vec3f along{0, 0, 1};   // which way that draws it out
+};
+Tides tidesOn(const Scene& s, const SceneBody& b);
+
+// How large a planet beside stars is drawn. Most of them are too small to be seen from where one looks at a star. Those are
+// points of light, the heavier the larger. `dp`: pixels.
+float drawnRadius(const CameraMatrices& view, const Scene& s, const SceneBody& b, float dp);
 
 // "EARTH", "THEIA", "CLUMP-1", "MOON-SEED", "STAR 2", ...
 std::string bodyName(ClumpKind kind, uint32_t ordinal, bool small = false);

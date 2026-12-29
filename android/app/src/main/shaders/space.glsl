@@ -14,6 +14,7 @@ layout(set = 1, binding = 5) uniform samplerCube skyTex;   // see space_sky.comp
 layout(set = 1, binding = 6) uniform sampler3D grainTex;   // see space_grain.comp
 #include "star.glsl"
 #include "disc.glsl"
+#include "globe.glsl"
 
 // How gas looks that came from `home`, by how opaque it is. `size`: how far apart two dots of the picture are there, how even
 // that is, and how far apart its top and bottom would be. `star`: what a star that is whole is like there.
@@ -47,9 +48,19 @@ vec3 skyAt(vec3 way, float blur, float dots) {
            0.30 * crowd * starsAt(way, 611.0, 0.75 * crowd, 3.0, blur, fine);
 }
 
+// Puts something behind all there is.
+void under(inout vec4 all_, vec4 one) { all_ += (1.0 - all_.a) * one; }
+
+// Where in its star the gas beside a dot was at first, or `here` if there is none.
+vec3 homeBeside(vec2 uv, vec3 here) {
+    vec4 h = textureLod(homeTex, uv, 0.0);
+    return h.a > 0.002 ? h.xyz / h.a : here;
+}
+
 // The light that comes in at a dot of the picture, but for that of shocks and the shine of bright things.
 vec3 lightAt(vec2 uv, bool sky) {
     float row = abs(dFdy(uv.y)), dots = 2.0 * row / fr.camPos.w;  // the size of a dot, which is not always one of the display
+    vec2 four = 4.0 * vec2(dFdx(uv.x), dFdy(uv.y));
     vec4 g = textureLod(gasTex, uv, 0.0);
     float z = g.a > 1e-3 ? textureLod(depthTex, uv, 0.0).r / g.a : 1e6;
     vec3 home = textureLod(homeTex, uv, 0.0).xyz / max(g.a, 1e-4);
@@ -57,10 +68,24 @@ vec3 lightAt(vec2 uv, bool sky) {
     // From the eye to the nearest hole, on to the next one and out into the sky. `from`: where light that goes straight
     // `way` would have come by.
     vec3 eye = fr.camPos.xyz, look = viewRay(uv * 2.0 - 1.0), from = eye, way = look, color = vec3(0.0);
-    float left = 1.0, passed = -1e9;
+    float left = 1.0, passed = -1e9, hides[MAX_POINTS];  // how much each planet hides there
+    uint planet = 0u;
     for (uint k = 0u; k <= MAX_HOLES; ++k) {
         float horizon = k < MAX_HOLES ? fr.hole[k].w : 0.0, next = horizon > 0.0 ? dot(fr.hole[k].xyz - eye, fr.camForward.xyz) : 1e9;
-        // What is in front of that hole.
+        // What is in front of that hole. Planets, the nearest first, before the gas there and behind it:
+        vec4 layers = vec4(0.0), last = vec4(0.0);
+        uint first = planet;
+        for (; planet < uint(fr.gas.w); ++planet) {
+            vec3 toward, miss = pastGlobe(planet, look, toward);
+            float far = globeDepth(planet), size = max(max(length(dFdx(miss)), length(dFdy(miss))), 1e-5);
+            if (far > next) break;
+            hides[planet] = 0.0;
+            if (far <= 0.0 || length(miss) > 1.25 + max(fr.globeLook[planet].w - 1.0, 0.0) * 2.0 + size) continue;
+            vec4 one = globeAt(planet, miss, toward, size);
+            hides[planet] = one.a;
+            if (far < z) under(layers, one); else under(last, one);
+        }
+        // Stars and their gas.
         Air star = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
         vec3 around = vec3(0.0), over = vec3(0.0), sums = vec3(0.0);
         float most = 0.0, all_ = 0.0;
@@ -69,6 +94,7 @@ vec3 lightAt(vec2 uv, bool sky) {
             if (far <= passed || far > next) continue;
             Air air = airAt(j, look, dots);
             float seen = z < 0.995 * far - 1.3 * fr.star[j].w ? 1.0 - g.a : 1.0;  // how far away gas is is known to a few in a thousand
+            for (uint i = first; i < planet && globeDepth(i) < far; ++i) seen *= 1.0 - hides[i];
             around += seen * air.around;
             over += seen * air.over;
             if (air.calm <= 0.0) continue;
@@ -92,17 +118,22 @@ vec3 lightAt(vec2 uv, bool sky) {
         // Where gas came from is known only as finely as there are particles. As long as that agrees with a star that is whole,
         // it is where that says. How deep one looks into the star does not matter.
         float aside = length(home - star.home * clamp(dot(home, star.home) / max(dot(star.home, star.home), 1e-6), 0.7, 1.1));
-        vec3 was = mix(home, star.home, smoothstep(0.0, 0.3, star.calm) * (1.0 - smoothstep(0.10, 0.28, aside)));
-        vec3 right = dFdx(was), down = dFdy(was);
+        float whole = smoothstep(0.0, 0.3, star.calm) * (1.0 - smoothstep(0.10, 0.28, aside));
+        vec3 was = mix(home, star.home, whole), right = dFdx(was), down = dFdy(was);
+        if (glows && g.a > 0.002 && whole < 1.0) {
+            // How fast that changes decides how large the swirls of stirred gas are. Told from one dot to the next it would be
+            // another one in each block of 2 x 2 dots.
+            right = mix((homeBeside(uv + vec2(four.x, 0.0), home) - homeBeside(uv - vec2(four.x, 0.0), home)) / 8.0, right, whole);
+            down = mix((homeBeside(uv + vec2(0.0, four.y), home) - homeBeside(uv - vec2(0.0, four.y), home)) / 8.0, down, whole);
+        }
         float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
         vec3 size = vec3(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)), 0.0);
         size.z = size.x / row;
-        if (z > passed && z <= next) {
-            vec4 gas = gasAt(g, was, size, star);
-            color += left * gas.rgb;
-            left *= 1.0 - gas.a;
-        }
-        color += left * around;
+        vec4 gas = z > passed && z <= next ? gasAt(g, was, size, star) : vec4(0.0);
+        under(layers, gas);
+        under(layers, last);
+        color += left * (layers.rgb + (1.0 - gas.a) * around);
+        left *= 1.0 - layers.a;
         if (horizon <= 0.0) break;
 
         vec3 to = fr.hole[k].xyz - from;

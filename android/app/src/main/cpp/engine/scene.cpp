@@ -8,6 +8,27 @@
 #include "core/units.h"
 
 namespace theia {
+Tides tidesOn(const Scene& s, const SceneBody& b) {
+    const bool torn = b.kind == ClumpKind::Clump;  // what is left of it spreads along the way it goes
+    Tides t;
+    float pull = 0;
+    for (const SceneHole& h : s.holes) {
+        const Vec3f to = h.pos - b.pos;
+        const float one = b.radius * float(std::cbrt(h.mass / (b.massLunar * units::kLunarMass))) / std::max(length(to), 1e-6f);
+        if (one <= pull) continue;
+        pull = one;
+        t.along = normalize(torn ? b.vel - h.vel : to);
+    }
+    t.done = torn ? 2.0f : smoothstep(0.35f, 0.8f, pull) + smoothstep(0.8f, 1.0f, pull);
+    t.longer = 1 + 0.9f * smoothstep(0.35f, 1.0f, torn ? 1.0f : pull) + (torn ? 1.6f * smoothstep(1.0f, 2.2f, pull) : 0.0f);
+    return t;
+}
+
+float drawnRadius(const CameraMatrices& view, const Scene& s, const SceneBody& b, float dp) {
+    const float earths = float(b.massLunar * units::kLunarMass * s.unit.mass()), depth = std::max(dot(b.pos - view.eye, view.forward), 1e-6f);
+    return std::max(b.radius, dp * std::max(2.2f + 0.25f * std::log2(earths), 1.3f) * view.pixelSize(depth));
+}
+
 namespace {
 
 constexpr Color kInk = rgb(0xEAF0F3), kMuted = rgb(0x9FB0BA), kAmber = rgb(0xF4B63F), kCyan = rgb(0x67D6F5),
@@ -90,15 +111,12 @@ void applyOutcome(Scene& s, const Outcome& o) {
     s.extent = float(o.extent);
 }
 
-// In a scene of stars: a planet, or what a black hole has left of one. What is left of all stars has the first name.
-bool planetary(const SceneBody& b) { return b.kind == ClumpKind::Planet || (b.kind == ClumpKind::Clump && b.id > 1); }
-
 // Most black holes are too small to be seen from here, and so is a planet beside stars. A little ring says where it is: how
 // large that is in pixels, 0 without one.
 float ringAround(const DrawList& d, const Scene& s, const SceneBody& b, float depth) {
     const float dots = b.radius / d.camera().pixelSize(depth);
     if (b.kind == ClumpKind::Hole) return kShadow * dots < d.dp(3) ? d.dp(4) : 0;
-    return s.mixed && s.unit.length > 1 && planetary(b) && dots < d.dp(3) ? d.dp(6) : 0;
+    return s.mixed && s.unit.length > 1 && b.planetary() && dots < d.dp(3) ? d.dp(6) : 0;
 }
 
 // How far out from a black hole its disc is seen to glow, 0 without one.
@@ -624,10 +642,14 @@ void trails(DrawList& d, const ScenePaint& p) {
         const Color c = bodyColor(b.kind);
         const bool hole = b.kind == ClumpKind::Hole;
         const float hidden = hole ? b.radius : 2 * b.radius;  // so near the body is in the way for good
-        // The way of a hole is gone by the time it gets to its glowing disc: how much of it is left at a place.
+        const bool alone = mixed && p.scene.unit.length > 1 && b.planetary();  // without particles: see globe.glsl
+        // The way of a hole is gone by the time it gets to its glowing disc, and that of a planet that comes apart when it gets to
+        // the cloud of that: how much of it is left at a place.
         const std::optional<Oval> disc = ovalOf(d.camera(), p.scene, b);
+        const float apart = alone ? std::clamp(2 * tidesOn(p.scene, b).done - 2, 0.0f, 1.0f) : 0, cloud = alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : 0;
         const auto left = [&](const Vec3f& at) {
             float x, y, depth;
+            if (apart > 0) return 1 - apart * (1 - std::clamp(length(at - path.back().pos) / cloud - 1.2f, 0.0f, 1.0f));
             if (!disc || !d.camera().project(from0 + at, x, y, depth)) return 1.0f;
             return std::clamp((1 / disc->rim(x - disc->x, y - disc->y) - 1) / 0.35f, 0.0f, 1.0f);
         };
@@ -635,6 +657,18 @@ void trails(DrawList& d, const ScenePaint& p) {
         Vec3f from = path[0].pos;
         float f0 = 0, left0 = left(from);
         bool goesOn = false;
+        const auto go = [&](const Vec3f& to, float f1) {
+            const float left1 = left(to);
+            const bool inside = length(from - path.back().pos) < hidden;
+            const bool seen = f1 > 0 && left0 + left1 > 0 && !(hole && inside);
+            if (seen)
+                d.line(from0 + from, from0 + to, c.withAlpha(0.55f * left0 * f0 * f0), c.withAlpha(0.55f * left1 * f1 * f1),
+                       {0.6f + 2.6f * f0, 0.0f, inside || alone ? 1.0f : 0.8f}, goesOn);
+            goesOn = seen;
+            left0 = left1;
+            from = to;
+            f0 = f1;
+        };
         for (size_t i = 1; i < path.size(); ++i) {
             const Point &a = path[i - 1], &z = path[i];
             const float duration = float(z.time - a.time), speeds = length(a.vel) * length(z.vel);
@@ -646,16 +680,16 @@ void trails(DrawList& d, const ScenePaint& p) {
                 const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
                 // Newest end is widest and brightest.
                 const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
-                const float left1 = left(to);
-                const bool inside = length(from - path.back().pos) < hidden;
-                const bool seen = f1 > 0 && left0 + left1 > 0 && !(hole && inside);
-                if (seen)
-                    d.line(from0 + from, from0 + to, c.withAlpha(0.55f * left0 * f0 * f0), c.withAlpha(0.55f * left1 * f1 * f1),
-                           {0.6f + 2.6f * f0, 0.0f, inside ? 1.0f : 0.8f}, goesOn);
-                goesOn = seen;
-                left0 = left1;
-                from = to;
-                f0 = f1;
+                if (apart > 0) {  // one piece can be far longer than that cloud is wide
+                    const Vec3f start = from;
+                    const float f = f0, away = length(start - path.back().pos), nearer = length(to - path.back().pos);
+                    for (const float edge : {2.2f * cloud, 1.2f * cloud}) {
+                        if (away <= edge || nearer >= edge) continue;
+                        const float share = (away - edge) / (away - nearer);
+                        go(lerp(start, to, share), std::lerp(f, f1, share));
+                    }
+                }
+                go(to, f1);
             }
         }
     }
@@ -794,16 +828,25 @@ void handles(DrawList& d, Tags& tags, const ScenePaint& p) {
     tags.put(wishes, way.empty() || fast.empty() ? way + fast : way + ", " + fast, 10.5f, kAmber);
 }
 
-// A way ahead from where it leaves its body, or the mark that shows where a small one is. Nothing is left of one that never does.
+// A way ahead from where it leaves its body in the picture, or the mark that shows where a small one is. Nothing is left of one
+// that never does.
 std::vector<Vec3f> leaving(const DrawList& d, std::span<const Vec3f> path, float radius, float mark) {
     float x, y, depth;
     if (path.empty() || !d.camera().project(path[0], x, y, depth)) return {path.begin(), path.end()};
+    const Vec3f eye = d.camera().eye, ahead = d.camera().forward, body = path[0] - eye;
     const float size = d.camera().pixelSize(depth), clear = std::max(radius, mark * size) + d.dp(4) * size;
-    const auto next = std::find_if(path.begin(), path.end(), [&](const Vec3f& at) { return length(at - path[0]) > clear; });
+    // From the body to there in the picture, as far away as the body is, and that times how far ahead of the eye there is.
+    const auto beside = [&](const Vec3f& there) { return there * depth - body * dot(there, ahead); };
+    const auto next = std::find_if(path.begin(), path.end(), [&](const Vec3f& at) {
+        const float far = dot(at - eye, ahead);
+        return far <= 0 || length(beside(at - eye)) > clear * far;
+    });
     if (next == path.end()) return {};
-    const Vec3f last = *(next - 1), from = last - path[0], step = *next - last;
-    const float a = dot(step, step), b = dot(from, step), c = dot(from, from) - clear * clear;
-    std::vector<Vec3f> way{last + step * ((std::sqrt(std::max(b * b - a * c, 0.0f)) - b) / a)};
+    // On that piece of the way: |from + step * t| = clear * (how far ahead of the eye it is by then).
+    const Vec3f last = *(next - 1), piece = *next - last, from = beside(last - eye), step = beside(piece);
+    const float far = clear * dot(last - eye, ahead), further = clear * dot(piece, ahead);
+    const float a = dot(step, step) - further * further, b = dot(from, step) - far * further, c = dot(from, from) - far * far;
+    std::vector<Vec3f> way{last + piece * std::clamp(-c / std::max(b + std::sqrt(std::max(b * b - a * c, 0.0f)), 1e-30f), 0.0f, 1.0f)};
     way.insert(way.end(), next, path.end());
     return way;
 }
@@ -1254,23 +1297,6 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     }
 }
 
-// Beside stars a planet is far too small to be seen: a point of light, and a dark one on the disc of a star that it passes.
-static void planets(DrawList& d, const Scene& s) {
-    const Vec3f eye = d.camera().eye;
-    for (const SceneBody& b : s.bodies) {
-        float x, y, depth;
-        if (!planetary(b) || !d.camera().project(b.pos, x, y, depth)) continue;
-        const Vec3f way = normalize(b.pos - eye);
-        const bool passes = std::any_of(s.bodies.begin(), s.bodies.end(), [&](const SceneBody& c) {
-            const float along = dot(c.pos - eye, way);
-            return c.kind == ClumpKind::Star && along > length(b.pos - eye) && length(c.pos - eye - way * along) < c.radius;
-        });
-        const float size = d.camera().pixelSize(depth), earths = float(b.massLunar * units::kLunarMass * s.unit.mass());
-        const float dots = std::max(b.radius / size, d.dp(std::max(2.2f + 0.25f * std::log2(earths), 1.3f)));
-        d.circle(b.pos, d.camera().right, d.camera().up, 0.5f * dots * size, passes ? rgb(0x1A1008) : rgb(0xD6E6FF), {dots / d.dp(1), 0.0f, 1.0f}, 12);
-    }
-}
-
 void paintScene(DrawList& d, const ScenePaint& p) {
     const Scene& s = p.scene;
     if (p.labelGlide)
@@ -1279,7 +1305,6 @@ void paintScene(DrawList& d, const ScenePaint& p) {
         trails(d, p);
         if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
     }
-    if (s.mixed && s.unit.length > 1) planets(d, s);
     Tags tags(d);
     float x, y, depth;
     for (const SceneBody& b : s.bodies) {

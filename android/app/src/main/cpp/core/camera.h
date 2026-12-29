@@ -74,13 +74,14 @@ public:
     void moveTo(const CameraPose& p);
     void hold() { goal_ = pose_; stop(); }
     void setGoalTarget(const Vec3d& t) { goal_.target = t; }
-    void setGoalDistance(double d) { goal_.distance = std::clamp(d, kMinDistance, most_); }
+    void setGoalDistance(double d) { goal_.distance = std::clamp(d, least_, most_); }
     void setMost(double distance) { most_ = distance; }  // how far it may go
+    void setLeast(double distance) { least_ = distance; }  // and how near
     // Moves the target together with a body the camera follows, and the eye as many times as far from it.
     void carry(const Vec3d& delta, double farther = 1) {
         goal_.target += delta;
         pose_.target += delta;
-        pose_.distance = std::clamp(pose_.distance * farther, kMinDistance, most_);
+        pose_.distance = std::clamp(pose_.distance * farther, std::min(least_, pose_.distance), most_);
     }
 
     void update(double dt);
@@ -97,7 +98,8 @@ private:
     GroundView::Eye orbitEye() const;
     GroundView::Eye presentEye() const;
     CameraPose pose_, goal_;
-    double most_ = kMaxDistance;
+    double least_ = kMinDistance, most_ = kMaxDistance;
+    bool far_ = false;  // on its way to where all is far smaller or larger
     double flingYaw_ = 0, flingPitch_ = 0;
     GroundView ground_;
     Vec3d planet_{};

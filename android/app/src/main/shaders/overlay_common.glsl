@@ -1,5 +1,6 @@
 #include "render_common.glsl"
 #include "balls.glsl"
+#include "lens.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 
@@ -12,5 +13,12 @@ float visibility(float z) {
         float opacity = textureLod(sceneTex, uv, 0.0).a;
         if (opacity >= 1e-3 && z > textureLod(depthTex, uv, 0.0).r / opacity) splats = 1.0 - opacity;
     }
-    return mix(balls, splats, fr.quality.y);
+    float free = mix(balls, splats, fr.quality.y);
+    for (uint k = 0u; k < uint(fr.gas.w); ++k) {  // planets beside stars
+        if (globeDepth(k) <= 0.0) continue;
+        vec3 way, miss = pastGlobe(k, viewRay(uv * 2.0 - 1.0), way);
+        float deep = 1.0 - dot(miss, miss);
+        if (deep > 0.0 && fr.globeLook[k].w < 1.5 && z > dot(fr.globe[k].xyz + fr.globe[k].w * drawnOut(k, miss - way * sqrt(deep)) - fr.camPos.xyz, fr.camForward.xyz)) free = 0.0;
+    }
+    return free;
 }

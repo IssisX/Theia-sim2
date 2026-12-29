@@ -688,6 +688,52 @@ TEST("camera/a way ahead begins where it leaves the body, and who stays in place
     CHECK(stars.first > 40 && stars.second > 1.05f && stars.second < 1.6f);
 }
 
+// Also when one looks nearly along it: then much of it lies within the little ring around the planet.
+TEST("camera/a way ahead begins outside of the ring around a planet, from wherever one looks at it") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr float kPx = 3.1f;
+    ImpactParams params;
+    params.particleCount = 4000;
+    params.bodies = {{BodyType::Star, 1}, {BodyType::Planet, 1, 0.3f, {6, 0, 0}, {0, 0.41f, 0}}};
+    ScenarioBuilder builder;
+    const Staging& staging = builder.stage(params);
+    const Scene scene = mixedFromStaging(staging, 0);
+    ScenePaint paint{scene};
+    paint.staging = &staging;
+    const Vec3f planet = scene.bodies[1].pos;
+    const float radius = scene.bodies[1].radius;
+    // From far away its ring is 6 dp wide. From close by the way ahead passes the eye, or even begins behind it.
+    for (const bool close : {false, true}) {
+        float nearest = 1e9f, least = 1e9f;
+        for (int k = 0; k < 36; ++k) {
+            Camera camera = cameraFor(kLayouts[10], 1.0);
+            camera.setMost(1e5);
+            camera.setLeast(close ? 2 * radius : 0.6);
+            camera.jumpTo({close ? toDouble(planet) : Vec3d{}, close ? 6.0 * radius : camera.framingDistance(9, 1.0), k * kPi / 18, 0.1});
+            const CameraMatrices m = camera.matrices();
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), m, kPx);
+            paintScene(d, paint);
+            float x, y, x0, y0, depth;
+            if (!m.project(planet, x, y, depth)) continue;
+            const float wide = std::max(radius / m.pixelSize(depth) / kPx, 5.0f);
+            for (uint32_t i = 0; i < d.lineCount(); ++i) {
+                if (lines[i].extra.x != 0) continue;
+                const Vec3f a{lines[i].a.x, lines[i].a.y, lines[i].a.z}, b{lines[i].b.x, lines[i].b.y, lines[i].b.z};
+                for (int j = 0; j <= 100; ++j) {
+                    const Vec3f at = a + (b - a) * (float(j) / 100);
+                    if (!m.project(at, x0, y0, depth) || (close && length(at - planet) > 1)) continue;  // far behind the planet
+                    nearest = std::min(nearest, std::hypot(x0 - x, y0 - y) / kPx - wide);
+                }
+            }
+            least = std::min(least, wide);
+        }
+        std::printf("    a planet %.1f dp wide: no line nearer to it than %.1f dp\n", 2 * least, nearest);
+        CHECK(nearest > 3);
+    }
+}
+
 // Two holes with discs around each other, and a star that comes by: the bright discs are no place for a name.
 TEST("camera/the names of black holes keep off their glowing discs") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
@@ -843,6 +889,67 @@ double lightOn(const CameraMatrices& m, const std::vector<gpu::LineSegment>& lin
             if (m.project(lerp(Vec3f{l.a.x, l.a.y, l.a.z}, Vec3f{l.b.x, l.b.y, l.b.z}, t), x, y, depth) && on(x, y)) light = std::max(light, double(std::lerp(l.colorA.w, l.colorB.w, t)));
         }
     return light;
+}
+
+// A planet beside stars on its way into a hole, seen from close by. First its ball hides the end of its trail, then there is no
+// more than a cloud, through which one would see it.
+TEST("camera/the trail of a planet that a black hole tears fades away before what is left of it, and never by leaps") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr double kInterval = 0.5, kStart = 60;
+    const auto at = [&](double time) {
+        Clump c;
+        c.id = 3;
+        c.kind = ClumpKind::Planet;
+        c.radius = 0.018;
+        c.mass = 8 * units::kSunMass / units::kSunEarths;
+        c.pos = {kStart - time, 0.05 * time, 0};
+        c.vel = {-1, 0.05, 0};
+        return c;
+    };
+    Recorder history;
+    history.reset(1, {4096, {}, 0}, kInterval);
+    const std::vector<uint32_t> words(SNAPSHOT_WORDS);
+    for (int i = 0; i <= 90; ++i) {
+        history.append(kInterval * i, {}, words.data());
+        Snapshot& s = *history.find(history.back().serial);
+        s.clumps = {at(kInterval * i)};
+        s.analyzed = true;
+    }
+    Camera camera = cameraFor(kLayouts[0], 1.0);
+    camera.setLeast(0.01);
+    double whole = 0, apart = 0, before = -1, leap = 0;
+    for (double time = 15; time < 44; time += 0.1) {
+        Scene scene = sceneFromRecording(history, time);
+        scene.mixed = true;
+        scene.unit = {units::kStarLength};
+        SceneHole h{1};
+        h.mass = 1e5 * units::kSunMass;
+        h.horizon = 0.42f;
+        scene.holes = {h};
+        SceneBody& b = scene.bodies[0];
+        if (tidesOn(scene, b).done >= 2) b.kind = ClumpKind::Clump;
+        const Tides tides = tidesOn(scene, b);
+        camera.jumpTo({toDouble(b.pos), 0.25, -1.2, 0.4});
+        const CameraMatrices m = camera.matrices();
+        DrawList d;
+        d.begin(lines.data(), glyphs.data(), m, 2.625f);
+        ScenePaint paint{scene};
+        paint.overlays = OVERLAY_TRAILS;
+        paint.history = &history;
+        paintScene(d, paint);
+        float x0, y0, depth;
+        CHECK(m.project(b.pos, x0, y0, depth));
+        const float wide = drawnRadius(m, scene, b, 2.625f) / m.pixelSize(depth);
+        const double inside = lightOn(m, lines, d.lineCount(), [&](float x, float y) { return std::hypot(x - x0, y - y0) < wide; });
+        (tides.done >= 1.5f ? apart : whole) = std::max(tides.done >= 1.5f ? apart : whole, inside);
+        if (before >= 0) leap = std::max(leap, std::abs(inside - before));
+        before = inside;
+    }
+    std::printf("    light of %.2f up to a whole planet, %.3f into what is left of one, changes by %.3f at most from one picture to the next\n", whole, apart, leap);
+    CHECK(whole > 0.4);
+    CHECK(apart < 0.02);
+    CHECK(leap < 0.08);
 }
 
 TEST("camera/the trail of a black hole fades away before its glowing disc, and never by leaps") {

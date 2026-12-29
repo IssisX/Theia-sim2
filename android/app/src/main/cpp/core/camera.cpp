@@ -151,7 +151,7 @@ void Camera::pan(float dx, float dy) {
 
 void Camera::zoom(float factor) {
     if (grounded_) return ground_.zoom(factor);
-    goal_.distance = std::clamp(goal_.distance / std::max(factor, 0.05f), kMinDistance, most_);
+    goal_.distance = std::clamp(goal_.distance / std::max(factor, 0.05f), least_, most_);
 }
 
 void Camera::moveTo(const CameraPose& p) {
@@ -189,8 +189,15 @@ void Camera::update(double dt) {
     flingPitch_ *= decay;
     if (std::abs(flingYaw_) + std::abs(flingPitch_) < 0.01) stop();
 
-    const double k = 1.0 - std::exp(-dt * 13.0);
-    pose_.target = lerp(pose_.target, goal_.target, k);
+    double k = 1.0 - std::exp(-dt * 13.0), closer = 1;
+    // From a whole scene of stars to one of its planets it is no leap, and that planet stays in the picture on the way.
+    const double way = std::abs(std::log(goal_.distance / pose_.distance));
+    far_ = far_ ? way > 0.1 : way > 3 && std::min(goal_.distance, pose_.distance) < kMinDistance;
+    if (far_) {
+        k = std::min(k, 6.0 * dt / way);
+        closer = std::min(std::pow(goal_.distance / pose_.distance, k), 1.0);
+    }
+    pose_.target = lerp(pose_.target, goal_.target, closer < 1 ? 1 - (1 - k) * closer : k);
     pose_.yaw += (goal_.yaw - pose_.yaw) * k;
     pose_.pitch += (goal_.pitch - pose_.pitch) * k;
     pose_.distance *= std::pow(goal_.distance / pose_.distance, k);

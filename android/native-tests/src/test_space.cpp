@@ -468,6 +468,229 @@ TEST("space/a star of a few dots is no dark spot in its own glow") {
     }
 }
 
+// Planets beside stars have no particles: all of them is drawn, see globe.glsl.
+void lookAt(Engine& e, const Vec3f& target, double distance, const Vec3f& eye) {
+    const Vec3f back = normalize(eye - target);
+    Camera& camera = const_cast<Camera&>(e.camera());
+    camera.setMost(1e5);
+    camera.jumpTo({toDouble(target), distance, std::atan2(double(back.y), double(back.x)), std::asin(double(back.z))});
+}
+
+TEST("space/a planet beside a star has a day and a night, is dark before that star and hidden behind it") {
+    View v(4096, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {3.0f, 0, 0}, {0, 0.5f, 0}}, {BodyType::Planet, 1.0f, 0.3f, {-215.0f, 0, 0}, {0, 0.05f, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    v.frames(60);
+    const std::vector<BodyState> bodies = e.staging().bodies;
+    const float dots = 60;
+    double red[2] = {}, blue[2] = {};
+    for (const size_t k : {size_t(1), size_t(2)}) {  // from beside it, so that half of it is lit
+        const BodyState& b = bodies[k];
+        const Vec3f sun = toFloat(normalize(bodies[0].pos - b.pos)), at = toFloat(b.pos);
+        lookAt(e, at, b.radius / (dots * e.camera().matrices().pixelSize(1)), at + Vec3f{-sun.y, sun.x, 0});
+        v.frames(6);
+        const std::vector<uint8_t> px = e.readPixels();
+        const CameraMatrices m = e.camera().matrices();
+        float mx, my, depth;
+        CHECK(m.project(at, mx, my, depth));
+        const float way = dot(sun, m.right) > 0 ? 1.0f : -1.0f;
+        double sum[4] = {};
+        int many[4] = {};
+        for (uint32_t y = uint32_t(my - 2 * dots); y < uint32_t(my + 2 * dots); ++y)
+            for (uint32_t x = uint32_t(mx - 2 * dots); x < uint32_t(mx + 2 * dots); ++x) {
+                const float right = (float(x) + 0.5f - mx) / dots, away = std::hypot(right, (float(y) + 0.5f - my) / dots);
+                const int part = away > 1.25f && away < 1.8f ? 2 : away > 1.015f && away < 1.035f && right * way > 0.5f ? 3 : away > 0.95f ? 4 : right * way > 0.3f ? 0 : right * way < -0.3f ? 1 : 4;
+                if (part == 4) continue;
+                ++many[part], sum[part] += brightness(px, x, y) / 3.0;
+                if (part == 0) red[k - 1] += px[4 * (size_t(y) * kWide + x)], blue[k - 1] += px[4 * (size_t(y) * kWide + x) + 2];
+            }
+        const double day = sum[0] / many[0], night = sum[1] / many[1], sky = sum[2] / many[2], air = sum[3] / many[3];
+        std::printf("    %.0f radii from its star: light of %.0f of 255 by day, %.0f by night, %.0f in the air above its rim, %.0f beside it, red %.2f of blue\n",
+                    length(bodies[0].pos - b.pos), day, night, air, sky, red[k - 1] / blue[k - 1]);
+        CHECK(day > 40 && day > 3 * night);
+        CHECK(night < sky + 5);  // it hides what is behind it
+        if (k == 2) CHECK(air > sky + 20);
+    }
+    CHECK(red[0] > 3 * blue[0]);     // molten rock
+    CHECK(blue[1] > 0.8 * red[1]);  // seas, land and clouds
+    double middle[2] = {}, disc[2] = {};
+    for (const int behind : {0, 1}) {
+        const Vec3f star = toFloat(bodies[0].pos), planet = toFloat(bodies[1].pos);
+        lookAt(e, star, 40, behind ? star + star - planet : planet);
+        v.frames(6);
+        const std::vector<uint8_t> px = e.readPixels();
+        float mx, my, depth;
+        CHECK(e.camera().matrices().project(planet, mx, my, depth));
+        middle[behind] = brightness(px, uint32_t(mx), uint32_t(my)) / 3.0;
+        for (int k = 0; k < 16; ++k) disc[behind] += brightness(px, uint32_t(mx + 7 * std::cos(k * kPi / 8)), uint32_t(my + 7 * std::sin(k * kPi / 8))) / 48.0;
+    }
+    std::printf("    before its star: light of %.0f, %.0f around it; behind it: %.0f and %.0f\n", middle[0], disc[0], middle[1], disc[1]);
+    CHECK(middle[0] < 0.3 * disc[0]);
+    CHECK(middle[1] > 0.8 * disc[1]);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("space/a planet by a black hole is seen where its name says, and as a ring right behind it") {
+    // So near that hole the planet has melted: it glows all over.
+    View v(2048, {{BodyType::Hole, 1e5f}, {BodyType::Planet, 8.0f, 0.3f, {-30.0f, 5.0f, 0}}, {BodyType::Star, 1.0f, 0.3f, {0, 0, 400.0f}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(20);
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); g.start(); });  // there are no lines around bodies then
+    for (int i = 0; i < 400 && e.mode() == RunMode::Staged; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(10);
+    const SceneBody* body = e.scene().find(e.staging().bodies[1].id);
+    CHECK(body && body->kind == ClumpKind::Planet);
+    if (!body) return;
+    const Vec3f hole = e.scene().holes[0].pos, planet = body->pos;
+    const auto glow = [](const std::vector<uint8_t>& px, float x, float y) {
+        const uint8_t* p = &px[4 * (size_t(y) * kWide + size_t(x))];
+        return std::max(double(p[0]) - 1.2 * p[2] - 30, 0.0);
+    };
+    // From beyond the hole it is a point beside where it is. From close by it is a ball, whether that hole is behind the eye or beside it.
+    struct Eye { const char* name; Vec3f target; double distance; Vec3f from; float within; };
+    for (const Eye& eye : {Eye{"from beyond the hole", hole, 30, hole + Vec3f{1, 0, 0}, 16}, Eye{"with the hole behind", planet, 0.12, planet + normalize(hole - planet), 90},
+                           Eye{"with the hole beside", planet, 0.12, planet + normalize(cross(hole - planet, {0, 0, 1})), 90}}) {
+        lookAt(e, eye.target, eye.distance, eye.from);
+        v.frames(3);
+        const std::vector<uint8_t> px = e.readPixels();
+        const CameraMatrices m = e.camera().matrices();
+        float mx, my, x0, y0, depth;
+        CHECK(m.project(planet, mx, my, depth) && m.onDisplay(planet, x0, y0, depth));
+        double sum = 0, x1 = 0, y1 = 0;
+        for (float y = my - eye.within; y < my + eye.within; ++y)
+            for (float x = mx - eye.within; x < mx + eye.within; ++x) {
+                const double light = glow(px, x, y);
+                sum += light, x1 += light * (std::floor(x) + 0.5), y1 += light * (std::floor(y) + 0.5);
+            }
+        const double off = std::hypot(x1 / sum - mx, y1 / sum - my), bent = std::hypot(x0 - mx, y0 - my);
+        std::printf("    %s: %.1f dots from where its name says, light is bent by %.1f\n", eye.name, off, bent);
+        CHECK(sum > 500 && off < 0.08 * eye.within + 1);
+        if (eye.distance > 1) CHECK(bent > 5);
+    }
+    // Right behind the hole there is no side that its light would rather come by.
+    lookAt(e, hole, 30, hole + hole - planet);
+    v.frames(3);
+    const std::vector<uint8_t> px = e.readPixels();
+    const CameraMatrices m = e.camera().matrices();
+    float mx, my, depth;
+    CHECK(m.project(hole, mx, my, depth));
+    const float behind = length(planet - hole), ring = std::sqrt(2 * e.scene().holes[0].horizon * 30 * behind / (30 + behind)) / m.pixelSize(30);
+    int lit = 0;
+    for (int k = 0; k < 72; ++k) {
+        double most = 0;
+        for (float r = 0.9f * ring; r < 1.15f * ring; r += 0.5f) most = std::max(most, glow(px, mx + r * std::cos(k * float(kPi) / 36), my + r * std::sin(k * float(kPi) / 36)));
+        lit += most > 60;
+    }
+    std::printf("    right behind it: %d of 72 parts of a ring of %.0f dots around the hole are lit\n", lit, ring);
+    CHECK(lit > 68);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("space/a planet behind the eye hides no line") {
+    View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 8.0f, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    v.frames(60);
+    const Vec3f near = toFloat(e.staging().bodies[1].pos), far = toFloat(e.staging().bodies[2].pos);
+    const float radius = float(e.staging().bodies[1].radius);
+    int lit[2] = {};
+    for (const int beside : {0, 1}) {  // right in front of the near one or beside it, one looks at the way ahead of the far one
+        const Vec3f eye = near + Vec3f{60.0f * float(beside), 5, 0} * radius;
+        lookAt(e, far, length(eye - far), eye);
+        v.frames(6);
+        const std::vector<uint8_t> px = e.readPixels();
+        for (uint32_t x = kWide / 2 - 80; x < kWide / 2 - 10; ++x) lit[beside] += std::min(brightness(px, x, kHigh / 2 - 1), brightness(px, x, kHigh / 2)) > 360;
+    }
+    std::printf("    its dashes light up %d dots with a planet right behind the eye, %d with it beside\n", lit[0], lit[1]);
+    CHECK(lit[1] > 25 && std::abs(lit[0] - lit[1]) < 8);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// All on one line: two planets, a red star, and a large planet behind it. Another star lies beside that line, between the first two.
+// From so far away the planets are points of light, or dark ones before a star, and at their rims one half sees what is behind.
+TEST("space/a planet behind a star is not seen, not even at the rim of others before it") {
+    std::vector<uint8_t> px[2][3];
+    for (const int there : {0, 1}) {
+        View v(4096, {{BodyType::Star, 0.3f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {4.5f, 5.0f, 0}},
+                      {BodyType::Planet, 1.0f, 0.3f, {3.0f, 0, 0}}, {BodyType::Planet, 300.0f, 0.3f, {-6.0f, there ? 0.0f : 60.0f, 0}}}, 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        v.frames(20);
+        e.post([](Engine& g) { g.snap(CameraSnap::Manual); g.start(); });  // there are no lines around bodies then
+        for (int i = 0; i < 400 && e.mode() == RunMode::Staged; ++i) v.frames(1);
+        e.post([](Engine& g) { g.pause(); });
+        v.frames(10);
+        const SceneBody* body = e.scene().find(e.staging().bodies[1].id);
+        CHECK(body);
+        if (!body) return;
+        for (const int k : {0, 1, 2}) {
+            lookAt(e, body->pos, 14, body->pos + Vec3f{14, 0.02f * float(k - 1), 0.02f * float(k - 1)});
+            v.frames(3);
+            px[there][k] = e.readPixels();
+        }
+        CHECK(e.device().validationErrors() == 0);
+    }
+    int differ = 0, dark = 0;
+    for (const int k : {0, 1, 2})
+        for (uint32_t y = kHigh / 2 - 8; y < kHigh / 2 + 8; ++y)
+            for (uint32_t x = kWide / 2 - 8; x < kWide / 2 + 8; ++x) {
+                const int a = brightness(px[0][k], x, y), b = brightness(px[1][k], x, y);
+                differ += std::abs(a - b) > 24;
+                dark += a < 60;
+            }
+    std::printf("    %d dots are dark where the first two pass before the star, %d differ with a planet behind it\n", dark, differ);
+    CHECK(dark > 15);
+    CHECK(differ == 0);
+}
+
+// It goes the whole way with it, up to where nothing of it is left, and then shows what there is.
+TEST("space/the camera goes right up to a planet, stays with it and comes back when a black hole has it") {
+    View v(2048, {{BodyType::Hole, 1e6f}, {BodyType::Star, 1.0f, 0.3f, {0, 400.0f, 0}}, {BodyType::Planet, 1.0f, 0.3f, {60.0f, 0, 0}, {-150.0f, 4.0f, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(40);
+    const Vec3f planet = toFloat(e.staging().bodies[2].pos), star = toFloat(e.staging().bodies[1].pos);
+    const auto offMiddle = [&](const Vec3f& at) {  // in widths of the picture
+        float x, y, depth;
+        return e.camera().matrices().project(at, x, y, depth) ? std::hypot(x - kWide * 0.5f, y - kHigh * 0.5f) / kWide : 1e9f;
+    };
+    const double afar = e.camera().pose().distance;
+    e.post([&](Engine& g) { g.track(g.staging().bodies[2].id); });
+    v.frames(1);
+    int way = 1;
+    float most = offMiddle(planet);
+    const float first = most;
+    for (; way < 100 && !e.camera().settled(); ++way) v.frames(1), most = std::max(most, offMiddle(planet));
+    const double near = e.camera().pose().distance / e.staging().bodies[2].radius;
+    const float day = dot(normalize(e.camera().matrices().eye - planet), normalize(star - planet));
+    std::printf("    from %.0f Sun radii away to %.1f radii of the planet in %d pictures, it is %.2f of a width off the middle at most, %.2f before\n", afar, near, way, most, first);
+    CHECK(near > 3 && near < 15 && way > 10 && way < 70);
+    CHECK(most < first + 0.05f);
+    CHECK(day > 0.3f);  // on its day side
+
+    e.post([](Engine& g) { g.start(); });
+    float off = 0;
+    int gone = 0;
+    double before = 0, leap = 0;
+    for (int i = 0; i < 1500 && gone < 60; ++i) {
+        const double was = e.camera().pose().distance;
+        v.frames(1);
+        const SceneBody* b = e.scene().find(e.staging().bodies[2].id);
+        if (b && e.mode() == RunMode::Running) off = std::max(off, offMiddle(b->pos)), before = e.camera().pose().distance;
+        if (!b) ++gone, leap = std::max(leap, e.camera().pose().distance / was);
+    }
+    std::printf("    with it %.3f of a width off the middle at most; %d pictures after its end from %.2f to %.0f Sun radii away, by a factor of %.2f at most in one\n", off, gone,
+                before, e.camera().pose().distance, leap);
+    CHECK(off < 0.02f);
+    CHECK(gone == 60 && before < 1 && e.camera().pose().distance > 50 && leap < 2);
+    CHECK(offMiddle(e.scene().holes[0].pos) < 0.5f);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("space/the surface of a star is as fine with few particles as with many") {
     double fine[2] = {};  // how much one dot differs from the next
     for (const int many : {0, 1}) {
@@ -497,6 +720,30 @@ TEST("space/the surface of a star is as fine with few particles as with many") {
         CHECK(e.device().validationErrors() == 0);
     }
     CHECK(fine[0] > 0.92 * fine[1]);
+}
+
+TEST("space/stirred gas shows wisps and no static, however many particles lie over each other") {
+    // How large the swirls are must not differ from one block of 2 x 2 dots to the next, or the steps between those blocks are
+    // larger than the ones inside of them.
+    View v(12288, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.9f, 0.2f, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.9f, -0.2f, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 4000 && e.frameClock().hours < 0.31; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(3);
+    const std::vector<uint8_t> px = e.readPixels();
+    double steps[2] = {};  // inside of the blocks, and from one to the next
+    for (uint32_t y = kHigh / 4; y < 3 * kHigh / 4; ++y)
+        for (uint32_t x = kWide / 4; x < 3 * kWide / 4; ++x) {
+            steps[x & 1] += std::abs(brightness(px, x + 1, y) - brightness(px, x, y));
+            steps[y & 1] += std::abs(brightness(px, x, y + 1) - brightness(px, x, y));
+        }
+    std::printf("    at %.3f h the steps from one block of 2 x 2 dots to the next are %.3f times as large as those inside of them\n",
+                e.frameClock().hours, steps[1] / steps[0]);
+    CHECK(e.frameClock().hours >= 0.31);
+    CHECK_LT(steps[1], 1.05 * steps[0]);
+    CHECK(e.device().validationErrors() == 0);
 }
 
 TEST("space/played back, matter is there until a black hole has it, and no longer") {

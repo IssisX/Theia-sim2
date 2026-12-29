@@ -64,7 +64,7 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   planets. Inside they are built as Eddington's models of stars are. What pushes back is the pressure of the gas and of the
   light caught in it: next to nothing in the Sun, but much of it in heavy stars and where streams of gas crash into each
   other. Such a scene counts in masses and radii of the Sun, where a planet is hardly more than a few particles: beside stars
-  it is one heavy point, drawn as a point of light with a ring around it. A hole takes it in whole. The gas of a star stops
+  it is one heavy point, and the picture paints it (see below). A hole takes it in whole. The gas of a star stops
   it, gets its speed, its spin and the heat of the crash, and carries its mass along from then on. Nothing burns in there:
   stars do not age or explode, and none collapses into a black hole, however much gas comes together. Gas cools only by
   spreading out, because within hours stars lose next to nothing by shining.
@@ -83,6 +83,13 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   fades over hours like the light of real stars that a hole has torn, and lies the way that gas went around. The recording
   tells how much, so it is the same live and played back. Beside another hole it ends where the pull of that one wins.
   On a busy phone the picture of stars is drawn smaller, down to 68 %, and brought to size.
+- **Planets beside stars:** from afar a point of light with a ring around it, dark when it passes in front of a star. Track
+  one, and the camera flies up to its day side: it is a ball, and it stays in the picture wherever it goes. Calculated are
+  its size, what light falls on it from all stars and discs of holes, and how hot that makes its ground. Painted is what
+  such a ground looks like: lava close to a star, then bare rock, desert, seas with clouds, and ice. Where a hole tears it
+  apart is calculated too: there its pull is stronger than what holds the planet together. That it is drawn out and melts
+  on the way there, and is a stream of fire from then on, is painted. Light from right behind a hole comes around it on
+  all sides, so a planet there is seen as a ring. When the hole has taken it in, the camera flies back to the whole scene.
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
@@ -258,7 +265,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 226 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 234 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
