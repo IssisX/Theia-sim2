@@ -1,0 +1,198 @@
+// The scene builder: what a finger on the picture does to the bodies of a scene.
+#include "check.h"
+#include "core/camera.h"
+#include "core/units.h"
+#include "engine/bench.h"
+
+using namespace theia;
+
+namespace {
+
+constexpr float kDp = 2.5f, kWide = 1200, kHigh = 1000;
+constexpr BodyType kPlanet = BodyType::Planet, kStar = BodyType::Star, kHole = BodyType::Hole;
+
+// `pitch`: how steeply it looks down on the plane of the orbits.
+CameraMatrices look(double distance, double pitch = 0.6, const Vec3d& at = {}) {
+    Camera c;
+    c.setViewport(kWide, kHigh);
+    c.jumpTo({at, distance, -1.1, pitch});
+    for (int i = 0; i < 100; ++i) c.update(0.05);
+    return c.matrices();
+}
+
+struct Point { float x = 0, y = 0; };
+
+Point seen(const CameraMatrices& m, const Vec3f& at) {
+    Point p;
+    float depth;
+    CHECK(m.project(at, p.x, p.y, depth));
+    return p;
+}
+
+float between(const Point& a, const Point& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+
+// A planet with a moon, and another planet that falls toward them.
+ImpactParams threeWorlds() {
+    ImpactParams p;
+    p.bodies = {{kPlanet, 1}, {kPlanet, 0.05f}, {kPlanet, 0.5f}};
+    p.bodies[1].pos = {3, 0, 0};
+    p.bodies[2].pos = {-6, 9, 0};
+    setWay(p, 1, Way::Circles);
+    setWay(p, 2, Way::Falls);
+    return p;
+}
+
+struct Hand {
+    Bench& bench;
+    ImpactParams& p;
+    CameraMatrices m;
+    // From one point of the picture to another, as the engine passes it on. How far all went meanwhile.
+    Vec3d drag(const Point& from, const Point& to, int steps = 8) {
+        Vec3d shift;
+        CHECK(bench.down(m, kDp, p, from.x, from.y));
+        for (int k = 1; k <= steps; ++k) {
+            const float t = float(k) / float(steps);
+            const std::optional<Vec3d> s = bench.move(m, kDp, p, from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            CHECK(s.has_value());
+            if (!s) break;
+            shift += *s;
+            // The camera goes along, so that the rest of the scene does not move on the screen.
+            m = moved(m, *s);
+        }
+        bench.up(false, false);
+        return shift;
+    }
+    static CameraMatrices moved(CameraMatrices m, const Vec3d& by) {
+        m.eye += toFloat(by);
+        m.view = m.view * translate(toFloat(by) * -1.0f);
+        m.viewProj = m.viewProj * translate(toFloat(by) * -1.0f);
+        return m;
+    }
+    static Mat4 translate(const Vec3f& by) {
+        Mat4 t = Mat4::identity();
+        t.m[12] = by.x, t.m[13] = by.y, t.m[14] = by.z;
+        return t;
+    }
+};
+
+Motion motionOf(const ImpactParams& p, size_t body) { return motionsOf(moversOf(p))[body]; }
+
+}  // namespace
+
+TEST("bench/a body stays under the finger that drags it, does what it did, and what circles it comes along") {
+    for (const double pitch : {1.4, 0.6, 0.02, -0.6}) {
+        ImpactParams p = threeWorlds();
+        Bench bench;
+        bench.open = true;
+        Hand hand{bench, p, look(60, pitch)};
+        for (const size_t body : {size_t(2), size_t(0), size_t(1)}) {
+            const Point before = seen(hand.m, p.bodies[body].pos), other = seen(hand.m, p.bodies[body == 2 ? 0 : 2].pos);
+            const Vec3d moon = toDouble(p.bodies[1].pos) - toDouble(p.bodies[0].pos);
+            const float z = p.bodies[body].pos.z;
+            const Point from{before.x + 7, before.y - 4}, to{from.x + 90, from.y - 60};
+            hand.drag(from, to);
+            CHECK(bench.chosen == int(body));
+            CHECK(between(seen(hand.m, p.bodies[body].pos), {before.x + 90, before.y - 60}) < 1.0f);
+            CHECK(between(seen(hand.m, p.bodies[body == 2 ? 0 : 2].pos), other) < 1.0f);  // the rest of the picture stands still
+            if (std::abs(pitch) > 0.1) CHECK(std::abs(p.bodies[body].pos.z - z) < 1e-3f);
+            if (body != 1) CHECK(length(toDouble(p.bodies[1].pos) - toDouble(p.bodies[0].pos) - moon) < 1e-4);
+            CHECK(motionOf(p, 1).way == Way::Circles && motionOf(p, 1).host == 0);
+            CHECK(motionOf(p, 2).way == Way::Falls && motionOf(p, 2).host == 0);
+        }
+    }
+}
+
+TEST("bench/the arrow throws a body where it points, and holds on to a circle and to rest") {
+    ImpactParams p = threeWorlds();
+    Bench bench;
+    bench.open = true;
+    const CameraMatrices m = look(60, 0.9);
+    CHECK(!bench.arrow(m, kDp, p));  // nobody is chosen
+    bench.chosen = 0;
+    CHECK(!bench.arrow(m, kDp, p));  // all others go by the heaviest
+    bench.chosen = 2;
+    Hand hand{bench, p, m};
+    const std::optional<Bench::Arrow> before = bench.arrow(m, kDp, p);
+    CHECK(before && before->way == Way::Falls);
+    const Vec3d at = toDouble(p.bodies[2].pos), place = at - toDouble(p.bodies[0].pos);
+
+    // Straight away from the others, as far as it will go. It stays where it is.
+    const Course c = courseOf(moversOf(p), 2);
+    hand.drag(seen(m, before->tip), seen(m, toFloat(at + c.out * 50.0)));
+    CHECK(bench.chosen == 2);
+    CHECK_NEAR(motionOf(p, 2).share.x, 3.0, 0.02);
+    CHECK(std::abs(motionOf(p, 2).share.y) < 0.02);
+    CHECK(length(toDouble(p.bodies[2].pos) - toDouble(p.bodies[0].pos) - place) < 1e-4);
+
+    // Nearly the speed of a circle, and nearly the right way: that is what is meant.
+    const auto pulled = [&](double along, double out) {
+        const std::optional<Bench::Arrow> a = bench.arrow(m, kDp, p);
+        const std::optional<Bench::Arrow> circle = [&] {
+            ImpactParams round = p;
+            setWay(round, 2, Way::Circles);
+            return bench.arrow(m, kDp, round);
+        }();
+        const Vec3d root = toDouble(p.bodies[2].pos), full = toDouble(circle->tip - circle->from);
+        const double gap = length(toDouble(circle->from) - root);
+        const Vec3d share = courseOf(moversOf(p), 2).along * along + courseOf(moversOf(p), 2).out * out;
+        hand.drag(seen(m, a->tip), seen(m, toFloat(root + share * length(full) + normalize(share) * gap)));
+        return motionOf(p, 2);
+    };
+    CHECK(pulled(1.05, 0.03).way == Way::Circles);
+    const Motion off = pulled(1.4, 0.3);
+    CHECK(off.way == Way::ByHand);
+    CHECK_NEAR(off.share.y, 1.4, 0.02);
+    CHECK_NEAR(off.share.x, 0.3, 0.02);
+    CHECK(pulled(-0.97, 0.0).share.y < -0.99);  // the other way around
+    CHECK(pulled(0.05, 0.02).way == Way::Rests);
+    // Even then there is an arrow to take hold of.
+    const std::optional<Bench::Arrow> rest = bench.arrow(m, kDp, p);
+    CHECK(rest && rest->speed < 1e-6);
+    CHECK(between(seen(m, rest->tip), seen(m, p.bodies[2].pos)) > 12 * kDp);
+    CHECK(pulled(1.0, 0.0).way == Way::Circles);
+}
+
+TEST("bench/a tap chooses the body that is meant, or tells that it was beside all of them") {
+    ImpactParams p;
+    p.bodies = {{kHole, 100}, {kStar, 1}, {kStar, 0.2f}};
+    p.bodies[1].pos = {20, 0, 0};
+    p.bodies[2].pos = {24, 0, 0};
+    Bench bench;
+    bench.open = true;
+    const CameraMatrices m = look(120, 0.9);
+    const auto tap = [&](const Point& at, bool turns) {
+        CHECK(bench.down(m, kDp, p, at.x, at.y) != turns);
+        bench.up(true, true);
+        return bench.chosen;
+    };
+    const Point hole = seen(m, p.bodies[0].pos), big = seen(m, p.bodies[1].pos), small = seen(m, p.bodies[2].pos);
+    CHECK(between(big, small) < 40 * kDp);  // both are under one finger
+    CHECK(tap({hole.x + 20 * kDp, hole.y}, false) == 0);
+    CHECK(tap({small.x + 3, small.y}, false) == 2);
+    CHECK(tap({big.x - 3, big.y}, false) == 1);
+    CHECK(bench.taps == 0);
+    CHECK(tap({hole.x, hole.y + 200}, true) == 1);  // beside all: the choice stays
+    CHECK(bench.taps == 1);
+    CHECK(!bench.down(m, kDp, p, hole.x, hole.y + 200));
+    CHECK(!bench.move(m, kDp, p, hole.x, hole.y + 300));
+    bench.up(false, false);  // that turned the view
+    CHECK(bench.taps == 1 && bench.chosen == 1);
+    CHECK(bench.down(m, kDp, p, hole.x, hole.y));
+    bench.up(false, false);  // a second finger came to pinch
+    CHECK(bench.taps == 1 && bench.chosen == 1);
+    CHECK(bench.down(m, kDp, p, hole.x, hole.y));
+    bench.up(true, false);  // a long press
+    CHECK(bench.taps == 1 && bench.chosen == 0);
+
+    // One that fills the picture can be chosen, but the finger on it turns the view.
+    const CameraMatrices close = look(5, 0.9, {20, 0, 0});
+    const Point at = seen(close, p.bodies[1].pos);
+    bench.chosen = -1;
+    CHECK(!bench.down(close, kDp, p, at.x, at.y));
+    CHECK(!bench.move(close, kDp, p, at.x + 200, at.y));
+    CHECK(bench.chosen == -1);
+    bench.up(false, false);
+    CHECK(!bench.down(close, kDp, p, at.x, at.y));
+    bench.up(true, true);
+    CHECK(bench.chosen == 1);
+}

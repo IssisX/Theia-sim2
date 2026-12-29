@@ -8,7 +8,7 @@ class GesturesTest {
     private val gestures = Gestures(object : Gestures.Output {
         override fun down(x: Float, y: Float) { log += "down $x $y" }
         override fun move(x: Float, y: Float) { log += "move $x $y" }
-        override fun up(vx: Float, vy: Float) { log += "up $vx $vy" }
+        override fun up(vx: Float, vy: Float, tapped: Boolean) { log += "up $vx $vy" + if (tapped) ", a tap" else "" }
         override fun pinch(scale: Float, dx: Float, dy: Float) { log += "pinch $scale $dx $dy" }
     })
 
@@ -59,7 +59,7 @@ class GesturesTest {
     private val tapping = Gestures(object : Gestures.Output {
         override fun down(x: Float, y: Float) = Unit
         override fun move(x: Float, y: Float) = Unit
-        override fun up(vx: Float, vy: Float) { log += "up $vx $vy" }
+        override fun up(vx: Float, vy: Float, tapped: Boolean) { log += "up $vx $vy" + if (tapped) ", a tap" else "" }
         override fun pinch(scale: Float, dx: Float, dy: Float) = Unit
     }, slop = 20f) { taps++ }
 
@@ -68,7 +68,7 @@ class GesturesTest {
         tapping.moved(floatArrayOf(110f), floatArrayOf(105f))
         tapping.lastUp(80f, 40f, atMillis = 1120)
         assertEquals(1, taps)
-        assertEquals(listOf("up 0.0 0.0"), log)
+        assertEquals(listOf("up 0.0 0.0, a tap"), log)
     }
 
     @Test fun `drags, long presses, pinches and canceled touches are not taps`() {
@@ -88,5 +88,6 @@ class GesturesTest {
         tapping.firstDown(100f, 100f, atMillis = 0)
         tapping.canceled()
         assertEquals(0, taps)
+        assertEquals("and the engine hears the same", List(4) { "up 0.0 0.0" }, log)
     }
 }

@@ -29,6 +29,16 @@ struct Motion {
 // What is told of such a group stands with its heaviest body, and what goes by a group goes by the middle of its mass.
 std::vector<Motion> motionsOf(const std::vector<Mover>& bodies);
 
+// The way that a body is seen from the one it goes by, for whoever draws its speed or pulls at it.
+struct Course {
+    int host = -1;
+    double distance = 0, circle = 0;  // and how fast it would circle there
+    Vec3d out, along, up;             // the directions of Motion::share
+    Vec3d told(const Vec3d& v) const { return {dot(v, out), dot(v, along), dot(v, up)}; }
+    Vec3d real(const Vec3d& share) const { return out * share.x + along * share.y + up * share.z; }
+};
+Course courseOf(const std::vector<Mover>& bodies, size_t body);
+
 // Gives them the speeds with which each does what it did, wherever they are now, and rest as a whole.
 void follow(std::vector<Mover>& bodies, const std::vector<Motion>& motions);
 

@@ -469,6 +469,43 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
     }
 }
 
+const char* wayText(Way w) {
+    switch (w) {
+        case Way::Falls: return "falls in";
+        case Way::Circles: return "circles";
+        case Way::Passes: return "flies past";
+        case Way::Rests: return "let go";
+        default: return "";
+    }
+}
+
+// What a finger can take hold of in the scene builder: every body has a ring, the chosen one a brighter one and an arrow with
+// a knob, which throws it.
+void handles(DrawList& d, Tags& tags, const ScenePaint& p) {
+    const std::vector<BodyState>& bodies = p.staging->bodies;
+    const Vec3f right = d.camera().right, up = d.camera().up;
+    float x, y, depth;
+    for (size_t i = 0; i < bodies.size(); ++i) {
+        const Vec3f at = toFloat(bodies[i].pos);
+        if (!d.camera().project(at, x, y, depth)) continue;
+        const bool chosen = int(i) == p.chosen;
+        const float size = d.camera().pixelSize(depth), ring = std::max(float(bodies[i].radius), d.dp(9) * size) + d.dp(chosen ? 4.0f : 3.0f) * size;
+        d.circle(at, right, up, ring, kAmber.withAlpha(chosen ? 1.0f : 0.4f), {chosen ? 2.0f : 1.2f, chosen ? 0.0f : 4.0f, 0.0f}, 48);
+    }
+    if (!p.arrow) return;
+    const Bench::Arrow& a = *p.arrow;
+    if (!d.camera().project(a.tip, x, y, depth)) return;
+    const float size = d.camera().pixelSize(depth);
+    d.line(a.from, a.tip, kAmber.withAlpha(0.7f), kAmber, {2.4f, 0.0f, 0.0f});
+    d.circle(a.tip, right, up, d.dp(3) * size, kAmber, {6.0f, 0.0f, 0.0f}, 16);
+    d.circle(a.tip, right, up, d.dp(11) * size, kAmber.withAlpha(p.pulling ? 1.0f : 0.6f), {p.pulling ? 2.0f : 1.4f, 0.0f, 0.0f}, 32);
+    tags.takeLine(a.from, a.tip);
+    const std::string way = wayText(a.way), fast = a.speed > 0 ? speedText(a.speed, p.scene.unit) : "";
+    std::vector<Vec3f> wishes;
+    for (const float off : {20.0f, 34.0f}) wishes.insert(wishes.end(), {{x, y - d.dp(off), 0}, {x, y + d.dp(off), 0}});
+    tags.put(wishes, way.empty() || fast.empty() ? way + fast : way + ", " + fast, 10.5f, kAmber);
+}
+
 // Where the bodies of a scene are going to go until two of them meet, and what happens there.
 void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Staging& s = *p.staging;
@@ -480,6 +517,7 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     };
     const Vec3f right = d.camera().right, up = d.camera().up;
     float x, y, depth;
+    if (p.building) handles(d, tags, p);
     for (size_t i = 0; i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
         const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));

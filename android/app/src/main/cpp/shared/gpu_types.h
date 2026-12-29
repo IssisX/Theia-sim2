@@ -146,6 +146,8 @@ struct Hole {
     float feeding;             // mass per time, over the last while
 };
 
+#define APPROACH_SHARE 0.1f  // of the time until two bodies touch, for a step
+
 // GPU-resident clock and diagnostics. Copied to host-visible memory after every submission.
 struct SimState {
     float timeHi, timeLo; // compensated clock
@@ -173,6 +175,7 @@ struct SimState {
     float lastCycle;      // time the last complete cycle covered
     float approachEnd;    // until this time steps are at most approachStep long
     float approachStep;
+    float approachAt;     // before this time they can be longer, but get there by and by: see APPROACH_SHARE
     float frontPower;     // what shock fronts give to the matter
     float frontX, frontY, frontZ;  // where they do
     uint engines;         // what has calculated the run so far: ENGINE_USUAL, ENGINE_SHOCK or both
@@ -193,7 +196,7 @@ struct RenderParticle {
 static_assert(sizeof(Material) == 64);
 static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 96 + 128);
 static_assert(sizeof(Hole) == 72);
-static_assert(sizeof(SimState) == 196 + 72 * MAX_POINTS);
+static_assert(sizeof(SimState) == 200 + 72 * MAX_POINTS);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu
 #endif

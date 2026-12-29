@@ -16,6 +16,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Kind
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.SimUiState
@@ -43,10 +44,10 @@ data class AppSettings(
     /** Particle count measured for this device; 0 = not measured yet. */
     val autoParticles: Int = 0,
     val lastParams: ImpactParams = ImpactParams(),
-    /** The last settings that were none of the ready-made crashes. */
-    val own: ImpactParams? = null,
-    /** The same of the scenes with stars and black holes. */
-    val ownScene: ImpactParams? = null,
+    /** The last settings of each kind that were none of the ready-made ones. */
+    val own: Map<Kind, ImpactParams> = emptyMap(),
+    /** The last scene was open in the sandbox. */
+    val sandbox: Boolean = false,
     /** The box "Real rock" as set by hand, see [SimUiState.ownRock]. */
     val ownRock: Boolean = false,
 )
@@ -85,6 +86,7 @@ private object Keys {
     val haptics = booleanPreferencesKey("haptics")
     val pauseEvery = intPreferencesKey("pause_every")
     val ownRock = booleanPreferencesKey("real_rock_by_hand")
+    val sandbox = booleanPreferencesKey("sandbox")
     val autoParticles = intPreferencesKey("auto_particles")
     val autoParticlesMeasured = stringPreferencesKey("auto_particles_device")
 }
@@ -108,8 +110,7 @@ private class ParamKeys(prefix: String) {
 }
 
 private val last = ParamKeys("")
-private val own = ParamKeys("own_")
-private val ownScene = ParamKeys("scene_")
+private val own = mapOf(Kind.PLANETS to ParamKeys("own_"), Kind.STARS to ParamKeys("scene_"), Kind.SANDBOX to ParamKeys("sandbox_"))
 
 /**
  * `here` names this phone and this installation of the app. The measured particle count is only good
@@ -136,8 +137,8 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesMeasured] == here }
             ?: fallback.autoParticles,
         lastParams = params(last),
-        own = if (own.angle in this) params(own) else null,
-        ownScene = if (ownScene.angle in this) params(ownScene).takeIf { it.scene } else null,
+        own = own.filterValues { it.angle in this }.mapValues { params(it.value) }.filter { (kind, it) -> it.scene == (kind != Kind.PLANETS) },
+        sandbox = this[Keys.sandbox] ?: fallback.sandbox,
         ownRock = this[Keys.ownRock] ?: params(last).realRock,  // older versions had no crash that ticks the box by itself
     )
 }
@@ -185,8 +186,8 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.autoParticles] = settings.autoParticles
     this[Keys.autoParticlesMeasured] = here
     write(settings.lastParams, last)
-    settings.own?.let { write(it, own) }
-    settings.ownScene?.let { write(it, ownScene) }
+    for ((kind, params) in settings.own) write(params, own.getValue(kind))
+    this[Keys.sandbox] = settings.sandbox
     this[Keys.ownRock] = settings.ownRock
 }
 

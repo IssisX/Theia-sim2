@@ -90,7 +90,7 @@ private fun hitSettings(placed: Encounter, preview: ApproachPreview, put: (List<
 }
 
 /** From the lightest to the heaviest on a scale of masses. */
-private val Scale.masses get() = massAt(range.start).toFloat()..massAt(range.endInclusive).toFloat()
+internal val Scale.masses get() = massAt(range.start).toFloat()..massAt(range.endInclusive).toFloat()
 
 /** How the two of a scene meet. Where a black hole tears the other one is marked on both sliders. */
 @Composable
@@ -99,7 +99,10 @@ internal fun Meet(screen: Screen) {
     val pass = Pass.of(screen.state.params.bodies)
     val tearing = pass?.tearing
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Title("Change it", Modifier.padding(top = if (screen.low) 0.dp else 4.dp))
+        Row(Modifier.padding(top = if (screen.low) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Title("Change it", Modifier.weight(1f))
+            Button("Add bodies", { screen.actions.setUp(screen.state.params, sandbox = true) }, height = 28.dp)
+        }
         for ((setting, zone) in listOf(first to tearing, second to if (tearing == null) null else tearingHoles(pass, second.scale))) {
             // Beside its slider there is no room for all of "Black hole 100,000 Suns".
             Dial(screen, if (screen.low) setting.label.removePrefix("Black ").replaceFirstChar { it.uppercase() } else setting.label, setting.text.substringBefore(' '), setting.text.substringAfter(' ', "")) {
@@ -152,15 +155,17 @@ internal fun ScenePicture(bodies: List<PlacedBody>) = Canvas(Modifier.size(30.dp
     val heaviest = shown.filter { it.type != BodyType.HOLE }.maxOfOrNull { it.mass } ?: 1f
     shown.forEachIndexed { i, body ->
         val at = Offset(wide * (i + 0.5f), size.height * if (i % 2 == 0) 0.56f else 0.42f)
-        when (body.type) {
-            BodyType.HOLE -> hole(at, most * 0.85f)
-            BodyType.STAR -> drawCircle(SUN, most * share(body.mass / heaviest), at)
-            BodyType.PLANET -> drawCircle(PLANET, most * 0.75f * share(body.mass / heaviest), at)
-        }
+        body(body.type, at, most * if (body.type == BodyType.HOLE) 0.85f else share(body.mass / heaviest) * if (body.type == BodyType.PLANET) 0.75f else 1f)
     }
 }
 
 private fun share(of: Float) = Math.cbrt(of.toDouble()).toFloat().coerceIn(0.35f, 1f)
+
+internal fun DrawScope.body(type: BodyType, at: Offset, r: Float) = when (type) {
+    BodyType.HOLE -> hole(at, r)
+    BodyType.STAR -> drawCircle(SUN, r, at)
+    BodyType.PLANET -> drawCircle(PLANET, r, at)
+}
 
 private fun DrawScope.hole(at: Offset, r: Float) {
     drawCircle(Color.Black, r, at)

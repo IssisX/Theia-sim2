@@ -139,30 +139,57 @@ class ScenesTest {
     }
 
     @Test fun `planets and stars each come back as they were left`() {
-        fun SimUiState.pick(scene: Boolean) = withCrash(lastOf(scene))
+        fun SimUiState.pick(kind: Kind) = lastOf(kind).let { copy(sandbox = kind == Kind.SANDBOX).withCrash(it) }
         val mine = ImpactParams(angleDeg = 20f, velocity = 1.3f)
-        val stars = SimUiState().withCrash(mine).pick(scene = true)
+        val stars = SimUiState().withCrash(mine).pick(Kind.STARS)
         assertEquals("the first time the first one of the list", SCENES[0].params, stars.params)
         val shaved = stars.withCrash(SCENES[1].params)
-        assertEquals(mine, shaved.pick(scene = false).params)
-        assertEquals(SCENES[1].params, shaved.pick(scene = false).pick(scene = true).params)
-        assertEquals("what is there already stays", shaved.params, shaved.lastOf(scene = true))
+        assertEquals(mine, shaved.pick(Kind.PLANETS).params)
+        assertEquals(SCENES[1].params, shaved.pick(Kind.PLANETS).pick(Kind.STARS).params)
+        assertEquals("what is there already stays", shaved.params, shaved.lastOf(Kind.STARS))
         assertEquals("the night lab goes on with planets", mine, shaved.labWorld)
+        val sandbox = shaved.pick(Kind.SANDBOX)
+        assertEquals(SANDBOXES[0].params, sandbox.params)
+        assertEquals("all three stay", listOf(mine, SCENES[1].params, SANDBOXES[0].params), Kind.entries.map { sandbox.pick(it).params })
     }
 
     @Test fun `seed, particles and engine stay the user's own from one kind to the other`() {
         val usual = ImpactParams(seed = 99, particles = 20_000, shockEngine = true)
-        val there = SimUiState().withCrash(usual).run { withCrash(lastOf(scene = true)) }
+        val there = SimUiState().withCrash(usual).run { withCrash(lastOf(Kind.STARS)) }
         assertEquals(listOf(99L, 20_000, true), there.params.run { listOf(seed, particles, shockEngine) })
-        val back = there.withCrash(there.params.copy(seed = 5)).run { withCrash(lastOf(scene = false)) }
+        val back = there.withCrash(there.params.copy(seed = 5)).run { withCrash(lastOf(Kind.PLANETS)) }
         assertEquals(usual.copy(seed = 5), back.params)
     }
 
     @Test fun `a scene set up by hand is there again after trying a ready-made one`() {
         val own = ImpactParams(bodies = Pass(5e5f, BodyType.STAR, 2f, 0.4f, 0.8f).bodies())
         val state = SimUiState().withCrash(own).withCrash(SCENES[3].params).withCrash(PRESETS[1].params)
-        assertEquals(own, state.ownScene)
-        assertNull("and does not take the place of a crash of planets", state.own)
+        assertEquals("and does not take the place of a crash of planets", mapOf(Kind.STARS to own), state.own)
+    }
+
+    @Test fun `a scene of two goes into the sandbox and grows there, and the one with sliders is still there`() {
+        val pass = ImpactParams(bodies = Pass(5e5f, BodyType.STAR, 2f, 0.4f, 0.8f).bodies())
+        val sliders = SimUiState().withCrash(pass)
+        assertEquals(Kind.STARS, sliders.kind)
+        val taken = sliders.copy(sandbox = true).withCrash(pass)
+        assertEquals("the same two bodies", Kind.SANDBOX to pass, taken.run { kind to params })
+        val grown = taken.withCrash(pass.copy(bodies = pass.bodies + star))
+        assertEquals(mapOf(Kind.STARS to pass, Kind.SANDBOX to grown.params), grown.own)
+        assertEquals(pass, grown.lastOf(Kind.STARS))
+    }
+
+    @Test fun `what two sliders cannot tell belongs into the sandbox`() {
+        val planet = PlacedBody(BodyType.PLANET, 1f, x = 200f)
+        for ((bodies, kind) in listOf(
+            emptyList<PlacedBody>() to Kind.PLANETS, listOf(hole, star) to Kind.STARS, listOf(star, hole) to Kind.STARS, listOf(hole, planet) to Kind.STARS,
+            listOf(star, star.copy(x = 9f)) to Kind.STARS, listOf(planet, planet.copy(x = 9f)) to Kind.STARS, listOf(star, planet) to Kind.SANDBOX,
+            listOf(hole, hole.copy(x = 900f)) to Kind.SANDBOX, listOf(star) to Kind.SANDBOX, listOf(hole, star, planet) to Kind.SANDBOX,
+        )) {
+            assertEquals("$bodies", kind, SimUiState(params = ImpactParams(bodies = bodies)).kind)
+            assertEquals("$bodies", kind == Kind.STARS, (Pass.of(bodies) ?: Encounter.of(bodies)) != null)
+        }
+        for (scene in SCENES) assertEquals(scene.name, Kind.STARS, SimUiState().withCrash(scene.params).kind)
+        for (scene in SANDBOXES) assertEquals(scene.name, Kind.SANDBOX, SimUiState(sandbox = true).withCrash(scene.params).kind)
     }
 
     @Test fun `scenes are the same if nobody could tell them apart`() {

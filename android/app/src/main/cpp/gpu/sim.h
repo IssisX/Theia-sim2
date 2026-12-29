@@ -100,6 +100,8 @@ public:
     // Snapshots come by themselves, one per interval. This one holds the end of a finished cycle whether it is
     // due or not; all `taken` before it must have been consumed.
     void recordSnapshot(VkCommandBuffer cmd, uint32_t taken);
+    // Two bodies of so dense a matter are going to touch: steps get shorter up to then, and are short until it is `over`.
+    void recordApproach(VkCommandBuffer cmd, double at, double over, double speed, double density);
     void recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed);
     void recordSnapshotInterval(VkCommandBuffer cmd, double interval);
 

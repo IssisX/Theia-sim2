@@ -490,6 +490,13 @@ void GpuSim::recordSnapshot(VkCommandBuffer cmd, uint32_t taken) {
     vk::computeBarrier(cmd);
 }
 
+void GpuSim::recordApproach(VkCommandBuffer cmd, double at, double over, double speed, double density) {
+    const double support = 2.0 * kSmoothing * std::cbrt(cfg_.particleMass / density);
+    const float approach[] = {float(over + 2.0 * support / speed), float(kContactStep * support / speed), float(at)};
+    static_assert(offsetof(gpu::SimState, approachAt) == offsetof(gpu::SimState, approachEnd) + 8);
+    updateState(cmd, offsetof(gpu::SimState, approachEnd), approach, sizeof approach);
+}
+
 void GpuSim::recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed) {
     updateState(cmd, offsetof(gpu::SimState, snapAck), &consumed, 4);
 }

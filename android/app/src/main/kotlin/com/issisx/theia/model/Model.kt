@@ -9,6 +9,24 @@ enum class ViewMode { THERMAL, VELOCITY, MATERIAL, PHASE }
 enum class CameraSnap { AUTO, MANUAL, TOP, EDGE, TILT, IMPACT, DISK, TRACK, GROUND }
 /** The last three are the bodies of a scene, see Scenes.kt. */
 enum class BodyKind { EARTH, IMPACTOR, CLUMP, MOON_SEED, ESCAPING, PLANET, STAR, HOLE }
+
+/** The same names as the labels in the picture (bodyName() in scene.cpp). */
+internal fun bodyName(kind: BodyKind, ordinal: Int, small: Boolean = false): String = when (kind) {
+    BodyKind.EARTH -> if (small) "BIG WORLD" else "EARTH"
+    BodyKind.IMPACTOR -> if (small) "LITTLE WORLD" else "THEIA"
+    BodyKind.CLUMP -> if (ordinal == 0) "DEBRIS" else "CLUMP-$ordinal"
+    BodyKind.MOON_SEED -> if (ordinal > 1) "MOON-SEED-$ordinal" else "MOON-SEED"
+    BodyKind.ESCAPING -> "EJECTA-$ordinal"
+    BodyKind.PLANET -> if (ordinal == IS_EARTH) "EARTH" else counted("PLANET", ordinal)
+    BodyKind.STAR -> counted("STAR", ordinal)
+    BodyKind.HOLE -> counted("BLACK HOLE", ordinal)
+}
+
+/** Bodies of a scene: 0 is the only one of its kind. */
+private fun counted(name: String, ordinal: Int) = if (ordinal == 0) name else "$name $ordinal"
+
+/** kIsEarth in scenario.h: the only planet of a scene that weighs one Earth. */
+private const val IS_EARTH = 99
 /** FLYBY: past a black hole. */
 enum class EventKind { PEAK_IMPACT, RECOLLISION, FLYBY }
 

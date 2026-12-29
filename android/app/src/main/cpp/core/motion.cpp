@@ -126,19 +126,18 @@ private:
     double inside_ = 0;  // nearer than this they are no points any more
 };
 
-// Away from the big one, counterclockwise around it, and up.
-struct Frame {
-    Vec3d out, along, up;
-    explicit Frame(const Vec3d& way) {
-        const double d = length(way);
-        out = d > 1e-9 ? way / d : Vec3d{1, 0, 0};
-        along = normalize(cross(Vec3d{0, 0, 1}, out));
-        if (length(along) < 0.5) along = {0, 1, 0};  // straight above it
-        up = cross(out, along);
-    }
-    Vec3d told(const Vec3d& v) const { return {dot(v, out), dot(v, along), dot(v, up)}; }
-    Vec3d real(const Vec3d& s) const { return out * s.x + along * s.y + up * s.z; }
-};
+Course courseOf(const std::vector<Mover>& bodies, const Group& big, const Group& small) {
+    const Vec3d way = small.pos - big.pos;
+    Course c;
+    c.host = big.main;
+    c.distance = std::max(length(way), 1e-9);
+    c.circle = Between(bodies, big, small).circle(c.distance);
+    c.out = c.distance > 1e-9 ? way / c.distance : Vec3d{1, 0, 0};
+    c.along = normalize(cross(Vec3d{0, 0, 1}, c.out));
+    if (length(c.along) < 0.5) c.along = {0, 1, 0};  // straight above it
+    c.up = cross(c.out, c.along);
+    return c;
+}
 
 Vec3d sideways(double turn, double distance) { return {distance * std::cos(turn), distance * std::sin(turn), 0}; }
 constexpr double kGoldenTurn = 2.39996;  // one after the other finds its own direction
@@ -223,20 +222,26 @@ std::vector<Motion> motionsOf(const std::vector<Mover>& bodies) {
     std::vector<Motion> out(bodies.size());
     for (const Joint& j : t.joints) {
         const Group &a = t.groups[j.big], &b = t.groups[j.small];
-        const Vec3d way = b.pos - a.pos;
-        const double d = std::max(length(way), 1e-9);
+        const Course c = courseOf(bodies, a, b);
         const Between pull(bodies, a, b);
         Motion& m = out[size_t(b.main)];
         m.host = a.main;
-        m.share = Frame(way).told(b.vel - a.vel) / pull.circle(d);
+        m.share = c.told(b.vel - a.vel) / c.circle;
         for (const Way w : {Way::Rests, Way::Circles, Way::Falls, Way::Passes}) {
-            const Vec3d s = pull.share(w, d, m.share.y < 0 ? -1 : 1);
+            const Vec3d s = pull.share(w, c.distance, m.share.y < 0 ? -1 : 1);
             if (length(m.share - s) > kSame * std::max(1.0, length(s))) continue;
             m.way = w;
             break;
         }
     }
     return out;
+}
+
+Course courseOf(const std::vector<Mover>& bodies, size_t body) {
+    const Tree t = treeOf(bodies);
+    for (const Joint& j : t.joints)
+        if (t.groups[j.small].main == int(body)) return courseOf(bodies, t.groups[j.big], t.groups[j.small]);
+    return {};
 }
 
 void follow(std::vector<Mover>& bodies, const std::vector<Motion>& motions) {
@@ -250,11 +255,9 @@ void follow(std::vector<Mover>& bodies, const std::vector<Motion>& motions) {
             m = motions[size_t(heaviestOf(bodies))];
             m.share.z = -m.share.z;
         }
-        const Vec3d way = b.pos - a.pos;
-        const double d = std::max(length(way), 1e-9);
-        const Between pull(bodies, a, b);
-        const Vec3d share = m.way == Way::ByHand ? m.share : pull.share(m.way, d, m.share.y < 0 ? -1 : 1);
-        const Vec3d v = Frame(way).real(share) * pull.circle(d);
+        const Course c = courseOf(bodies, a, b);
+        const Vec3d share = m.way == Way::ByHand ? m.share : Between(bodies, a, b).share(m.way, c.distance, m.share.y < 0 ? -1 : 1);
+        const Vec3d v = c.real(share) * c.circle;
         speed[j->big] = speed[j->both] - v * (b.mass / (a.mass + b.mass));
         speed[j->small] = speed[j->both] + v * (a.mass / (a.mass + b.mass));
     }

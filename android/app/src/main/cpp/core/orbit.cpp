@@ -11,6 +11,8 @@ namespace {
 constexpr double kNearlyTorn = 2.5;  // tearing distances: further out a black hole only bends the way of a body
 constexpr int kMostSteps = 20000;
 constexpr double kStep = 0.01;       // of the shortest time in which anything changes
+constexpr double kStepAhead = 0.1;   // the same for a quick look ahead, and how many steps that takes at most
+constexpr int kMostAhead = 200;
 
 // Pull on each body, and the shortest time in which anything changes.
 double pullAll(const std::vector<Mover>& bodies, std::vector<Vec3d>& pull) {
@@ -179,6 +181,36 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     out.duration = t;
     if (out.first.a < 0) out.first = aside;
     return out;
+}
+
+Meeting nextTouch(std::vector<Mover> bodies, double maxTime, double room) {
+    const auto solid = [](const Mover& m) { return m.radius > 0 && m.horizon <= 0 && !m.minor; };
+    std::vector<Vec3d> pull(bodies.size());
+    double pace = pullAll(bodies, pull), t = 0;
+    for (int step = 0; step < kMostAhead && t < maxTime; ++step) {
+        const double dt = std::min(kStepAhead * pace, maxTime - t);
+        Meeting next;
+        next.time = dt;
+        for (size_t i = 0; i < bodies.size(); ++i)
+            for (size_t k = 0; k < i; ++k) {
+                const Mover &a = bodies[k], &b = bodies[i];
+                if (!solid(a) || !solid(b)) continue;
+                // Straight on for so short a time: |way + speed t| = close.
+                const Vec3d way = b.pos - a.pos, speed = b.vel - a.vel;
+                const double close = room * (a.radius + b.radius), far = dot(way, way) - close * close, in = dot(way, speed), fast = dot(speed, speed);
+                const double root = in * in - fast * far;
+                if (far <= 0 || in >= 0 || root < 0) continue;  // together already, or they do not meet
+                const double when = far / (-in + std::sqrt(root));
+                if (when < next.time) next = {int(k), int(i), true, when, close, std::sqrt(fast), (a.pos + b.pos) * 0.5};
+            }
+        if (next.a >= 0) {
+            next.time += t;
+            return next;
+        }
+        pace = advance(bodies, pull, dt);
+        t += dt;
+    }
+    return {};
 }
 
 }  // namespace theia

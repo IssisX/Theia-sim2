@@ -13,6 +13,16 @@ import kotlin.math.sqrt
 /** What can stand in a scene. Enum order is part of the native contract. */
 enum class BodyType { PLANET, STAR, HOLE }
 
+/** So many bodies a scene can have, and so many black holes among them, as in scenario.h. */
+const val MOST_BODIES = 8
+const val MOST_HOLES = 4
+
+/** What a body does at the start about the one it goes by: motion.h, in the same order. */
+enum class Way { BY_HAND, FALLS, CIRCLES, PASSES, RESTS }
+
+/** What the engine says of a body of a scene: which of its type it is, as in the picture, and what it does about which other one, -1 = none. */
+data class Part(val ordinal: Int, val host: Int, val way: Way)
+
 /**
  * A body of a scene as it is placed. The mass of a planet counts in Earths, that of a star or a black hole in Suns. Places are
  * in Earth radii and speeds in units of 7.91 km/s, but where there is a star, in radii of the Sun and units of 864 km/s.
@@ -69,7 +79,7 @@ private fun radius(type: BodyType, mass: Float) = if (type == BodyType.STAR) sta
 private fun weight(type: BodyType, mass: Float, stars: Boolean) =
     if (type == BodyType.PLANET) mass.toDouble() else mass * if (stars) SUN else SUN_IN_EARTHS
 
-private class Way(a: PlacedBody, b: PlacedBody) {
+private class Between(a: PlacedBody, b: PlacedBody) {
     private val x = (b.x - a.x).toDouble()
     private val y = (b.y - a.y).toDouble()
     private val z = (b.z - a.z).toDouble()
@@ -166,7 +176,7 @@ data class Pass(
         fun of(bodies: List<PlacedBody>): Pass? {
             val hole = bodies.singleOrNull { it.type == BodyType.HOLE } ?: return null
             val other = bodies.singleOrNull { it !== hole } ?: return null
-            val way = Way(hole, other)
+            val way = Between(hole, other)
             return Pass(hole.mass, other.type, other.mass, 1f, 1f).run {
                 val edge = max(NEAR * horizon, 1e-3 * way.distance)
                 if (way.distance <= edge) return copy(closest = (way.distance / torn).toFloat(), speed = 0f)
@@ -223,7 +233,7 @@ data class Encounter(
         /** Null when [bodies] are something else than two of a kind that have a surface. */
         fun of(bodies: List<PlacedBody>): Encounter? {
             val (a, b) = bodies.takeIf { it.size == 2 && it[0].type == it[1].type && it[0].type != BodyType.HOLE } ?: return null
-            val way = Way(a, b)
+            val way = Between(a, b)
             return Encounter(a.type, a.mass, b.mass, 0f, 1f).run {
                 val v = sqrt(max(0.0, way.speed * way.speed + 2 * all * (1 / contact - 1 / max(way.distance, contact))))
                 val slant = if (v > 0) way.swing / (contact * v) else 0.0
@@ -263,3 +273,11 @@ fun List<PlacedBody>.sameAs(other: List<PlacedBody>): Boolean {
             near(a.vx, b.vx, fast) && near(a.vy, b.vy, fast) && near(a.vz, b.vz, fast)
     }
 }
+
+/** A black hole and something else, or two of a kind that have a surface: what [Pass] and [Encounter] tell. */
+val List<PlacedBody>.areTwoThatMeet: Boolean get() = size == 2 && (this[0].type == this[1].type) != any { it.type == BodyType.HOLE }
+
+/** Scenes to start from in the sandbox. */
+val SANDBOXES = listOf(
+    hit("Three hits", Leaves.MERGED, "One world is left", 5, Encounter(BodyType.PLANET, 1f, 0.5f, angleDeg = 5f, speed = 1f)),
+)
