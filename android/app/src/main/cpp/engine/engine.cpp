@@ -634,7 +634,8 @@ bool Engine::moving() const {
                          (mode_ == RunMode::Staged && settleLeft_ > 0);
     return (working && !held()) || playing_ || grabbing_ || reconfigure_ || !camera_.settled() ||
            !analyzer_.idle() || gridFade_ != float((overlays_ & OVERLAY_GRID) != 0) ||
-           rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0);
+           rocheFade_ != float((overlays_ & OVERLAY_ROCHE) != 0) || escapeFade_ != float((overlays_ & OVERLAY_ESCAPE) != 0) ||
+           std::any_of(labelGlide_.begin(), labelGlide_.end(), [](const TagGlide& t) { return t.drawn && t.left > 0; });
 }
 
 // How fast the picture changes, in dots per second. As fast as can be where that is not known.

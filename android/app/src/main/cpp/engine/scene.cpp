@@ -1167,8 +1167,6 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     auto memory = [&](size_t slot) { return p.labelMemory ? &(*p.labelMemory)[slot] : nullptr; };
     const size_t slots = p.labelMemory ? p.labelMemory->size() - 3 : 1;  // the last three are for the rings and the forecast
     const auto glide = [&](size_t slot) { return s.mixed && p.labelGlide ? &(*p.labelGlide)[slot] : nullptr; };
-    if (p.labelGlide)
-        for (TagGlide& t : *p.labelGlide) t.before = std::exchange(t.drawn, false);
     // Where many names have little room, on the small screen beside a page, a name has to do without the mass.
     const CameraMatrices& cam = d.camera();
     const float room = (cam.freeR - cam.freeL) * (cam.freeB - cam.freeT);
@@ -1255,6 +1253,8 @@ static void planets(DrawList& d, const Scene& s) {
 
 void paintScene(DrawList& d, const ScenePaint& p) {
     const Scene& s = p.scene;
+    if (p.labelGlide)
+        for (TagGlide& t : *p.labelGlide) t.before = std::exchange(t.drawn, false);
     if ((p.overlays & OVERLAY_TRAILS) && p.history) {
         trails(d, p);
         if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);

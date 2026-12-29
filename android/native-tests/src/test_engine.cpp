@@ -973,6 +973,42 @@ TEST("engine/spinning planets turn before the start, and in the run they go on f
     r.done();
 }
 
+// A name on its way to another place is a movement like any other: the picture goes on until it is there.
+TEST("engine/in a scene that stands still no name is left on its way to another place") {
+    using enum BodyType;
+    Rig r(1e6, 1 / 60.0);
+    Engine& e = r.engine;
+    ImpactParams p;
+    p.bodies = {{Hole, 4.3e6f}, {Star, 6, 0.3f, {200, 0, 0}, {0, 53, 0}}, {Star, 3, 0.3f, {-60, 190, 0}, {-50, -16, 0}}, {Star, 10, 0.3f, {-100, -210, 0}, {42, -20, 0}}};
+    e.post([=](Engine& g) { g.setParams(p); });
+    r.launch();
+    CHECK(r.runTo(1.5));
+    e.post([](Engine& g) {
+        g.pause();
+        g.snap(CameraSnap::Manual);
+    });
+    const auto resting = [&] {
+        for (int i = 0; i < 2000 && r.step(); ++i) {}
+        return e.readPixels();
+    };
+    resting();
+    int moments = 0, on = 0;
+    size_t most = 0;
+    for (double hours = 1.5; hours > 0; hours -= 0.05, ++moments) {
+        e.post([=](Engine& g) { g.scrubTo(hours); });
+        const auto first = resting();
+        e.post([=](Engine& g) { g.scrubTo(hours); });
+        const auto second = resting();
+        size_t apart = 0;
+        for (size_t i = 0; i < first.size(); ++i) apart += std::abs(int(first[i]) - int(second[i])) > 30;
+        most = std::max(most, apart);
+        on += apart > 30;
+    }
+    std::printf("    %d of %d pictures at rest change when they are drawn again, the worst in %zu numbers\n", on, moments, most);
+    CHECK(moments == 30 && on == 0);
+    r.done();
+}
+
 // What the GPU saw of the ground comes back pictures later, when the viewer may be somewhere else.
 TEST("engine/leaving the ground at once stays left, and coming back at once lands in the right place") {
     Rig r;
