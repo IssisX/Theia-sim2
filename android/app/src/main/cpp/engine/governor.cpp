@@ -11,6 +11,7 @@ constexpr double kGpuUtilization = 0.95;  // of the time, where nobody waits for
 constexpr double kDotsPerPicture = 2;     // a movement this small from one picture to the next looks even
 constexpr double kFewerAfter = 1;         // seconds
 constexpr double kRoom = 1.1;             // times what more pictures need has to be there before they come
+constexpr double kLongest = 150;          // milliseconds for a picture with every dot where one follows another: a finger may have to wait for it
 constexpr float kRates[] = {60, 40, 30, 20, 15, 12, 10, 7.5f, 6, 5};  // pictures per second that suit displays of 60 and 120 Hz
 
 // Android slows the chips by itself long before the phone gets too hot, so the app gives way only
@@ -38,11 +39,15 @@ const Governor::Plan& Governor::update(const Input& in) {
     plan_.duty = cooledDuty(plan_.duty, in.thermalStatus, in.dt);
     plan_.halt = in.thermalStatus >= kThermalEmergency;
 
-    // From one of 20 pictures a second to the next boiling gas changes hardly a dot by more than two steps of 255, from one of 10 by
-    // more than three. Half of the time has to do for that: a run is to start on a cool phone. What is to come once things move stays.
-    if (in.boilMs > 0) {
-        const double half = 500.0 * in.share * plan_.duty / in.boilMs;
-        plan_.targetFps = float(std::clamp(half, half > 5 ? 10.0 : 5.0, 20.0));
+    // A picture at rest has the time to get every dot. While gas boils one follows another, and half of the time has to do for them: a run
+    // is to start on a cool phone. From one of 20 a second to the next hardly a dot changes by more than two steps of 255. A GPU with so
+    // little to do slows down, up to four times: then they are fewer, not coarser. What is to come once things move stays as it is.
+    plan_.dozes = in.rests && in.boils;
+    slow_ = plan_.dozes && (slow_ || in.stillMs > (plan_.still ? 2 : 1) * kLongest);
+    plan_.still = in.rests && (!in.boils || (in.stillMs > 0 && !slow_));
+    if (plan_.dozes) {
+        const double ms = std::max(plan_.still ? in.stillMs : in.drawMs, 1.0);
+        plan_.targetFps = float(std::clamp(500.0 * in.share * plan_.duty / ms, 0.2, 20.0));
         return plan_;
     }
 

@@ -133,7 +133,7 @@ public:
     bool frame(double now, int64_t showAt = 0);
     double rest() const { return rest_; }  // seconds to leave the GPU alone before the next frame() in the background
     float targetFps() const { return governor_.plan().targetFps; }
-    bool dozes() const { return dozes_; }  // stars boil and nothing else goes on, so pictures are few
+    bool dozes() const { return governor_.plan().dozes; }
     // How long after its beginning a picture may be ready, in pictures. The GPU does what is in reserve first.
     float patience() const { return governor_.plan().full ? 1.3f : 0.9f; }
 
@@ -224,7 +224,7 @@ private:
         bool drawn = false;  // also holds a picture, not only physics
         bool drawnLast = false;  // after the physics
         double expectedMs = 0;   // of the GPU for all of it, 0 = nobody counts on it
-        bool still = false;      // the picture is one at rest, see still_
+        bool still = false;      // the picture is one at rest, with every dot
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
         uint32_t probed = 0;     // for which landing it looked at the ground under the eye, 0 = none
@@ -324,9 +324,6 @@ private:
     Slot slots_[kFrameSlots];
     uint64_t frame_ = 0;
     int drawFrames_ = int(kFrameSlots) + 1;  // still to draw although nothing moves
-    // What moves is drawn as finely as the GPU manages in time. A picture that rests has the time to get every pixel.
-    bool still_ = false;
-    bool dozes_ = false;
     double tumble_ = 0;  // how far loose rocks have turned, 0 to 1
     double rested_ = 0, restTime_ = 0;  // for how many seconds, showing which moment
     float restSoftness_ = 0;
@@ -458,7 +455,7 @@ private:
     Budget budget_;
     Vec3f lastEye_{};
     double drawMs_ = 0, gpuMs_ = 0, idleMs_ = 0;  // of the GPU, per frame
-    double stillMs_ = 0;                          // and what a picture at rest takes, or would take, see still_
+    double stillMs_ = 0;                          // and what a picture with every dot takes, or would take
     std::array<double, Renderer::kParts> partMs_{};  // what drawMs_ consists of
     uint64_t gpuEnd_ = 0;                         // when it was through with the frame before, by its own clock
     double windowStart_ = -1, windowTime_ = 0, rate_ = 0, stepRate_ = 0, fps_ = 0;
