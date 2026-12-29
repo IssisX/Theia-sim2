@@ -322,7 +322,7 @@ TEST("scenes/a black hole swallows a planet, whatever its rock is and however sh
         if (!v.ok) return;
         const Published before = v.begin();
         CHECK(before.telemetry.outcome.swallowedPercent == 0 && before.telemetry.outcome.wholePercent > 99);
-        CHECK(v.runTo(0.6));
+        CHECK(v.runTo(0.85));
         const char* names[] = {"simple rock", "measured rock", "shock engine"};
         v.tell(names[k]);
         const Published p = v.engine.published();
@@ -428,69 +428,49 @@ TEST("scenes/a planet beside a star goes its way as a heavy point, until a black
     v.done();
 }
 
-TEST("scenes/a planet that falls into a star is gone for good, also for the solver, and comes back when time runs back") {
-    const std::vector<PlacedBody> bodies = {star(1), planet(8, {5, 0.2f, 0}, {-3, 0, 0})};
-    Unseen v(bodies);
-    if (!v.ok) return;
-    Engine& e = v.engine;
-    CHECK(v.begin().bodies.size() == 2);
-    const auto there = [&] { return e.liveState().hole[0].mass > 0; };
-    CHECK(there());
-    CHECK(v.runTo(0.15) && there() && e.published().bodies.size() == 2);
-    // Without anything in its way it would be on the other side by now.
-    CHECK(v.runTo(0.9));
-    v.tell("fallen in");
-    CHECK(!there() && e.published().bodies.size() == 1);
-    CHECK(e.bookmarks().size() == 1 && e.bookmarks()[0].type == ImpactEvent::Type::Recollision);
-    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.5);
-    // From a moment that was recorded before that.
-    e.post([](Engine& g) { g.scrubTo(0.1); g.branchHere(); });
-    v.step();
-    CHECK(there());
-    CHECK(v.runTo(0.15) && there() && e.published().bodies.size() == 2);
-    CHECK(v.runTo(0.9) && !there() && e.published().bodies.size() == 1);
-    v.done();
-}
-
-TEST("scenes/a planet does not race through a star between two moments") {
-    ImpactParams p;
-    p.particleCount = 3000;
-    p.bodies = {star(1), planet(1, {5, 0, 0})};
-    ScenarioBuilder builder;
-    const Staging& s = builder.stage(p);
-    std::vector<ParticleInit> laid;
-    builder.particles(laid);
-    std::vector<uint32_t> material;
-    ParticleFrame f;
-    f.resize(laid.size());
-    for (size_t i = 0; i < laid.size(); ++i) {
-        material.push_back(laid[i].material);
-        f.pos[i] = laid[i].pos - toFloat(s.bodies[0].pos);
-        f.vel[i] = {};
-        f.rho[i] = laid[i].foundRho;
-        f.u[i] = laid[i].u;
-    }
-    // Seen at each of these places, which way it takes in between is up to the watcher.
-    const auto seen = [&](std::initializer_list<Vec3f> places) {
-        SceneWatch watch;
-        watch.reset(s, material, float(s.mass / double(laid.size())));
-        double time = 0;
-        std::vector<size_t> bodies;
-        for (const Vec3f& at : places) {
-            const gpu::Hole planet{at.x, at.y, at.z, float(s.bodies[1].mass)};
-            Analysis a;
-            ImpactEvent event;
-            watch.analyze(f, {&planet, 1}, a);
-            watch.feed(time += 0.5, 0, {}, a, event);
-            bodies.push_back(a.clumps.size());
-        }
-        return bodies;
+TEST("scenes/a star stops a planet that falls into it and takes over its speed, its spin and its heat") {
+    // The heaviest planet into the lightest star, one that is almost as fast as light, and one that flies by.
+    const struct { const char* what; float suns; PlacedBody planet; double pace, end; bool stays; } cases[] = {
+        {"heavy", 0.1f, planet(8, {1, 0.05f, 0}, {-3, 0, 0}), 0.02, 0.12, false},
+        {"fast", 1, planet(1, {5, 0.2f, 0}, {-340, 0, 0}), 0.002, 0.03, false},
+        {"past it", 1, planet(1, {2, 1.4f, 0}, {-3, 0, 0}), 0.1, 0.3, true},
     };
-    using Bodies = std::vector<size_t>;
-    CHECK(seen({{3, 0.1f, 0}, {-3, 0.1f, 0}, {-9, 0.1f, 0}}) == Bodies({2, 1, 1}));  // right through
-    CHECK(seen({{3, 1.5f, 0}, {-3, 1.5f, 0}, {-9, 1.5f, 0}}) == Bodies({2, 2, 2}));  // past it
-    CHECK(seen({{0, 3, 0}, {0, 0.1f, 0}, {0, -3, 0}}) == Bodies({2, 1, 1}));         // found inside
-    CHECK(seen({{-3, 0, 0}, {-9, 0, 0}, {-3, 0, 0}}) == Bodies({2, 2, 2}));          // back and forth on one side
+    for (const auto& c : cases) {
+        Unseen v({star(c.suns), c.planet});
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        CHECK(v.begin().bodies.size() == 2);
+        const gpu::SimState was = e.liveState();
+        const gpu::Hole& p = was.hole[0];
+        const Vec3d way{p.x, p.y, p.z}, speed{p.vx, p.vy, p.vz};
+        e.post([&](Engine& g) { g.setSpeed(float(c.pace)); });
+        CHECK(v.runTo(c.end));
+        const gpu::SimState is = e.liveState();
+        const gpu::Hole& h = is.hole[0];
+        // What the sums over everything are off by, as shares of what the planet alone brought along.
+        const double push = length(Vec3d{is.momX - was.momX, is.momY - was.momY, is.momZ - was.momZ}) / (p.mass * length(speed));
+        const double spin = length(Vec3d{is.angX - was.angX, is.angY - was.angY, is.angZ - was.angZ}) / (p.mass * length(cross(way, speed)));
+        const double left = length(Vec3d{h.vx, h.vy, h.vz}) / length(speed), drift = v.telemetry().energyDriftPct;
+        std::printf("    %s: met %.3f of its mass, %.3f of its speed left, momentum off by %.4f of the planet's, spin by %.4f, energy by %.3f %%\n", c.what,
+                    double(h.met), left, push, spin, drift);
+        CHECK(h.mass == p.mass);  // that stays, wherever the gas takes it
+        CHECK_LT(std::abs(drift), 0.5);
+        if (c.stays) {
+            CHECK(h.met < 0.01f && left > 0.95 && e.published().bodies.size() == 2 && e.bookmarks().empty());
+            continue;
+        }
+        CHECK(h.met > 1 && left < 0.4);
+        CHECK_LT(push, 0.2);
+        CHECK_LT(spin, 0.2);
+        CHECK(e.published().bodies.size() == 1);
+        CHECK(e.bookmarks().size() == 1 && e.bookmarks()[0].type == ImpactEvent::Type::Recollision);
+        // It is back when time runs back, and falls in again.
+        e.post([&](Engine& g) { g.scrubTo(0); g.branchHere(); });
+        v.step();
+        CHECK(e.liveState().hole[0].met == 0 && e.published().bodies.size() == 2);
+        CHECK(v.runTo(c.end) && e.liveState().hole[0].met > 1 && e.published().bodies.size() == 1);
+        v.done();
+    }
 }
 
 TEST("scenes/a crash is seen coming in time while another one is going on") {
@@ -533,6 +513,30 @@ TEST("scenes/a crash is seen coming in time while another one is going on") {
     CHECK(v.runTo(0.4));
     v.tell("after both");
     CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.5);
+    v.done();
+}
+
+TEST("scenes/a run goes on from the middle of a crash with the steps it had there") {
+    Unseen v({planet(1, {-4, 0.3f, 0}, {1, 0, 0}), planet(0.5f, {4, -0.3f, 0}, {-1, 0, 0})});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.begin();
+    CHECK(v.runTo(0.8));
+    // The last moment at which they counted as meeting: too deep in each other for anyone to see that they are about to.
+    const Snapshot* in = nullptr;
+    for (size_t i = 0; i < e.recorder().size(); ++i)
+        if (const Snapshot& s = e.recorder()[i]; s.state.touch[0].at < s.time && s.state.touch[0].end > s.time) in = &s;
+    CHECK(in);
+    if (!in) return;
+    const gpu::Touch was = in->state.touch[0];
+    const double time = in->time;
+    CHECK(was.who == (1 | 2 << 8) && in->clumps.size() == 2);
+    e.post([=](Engine& g) { g.scrubTo(units::hours(time)); g.branchHere(); g.setSpeed(0.02f); });
+    for (int i = 0; i < 200 && (i < 3 || double(e.liveState().timeHi) <= time); ++i) v.step();
+    const gpu::SimState s = e.liveState();
+    std::printf("    from %.3f on, at %.3f steps of %.4f, at most %.4f until %.3f\n", time, double(s.timeHi), double(s.dt), double(s.touch[0].step), double(s.touch[0].end));
+    CHECK(s.timeHi < was.end && s.touch[0].at == was.at && s.touch[0].end == was.end && s.touch[0].step == was.step && s.touch[0].who == was.who);
+    CHECK(v.runTo(0.9) && e.liveState().touch[0].end == 0);
     v.done();
 }
 

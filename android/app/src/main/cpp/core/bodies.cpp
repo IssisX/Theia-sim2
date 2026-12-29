@@ -250,13 +250,10 @@ void SceneWatch::renameEaten() {
     }
 }
 
-// A planet beside stars does not come out of one again, and once it is gone here the engine takes it out of the solver. So near
-// to a black hole that this tears it apart, what is left of it goes on as a cloud that stays small for long, compared to a star.
-void SceneWatch::look(Member& planet, const Vec3f& was, std::span<const gpu::Hole> holes) const {
-    planet.gone |= std::any_of(live_.begin(), live_.end(), [&](const Live& l) {
-        const Vec3d now = toDouble(l.pos - planet.at);
-        return nearest(have_ ? toDouble(l.was - was) : now, now) < l.well.most;
-    });
+// A planet beside stars that falls into one is stopped by its gas and comes apart there, see sim_holes.comp. So near to a black
+// hole that this tears it apart, what is left of it goes on as a cloud that stays small for long, compared to a star.
+void SceneWatch::look(Member& planet, std::span<const gpu::Hole> holes) const {
+    planet.gone |= holes[size_t(planet.hole)].met > 1;
     planet.torn |= std::any_of(holes.begin(), holes.end(), [&](const gpu::Hole& h) {
         return h.horizon > 0 && double(length(Vec3f{h.x, h.y, h.z} - planet.at)) < planet.radius * std::cbrt((double(h.mass) + h.swallowed) / planet.mass);
     });
@@ -266,7 +263,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
     const size_t n = f.size();
     live_.clear();
     for (size_t m = 0; m < members_.size(); ++m)
-        if (members_[m].hole < 0 && !members_[m].gone) live_.push_back({m, members_[m].at});
+        if (members_[m].hole < 0 && !members_[m].gone) live_.push_back({m});
     for (int round = 0; round < kRounds; ++round) {
         findCenters(f);
         digWells(f);
@@ -291,7 +288,6 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
     for (size_t m = 0; m < members_.size(); ++m) {
         Member& b = members_[m];
         if (b.hole >= 0) {
-            const Vec3f was = b.at;
             const bool there = size_t(b.hole) < holes.size() && holes[size_t(b.hole)].mass > 0;
             if (there) {
                 const gpu::Hole& h = holes[size_t(b.hole)];
@@ -299,7 +295,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
                 b.at = {h.x, h.y, h.z};
             }
             if (b.kind == ClumpKind::Hole || !there) b.gone = !there;
-            else look(b, was, holes);
+            else look(b, holes);
         }
         if (!b.gone) who.push_back(m);
     }

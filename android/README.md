@@ -62,10 +62,11 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Stars:** balls of hot gas that carry their own weight, from a tenth of a Sun to 60 Suns, on the same solver as the
   planets. Inside they are built as Eddington's models of stars are. What pushes back is the pressure of the gas and of the
   light caught in it: next to nothing in the Sun, but much of it in heavy stars and where streams of gas crash into each
-  other. Such a scene counts in masses and radii of the Sun, where a planet weighs less than one particle: beside stars it is
-  one heavy point that goes its way until a star or a hole has it, drawn as a point of light with a ring around it. Nothing
-  burns in there: stars do not age or explode, and none collapses into a black hole, however much gas comes together. Gas
-  cools only by spreading out, because within hours stars lose next to nothing by shining.
+  other. Such a scene counts in masses and radii of the Sun, where a planet is hardly more than a few particles: beside stars
+  it is one heavy point, drawn as a point of light with a ring around it. A hole takes it in whole. The gas of a star stops
+  it, gets its speed, its spin and the heat of the crash, and carries its mass along from then on. Nothing burns in there:
+  stars do not age or explode, and none collapses into a black hole, however much gas comes together. Gas cools only by
+  spreading out, because within hours stars lose next to nothing by shining.
 - **Black holes:** one heavy point each, up to 20 million Suns, that pulls on everything and is pulled itself. Close to it
   Newton's law is wrong: orbits turn about it, and there is no way back from too near. A small formula puts that right within
   a hundredth for matter that falls in from far away (Wegg 2012, arXiv:1202.5336, his potential C). Three horizons out, where

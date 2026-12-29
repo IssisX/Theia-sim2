@@ -149,11 +149,9 @@ TEST("runs/a file gives back every value and every particle, even after it was d
         CHECK(std::memcmp(&kept, &t.outcome, sizeof kept) == 0 && same(s.watch, t.watch));
         CHECK(s.clumps.size() == t.clumps.size());
         for (size_t c = 0; c < t.clumps.size(); ++c) CHECK(same(s.clumps[c], t.clumps[c]));
-        // Not kept: how far the solver was inside a cycle, its work on snapshots, and which bodies of a scene are about to meet,
-        // which every picture finds out anew.
+        // Not kept: how far the solver was inside a cycle, and its work on snapshots.
         gpu::SimState u = s.state;
         u.dtCandidate = 0;
-        std::fill(std::begin(u.touch), std::end(u.touch), gpu::Touch{});
         u.openKick = u.velocityKeep = u.snapNext = u.snapInterval = u.cycleTime = 0;
         u.snapCount = u.snapAck = u.dispatchX = u.dispatchY = u.dispatchZ = u.snapSlot = 0;
         CHECK(std::memcmp(&u, &t.state, sizeof u) == 0);
@@ -338,11 +336,13 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
-    for (const Snapshot& s : a.moments) {  // room for four holes, before planets came to stand beside stars
+    // Room for four holes, before planets came to stand beside stars and met them, and nothing about who is meeting whom.
+    for (const Snapshot& s : a.moments) {
         const auto it = std::find(values.begin(), values.end(), double(s.state.living));
-        CHECK(values.end() - it > 3 + 18 * MAX_POINTS && it[2] == MAX_POINTS);
+        constexpr ptrdiff_t kNow = 3 + 19 * MAX_POINTS + 4 * MAX_TOUCHES;
+        CHECK(values.end() - it > kNow && it[2] == MAX_POINTS && it[kNow - 1] == double(s.state.hole[MAX_POINTS - 1].met));
         it[2] = MAX_HOLES;
-        values.erase(it + 3 + 18 * MAX_HOLES, it + 3 + 18 * MAX_POINTS);
+        values.erase(it + 3 + 18 * MAX_HOLES, it + kNow);
     }
     if (version < 8) {
         drop(a.params.impactorSpin, -3, 1 + 9 * a.params.bodies.size());  // the scene, and what each moment says about it
@@ -409,7 +409,8 @@ TEST("runs/files of every older version still open") {
         if (version == 8) {  // 8: as the first build with scenes wrote it
             CHECK(b.params.bodies.size() == 3 && is.living == was.living && b.boiled == a.boiled);
             for (uint32_t k = 0; k < MAX_POINTS; ++k)
-                CHECK(is.hole[k].mass == (k < MAX_HOLES ? was.hole[k].mass : 0) && is.hole[k].feeding == (k < MAX_HOLES ? was.hole[k].feeding : 0));
+                CHECK(is.hole[k].mass == (k < MAX_HOLES ? was.hole[k].mass : 0) && is.hole[k].feeding == (k < MAX_HOLES ? was.hole[k].feeding : 0) && is.hole[k].met == 0);
+            for (const gpu::Touch& t : is.touch) CHECK(t.end == 0);
         } else {  // 7: from before scenes
             CHECK(b.params.bodies.empty() && is.living == kParticles && is.hole[0].mass == 0 && b.boiled == 0);
         }

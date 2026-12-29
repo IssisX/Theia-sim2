@@ -104,8 +104,6 @@ public:
     gpu::Touch touchOf(double at, double over, double speed, double density) const;
     // All that are about to meet or do so right now, the first ones first. Those told before do not count any more.
     void recordTouches(VkCommandBuffer cmd, std::span<const gpu::Touch> touches);
-    // A heavy point is no more, and nobody has taken it over.
-    void recordGone(VkCommandBuffer cmd, uint32_t point);
     void recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed);
     void recordSnapshotInterval(VkCommandBuffer cmd, double interval);
 

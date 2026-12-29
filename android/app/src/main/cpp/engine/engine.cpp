@@ -1004,29 +1004,21 @@ void Engine::foresee(VkCommandBuffer cmd) {
         for (const BodyState& b : builder_.staging().bodies) add(b.id, b.pos, b.vel, b.mass, b.radius, b.type == BodyType::Hole, b.point);
     const double from = clumps_.empty() ? 0.0 : analyzedAt_;
     // Once a meeting has begun it counts until it is over, even when nobody can tell the two apart any more.
-    std::erase_if(contacts_, [&](const Contact& c) { return c.touch.at > liveTime_ || c.touch.end <= liveTime_; });
+    std::erase_if(contacts_, [&](const gpu::Touch& c) { return c.at > liveTime_ || c.end <= liveTime_; });
     for (const Meeting& m : touches(bodies, liveTime_ + kLookAhead - from, kTouchRoom)) {
         const Mover &a = bodies[size_t(m.a)], &b = bodies[size_t(m.b)];
         const double at = from + m.time, in = (m.distance - (2 - kTouchRoom) * (a.radius + b.radius)) / m.speed;
-        const auto density = [](const Mover& x) { return x.mass / (4.0 / 3.0 * kPi * x.radius * x.radius * x.radius); };
-        const Contact c{std::minmax({ids[size_t(m.a)], ids[size_t(m.b)]}), sim_->touchOf(at, at + in, m.speed, std::max(density(a), density(b)))};
-        const auto known = std::find_if(contacts_.begin(), contacts_.end(), [&](const Contact& x) { return x.who == c.who; });
+        // A planet beside stars has no particles of its own.
+        const auto density = [](const Mover& x) { return x.minor ? 0 : x.mass / (4.0 / 3.0 * kPi * x.radius * x.radius * x.radius); };
+        gpu::Touch c = sim_->touchOf(at, at + in, m.speed, std::max(density(a), density(b)));
+        const auto [one, other] = std::minmax(ids[size_t(m.a)], ids[size_t(m.b)]);
+        c.who = one | other << 8;
+        const auto known = std::find_if(contacts_.begin(), contacts_.end(), [&](const gpu::Touch& x) { return x.who == c.who; });
         if (known != contacts_.end()) *known = c;
         else contacts_.push_back(c);
     }
-    std::vector<gpu::Touch> all;
-    for (const Contact& c : contacts_) all.push_back(c.touch);
-    std::sort(all.begin(), all.end(), [](const gpu::Touch& a, const gpu::Touch& b) { return a.at < b.at; });
-    sim_->recordTouches(cmd, all);
-}
-
-// A planet that has fallen into a star is part of it, see SceneWatch::look(). It weighed less than one particle, so all that is
-// left to do is to take its heavy point away.
-void Engine::forgetPlanets(VkCommandBuffer cmd) {
-    const std::vector<const BodyState*> points = builder_.staging().points();
-    for (uint32_t k = 0; k < points.size() && !clumps_.empty(); ++k)
-        if (points[k]->point && live_.hole[k].mass > 0 && std::none_of(clumps_.begin(), clumps_.end(), [&](const Clump& c) { return c.id == points[k]->id; }))
-            sim_->recordGone(cmd, k);
+    std::sort(contacts_.begin(), contacts_.end(), [](const gpu::Touch& a, const gpu::Touch& b) { return a.at < b.at; });
+    sim_->recordTouches(cmd, contacts_);
 }
 
 void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
@@ -1095,10 +1087,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         for (const BodyState* b : bodies) placed_.push_back(b->pos);
     }
     work_ = Work::None;
-    if (mode_ == RunMode::Running && staged.params.scene()) {
-        foresee(cmd);
-        forgetPlanets(cmd);
-    }
+    if (mode_ == RunMode::Running && staged.params.scene()) foresee(cmd);
 
     stamp();
     const bool governed = options_.solverMs <= 0 && !background_;
@@ -1306,7 +1295,7 @@ void Engine::continueFrom(const Snapshot& at) {
 
     analyzer_.resume(materials_, sim_->config(), builder_.staging(), at);
     clumps_ = at.clumps;
-    contacts_.clear();
+    contacts_.assign(std::begin(at.state.touch), std::end(at.state.touch));
     outcome_ = at.outcome;
     analyzedAt_ = at.time;
     ++membershipVersion_;

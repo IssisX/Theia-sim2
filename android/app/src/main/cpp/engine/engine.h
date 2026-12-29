@@ -258,7 +258,6 @@ private:
     bool giveUp();
     void recordSolver(VkCommandBuffer cmd, Slot& s, double dt);
     void foresee(VkCommandBuffer cmd);
-    void forgetPlanets(VkCommandBuffer cmd);
     void copyState(VkCommandBuffer cmd, const vk::Buffer& to);
     void advanceReplay(double dt);
     void updateScene(double dt);
@@ -389,8 +388,7 @@ private:
     std::vector<Clump> clumps_;              // latest live analysis
     Outcome outcome_;
     double analyzedAt_ = 0;
-    struct Contact { std::pair<uint32_t, uint32_t> who; gpu::Touch touch; };
-    std::vector<Contact> contacts_;          // bodies of a scene that meet, by their ids: see foresee()
+    std::vector<gpu::Touch> contacts_;       // bodies of a scene that meet: see foresee()
     std::vector<uint8_t> membership_;
     uint64_t membershipVersion_ = 1;
     std::vector<ImpactEvent> bookmarks_;
