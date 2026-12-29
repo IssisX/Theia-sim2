@@ -286,3 +286,66 @@ TEST("space/played back, matter is there until a black hole has it, and no longe
         CHECK(e.device().validationErrors() == 0);
     }
 }
+
+TEST("space/a fast star and its name go on together from a recorded moment") {
+    View v(4096, {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {60.0f, 0, 0}, {-28.0f, 6.0f, 0}}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(50);
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 400 && e.frameClock().hours < 0.15; ++i) v.frames(1);
+    e.waitForAnalysis();
+    e.post([](Engine& g) { g.scrubTo(0.1); });
+    v.rested();
+    e.post([](Engine& g) { g.branchHere(); });
+    double most = 0, wide = 0;
+    const double from = e.frameClock().hours;
+    for (int i = 0; i < 30; ++i) {
+        e.frame(v.now += 1.0 / 60);
+        const std::vector<uint8_t> px = e.readPixels();
+        const CameraMatrices m = e.camera().matrices();
+        const SceneBody& star = *e.scene().find(2);
+        float x = 0, y = 0, depth = 0;
+        CHECK(m.project(star.pos, x, y, depth));
+        double sum = 0, across = 0, down = 0;
+        for (uint32_t row = 0; row < kHigh; ++row)
+            for (uint32_t column = 0; column < kWide; ++column)
+                if (brightness(px, column, row) > 400) ++sum, across += column, down += row;
+        wide = star.radius / m.pixelSize(depth);
+        most = std::max(most, sum > 0 ? std::hypot(across / sum - x, down / sum - y) / wide : 1e9);
+    }
+    std::printf("    from %.3f to %.3f h a star %.0f dots in radius was %.3f of that beside its place at most\n", from, e.frameClock().hours, wide, most);
+    CHECK(e.frameClock().hours > from + 0.05);
+    CHECK_LT(most, 0.2);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("space/what is blown apart is told and framed live as the player does it") {
+    View v(4096, {{BodyType::Star, 1.0f, 0.3f, {-1.9f, 0, 0}, {1.65f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.9f, 0, 0}, {-1.65f, 0, 0}}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(50);
+    e.post([](Engine& g) { g.start(); });
+    for (const double hours : {0.5, 0.6, 0.75}) {
+        e.post([](Engine& g) { g.resume(); });
+        for (int i = 0; i < 4000 && e.frameClock().hours < hours; ++i) v.frames(1);
+        e.post([](Engine& g) { g.pause(); });
+        v.frames(1);
+        e.waitForAnalysis();
+        v.rested();
+        const Scene live = e.scene();
+        const double from = e.camera().pose().distance;
+        e.post([](Engine& g) { g.scrubTo(g.frameClock().hours); });
+        v.rested();
+        const Scene& played = e.scene();
+        std::printf("    %.3f h: live %zu bodies in %.2f Sun radii, seen from %.2f; played back %zu in %.2f, from %.2f\n", units::hours(live.time),
+                    live.bodies.size(), live.extent, from, played.bodies.size(), played.extent, e.camera().pose().distance);
+        CHECK_NEAR(played.time, live.time, 1e-6);
+        CHECK_NEAR(played.extent, live.extent, 0.01 * live.extent);
+        CHECK_NEAR(e.camera().pose().distance, from, 0.01 * from);
+        CHECK_LT(length(played.middle - live.middle), 0.01 * live.extent);
+        CHECK(played.bodies.size() == live.bodies.size() && played.bodies[0].kind == live.bodies[0].kind);
+        CHECK_NEAR(played.bodies[0].massLunar, live.bodies[0].massLunar, 1e-6 * live.bodies[0].massLunar);
+    }
+    CHECK(e.device().validationErrors() == 0);
+}

@@ -1095,9 +1095,10 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         }
         pacer_.end(sim_->progress(passNs_), phase() - from, budget_.load(), limited);
         // How long the latest cycles were is only known once their results are back. The clock moves
-        // on evenly and takes such news in over several frames.
+        // on evenly and takes such news in over several frames. Until the first cycle of a run is on
+        // the picture nothing moves there, and a clock that did would have the names run ahead.
         const double next = liveShown_ + (pacer_.shown() + handed - shown) * h, exact = liveTime_ - (2.0 - pacer_.shown()) * h;
-        liveShown_ = std::max(liveShown_, next + (exact - next) * ease(kClockNews, dt));
+        liveShown_ = std::max(liveShown_, next + (exact - next) * (cyclesDone_ < 2 ? 1.0 : ease(kClockNews, dt)));
     }
 
     if (governed) budget_.end();
@@ -1380,7 +1381,7 @@ void Engine::updateScene(double dt) {
     if (staging.params.scene()) {
         scene_ = mode_ == RunMode::Staged ? mixedFromStaging(staging, 0)
                : mode_ == RunMode::Replay ? mixedFromRecording(staging, recorder_, playhead_)
-                                          : mixedFromAnalysis(staging, clumps_, outcome_, analyzedAt_, live_, liveShown_);
+                                          : mixedFromAnalysis(staging, recorder_, clumps_, outcome_, analyzedAt_, live_, liveShown_);
     } else if (mode_ == RunMode::Replay) {
         Scene s = sceneFromRecording(recorder_, playhead_);
         if (s.hasEarth()) scene_ = std::move(s);  // the newest snapshots may still be in analysis
