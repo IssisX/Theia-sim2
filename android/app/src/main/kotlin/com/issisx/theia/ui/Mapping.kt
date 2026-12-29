@@ -207,7 +207,7 @@ internal fun nearestMark(x: Float, marks: List<Float>, reach: Float): Int {
 
 /** A legend whose labels name its colors one for one is a key; otherwise it is a scale. */
 internal fun isCategorical(colorCount: Int, labels: List<String>): Boolean =
-    colorCount == labels.size && labels.none { label -> label.any { it.isDigit() } }
+    colorCount == labels.size && labels.none { it.first().isDigit() }
 
 /** Bar lengths for two compared quantities, relative to the larger. */
 internal fun barFractions(a: Double, b: Double): Pair<Float, Float> {

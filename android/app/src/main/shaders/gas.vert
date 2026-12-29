@@ -38,7 +38,7 @@ void main() {
     vec3 light;
     float clear = 1.0;
     if (fr.mode.x == VIEW_MATERIAL) {
-        light = fr.materialColor[p.attr.z & 3u].rgb * mix(1.2, 0.35 + 1.1 * facing, edge);
+        light = fr.materialColor[p.attr.z & 15u].rgb * mix(1.2, 0.35 + 1.1 * facing, edge);
     } else if (fr.mode.x == VIEW_VELOCITY) {
         light = sampleRamp(RAMP_VELOCITY, seen.y / fr.gas.z).rgb * mix(1.0, 0.5 + 0.6 * facing, edge);
     } else {
@@ -69,8 +69,6 @@ void main() {
     vShade = shade + off * shadeOf;
     vGlow = vec4(light, tau);
     uvec2 was = uvec2(home[2u * id], home[2u * id + 1u]);
-    vHome = vec4(unpackSnorm2x16(was.x), unpackSnorm2x16(was.y & 0xFFFFu).x, 0.0) * HOME_REACH;
-    if ((p.attr.z & 2u) != 0u) vHome.xyz = -vHome.zxy;  // no two stars that meet look alike
-    vHome.w = z;
+    vHome = vec4(ownWay((p.attr.z >> 1) & 7u, vec3(unpackSnorm2x16(was.x), unpackSnorm2x16(was.y & 0xFFFFu).x) * HOME_REACH), z);
     gl_Position = fr.viewProj * vec4(at + fr.camRight.xyz * off.x + fr.camUp.xyz * off.y, 1.0);
 }

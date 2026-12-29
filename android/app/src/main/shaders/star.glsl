@@ -79,6 +79,7 @@ struct Air {
     float disc;    // how much of the dot its disc takes up
     float facing;  // how squarely that is looked at there, 1 in the middle, 0 at the rim
     vec3 home;     // which of its matter should be there
+    float front;   // how far in front of the eye that would be
     float deep;    // 1 where the star is cut open and one looks at its inside
     float bare;    // 1 where the half that is taken away was, and nothing is behind it
     vec3 around;   // light of its thin and hot air: a red rim, a glow and pale rays that go far out
@@ -86,7 +87,7 @@ struct Air {
 };
 // `ray`: the way the light seems to come, `dots`: how far apart two dots of the picture are.
 Air airAt(uint k, vec3 ray, float dots) {
-    Air air = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
+    Air air = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0));
     uint o = k * STAR_VECS;
     vec3 color = fr.starColor[k].rgb, to = fit[o + 6u].xyz - fr.camPos.xyz;
     // From afar it is a bright point, and an eye sees that wider than it is. In dp:
@@ -118,6 +119,7 @@ Air airAt(uint k, vec3 ray, float dots) {
     air.disc = 1.0 - smoothstep(-0.8, 0.8, (b - rim) / size);
     air.facing = sqrt(max(1.0 - b * b / (rim * rim), 0.0));
     air.home = off - ray * (rim * air.facing);
+    air.front = depth * (along - rim * air.facing) / far;
     float there = whole_;
     if (cutOpen()) {
         // How high above the plane of the cut the ray begins, and how much it falls on its way.
@@ -126,7 +128,9 @@ Air airAt(uint k, vec3 ray, float dots) {
         if (top > fall * (along - rim * air.facing)) {
             // Its skin is not there any more. One looks at the plane, if that is met inside the star.
             bool met = fall > 1e-6 && top > 0.0;
-            air.home = eye + ray * (met ? min(top / fall, along + 2.0) : along);
+            float to_ = met ? min(top / fall, along + 2.0) : along;
+            air.home = eye + ray * to_;
+            air.front = depth * to_ / far;
             air.disc = met ? 1.0 - smoothstep(-0.8, 0.8, (length(air.home) - rim) / size) : 0.0;
             air.facing = 1.0;
             air.deep = 1.0;
@@ -134,12 +138,11 @@ Air airAt(uint k, vec3 ray, float dots) {
         }
     }
     vec3 way = off / max(b, 1e-4);
-    if (fr.starLook[k].y > 0.5) {
-        eye = -eye.zxy;
-        way = -way.zxy;
-        ray = -ray.zxy;
-        air.home = -air.home.zxy;
-    }
+    uint star = uint(fr.starLook[k].y);
+    eye = ownWay(star, eye);
+    way = ownWay(star, way);
+    ray = ownWay(star, ray);
+    air.home = ownWay(star, air.home);
     // Rays: what is along one way from the star has the same pattern.
     float turn = 6.2831853 / (GRAIN_LIFE * float(GRAIN_TURNS)) * fr.space.y, turn_ = size / max(b, 0.5);
     vec3 sway = vec3(cos(turn), sin(turn), 0.0) * (0.05 * (1.0 - fr.space.w));

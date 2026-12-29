@@ -2,12 +2,14 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <utility>
 
 #include "check.h"
+#include "core/palette.h"
 #include "core/run_file.h"
 #include "core/scenario.h"
 #include "core/units.h"
@@ -257,6 +259,140 @@ TEST("space/two stars that meet, or a planet beside a black hole, look the same 
         CHECK(apart(played, before) > 5);
         CHECK(apart(live, opened) < 4 && apart(played, openedEnd) < 0.5 && apart(first, openedFirst) < 0.5);
         CHECK(e.device().validationErrors() == 0 && other.engine.device().validationErrors() == 0);
+    }
+}
+
+TEST("space/each of eight stars has its own color where layers are told apart, live and played back, and a face of its own") {
+    constexpr int kStars = 8;
+    std::vector<PlacedBody> ring;
+    for (int k = 0; k < kStars; ++k) ring.push_back({BodyType::Star, 1.0f, 0.3f, {4.2f * std::cos(k * 0.7853982f), 4.2f * std::sin(k * 0.7853982f), 0}, {}});
+    View v(8192, ring, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Top); });
+    v.frames(120);
+    const std::vector<uint8_t> faces = e.readPixels();
+    using Patch = std::array<double, 3>;
+    // What lies around the middle of each star, `reach` dots to either side. Seen from above, the first one is at the right.
+    const auto spotOf = [&](int k) {
+        float x = 0, y = 0, depth = 0;
+        e.camera().matrices().project({ring[size_t(k)].pos.x, ring[size_t(k)].pos.y, 0}, x, y, depth);
+        return std::array{x, y};
+    };
+    const auto colors = [&](const std::vector<uint8_t>& px) {
+        std::array<Patch, kStars> out{};
+        for (int k = 0; k < kStars; ++k) {
+            const auto [x, y] = spotOf(k);
+            for (int dy = -9; dy < 9; ++dy)
+                for (int dx = -9; dx < 9; ++dx)
+                    for (size_t c = 0; c < 3; ++c) out[size_t(k)][c] += px[4 * (size_t(y + float(dy)) * kWide + size_t(x + float(dx))) + c] / 324.0;
+        }
+        return out;
+    };
+    // The same eight stand in the same places, but in another order, and at last in the first one again. Where two stars look
+    // alike, nothing but the boiling of their gas changes the picture.
+    double boils = 0, differs = 255;
+    for (const int by : {2, 4, 6, 0}) {
+        ImpactParams p = e.staging().params;
+        p.bodies = ring;
+        std::rotate(p.bodies.begin(), p.bodies.begin() + by, p.bodies.end());
+        e.post([=](Engine& g) { g.setParams(p); });
+        v.frames(20);
+        const std::vector<uint8_t> px = e.readPixels();
+        for (int k = 0; k < kStars; ++k) {
+            const auto [x, y] = spotOf(k);
+            double change = 0;
+            for (int dy = -9; dy < 9; ++dy)
+                for (int dx = -9; dx < 9; ++dx)
+                    for (size_t c = 0; c < 3; ++c) {
+                        const size_t i = 4 * (size_t(y + float(dy)) * kWide + size_t(x + float(dx))) + c;
+                        change += std::abs(int(px[i]) - int(faces[i])) / (3 * 324.0);
+                    }
+            if (by) differs = std::min(differs, change);
+            else boils = std::max(boils, change);
+        }
+    }
+    std::printf("    another star in its place looks another way by %.1f of 255 at least, the same one by %.1f at most\n", differs, boils);
+    CHECK(differs > 2 * boils);
+    // The color of the key that comes closest, by its hue.
+    const auto named = [](const Patch& p) {
+        int best = -1;
+        double closest = 0;
+        for (int k = 0; k < kStars; ++k) {
+            const uint32_t key = legendColor(VIEW_MATERIAL, (2 * float(k) + 0.5f) / 4, false);
+            const Patch q{double(key >> 16 & 255), double(key >> 8 & 255), double(key & 255)};
+            const double like = (p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) / std::sqrt((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) * (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]));
+            if (like > closest) closest = like, best = k;
+        }
+        return best;
+    };
+    e.post([](Engine& g) { g.setViewMode(VIEW_MATERIAL); g.start(); });
+    for (int i = 0; i < 4000 && units::hours(e.recorder().endTime()) < 0.05; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(20);
+    const auto live = colors(e.readPixels());
+    e.post([](Engine& g) { g.scrubTo(0.02); });
+    v.frames(20);
+    const auto played = colors(e.readPixels());
+    for (int k = 0; k < kStars; ++k) {
+        const Patch &a = live[size_t(k)], &b = played[size_t(k)];
+        std::printf("    star %d: live %3.0f %3.0f %3.0f, as number %d of the key, played back %3.0f %3.0f %3.0f, as number %d\n", k + 1, a[0], a[1], a[2], named(a) + 1,
+                    b[0], b[1], b[2], named(b) + 1);
+        CHECK(named(a) == k && named(b) == k);
+    }
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("space/a star looks the same whether or not there is another one behind it") {
+    // Seen from above. The first star is nearer to the eye, whichever of the two has the higher number.
+    for (const bool first : {true, false}) {
+        const auto pair = [&](float aside) {
+            // They fly apart, up and down in the picture: the ways ahead of them are drawn, and must not lie where it is looked at.
+            std::vector<PlacedBody> two = {{BodyType::Star, 1.0f, 0.3f, {0.45f, 0, 2.5f}, {0, 400, 0}}, {BodyType::Star, 1.0f, 0.3f, {-0.45f - aside, 0, -2.5f}, {0, -400, 0}}};
+            if (!first) std::swap(two[0], two[1]);
+            return two;
+        };
+        View v(8192, pair(0), 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        e.post([](Engine& g) { g.snap(CameraSnap::Top); });
+        v.frames(120);
+        const CameraPose pose = e.camera().pose();
+        std::array<float, 3> front{}, behind{};  // their middles, and how far from there it is looked at: well inside their rims
+        const auto seen = [&](float aside) {
+            ImpactParams p = e.staging().params;
+            p.bodies = pair(aside);
+            e.post([=](Engine& g) { g.setParams(p); g.snap(CameraSnap::Manual); });
+            v.frames(2);
+            const auto where = [&](bool near) { return e.staging().bodies[near == first ? 0 : 1].pos; };  // counted from the middle of all matter
+            const_cast<Camera&>(e.camera()).jumpTo({where(true), 9.0, pose.yaw, pose.pitch});
+            v.frames(20);
+            const CameraMatrices m = e.camera().matrices();
+            for (const bool near : {true, false}) {
+                float depth = 0;
+                std::array<float, 3>& o = near ? front : behind;
+                m.project(toFloat(where(near)), o[0], o[1], depth);
+                o[2] = 0.6f / m.pixelSize(depth);
+            }
+            return e.readPixels();
+        };
+        const std::vector<uint8_t> alone = seen(9), covers = seen(0);
+        // How much the two pictures of the star in front differ where the other one is behind it, and beside that: its gas boils.
+        double sum[2] = {};
+        int dots[2] = {};
+        for (uint32_t y = 0; y < kHigh; ++y)
+            for (uint32_t x = 0; x < kWide; ++x) {
+                const auto from = [&](const std::array<float, 3>& o) { return std::hypot(float(x) + 0.5f - o[0], float(y) + 0.5f - o[1]) / o[2]; };
+                if (from(front) > 1) continue;
+                const bool in = from(behind) < 1.5f;
+                ++dots[in];
+                sum[in] += std::abs(brightness(covers, x, y) - brightness(alone, x, y)) / 3.0;
+            }
+        const double there = sum[1] / dots[1], beside = sum[0] / dots[0];
+        std::printf("    the %s star: another one behind it changes %d dots by %.1f of 255, and %d beside that by %.1f\n", first ? "first" : "second", dots[1], there, dots[0], beside);
+        CHECK(dots[0] > 2000 && dots[1] > 2000);
+        CHECK(there < 1.5 * beside);
+        CHECK(e.device().validationErrors() == 0);
     }
 }
 

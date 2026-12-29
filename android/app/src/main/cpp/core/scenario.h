@@ -60,6 +60,7 @@ constexpr float kMinMassRatio = 0.02f, kMaxMassRatio = 0.5f;
 constexpr float kMinCoreFraction = 0.05f, kMaxCoreFraction = 0.7f;
 constexpr float kMostSpin = 9.0f;  // a day of 2.7 hours: much faster, and a planet no longer holds together
 constexpr uint32_t kMinParticles = 2048, kMaxParticles = 262144;
+constexpr uint32_t kFewestEach = 48;  // particles of the lightest body of a scene. With half of them gone it still counts, see bodies.cpp
 // Bodies of a scene. Bigger holes have their tearing distance too far out for the grid of the solver.
 constexpr float kLightestPlanet = 0.01f, kHeaviestPlanet = 8.0f, kLightestStar = 0.1f, kHeaviestStar = 60.0f;
 constexpr float kLightestHole = 1e-6f, kHeaviestHole = 2e7f, kHeaviestNearPlanets = 10.0f;
@@ -68,6 +69,8 @@ constexpr double kApart = 1.05;         // distance of two at least, over the su
 constexpr uint32_t kIsEarth = 99;      // as an ordinal: the only planet of a scene that weighs one Earth, which has a name
 
 ImpactParams sanitized(ImpactParams p);
+// All particles weigh the same: so many it takes that the lightest body of a scene still is one, and weighs what it was given.
+uint32_t fewestFor(const ImpactParams& p);
 double massOf(const PlacedBody& b, const units::Unit& unit);
 double planetRadius(double earths);  // in R_earth, near enough to place one. The solver's is worked out from the inside
 double horizonOf(double mass, const units::Unit& unit);  // of a black hole

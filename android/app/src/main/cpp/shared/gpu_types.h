@@ -101,6 +101,9 @@ using uint = std::uint32_t;
 #define HOLE_FALLS 16.0f
 #define HOLE_PAIR 0.02f    // the same for heavy points among themselves, which have no steps within the steps
 #define HOLE_LATELY 0.5f   // code time that `feeding` looks back
+#define BRAKE_WIDE 3.0f    // radii of a planet that falls into a star: so wide has the gas pressed it by then
+#define BRAKE_MOST 0.3f    // how much of its speed against the gas it loses in a step at most, and the gas near it of the same
+#define BRAKE_WAY 0.3f     // smoothing lengths of the gas that it may fly in a step
 
 struct SimConfig {
     uint n;
@@ -144,13 +147,15 @@ struct Hole {
     float ax, ay, az, reach;   // what comes nearer than that is gone. Half as near the pull of either kind fades
     float swallowed, heat;     // mass, and the energy that is lost with it
     float spinX, spinY, spinZ; // angular momentum about the hole that came with it
-    float feeding;             // mass per time, over the last while
+    float feeding;             // mass per time, over the last while. Of a planet: see brake() in sim_holes.comp
+    float met;                 // of a planet: how much gas it has run into, in its own masses. Of a hole: see atPlay() there, the most so far
 };
 
 // Two bodies of a scene that are about to meet, or do so right now. Steps get shorter by and by until that moment, and stay
 // so until the two are as deep in each other as they were apart when they were found.
 struct Touch {
     float at, end, step;
+    uint who;                  // the number of the one, and that of the other times 256
 };
 #define MAX_TOUCHES 4
 #define APPROACH_SHARE 0.1f  // of the time until then, for a step
@@ -182,7 +187,7 @@ struct SimState {
     float lastCycle;      // time the last complete cycle covered
     float approachEnd;    // until this time steps are at most approachStep long
     float approachStep;
-    Touch touch[MAX_TOUCHES];  // told by the host in every picture, so no recording has them
+    Touch touch[MAX_TOUCHES];  // told by the host in every picture
     float frontPower;     // what shock fronts give to the matter
     float frontX, frontY, frontZ;  // where they do
     uint engines;         // what has calculated the run so far: ENGINE_USUAL, ENGINE_SHOCK or both
@@ -202,8 +207,8 @@ struct RenderParticle {
 #ifdef __cplusplus
 static_assert(sizeof(Material) == 64);
 static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 96 + 128);
-static_assert(sizeof(Hole) == 72);
-static_assert(sizeof(SimState) == 196 + 12 * MAX_TOUCHES + 72 * MAX_POINTS);
+static_assert(sizeof(Hole) == 76);
+static_assert(sizeof(SimState) == 196 + 16 * MAX_TOUCHES + 76 * MAX_POINTS);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu
 #endif

@@ -243,10 +243,13 @@ TEST("orbit/all who are about to touch are told, also while others do so already
     const auto two = [&](const Vec3d& from, const Vec3d& fast) { return touches({ball({}, {}), ball(from, fast)}, 3, 1.15); };
     CHECK(two({1000, 1, 0}, {-5000, 0, 0}).size() == 1 && two({1000, 2.4, 0}, {-5000, 0, 0}).empty());
     CHECK(two({2.2, 0, 0}, {1, 0, 0}).empty() && two({6, 0, 0}, {-1, 0, 0}).empty());
-    // Nor what has no surface, or does not count.
+    // Nor what has no surface, or two that do not care about each other: planets beside stars. A star does care.
     Mover hole = ball({}, {}), minor = ball({5, 0, 0}, {-5, 0, 0});
     hole.radius = 0, hole.horizon = 0.1;
     CHECK(touches({hole, ball({5, 0, 0}, {-5, 0, 0})}, 3, 1.15).empty());
     minor.minor = true;
-    CHECK(touches({ball({}, {}), minor}, 3, 1.15).empty());
+    Mover other = ball({}, {});
+    CHECK(touches({other, minor}, 3, 1.15).size() == 1);
+    other.minor = true;
+    CHECK(touches({other, minor}, 3, 1.15).empty());
 }

@@ -1,11 +1,13 @@
 #version 460
 // Black holes, step by step, and planets beside stars, which are heavy points as well. pc.a says which part:
 // 0: they move on while the matter does.
-// 1: every run of 64 particles sums up how it pulls each of them, and what comes too near to a hole is swallowed.
+// 1: every run of 64 particles sums up how it pulls each of them, what comes too near to a hole is swallowed, and the gas that
+//    a planet flies through stops it.
 // 2: sums of 64 such sums, pc.count of them from row pc.first on, to row pc.b on.
 // 3: the holes take up what is left to add, and with it the rest of their own kick.
 // What is swallowed lies far outside from then on, without mass: see sim_keys.comp. A hole gets all it had: mass, momentum,
-// angular momentum and energy, so the sums over everything stay what they were.
+// angular momentum and energy, so the sums over everything stay what they were. A planet that falls into a star gives its
+// momentum and energy to the gas in the same way. What is left is its mass, which sinks to the middle and stays there.
 #define LIST_ACCESS
 #include "sim_common.glsl"
 #include "holes.glsl"
@@ -13,6 +15,8 @@ layout(local_size_x = 64) in;
 
 // Rows of each hole: pull on all matter, mass swallowed | momentum and energy of that, seen from the hole
 // | its angular momentum, number of particles | its place times mass | what of the pull went to it.
+// Rows of each planet: pull | momentum and energy that the gas got from it, seen from the planet | angular momentum of that,
+// density of the gas | how fast it flies past the planet times its mass, that mass.
 #define ROWS (HOLE_ROWS * MAX_POINTS)
 
 vec4 sums[ROWS];
@@ -28,6 +32,26 @@ void moveOn() {
     }
 }
 
+// The gas near a planet takes its speed over, each particle up to the share `feeding` of the difference in one step. What that
+// loses in motion becomes heat of the gas. Nothing of that in the step without length that a run goes on with.
+void brake(uint k, uint i, vec3 from) {
+    float h = pred[i].w, q = length(from) / h, m = pos[i].w;
+    if (q >= 2.0) return;
+    float near = (1.0 - 0.5 * q) * (1.0 - 0.5 * q);
+    near *= near * (1.0 + 2.0 * q);
+    vec3 past = vel[i].xyz - vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz);
+    // The planet slows down meanwhile, by about this share if the gas is as dense all around as here.
+    float most = st.dt > 0.0 ? st.hole[k].feeding : 0.0;
+    float share = most * near, slowed = min(most * thermo[i].x * h * h * h / (WENDLAND * holeMass(k)), BRAKE_MOST);
+    float square = dot(past, past);
+    vec3 push = -share * past;
+    vel[i] += vec4(push, share * (1.0 - 0.5 * share - 0.5 * slowed) * square);
+    uint o = HOLE_ROWS * k;
+    sums[o + 1u] += m * vec4(push, -0.5 * share * slowed * square);
+    sums[o + 2u] += m * vec4(cross(from, push), near * WENDLAND / (h * h * h));
+    sums[o + 3u] += m * near * vec4(past, 1.0);
+}
+
 void takeParticles(uint begin) {
     for (uint i = begin; i < min(begin + 64u, cfg.n); ++i) {
         vec4 p = pos[i];
@@ -37,6 +61,7 @@ void takeParticles(uint begin) {
         for (uint k = 0u; k < cfg.holes; ++k) {
             vec3 from = p.xyz - holeAt(k, 0.0);
             sums[HOLE_ROWS * k].xyz += p.w * holePull(k, from, none).xyz;
+            if (st.hole[k].horizon == 0.0) brake(k, i, from);
             float near = length(from) / st.hole[k].reach;
             if (near < nearest && st.hole[k].horizon > 0.0) {
                 nearest = near;
@@ -49,7 +74,7 @@ void takeParticles(uint begin) {
         vec3 from = p.xyz - holeAt(by, 0.0), fast = v.xyz - vec3(st.hole[by].vx, st.hole[by].vy, st.hole[by].vz);
         vec4 pull = holePull(by, from, none);
         sums[o].w += p.w;
-        sums[o + 1u] += p.w * vec4(fast, 0.5 * dot(fast, fast) + v.w + pull.w);
+        sums[o + 1u] += p.w * vec4(fast, 0.5 * dot(fast, fast) + v.w + pull.w + ledger[i]);  // the heat it gave off in this cycle too
         sums[o + 2u] += vec4(p.w * cross(from, fast), 1.0);
         sums[o + 3u].xyz += p.w * from;
         sums[o + 4u].xyz += p.w * pull.xyz;
@@ -65,9 +90,14 @@ void takeParticles(uint begin) {
     }
 }
 
+// The energy of the motion of two heavy points about each other.
+float atPlay(uint k, uint other) {
+    vec3 fast = vec3(st.hole[other].vx, st.hole[other].vy, st.hole[other].vz) - vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz);
+    return 0.5 * holeMass(k) * holeMass(other) / (holeMass(k) + holeMass(other)) * dot(fast, fast);
+}
+
 // Whether a hole takes in another one, or a planet that comes within its reach.
 bool takes(uint k, uint other) {
-    if (holeMass(other) == 0.0 || st.hole[k].horizon == 0.0) return false;
     bool planet = st.hole[other].horizon == 0.0;
     return (planet || holeMass(k) >= holeMass(other)) &&
            distance(holeAt(k, 0.0), holeAt(other, 0.0)) < (planet ? st.hole[k].reach : holeTouch(k, other));
@@ -80,7 +110,8 @@ void unite(uint k, uint other) {
     vec3 x = holeAt(k, 0.0) + more / both * from, v = vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz) + more / both * fast;
     vec3 a = (m * vec3(st.hole[k].ax, st.hole[k].ay, st.hole[k].az) + more * vec3(st.hole[other].ax, st.hole[other].ay, st.hole[other].az)) / both;
     vec3 spin = m * more / both * cross(from, fast) + vec3(st.hole[other].spinX, st.hole[other].spinY, st.hole[other].spinZ);
-    st.hole[k].heat += st.hole[other].heat + m * more / both * 0.5 * dot(fast, fast) + m * more * holePair(k, other).w;
+    st.hole[k].heat += st.hole[other].heat + atPlay(k, other) + m * more * holePair(k, other).w;
+    st.hole[k].met = max(st.hole[k].met, st.hole[other].horizon > 0.0 ? st.hole[other].met : 0.0);
     st.hole[k].mass += st.hole[other].mass;
     st.hole[k].swallowed += st.hole[other].swallowed;
     st.hole[k].x = x.x; st.hole[k].y = x.y; st.hole[k].z = x.z;
@@ -90,7 +121,28 @@ void unite(uint k, uint other) {
     st.hole[k].feeding += st.hole[other].feeding;
     st.hole[k].horizon = cfg.horizonPerMass * both;
     st.hole[k].reach = max(st.hole[k].reach, HOLE_NEAR * st.hole[k].horizon);
-    st.hole[other] = Hole(1e6, 1e6, 1e6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    st.hole[other] = Hole(1e6, 1e6, 1e6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+}
+
+// What a planet that weighs `m` keeps after the gas got its part, and how much it gets in the next step. In a star a planet is
+// pressed flat and comes apart, so it runs into the gas with more than its own width. When it has met as much gas as it weighs
+// it has lost most of its speed, and is no planet any more: see SceneWatch.
+void slowDown(uint k, float m, vec3 kick, inout vec3 v) {
+    uint o = HOLE_ROWS * k;
+    vec4 given = sums[o + 1u];
+    float near = sums[o + 3u].w, share = 0.0;
+    st.hole[k].heat -= given.w + 0.5 * dot(given.xyz, given.xyz) / m - dot(kick, given.xyz);
+    st.hole[k].spinX -= sums[o + 2u].x; st.hole[k].spinY -= sums[o + 2u].y; st.hole[k].spinZ -= sums[o + 2u].z;
+    v -= given.xyz / m;
+    if (near > 0.0) {
+        float rho = sums[o + 2u].w, fast = length(sums[o + 3u].xyz) / near, wide = BRAKE_WIDE * 0.5 * st.hole[k].reach;
+        float meets = rho * PI * wide * wide * fast * st.dt / m;
+        st.hole[k].met += meets;
+        share = min(min(1.0 - exp(-meets), BRAKE_MOST) * m / near, BRAKE_MOST);
+        float step = BRAKE_WAY * pow(WENDLAND * near / rho, 1.0 / 3.0) / max(fast, 1e-9);
+        st.dtCandidate = min(st.dtCandidate, floatBitsToUint(clamp(step, 1e-7, 1.0)));
+    }
+    if (st.dt > 0.0) st.hole[k].feeding = share;
 }
 
 void takeUp() {
@@ -110,7 +162,7 @@ void takeUp() {
         uint o = HOLE_ROWS * k;
         float more = sums[o].w, m = holeMass(k), both = m + more;
         if (m == 0.0) continue;
-        vec3 v = vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz) + 0.5 * st.dt * (others[k] - sums[o].xyz / m);
+        vec3 kick = 0.5 * st.dt * (others[k] - sums[o].xyz / m), v = vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz) + kick;
         vec3 a = others[k] - (sums[o].xyz - sums[o + 4u].xyz) / both;
         if (more > 0.0) {
             vec3 momentum = sums[o + 1u].xyz, shift = sums[o + 3u].xyz / both;
@@ -124,13 +176,17 @@ void takeUp() {
             st.hole[k].reach = max(st.hole[k].reach, HOLE_NEAR * st.hole[k].horizon);
             gone += uint(sums[o + 2u].w + 0.5);
         }
+        if (st.hole[k].horizon == 0.0) slowDown(k, m, kick, v);
         st.hole[k].vx = v.x; st.hole[k].vy = v.y; st.hole[k].vz = v.z;
         st.hole[k].ax = a.x; st.hole[k].ay = a.y; st.hole[k].az = a.z;
-        if (st.dt > 0.0) st.hole[k].feeding = mix(more / st.dt, st.hole[k].feeding, exp(-st.dt / HOLE_LATELY));
+        if (st.dt > 0.0 && st.hole[k].horizon > 0.0) st.hole[k].feeding = mix(more / st.dt, st.hole[k].feeding, exp(-st.dt / HOLE_LATELY));
     }
     for (uint k = 0u; k < cfg.holes; ++k)
-        for (uint other = 0u; other < cfg.holes; ++other)
-            if (other != k && takes(k, other)) unite(k, other);
+        for (uint other = 0u; other < cfg.holes; ++other) {
+            if (other == k || holeMass(other) == 0.0 || st.hole[k].horizon == 0.0) continue;
+            st.hole[k].met = max(st.hole[k].met, atPlay(k, other));
+            if (takes(k, other)) unite(k, other);
+        }
     st.living -= min(gone, st.living);
     if (quick > 0.0) st.dtCandidate = min(st.dtCandidate, floatBitsToUint(HOLE_PAIR / sqrt(quick)));
 }

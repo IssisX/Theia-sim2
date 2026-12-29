@@ -141,6 +141,19 @@ ImpactParams sanitized(ImpactParams p) {
     return p;
 }
 
+uint32_t fewestFor(const ImpactParams& p) {
+    double all = 0, lightest = 0;
+    for (const PlacedBody& b : p.bodies) {
+        if (b.type != (p.stars() ? BodyType::Star : BodyType::Planet)) continue;
+        all += b.mass;
+        lightest = lightest > 0 ? std::min(lightest, double(b.mass)) : b.mass;
+    }
+    if (lightest <= 0) return kMinParticles;
+    // In steps, or all particles would be made anew with every bit that a finger moves on the weight of a body.
+    const double fewest = std::exp2(std::ceil(4 * std::log2(kFewestEach * all / lightest)) / 4);
+    return uint32_t(std::clamp(fewest, double(kMinParticles), double(kMaxParticles)));
+}
+
 const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
     const ImpactParams p = sanitized(raw);
     if (p.scene()) return stageScene(p);

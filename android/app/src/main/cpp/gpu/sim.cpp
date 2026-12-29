@@ -493,7 +493,7 @@ void GpuSim::recordSnapshot(VkCommandBuffer cmd, uint32_t taken) {
 
 gpu::Touch GpuSim::touchOf(double at, double over, double speed, double density) const {
     const double support = 2.0 * kSmoothing * std::cbrt(cfg_.particleMass / density);
-    return {float(at), float(over + 2.0 * support / speed), float(kContactStep * support / speed)};
+    return {float(at), float(over + 2.0 * support / speed), float(kContactStep * support / speed), 0};
 }
 
 void GpuSim::recordTouches(VkCommandBuffer cmd, std::span<const gpu::Touch> touches) {
@@ -502,11 +502,6 @@ void GpuSim::recordTouches(VkCommandBuffer cmd, std::span<const gpu::Touch> touc
     if (std::memcmp(&all, &told_, sizeof all) == 0) return;
     told_ = all;
     updateState(cmd, offsetof(gpu::SimState, touch), &all, sizeof all);
-}
-
-void GpuSim::recordGone(VkCommandBuffer cmd, uint32_t point) {
-    const gpu::Hole none{1e6f, 1e6f, 1e6f};  // as one that a black hole has swallowed
-    updateState(cmd, offsetof(gpu::SimState, hole) + point * sizeof none, &none, sizeof none);
 }
 
 void GpuSim::recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed) {

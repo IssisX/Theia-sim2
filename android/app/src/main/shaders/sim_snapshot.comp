@@ -13,7 +13,7 @@ void main() {
     bool swallowed = pos[i].w == 0.0;
     uvec2 p = swallowed ? uvec2(0xFFFFFFFFu, 0x7FFFFFFFu) : encodePosition(pos[i].xyz, cfg.rhoScale);  // the farthest corner
     float rho = thermo[i].x * cfg.rhoScale;
-    if (cfg.rhoScale > 1.0) rho = swallowed ? 0.0 : max(rho, 6.2e-5);  // no other one is 0, and none too small for all GPUs
+    if (cfg.rhoScale > 1.0) rho = swallowed ? 0.0 : clamp(rho, 6.2e-5, 65504.0);  // no other one is 0, and each fits a half on all GPUs
     vec4 v = vel[i];
     float surface = length(surf[i].xyz);
     snapData[o] = p.x;

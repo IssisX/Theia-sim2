@@ -339,6 +339,14 @@ internal fun ParticleControl(screen: Screen, modifier: Modifier = Modifier) {
             onChange = { choice = particlesFromFraction(it) },
             onRelease = { if (staged && choice != params.particles) screen.actions.setParams(params.copy(particles = choice)) },
         )
+        // More than chosen, and no other choice that is still on its way: the scene needs them, see fewestFor() in the engine.
+        val used = screen.state.telemetry.particles
+        if (staged && params.scene && params.particles in 1 until used && used !in ImpactParams.PARTICLE_CHOICES) {
+            Txt(
+                "This scene takes ${particleLabel(used)}, so that its lightest body gets enough of them.",
+                Modifier.padding(top = 4.dp), size = 11.sp, color = Ink.soft, align = TextAlign.Start, shadow = true,
+            )
+        }
         if (!staged && choice != params.particles) {
             ReplaceButton(
                 "New crash with ${particleLabel(choice)}", screen,

@@ -21,6 +21,14 @@ vec3 octDecodeN(vec2 e) {
 const uint UNDER_SEA = 1u << 15;  // in attr.z: the net over a sea of lava already shows this particle, but for the share in the
                                       // top byte (of a cloud, instead of the crust), see sea_cover.comp
 
+// All stars have the same grain, spots and arcs. Each has them turned a way of its own, or some in a scene would look alike.
+vec3 ownWay(uint star, vec3 home) {
+    if ((star & 1u) != 0u) home = -home.zxy;
+    if ((star & 2u) != 0u) home = home.yzx;
+    if ((star & 4u) != 0u) home.xy = -home.xy;
+    return home;
+}
+
 // 1 inside a body, 0 for matter too thin to act as a fluid.
 float condensedShare(float rho) { return smoothstep(0.03, 0.11, rho); }
 

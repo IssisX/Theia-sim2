@@ -602,10 +602,173 @@ TEST("camera/a line behind a black hole is bent without a gap, and as before whe
     CHECK_NEAR(darker, 0, 0);
     CHECK_NEAR(off, 0, 1.0);
 
-    // What a hole hides is not drawn across it.
+    // A way in front of a hole is seen all along.
     d.begin(lines.data(), glyphs.data(), bent, 2.625f);
     d.line(bent.forward * -1.0f - bent.right * 5.0f, bent.forward * -1.0f + bent.right * 5.0f, bright, bright, {2, 0, 0});
     CHECK(d.lineCount() >= 1 && lines[0].colorA.w == 0.8f);
+    // One that leads into it from the front and out again behind it ends where the hole hides it, and comes back beside its shadow.
+    const Vec3f in = bent.forward * -3.0f - bent.right * 2.0f + bent.up * 0.1f, out = bent.forward * 3.0f + bent.right * 2.0f - bent.up * 0.1f;
+    d.begin(lines.data(), glyphs.data(), bent, 2.625f);
+    d.line(in, out, dim, bright, {2, 0, 0});
+    double ends = 0, back = 1;
+    int stray = 0;
+    for (uint32_t i = 0; i < d.lineCount(); ++i) {
+        const gpu::LineSegment& l = lines[i];
+        const double t0 = (l.colorA.w - dim.a) / (bright.a - dim.a), t1 = (l.colorB.w - dim.a) / (bright.a - dim.a);
+        for (const auto& [t, seen] : {std::pair{t0, l.a}, std::pair{t1, l.b}}) {
+            if (t < -1e-4) continue;  // hidden
+            const Vec3f at{seen.x, seen.y, seen.z};
+            const float behind = dot(at, bent.forward), aside = length(at - bent.forward * behind);
+            stray += length(at) < 0.4f || (behind > 0 && aside < 2.5f * 0.4f);
+            if (t < 0.5) ends = std::max(ends, t);
+            else back = std::min(back, t);
+        }
+    }
+    std::printf("    in front of it seen up to %.3f of the way, behind it from %.3f\n", ends, back);
+    CHECK(stray == 0);
+    CHECK(ends > 0.4 && ends < 0.5 && back > 0.5 && back < 1);
+}
+
+// How much of the light of lines lies on the disc of a hole, seen without any bending.
+template <class Disc>
+double lightOn(const CameraMatrices& m, const std::vector<gpu::LineSegment>& lines, uint32_t n, const Disc& on) {
+    double light = 0;
+    for (uint32_t i = 0; i < n; ++i)
+        for (float t : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+            const gpu::LineSegment& l = lines[i];
+            float x, y, depth;
+            if (m.project(lerp(Vec3f{l.a.x, l.a.y, l.a.z}, Vec3f{l.b.x, l.b.y, l.b.z}, t), x, y, depth) && on(x, y)) light = std::max(light, double(std::lerp(l.colorA.w, l.colorB.w, t)));
+        }
+    return light;
+}
+
+TEST("camera/the trail of a black hole fades away before its glowing disc, and never by leaps") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr float kHorizon = 1.0f;
+    constexpr double kInterval = 3.0;
+    const auto at = [&](double time) {
+        Clump c;
+        c.id = 1;
+        c.kind = ClumpKind::Hole;
+        c.radius = kShadow * kHorizon;
+        c.pos = {60 * std::cos(0.004 * time), 60 * std::sin(0.004 * time), 0.05 * time};
+        c.vel = {-0.24 * std::sin(0.004 * time), 0.24 * std::cos(0.004 * time), 0.05};
+        return c;
+    };
+    Recorder history;
+    history.reset(1, {4096, {}, 0}, kInterval);
+    const std::vector<uint32_t> words(SNAPSHOT_WORDS);
+    for (int i = 0; i <= 80; ++i) {
+        history.append(kInterval * i, {}, words.data());
+        Snapshot& s = *history.find(history.back().serial);
+        s.clumps = {at(kInterval * i)};
+        s.analyzed = true;
+    }
+    Camera camera = cameraFor(kLayouts[0], 1.0);
+    camera.setMost(1e5);
+    for (double pitch : {0.1, 0.5, 1.2}) {
+        camera.jumpTo({{45, 35, 5}, camera.framingDistance(50, 1.0), -1.1, pitch});
+        const CameraMatrices m = camera.matrices();
+        double onDisc = 0, brightest = 0, before = -1, leap = 0;
+        for (double time = 217; time < 239; time += 0.25) {
+            Scene scene = sceneFromRecording(history, time);
+            scene.mixed = true;
+            scene.unit = {units::kStarLength};
+            SceneHole h{1};
+            h.pos = scene.bodies[0].pos;
+            h.horizon = kHorizon;
+            h.disc = {1.0f, 12.0f, normalize(Vec3f{0.3f, -0.2f, 1})};
+            scene.holes = {h};
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), m, 2.625f);
+            ScenePaint paint{scene};
+            paint.overlays = OVERLAY_TRAILS;
+            paint.history = &history;
+            paintScene(d, paint);
+            onDisc = std::max(onDisc, lightOn(m, lines, d.lineCount(), [&](float x, float y) {
+                // The rim of what glows brightly, as an oval in the picture.
+                const Vec3f u = normalize(cross(h.disc.axis, Vec3f{0.1f, 1, 0.2f})), v = cross(h.disc.axis, u);
+                bool inside = false;
+                float px = 0, py = 0, qx, qy, depth;
+                for (int i = 0; i <= 48; ++i, px = qx, py = qy) {
+                    const float t = float(i) / 24.0f * float(kPi);
+                    if (!m.project(h.pos + (u * std::cos(t) + v * std::sin(t)) * (0.78f * h.disc.end * h.horizon), qx, qy, depth)) return false;
+                    if (i > 0 && (py > y) != (qy > y) && x < px + (y - py) / (qy - py) * (qx - px)) inside = !inside;
+                }
+                return inside;
+            }));
+            double light = 0;
+            for (uint32_t i = 0; i < d.lineCount(); ++i) {
+                float ax, ay, bx, by, depth;
+                const gpu::LineSegment& l = lines[i];
+                if (!m.project({l.a.x, l.a.y, l.a.z}, ax, ay, depth) || !m.project({l.b.x, l.b.y, l.b.z}, bx, by, depth)) continue;
+                light += double(std::hypot(bx - ax, by - ay) * (l.colorA.w + l.colorB.w) / 2);
+                brightest = std::max(brightest, double(l.colorB.w));
+                if (!(int(l.extra.w) & 2)) CHECK(l.colorB.w < 0.02f);  // where it ends
+            }
+            if (before > 0) leap = std::max(leap, std::abs(light / before - 1));
+            before = light;
+        }
+        std::printf("    at most %.3f of the light on the disc, %.2f beside it, changes by %.3f at most from one picture to the next\n", onDisc, brightest, leap);
+        CHECK(brightest > 0.1);
+        CHECK_NEAR(onDisc, 0, 0.02);
+        CHECK_NEAR(leap, 0, 0.005);
+    }
+}
+
+TEST("camera/the name of a star in front of a glowing disc keeps its line off the other lines") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr float kHorizon = 18.25f;
+    Scene scene;
+    scene.mixed = true;
+    scene.unit = {units::kStarLength};
+    const auto body = [&](uint32_t id, ClumpKind kind, float radius, double suns) {
+        SceneBody b;
+        b.id = b.ordinal = id;
+        b.kind = kind;
+        b.radius = radius;
+        b.massLunar = suns * units::kSunMass / units::kLunarMass;
+        scene.bodies.push_back(b);
+    };
+    body(1, ClumpKind::Hole, kShadow * kHorizon, 4.3e6);
+    body(2, ClumpKind::Hole, kShadow * kHorizon, 4.3e6);
+    body(3, ClumpKind::Star, 4, 1);
+    for (uint32_t id : {1u, 2u}) {
+        SceneHole h{id};
+        h.horizon = kHorizon;
+        h.disc = {1.0f, 9.0f, normalize(Vec3f{0.3f, -0.2f, 1})};
+        scene.holes.push_back(h);
+    }
+    Camera camera = cameraFor(kLayouts[0], 1.0);
+    camera.setMost(1e5);
+    camera.jumpTo({{}, camera.framingDistance(400, 1.0), -1.1, 0.45});
+    const CameraMatrices m = camera.matrices();
+    std::array<uint8_t, 64> memory{};
+    int crossing = 0, pictures = 0;
+    for (float far : {90.0f, 110.0f, 130.0f})
+        for (int step = 0; step < 720; ++step) {
+            // The holes go around each other, the star goes around one of them, in front of its disc.
+            const float a = 0.01f * float(step), b = 0.7f - 0.037f * float(step);
+            for (int k = 0; k < 2; ++k) scene.bodies[size_t(k)].pos = scene.holes[size_t(k)].pos = Vec3f{std::cos(a), std::sin(a), 0} * (k ? 190.0f : -190.0f);
+            scene.bodies[2].pos = scene.bodies[1].pos + (m.right * std::cos(b) + m.up * (0.6f * std::sin(b))) * far - m.forward * 100.0f;
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), m, 2.625f);
+            ScenePaint paint{scene};
+            paint.overlays = OVERLAY_LABELS;
+            paint.labelMemory = &memory;
+            paintScene(d, paint);
+            ++pictures;
+            const auto side = [](const gpu::LineSegment& l, float x, float y) { return (l.b.x - l.a.x) * (y - l.a.y) - (l.b.y - l.a.y) * (x - l.a.x); };
+            for (uint32_t i = 0; i < d.lineCount(); ++i)
+                for (uint32_t k = 0; k < i; ++k) {
+                    const gpu::LineSegment &l = lines[i], &o = lines[k];
+                    crossing += side(l, o.a.x, o.a.y) * side(l, o.b.x, o.b.y) < -1 && side(o, l.a.x, l.a.y) * side(o, l.b.x, l.b.y) < -1;
+                }
+        }
+    std::printf("    lines cross in %d of %d pictures\n", crossing, pictures);
+    CHECK(crossing == 0);
 }
 
 // While two suns merge, their names have to make room for each other several times a second.

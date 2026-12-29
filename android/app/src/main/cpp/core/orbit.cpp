@@ -215,7 +215,7 @@ std::vector<Meeting> touches(std::vector<Mover> bodies, double maxTime, double r
     const size_t n = bodies.size();
     std::vector<Meeting> out;
     std::vector<bool> known(n * n, false);
-    const auto solid = [](const Mover& m) { return m.radius > 0 && m.horizon <= 0 && !m.minor; };
+    const auto solid = [](const Mover& m) { return m.radius > 0 && m.horizon <= 0; };
     std::vector<Vec3d> pull(n);
     double pace = pullAll(bodies, pull), t = 0;
     for (int step = 0; step < kMostAhead && t < maxTime; ++step) {
@@ -223,7 +223,7 @@ std::vector<Meeting> touches(std::vector<Mover> bodies, double maxTime, double r
         for (size_t i = 0; i < n; ++i)
             for (size_t k = 0; k < i; ++k) {
                 const Mover &a = bodies[k], &b = bodies[i];
-                if (known[i * n + k] || !solid(a) || !solid(b)) continue;
+                if (known[i * n + k] || !solid(a) || !solid(b) || (a.minor && b.minor)) continue;
                 // Straight on for so short a time: |way + speed t| = close.
                 const Vec3d way = b.pos - a.pos, speed = b.vel - a.vel;
                 const double touch = a.radius + b.radius, close = room * touch, d = length(way);

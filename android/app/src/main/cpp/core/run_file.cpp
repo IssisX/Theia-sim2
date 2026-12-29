@@ -29,8 +29,10 @@ namespace {
 // 8: scenes: their bodies, how long their stars had boiled on the setup page, and at each moment the black holes, how many
 //    particles are left, how much is whole or swallowed.
 //    Before it, every run was a crash of two planets.
+// 9: at each moment which bodies of a scene were about to touch, or did so, and how much of a star its planets had run into.
+//    Before it, no planet stood beside a star, and only those that still have to touch are found when the run goes on.
 // Moments of small worlds are longer, see core/snapshot.h. No version had them shorter, and the header says how long.
-constexpr uint32_t kVersion = 8;
+constexpr uint32_t kVersion = 9;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
@@ -108,6 +110,9 @@ void describe(Values& v, gpu::SimState& s) {
         v.each(h.x, h.y, h.z, h.mass, h.vx, h.vy, h.vz, h.horizon, h.ax, h.ay, h.az, h.reach);
         v.each(h.swallowed, h.heat, h.spinX, h.spinY, h.spinZ, h.feeding);
     }
+    if (v.version < 9) return;
+    for (gpu::Touch& t : s.touch) v.each(t.at, t.end, t.step, t.who);
+    for (gpu::Hole& h : s.hole) v(h.met);
 }
 
 void describe(Values& v, Outcome& o) {

@@ -96,6 +96,7 @@ Star makeStar(double mass, uint32_t count, double soft, uint64_t seed) {
         pressure[i - 1] = pressure[i] + rho * m / (r * r) * (shape.r[i] - shape.r[i - 1]) * s.radius;
     }
     s.centralK = 1e6 * gasState(float(s.centralDensity), float(energyFor(s.centralDensity, pressure[0]))).temperature;
+    if (count == 0) return s;
 
     // Shells at equal steps of the distance between particles.
     const double mp = mass / count;

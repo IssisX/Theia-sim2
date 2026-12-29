@@ -166,6 +166,57 @@ TEST("snapshot/restore keeps total energy and stays stable") {
     CHECK_VALIDATION();
 }
 
+// The gas of a star slows a planet down step by step, by a share that was found in the step before. A run goes on with a step
+// that has no length and only finds out what acts: in that one nothing may slow down.
+TEST("snapshot/a planet inside a star goes on as fast as it was recorded") {
+    vk::Device& dev = test::gpu().device;
+    ImpactParams p;
+    p.particleCount = 2048;
+    p.bodies = {{BodyType::Star, 1.0f}, {BodyType::Planet, 8.0f, 0.3f, {5, 0, 0}, {}}};
+    ScenarioBuilder builder;
+    const Staging staged = builder.stage(p);
+    std::vector<ParticleInit> init;
+    builder.particles(init);
+    const BodyState& planet = *staged.points().front();
+    gpu::SimState at{};
+    at.living = p.particleCount;
+    at.hole[0] = {0.5f, 0.1f, 0, float(planet.mass), -2, 0, 0};  // no scene begins with one in the other
+    at.hole[0].reach = float(planet.reach);
+    at.hole[0].feeding = 4e-4f;  // each particle weighs twenty times as much as the planet, and some fifty are near it
+
+    SimSettings settings;
+    settings.particles = p.particleCount;
+    settings.totalMass = staged.mass;
+    settings.stars = true;
+    settings.holes = {at.hole[0]};
+    GpuSim sim(dev, *test::gpu().sort);
+    sim.configure(settings);
+    ParticleState state;
+    for (const ParticleInit& i : init) {
+        state.posMass.push_back({i.pos.x, i.pos.y, i.pos.z, sim.config().particleMass});
+        state.velU.push_back({0, 0, 0, i.u});
+        state.rho.push_back(i.rho);
+        state.material.push_back(i.material);
+    }
+    vk::Buffer upload = dev.createBuffer(sim.stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
+    dev.immediate([&](VkCommandBuffer cmd) { sim.recordRestore(cmd, upload, state, at, 1e9); });
+    float left[2], gas[2];  // how fast the planet and the fastest gas are, after the step without length and after the first true one
+    for (int k = 0; k < 2; ++k) {
+        dev.immediate([&](VkCommandBuffer cmd) { sim.recordFullCycle(cmd); });
+        const gpu::SimState now = test::download<gpu::SimState>(sim.stateBuffer(), 1)[0];
+        left[k] = -now.hole[0].vx;
+        gas[k] = 0;
+        for (const Vec4f& v : test::download<Vec4f>(*sim.arrays().vel, p.particleCount)) gas[k] = std::max(gas[k], -v.x);
+        std::printf("    after %u steps, at %.5f: planet %.4f of 2, gas %.6f at most, share %.6f\n", now.step, test::simTime(now), left[k], gas[k], now.hole[0].feeding);
+        CHECK(now.step == 4u * uint32_t(k) && now.hole[0].mass == at.hole[0].mass);
+    }
+    dev.destroy(upload);
+    CHECK_NEAR(left[0], 2, 1e-4);
+    CHECK(gas[0] == 0);
+    CHECK(left[1] < 1.8f && left[1] > 0 && gas[1] > 0);
+    CHECK_VALIDATION();
+}
+
 // Rock that bears its own weight is under stress all the time. A run that goes on without it would first give way.
 TEST("snapshot/a run of small worlds goes on under the stress it was recorded with") {
     ImpactParams crash = test::Sim::defaults(4096);

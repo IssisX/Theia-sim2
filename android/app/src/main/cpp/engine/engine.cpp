@@ -819,6 +819,7 @@ void Engine::applyStaging() {
     ImpactParams p = params_;
     if (!p.particleCount) p.particleCount = autoParticles_;
     p = sanitized(p);
+    p.particleCount = std::max(p.particleCount, fewestFor(p));
     const ImpactParams old = builder_.staging().params;
     const double targetSpin = builder_.staging().target.spin, impactorSpin = builder_.staging().impactor.spin;
     const uint64_t matter = builder_.placement();
@@ -1004,29 +1005,21 @@ void Engine::foresee(VkCommandBuffer cmd) {
         for (const BodyState& b : builder_.staging().bodies) add(b.id, b.pos, b.vel, b.mass, b.radius, b.type == BodyType::Hole, b.point);
     const double from = clumps_.empty() ? 0.0 : analyzedAt_;
     // Once a meeting has begun it counts until it is over, even when nobody can tell the two apart any more.
-    std::erase_if(contacts_, [&](const Contact& c) { return c.touch.at > liveTime_ || c.touch.end <= liveTime_; });
+    std::erase_if(contacts_, [&](const gpu::Touch& c) { return c.at > liveTime_ || c.end <= liveTime_; });
     for (const Meeting& m : touches(bodies, liveTime_ + kLookAhead - from, kTouchRoom)) {
         const Mover &a = bodies[size_t(m.a)], &b = bodies[size_t(m.b)];
         const double at = from + m.time, in = (m.distance - (2 - kTouchRoom) * (a.radius + b.radius)) / m.speed;
-        const auto density = [](const Mover& x) { return x.mass / (4.0 / 3.0 * kPi * x.radius * x.radius * x.radius); };
-        const Contact c{std::minmax({ids[size_t(m.a)], ids[size_t(m.b)]}), sim_->touchOf(at, at + in, m.speed, std::max(density(a), density(b)))};
-        const auto known = std::find_if(contacts_.begin(), contacts_.end(), [&](const Contact& x) { return x.who == c.who; });
+        // A planet beside stars has no particles of its own.
+        const auto density = [](const Mover& x) { return x.minor ? 0 : x.mass / (4.0 / 3.0 * kPi * x.radius * x.radius * x.radius); };
+        gpu::Touch c = sim_->touchOf(at, at + in, m.speed, std::max(density(a), density(b)));
+        const auto [one, other] = std::minmax(ids[size_t(m.a)], ids[size_t(m.b)]);
+        c.who = one | other << 8;
+        const auto known = std::find_if(contacts_.begin(), contacts_.end(), [&](const gpu::Touch& x) { return x.who == c.who; });
         if (known != contacts_.end()) *known = c;
         else contacts_.push_back(c);
     }
-    std::vector<gpu::Touch> all;
-    for (const Contact& c : contacts_) all.push_back(c.touch);
-    std::sort(all.begin(), all.end(), [](const gpu::Touch& a, const gpu::Touch& b) { return a.at < b.at; });
-    sim_->recordTouches(cmd, all);
-}
-
-// A planet that has fallen into a star is part of it, see SceneWatch::look(). It weighed less than one particle, so all that is
-// left to do is to take its heavy point away.
-void Engine::forgetPlanets(VkCommandBuffer cmd) {
-    const std::vector<const BodyState*> points = builder_.staging().points();
-    for (uint32_t k = 0; k < points.size() && !clumps_.empty(); ++k)
-        if (points[k]->point && live_.hole[k].mass > 0 && std::none_of(clumps_.begin(), clumps_.end(), [&](const Clump& c) { return c.id == points[k]->id; }))
-            sim_->recordGone(cmd, k);
+    std::sort(contacts_.begin(), contacts_.end(), [](const gpu::Touch& a, const gpu::Touch& b) { return a.at < b.at; });
+    sim_->recordTouches(cmd, contacts_);
 }
 
 void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
@@ -1095,10 +1088,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         for (const BodyState* b : bodies) placed_.push_back(b->pos);
     }
     work_ = Work::None;
-    if (mode_ == RunMode::Running && staged.params.scene()) {
-        foresee(cmd);
-        forgetPlanets(cmd);
-    }
+    if (mode_ == RunMode::Running && staged.params.scene()) foresee(cmd);
 
     stamp();
     const bool governed = options_.solverMs <= 0 && !background_;
@@ -1306,7 +1296,7 @@ void Engine::continueFrom(const Snapshot& at) {
 
     analyzer_.resume(materials_, sim_->config(), builder_.staging(), at);
     clumps_ = at.clumps;
-    contacts_.clear();
+    contacts_.assign(std::begin(at.state.touch), std::end(at.state.touch));
     outcome_ = at.outcome;
     analyzedAt_ = at.time;
     ++membershipVersion_;
@@ -1754,6 +1744,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const Palette& pal = palette();
     std::copy(pal.material.begin(), pal.material.end(), u.materialColor);
     std::copy(pal.others.begin(), pal.others.end(), u.materialColor + pal.material.size());
+    if (builder_.staging().solid().size() > 2)  // their cores have one color, as the legend says
+        for (size_t k = 1; k < FITS; k += 2) u.materialColor[k] = pal.material[1];
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
     if (scene_.mixed) u.gas.z = float(topSpeed());
     if (stars) lookIntoSpace(u);
@@ -1798,7 +1790,7 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
         const Vec4f color = gasColor(5800.0 * std::sqrt(was.mass * unit.mass() / units::kSunEarths));
         const double bright = is && is->kind == ClumpKind::Star ? std::min(std::cbrt(is->massLunar * units::kLunarMass / was.mass), 1.3) / std::max(is->radius / was.radius, 1.0) : 0.0;
         u.star[stars] = {at.x, at.y, at.z, float(was.radius)};
-        u.starLook[stars] = {1.0f, float(place % 2), place < rims_.size() ? rims_[place] : 0.9f, 0};
+        u.starLook[stars] = {1.0f, float(place), place < rims_.size() ? rims_[place] : 0.9f, 0};
         u.starColor[stars] = {color.x, color.y, color.z, float(bright)};
         u.starFrom[stars++] = {first + was.particles - outside, outside, 0, 0};
     }
@@ -2355,7 +2347,12 @@ void Engine::touchUp(float vx, float vy, bool tapped) {
 // The latest moment of a run at which all sums are complete. Within a cycle the black holes have swallowed more already than
 // the matter is short of in them.
 const gpu::SimState& Engine::lastBooks() const { return recorder_.empty() ? live_ : recorder_.back().state; }
-double Engine::energyDrift(const gpu::SimState& s) const { return (totalEnergy(s) - baseEnergy_) / energyScale_ * 100.0; }
+double Engine::energyDrift(const gpu::SimState& s) const {
+    double most = energyScale_;
+    for (const gpu::Hole& h : s.hole)
+        if (h.horizon > 0) most = std::max(most, double(h.met));  // two holes on each other have more than all matter around them
+    return (totalEnergy(s) - baseEnergy_) / most * 100.0;
+}
 double Engine::angularDrift(const gpu::SimState& s) const {
     return length(angularMomentum(s) - baseAngular_) / angularScale_ * 100.0;
 }

@@ -32,7 +32,8 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Quick to open:** what the GPU driver makes of the app's shaders stays in the app's code cache, so only the first
   start after an update waits for it. Damaged data, or data of another driver, is not used.
 - **Particles:** 10,000 to 250,000, all of equal mass. Position, velocity, mass, density, internal energy,
-  temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them.
+  temperature, material, phase and clump live in packed GPU buffers; Kotlin never touches them. A scene with a very light
+  body beside giants takes more of them than chosen, so that this one gets 48 at least.
 - **Cooling is 500 times faster than in nature** by default, so the disk condenses within hours of simulated time.
   The setup panel can set it to the real rate or turn it off.
 - **Smoothness:** the physics is cut into slices that fit between display frames and stays four steps ahead of the
@@ -62,10 +63,11 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Stars:** balls of hot gas that carry their own weight, from a tenth of a Sun to 60 Suns, on the same solver as the
   planets. Inside they are built as Eddington's models of stars are. What pushes back is the pressure of the gas and of the
   light caught in it: next to nothing in the Sun, but much of it in heavy stars and where streams of gas crash into each
-  other. Such a scene counts in masses and radii of the Sun, where a planet weighs less than one particle: beside stars it is
-  one heavy point that goes its way until a star or a hole has it, drawn as a point of light with a ring around it. Nothing
-  burns in there: stars do not age or explode, and none collapses into a black hole, however much gas comes together. Gas
-  cools only by spreading out, because within hours stars lose next to nothing by shining.
+  other. Such a scene counts in masses and radii of the Sun, where a planet is hardly more than a few particles: beside stars
+  it is one heavy point, drawn as a point of light with a ring around it. A hole takes it in whole. The gas of a star stops
+  it, gets its speed, its spin and the heat of the crash, and carries its mass along from then on. Nothing burns in there:
+  stars do not age or explode, and none collapses into a black hole, however much gas comes together. Gas cools only by
+  spreading out, because within hours stars lose next to nothing by shining.
 - **Black holes:** one heavy point each, up to 20 million Suns, that pulls on everything and is pulled itself. Close to it
   Newton's law is wrong: orbits turn about it, and there is no way back from too near. A small formula puts that right within
   a hundredth for matter that falls in from far away (Wegg 2012, arXiv:1202.5336, his potential C). Three horizons out, where
@@ -256,7 +258,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 208 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 216 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
