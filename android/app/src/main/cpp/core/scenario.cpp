@@ -327,7 +327,7 @@ const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
         b.pos -= center / mass;
         b.vel -= drift / mass;
         const bool hole = b.type == BodyType::Hole;
-        movers.push_back({b.pos, b.vel, b.mass, hole ? 0.0 : b.radius, hole ? b.radius : 0.0});
+        movers.push_back({b.pos, b.vel, b.mass, hole ? 0.0 : b.radius, hole ? b.radius : 0.0, b.point});
         spin += cross(b.pos, b.vel) * b.mass;
     }
     s.angularMomentum = length(spin);

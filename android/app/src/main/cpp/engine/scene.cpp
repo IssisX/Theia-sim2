@@ -334,7 +334,7 @@ void trails(DrawList& d, const ScenePaint& p) {
     std::vector<Point> path;
     int drawn = 0;
     for (const SceneBody& b : p.scene.bodies) {
-        if (b.kind == ClumpKind::Earth || (mixed && b.kind == ClumpKind::Clump)) continue;
+        if (b.kind == ClumpKind::Earth || (mixed && b.kind == ClumpKind::Clump && p.scene.unit.length <= 1)) continue;
         if (++drawn > 6 + 2 * mixed) break;
         path.clear();
         for (size_t i = begin; i <= end; ++i) {
@@ -641,20 +641,22 @@ SceneHole holeFrom(uint32_t id, const gpu::Hole& h) {
     return {id, {h.x, h.y, h.z}, {h.vx, h.vy, h.vz}, h.horizon, h.reach, double(h.mass) + h.swallowed, h.feeding, normalize(spin)};
 }
 
-// The black holes of a scene that are still there, each at its shown place.
+// The black holes of a scene that are still there, and the planets beside its stars, each at its shown place.
 template <class Place>
 void addHoles(Scene& s, const Staging& staging, const Place& place) {
     size_t k = 0;
-    for (const BodyState& b : staging.bodies)
-        if (b.type == BodyType::Hole)
-            if (const std::optional<SceneHole> h = place(b, k++)) s.holes.push_back(*h);
-    for (SceneBody& b : s.bodies)
-        for (const SceneHole& h : s.holes)
-            if (b.kind == ClumpKind::Hole && b.id == h.id) {
-                b.pos = h.pos;
-                b.vel = h.vel;
-                b.radius = kShadow * h.horizon;
+    for (const BodyState* b : staging.points()) {
+        const std::optional<SceneHole> h = place(*b, k++);
+        if (!h) continue;
+        const bool hole = b->type == BodyType::Hole;
+        if (hole) s.holes.push_back(*h);
+        for (SceneBody& x : s.bodies)
+            if ((x.kind == ClumpKind::Hole) == hole && x.id == h->id) {
+                x.pos = h->pos;
+                x.vel = h->vel;
+                if (hole) x.radius = kShadow * h->horizon;
             }
+    }
 }
 
 // Lets the bodies of a scene go on by themselves, and the middle of the matter with the one that is nearest to it: a star
@@ -694,14 +696,14 @@ Scene mixedFromStaging(const Staging& staging, double time) {
         x.distance = length(b.pos - main.pos);
         x.orbit = elementsFromState(b.pos - main.pos, b.vel - main.vel, main.mass + b.mass);
         s.bodies.push_back(x);
-        if (b.type == BodyType::Hole) continue;
+        if (!b.solid()) continue;
         s.middle += x.pos * float(b.mass);
         all += b.mass;
         if (!heaviest || b.mass > heaviest->mass) heaviest = &b;
     }
     s.middle = s.middle / float(all);
     for (const BodyState& b : staging.bodies)
-        if (b.type != BodyType::Hole) s.extent = std::max(s.extent, length(toFloat(b.pos) - s.middle) + float(b.radius));
+        if (b.solid()) s.extent = std::max(s.extent, length(toFloat(b.pos) - s.middle) + float(b.radius));
     std::stable_partition(s.bodies.begin(), s.bodies.end(), [](const SceneBody& b) { return b.id == 1; });
     s.planetMass = main.mass;
     s.planetRadius = float(main.radius);
@@ -786,6 +788,9 @@ Scene mixedFromRecording(const Staging& staging, const Recorder& recorder, doubl
     return s;
 }
 
+// In a scene of stars: a planet, or what a black hole has left of one. What is left of all stars has the first name.
+static bool planetary(const SceneBody& b) { return b.kind == ClumpKind::Planet || (b.kind == ClumpKind::Clump && b.id > 1); }
+
 // The names of the bodies and of the rings around Earth.
 static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Scene& s = p.scene;
@@ -796,9 +801,10 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
         float bx, by, bz;
         if (!d.camera().project(b.pos, bx, by, bz)) continue;
         const float dots = b.radius / d.camera().pixelSize(bz);
-        // Most black holes are too small to be seen from here. A little ring says where it is.
-        if (b.kind == ClumpKind::Hole && kShadow * dots < d.dp(3))
-            d.circle(b.pos, d.camera().right, d.camera().up, d.dp(4) * d.camera().pixelSize(bz), bodyColor(b.kind), {1.4f, 0.0f, 0.0f}, 24);
+        // Most black holes are too small to be seen from here, and so is a planet beside stars. A little ring says where it is.
+        const bool planet = s.mixed && s.unit.length > 1 && planetary(b);
+        if ((b.kind == ClumpKind::Hole && kShadow * dots < d.dp(3)) || (planet && dots < d.dp(3)))
+            d.circle(b.pos, d.camera().right, d.camera().up, d.dp(planet ? 6 : 4) * d.camera().pixelSize(bz), bodyColor(b.kind), {planet ? 1.0f : 1.4f, 0.0f, 0.0f}, 24);
     }
     // From the ground only what is above the horizon has a name to show.
     auto hidden = [&](const SceneBody& b) {
@@ -836,12 +842,30 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     }
 }
 
+// Beside stars a planet is far too small to be seen: a point of light, and a dark one on the disc of a star that it passes.
+static void planets(DrawList& d, const Scene& s) {
+    const Vec3f eye = d.camera().eye;
+    for (const SceneBody& b : s.bodies) {
+        float x, y, depth;
+        if (!planetary(b) || !d.camera().project(b.pos, x, y, depth)) continue;
+        const Vec3f way = normalize(b.pos - eye);
+        const bool passes = std::any_of(s.bodies.begin(), s.bodies.end(), [&](const SceneBody& c) {
+            const float along = dot(c.pos - eye, way);
+            return c.kind == ClumpKind::Star && along > length(b.pos - eye) && length(c.pos - eye - way * along) < c.radius;
+        });
+        const float size = d.camera().pixelSize(depth), earths = float(b.massLunar * units::kLunarMass * s.unit.mass());
+        const float dots = std::max(b.radius / size, d.dp(std::max(2.2f + 0.25f * std::log2(earths), 1.3f)));
+        d.circle(b.pos, d.camera().right, d.camera().up, 0.5f * dots * size, passes ? rgb(0x1A1008) : rgb(0xD6E6FF), {dots / d.dp(1), 0.0f, 1.0f}, 12);
+    }
+}
+
 void paintScene(DrawList& d, const ScenePaint& p) {
     const Scene& s = p.scene;
     if ((p.overlays & OVERLAY_TRAILS) && p.history) {
         trails(d, p);
         if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
     }
+    if (s.mixed && s.unit.length > 1) planets(d, s);
     Tags tags(d);
     float x, y, depth;
     for (const SceneBody& b : s.bodies)

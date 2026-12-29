@@ -31,10 +31,10 @@ private:
         uint32_t id = 0;
         ClumpKind kind = ClumpKind::Star;
         double mass = 0, radius = 0, most = 0;
-        int hole = -1;      // which one
+        int hole = -1;      // which of the heavy points: black holes, and planets beside stars
         uint32_t bits = 0;  // which of the particles, in their materials
         Vec3f at{};         // where its middle was last
-        bool gone = false;
+        bool gone = false, torn = false;
     };
     // How deep the matter of a body sits in its own pull, as if that were round. Kept by squares of the radius, in steps
     // that the bits of a float give for nothing: four to every doubling.
@@ -61,6 +61,7 @@ private:
     void renameEaten();
     bool alike(size_t a, size_t b) const;  // members that began with about the same mass
     const Member& member(uint32_t id) const;
+    void look(Member& planet, std::span<const gpu::Hole> holes) const;
 
     std::vector<Member> members_;
     std::vector<uint32_t> material_;

@@ -100,9 +100,9 @@ void describe(Values& v, gpu::SimState& s) {
     if (v.version >= 6) v(s.engines);
     else s.engines = ENGINE_USUAL;
     if (v.version < 8) return;
-    uint32_t holes = MAX_HOLES;
+    uint32_t holes = MAX_POINTS;
     v.each(s.living, s.holesAhead, holes);
-    v.ok &= holes <= MAX_HOLES;
+    v.ok &= holes <= MAX_POINTS;
     for (uint32_t k = 0; v.ok && k < holes; ++k) {
         gpu::Hole& h = s.hole[k];
         v.each(h.x, h.y, h.z, h.mass, h.vx, h.vy, h.vz, h.horizon, h.ax, h.ay, h.az, h.reach);

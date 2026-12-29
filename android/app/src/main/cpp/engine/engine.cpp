@@ -55,10 +55,10 @@ constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
 
 std::vector<gpu::Hole> holesOf(const Staging& staging) {
     std::vector<gpu::Hole> out;
-    for (const BodyState& b : staging.bodies) {
-        if (b.type != BodyType::Hole) continue;
-        gpu::Hole h{float(b.pos.x), float(b.pos.y), float(b.pos.z), float(b.mass), float(b.vel.x), float(b.vel.y), float(b.vel.z), float(b.radius)};
-        h.reach = float(b.reach);
+    for (const BodyState* b : staging.points()) {
+        gpu::Hole h{float(b->pos.x), float(b->pos.y), float(b->pos.z), float(b->mass), float(b->vel.x), float(b->vel.y), float(b->vel.z)};
+        h.horizon = b->type == BodyType::Hole ? float(b->radius) : 0.0f;
+        h.reach = float(b->reach);
         out.push_back(h);
     }
     return out;
@@ -119,7 +119,8 @@ double energyAtPlay(const Staging& s) {
 struct Measure { double spin, power; };
 Measure measureOf(const Staging& s) {
     const Meeting& first = s.forecast.first;
-    const bool mixed = s.params.scene(), meets = !mixed || first.a >= 0;
+    // A planet beside stars gives next to nothing to what it hits.
+    const bool mixed = s.params.scene(), meets = !mixed || (first.a >= 0 && !s.bodies[size_t(first.a)].point && !s.bodies[size_t(first.b)].point);
     const BodyState &a = mixed && meets ? s.bodies[size_t(first.a)] : s.target, &b = mixed && meets ? s.bodies[size_t(first.b)] : s.impactor;
     double mass, speed, way;
     if (meets && a.type != BodyType::Hole && b.type != BodyType::Hole) {
@@ -135,9 +136,11 @@ Measure measureOf(const Staging& s) {
     // Drift of a nearly head-on run is measured against what a grazing one would carry.
     // Spins against the orbit take away from the sum, not from what there is to get wrong.
     double spin = std::abs(s.target.angularMomentum) + std::abs(s.impactor.angularMomentum);
-    if (mixed)
-        for (const BodyState& x : s.bodies) spin += x.mass * length(cross(x.pos, x.vel));
-    else
+    if (mixed) {
+        double all = 0;
+        for (const BodyState& x : s.bodies) all += x.mass;
+        for (const BodyState& x : s.bodies) spin += x.mass * std::max(length(cross(x.pos, x.vel)), 0.1 * std::sqrt(2 * all * length(x.pos)));
+    } else
         spin += length(cross(b.pos - a.pos, b.vel - a.vel)) * mass;
     return {std::max(0.1 * mass * way * speed, spin), 0.1 * mass * speed * speed * speed / way};
 }
@@ -731,7 +734,7 @@ bool touching(const Scene& s) {
     for (size_t i = 0; i < s.bodies.size(); ++i)
         for (size_t k = i + 1; k < s.bodies.size(); ++k) {
             const SceneBody &a = s.bodies[i], &b = s.bodies[k];
-            const auto solid = [](const SceneBody& c) { return c.kind == ClumpKind::Planet || c.kind == ClumpKind::Star; };
+            const auto solid = [&](const SceneBody& c) { return c.kind == (s.unit.length > 1 ? ClumpKind::Star : ClumpKind::Planet); };
             if (solid(a) && solid(b) && length(a.pos - b.pos) < 1.3f * (a.radius + b.radius)) return true;
         }
     return false;
@@ -1853,16 +1856,19 @@ void Engine::frameScene(double k, double passed) {
         const auto away = [&](const SceneBody& b) { return length(b.pos - scene_.middle); };
         const auto near = std::min_element(scene_.bodies.begin(), scene_.bodies.end(), [&](const SceneBody& a, const SceneBody& b) { return away(a) < away(b); });
         fast = toDouble(near->vel);
-        for (const SceneHole& h : scene_.holes) {
-            const Vec3d to = toDouble(h.pos) - center;
-            const double d = length(to), own = 3.0 * kShadow * h.horizon, close = radius + std::max(kClose * least, 6.0 * h.horizon);
-            const double share = 1 - smoothstep(close, 2 * close, d);
-            if (share <= 0 || d + own <= radius) continue;
+        const auto take = [&](const Vec3f& pos, const Vec3f& vel, double own, double close) {
+            const Vec3d to = toDouble(pos) - center;
+            const double d = length(to), share = 1 - smoothstep(radius + close, 2 * (radius + close), d);
+            if (share <= 0 || d + own <= radius) return;
             const double both = std::max(own, 0.5 * (d + radius + own)), way = share * std::min((both - radius) / std::max(d, 1e-9), 1.0);
             center += to * way;
-            fast += (toDouble(h.vel) - fast) * way;
+            fast += (toDouble(vel) - fast) * way;
             radius = std::lerp(radius, both, share);
-        }
+        };
+        for (const SceneHole& h : scene_.holes) take(h.pos, h.vel, 3.0 * kShadow * h.horizon, std::max(kClose * least, 6.0 * h.horizon));
+        if (sim_->settings().stars)  // its planets are none of its matter, and circle it
+            for (const SceneBody& b : scene_.bodies)
+                if (b.kind == ClumpKind::Planet) take(b.pos, b.vel, least, kClose * least);
     }
     if (std::abs(passed) < kJump) {
         autoCenter_ += fast * passed;

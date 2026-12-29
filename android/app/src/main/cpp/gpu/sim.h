@@ -35,7 +35,7 @@ struct SimSettings {
     bool small = false;         // small worlds: in their own units, and solid rock holds its shape. No shock engine there
     bool measuredRock = false;  // rock and iron by shared/rock.h instead of eos.h
     bool stars = false;         // gas by shared/gas.h instead of either, in the units of stars. No shock engine there
-    std::vector<gpu::Hole> holes;  // black holes, MAX_HOLES at most. They act from launch on
+    std::vector<gpu::Hole> holes;  // black holes, and planets beside stars, MAX_POINTS at most. They act from launch on
     BodySpin target, impactor;  // from launch on. Settling gives the bodies the shape for it
 };
 
@@ -91,7 +91,7 @@ public:
     void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0, double contactSpeed = 0) {
         recordLaunch(cmd, std::array{target, impactor}, contactTime, contactSpeed);
     }
-    // Black holes as they are now set up, before launch.
+    // The same as they are now set up, before launch.
     void recordHoles(VkCommandBuffer cmd, const std::vector<gpu::Hole>& holes);
     // Shifts the bodies without touching their internal state, for dragging before launch. Drops what is left of a cycle,
     // whose passes would not agree on the positions: then an upload has to follow before the solver goes on.

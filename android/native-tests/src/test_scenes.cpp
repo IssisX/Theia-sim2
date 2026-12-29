@@ -344,6 +344,50 @@ TEST("scenes/a run goes on from a branch and out of a file as the one that never
     other.done();
 }
 
+TEST("scenes/a planet beside a star goes its way as a heavy point, until a black hole has it") {
+    // One around the Sun at twice its radius, in 7.9 hours, and one that falls right into a small black hole far out.
+    const double away = 2, turn = 2 * kPi * std::sqrt(away * away * away / kSun);
+    const std::vector<PlacedBody> bodies = {star(1), planet(1, {float(away), 0, 0}, {0, float(std::sqrt(kSun / away)), 0}),
+                                            planet(5, {-60, 3, 0}, {0, 0, 0}), hole(3, {-60, 0, 0})};
+    Unseen v(bodies);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    CHECK(v.begin().bodies.size() == 4);
+    const auto find = [&](const std::string& name) -> const Clump* {
+        const std::vector<Clump>& all = e.recorder().back().clumps;
+        const std::vector<uint32_t> ordinals = bodyOrdinals(all, e.staging());
+        for (size_t i = 0; i < all.size(); ++i)
+            if (bodyName(all[i].kind, ordinals[i]) == name) return &all[i];
+        return nullptr;
+    };
+    CHECK(find("EARTH") && find("PLANET") && find("STAR") && find("BLACK HOLE"));
+    const double weighed = double(e.liveState().hole[2].mass);
+    double off = 0;
+    for (double t = 0.05; t < 0.36; t += 0.05) {
+        CHECK(v.runTo(units::hours(t * turn)));
+        const Clump *earth = find("EARTH"), *sun = find("STAR");
+        CHECK(earth && sun);
+        if (!earth || !sun) return;
+        const double turned = 2 * kPi * e.recorder().endTime() / turn;
+        off = std::max(off, length(earth->pos - sun->pos - Vec3d{std::cos(turned), std::sin(turned), 0} * away) / away);
+    }
+    v.tell("after a third of a turn");
+    std::printf("    at most %.3f %% beside the way that Kepler told\n", 100 * off);
+    CHECK_LT(off, 0.01);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.5);
+
+    // The other one was torn first, then swallowed, and what it weighed is with the hole. Nothing of the star is.
+    CHECK(!find("PLANET") && !find("CLUMP-1") && e.published().bodies.size() == 3);
+    size_t torn = 0;
+    for (size_t i = 0; i < e.recorder().size(); ++i)
+        for (const Clump& c : e.recorder()[i].clumps) torn += c.kind == ClumpKind::Clump;
+    CHECK(torn > 0 && e.bookmarks().size() == 1 && e.bookmarks()[0].type == ImpactEvent::Type::Flyby);
+    const gpu::SimState s = e.liveState();
+    CHECK_NEAR((double(s.hole[2].mass) / weighed - 1) * 3 * units::kSunEarths, 5, 0.3);
+    CHECK(s.hole[1].mass == 0 && s.living == kParticles && v.telemetry().outcome.swallowedPercent == 0);
+    v.done();
+}
+
 TEST("scenes/what cannot be is put right before it is calculated") {
     const auto put = [](std::vector<PlacedBody> bodies) {
         ImpactParams p;
@@ -352,7 +396,7 @@ TEST("scenes/what cannot be is put right before it is calculated") {
     };
     const float nan = std::nanf("");
     CHECK(put({hole(1e5f)}).empty() && put({}).empty());  // there must be something that is made of matter
-    CHECK(put({star(1), planet(1), hole(10)}).size() == 2);  // next to stars a planet would weigh less than a particle
+    CHECK(put({star(1), planet(1), hole(10)}).size() == 3);
     CHECK(put({planet(1), hole(1e5f)})[1].mass == kHeaviestNearPlanets && put({star(1), hole(1e5f)})[1].mass == 1e5f);
     CHECK(put({star(500), star(1e-4f)})[0].mass == kHeaviestStar && put({star(500), star(1e-4f)})[1].mass == kLightestStar);
     CHECK(put(std::vector<PlacedBody>(20, star(1))).size() == kMostBodies);

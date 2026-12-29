@@ -143,6 +143,7 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     // How far apart each two were, and whether they were coming closer.
     std::vector<double> apart(n * n, 0.0);
     std::vector<bool> closing(n * n, false);
+    Meeting aside;
     const auto look = [&] {
         for (size_t i = 0; i < n; ++i)
             for (size_t k = 0; k < i; ++k) {
@@ -154,9 +155,11 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
                 closing[i * n + k] = t > 0 ? d < was : dot(a.pos - b.pos, a.vel - b.vel) < 0;
                 // Two black holes have nothing to tear.
                 const double torn = a.horizon > 0 ? b.tornAt(a) : hole ? a.tornAt(b) : 0.0;
-                if (out.first.a < 0 && (touch || (passed && was < kNearlyTorn * torn)))
-                    out.first = {int(k), int(i), touch, t, touch ? d : was, length(a.vel - b.vel), (a.pos + b.pos) * 0.5};
-                if (touch) return true;
+                const bool minor = a.minor || b.minor;
+                Meeting& m = minor ? aside : out.first;
+                if (m.a < 0 && (touch || (passed && was < kNearlyTorn * torn)))
+                    m = {int(k), int(i), touch, t, touch ? d : was, length(a.vel - b.vel), (a.pos + b.pos) * 0.5};
+                if (touch && !minor) return true;
             }
         return false;
     };
@@ -174,6 +177,7 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     }
     for (size_t i = 0; i < n; ++i) out.paths[i].push_back(toFloat(bodies[i].pos));
     out.duration = t;
+    if (out.first.a < 0) out.first = aside;
     return out;
 }
 

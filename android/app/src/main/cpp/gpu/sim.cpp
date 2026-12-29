@@ -169,7 +169,7 @@ void GpuSim::configure(const SimSettings& s) {
     const MaterialSet& set = materials(s.small);
     c.mat[kSilicate] = set.mat[kSilicate];
     c.mat[kIron] = set.mat[kIron];
-    c.holes = uint32_t(std::min<size_t>(s.holes.size(), MAX_HOLES));
+    c.holes = uint32_t(std::min<size_t>(s.holes.size(), MAX_POINTS));
     c.horizonPerMass = float(2.0 / (unit.light() * unit.light()));
     if (c.holes) {
         // Room for the speed at which matter goes over the edge of a hole.

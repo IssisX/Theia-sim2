@@ -270,6 +270,7 @@ std::vector<Mover> moversOf(const ImpactParams& p) {
         Mover m{toDouble(b.pos), toDouble(b.vel), massOf(b, unit)};
         if (b.type == BodyType::Hole) m.horizon = horizonOf(m.mass, unit);
         else m.radius = b.type == BodyType::Star ? starRadius(m.mass) : planetRadius(b.mass) / unit.length;
+        m.minor = p.stars() && b.type == BodyType::Planet;
         mass += m.mass;
         center += m.pos * m.mass;
         out.push_back(m);
