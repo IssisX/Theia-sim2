@@ -244,7 +244,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 164 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their gas, light and sky, engine | pass |
+| 167 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their gas, light and sky, engine | pass |
 | 137 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -304,6 +304,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 27 recorded frames identical |
+| Pass times of a Galaxy Z Fold 6 at 150,000 particles played back through the governor, the budget and the display clock, 8.4 to 26 ms a picture, with and without other apps on the GPU | the GPU is idle less than 2 % of the time and at most 0.8 % of the pictures miss their moment; before, 8 to 13 % idle. Not measured on the phone yet |
 | A stand-in for a phone's display and the way Android feeds it, 60 and 120 Hz, six settings, physics at full speed | 60 pictures per second, at most 2 % of them off the beat; before, 46 to 60 per second and 14 to 58 % off |
 | Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
 | Same run with and without a window, leaving twice, through the impact | all 27 recorded frames identical, 0 validation errors |
