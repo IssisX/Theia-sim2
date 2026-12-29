@@ -59,9 +59,10 @@ void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, float plain, inout vec3 lig
     float horizon = fr.hole[k].w, glow = fr.holeDisc[k].w, end = length(fr.holeDisc[k].xyz);
     vec3 o = (from - fr.hole[k].xyz) / horizon, axis = fr.holeDisc[k].xyz / end;
     float far = length(o);
+    if (glow <= 0.0 || end < DISC_IN || far <= 1.0) return;  // an eye inside of the horizon sees nothing of it
     vec3 out_ = o / far, side = ray - out_ * dot(ray, out_);
     float s = max(length(side), 1e-5);
-    if (glow <= 0.0 || end < DISC_IN || dot(ray, out_) > 0.0 && far > end || far * s > end + 4.0) return;
+    if (dot(ray, out_) > 0.0 && far > end || far * s > end + 4.0) return;
     side /= s;
     float up = dot(axis, out_), over = dot(axis, cross(out_, side)), turn = atan(-up, dot(axis, side)), u = 1.0 / far, gone = 0.0;
     if (turn <= 0.0) turn += PI;
