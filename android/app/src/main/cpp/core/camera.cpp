@@ -27,7 +27,7 @@ Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed) const {
         const float here = 1 / std::sqrt(along * along + q), there = 1 / std::sqrt(behind * behind + q), a = along * here, b = behind * there;
         const float both = a * b >= 0 ? (a + b) / q : (there * there - here * here) / (a - b);
         const float turn = hole.w * std::sqrt(q) / far * (there - here + behind * both);
-        if (swallowed && along > 0 && behind > 0 && passes < kShadow * hole.w) *swallowed = true;
+        if (swallowed && along > 0 && behind > 0 && passes < kShadow * hole.w * std::sqrt(1 - 1 / std::max(length(to) / hole.w, 1.0001f))) *swallowed = true;
         p = eye + (rel * (std::cos(turn) / far) + way * std::sin(turn)) * far;
     }
     return p;

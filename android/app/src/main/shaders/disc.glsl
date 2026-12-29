@@ -59,15 +59,16 @@ void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, float plain, inout vec3 lig
     float horizon = fr.hole[k].w, glow = fr.holeDisc[k].w, end = length(fr.holeDisc[k].xyz);
     vec3 o = (from - fr.hole[k].xyz) / horizon, axis = fr.holeDisc[k].xyz / end;
     float far = length(o);
+    if (glow <= 0.0 || end < DISC_IN || far <= 1.0) return;  // an eye inside of the horizon sees nothing of it
     vec3 out_ = o / far, side = ray - out_ * dot(ray, out_);
     float s = max(length(side), 1e-5);
-    if (glow <= 0.0 || end < DISC_IN || dot(ray, out_) > 0.0 && far > end || far * s > end + 4.0) return;
+    if (dot(ray, out_) > 0.0 && far > end || far * s > end + 4.0) return;
     side /= s;
     float up = dot(axis, out_), over = dot(axis, cross(out_, side)), turn = atan(-up, dot(axis, side)), u = 1.0 / far, gone = 0.0;
     if (turn <= 0.0) turn += PI;
     // `v`: how u changes when the ray turns a little toward the hole or away from it, `tilt`: how the place where its plane
     // meets the disc does when it turns sideways.
-    float du = -u * dot(ray, out_) / s, v = 0.0, dv = u / (s * s), tilt = up * over / (max(1.0 - over * over, 1e-3) * s);
+    float slow = sqrt(1.0 - min(u, 0.99)), du = -u * slow * dot(ray, out_) / s, v = 0.0, dv = u * slow / (s * s), tilt = up * over / (max(1.0 - over * over, 1e-3) * s);
     const int STEPS = 22;
     for (int pass = 0; pass < 2; ++pass) {
         float goal = turn + PI * float(pass), dt = (goal - gone) / float(STEPS);
@@ -93,16 +94,16 @@ void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, float plain, inout vec3 lig
     }
 }
 
-// Light around the shadow, `away` horizons from the middle of it: a thread as thin as a hair, of what has gone around the hole
-// at least once, and a haze of hot gas that is always there. So a hole is seen even before anything falls in. `off`: which way
-// that is, `wide`: how many horizons a dot of the picture takes in.
-vec3 threadAt(uint k, float away, float wide, vec3 off, vec3 ray) {
+// Light around the shadow, `rim` horizons outside of it: a thread as thin as a hair, of what has gone around the hole at least
+// once, and a haze of hot gas that is always there. So a hole is seen even before anything falls in. `off`: which way that is
+// from the hole, `wide`: how many horizons a dot of the picture takes in, `ahead`: 1 toward the hole and -1 straight away from it.
+vec3 threadAt(uint k, float rim, float ahead, float wide, vec3 off, vec3 ray) {
     const float THICK = 0.022;
-    if (away < 0.97 * SHADOW || away > 4.0 * SHADOW) return vec3(0.0);
-    float feeds = smoothstep(0.0, 0.25, fr.holeDisc[k].w), x = (away - 1.014 * SHADOW) / max(THICK, 0.8 * wide), round_ = dot(cross(normalize(fr.holeDisc[k].xyz), off), -ray);
-    float shift = 0.72 / (1.0 - 0.42 * round_), share = min(THICK / max(0.8 * wide, 1e-6), 1.0), near = SHADOW / away;
+    if (rim < -0.03 * SHADOW || rim > 3.0 * SHADOW) return vec3(0.0);
+    float feeds = smoothstep(0.0, 0.25, fr.holeDisc[k].w), x = (rim - 0.014 * SHADOW) / max(THICK, 0.8 * wide), round_ = dot(cross(normalize(fr.holeDisc[k].xyz), off), -ray);
+    float shift = 0.72 / (1.0 - 0.42 * round_), share = min(THICK / max(0.8 * wide, 1e-6), 1.0), near = SHADOW / (SHADOW + rim);
     vec3 hair = discGlow(heatOf(3.6, fr.holeDisc[k].w) * shift * 1.1) * (feeds * 2.2) + vec3(1.0, 0.60, 0.30) * ((1.0 - feeds) * 1.1);
-    float haze = (1.0 - 0.7 * feeds) * near * near * near * (1.0 - smoothstep(2.0 * SHADOW, 4.0 * SHADOW, away)) * smoothstep(-1.0, 1.0, x);
+    float haze = (1.0 - 0.7 * feeds) * near * near * near * (1.0 - smoothstep(SHADOW, 3.0 * SHADOW, rim)) * smoothstep(-1.0, 1.0, x) * (0.5 + 0.5 * ahead);
     float clouds = 0.6 + 0.8 * textureLod(grainTex, vec3(0.16 * off.xy + 0.013 * fr.space.y, 0.16 * off.z + 0.05 * near), 0.0).b;
     return shift * shift * (hair * (share * exp(-x * x)) + vec3(1.0, 0.46, 0.17) * (0.17 * haze * clouds));
 }

@@ -23,6 +23,9 @@ struct Motion {
     // How fast, over the speed of a circle at its distance: away from the host, then counterclockwise around it as seen
     // from above, then up.
     Vec3d share;
+    Vec3d alone;        // the same as seen from the host itself, not from the middle of all that goes by it already
+    double circle = 0;  // the speed of that circle
+    int order = 0;      // the later, the more goes by the host already
 };
 
 // Those that hold together best go by each other first, then as one by the rest: a moon by its planet, both by the star.
@@ -38,9 +41,6 @@ struct Course {
     Vec3d real(const Vec3d& share) const { return out * share.x + along * share.y + up * share.z; }
 };
 Course courseOf(const std::vector<Mover>& bodies, size_t body);
-
-// Gives them the speeds with which each does what it did, wherever they are now, and rest as a whole.
-void follow(std::vector<Mover>& bodies, const std::vector<Motion>& motions);
 
 // --- Edits of a scene, which leave the center of mass of its bodies at the origin and at rest ---------------------
 // Those that move anything return how far everything else went with that, as the origin did not stay where it was.

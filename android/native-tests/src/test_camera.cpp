@@ -1612,6 +1612,50 @@ TEST("camera/the name of a star in front of a glowing disc keeps its line off th
     CHECK(crossing == 0);
 }
 
+// A star that a black hole tears swells to several times its size, and the camera stays as close as it was.
+TEST("camera/the name of a followed star that has swollen beyond the picture still leads to the star") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    Scene scene;
+    scene.mixed = true;
+    scene.unit = {units::kStarLength};
+    SceneBody star;
+    star.id = 2;
+    star.kind = ClumpKind::Star;
+    star.massLunar = 0.54 * units::kSunMass / units::kLunarMass;
+    scene.bodies = {star, star};
+    scene.bodies[0].id = 1;
+    scene.bodies[0].pos = {0, 900, 0};  // far behind the eye
+    int pictures = 0, away = 0, brackets = 0;
+    for (const Panels& p : {kLayouts[0], kLayouts[1], kLayouts[10]}) {
+        Camera camera = cameraFor(p, 1.0);
+        camera.jumpTo({{}, camera.framingDistance(3.2, 1.0), 1.1, 0.45});
+        const CameraMatrices m = camera.matrices();
+        std::array<uint8_t, 64> memory{};
+        for (float radius = 1; radius < 9; radius *= 1.05f) {
+            scene.bodies[1].radius = radius;
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), m, 2.625f);
+            ScenePaint paint{scene};
+            paint.overlays = OVERLAY_LABELS;
+            paint.labelMemory = &memory;
+            paint.trackId = 2;
+            paintScene(d, paint);
+            ++pictures;
+            CHECK(d.glyphCount() > 5);
+            bool leads = false;  // from where the star is seen to its name: the line begins at the star, in the free part of the picture
+            for (uint32_t i = 0; i < d.lineCount(); ++i) {
+                const auto& from = lines[i].a;
+                leads |= lines[i].extra.x == 1 && from.x > m.freeL && from.x < m.freeR && from.y > m.freeT && from.y < m.freeB;
+            }
+            away += !leads;
+            brackets += d.lineCount() >= 10;
+        }
+    }
+    std::printf("    in %d of %d pictures its name leads elsewhere\n", away, pictures);
+    CHECK(away == 0 && brackets > 30);
+}
+
 // While two suns merge, their names have to make room for each other several times a second.
 TEST("camera/in a scene a name glides to another place, and is there a quarter of a second later") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);

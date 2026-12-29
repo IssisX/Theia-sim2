@@ -11,17 +11,17 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_subdirectory(../app/src/main/cpp engine)
 enable_testing()
 
-# Test-only shaders: one moves data in and out of GPU-only storage buffers, one asks the rain's functions directly.
+# Test-only shaders: one moves data in and out of GPU-only storage buffers, the others ask functions of the app's shaders directly.
 find_program(GLSLC glslc REQUIRED)
 set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main")
 set(TEST_SPIRV)
-foreach(s copy rain)
+foreach(s copy rain lens)
     set(inc "${CMAKE_CURRENT_BINARY_DIR}/test_${s}.comp.inc")
     add_custom_command(OUTPUT "${inc}"
         COMMAND ${GLSLC} --target-env=vulkan1.3 -O -Werror -mfmt=num "-I${APP}/shaders" "-I${APP}/cpp/shared" -o "${inc}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_${s}.comp"
         DEPENDS shaders/test_${s}.comp "${APP}/shaders/particle.glsl" "${APP}/shaders/render_common.glsl"
-                "${APP}/shaders/front.glsl" "${APP}/shaders/rain.glsl" "${APP}/cpp/shared/render_types.h" VERBATIM)
+                "${APP}/shaders/front.glsl" "${APP}/shaders/rain.glsl" "${APP}/shaders/lens.glsl" "${APP}/cpp/shared/render_types.h" VERBATIM)
     list(APPEND TEST_SPIRV "${inc}")
 endforeach()
 
@@ -35,12 +35,19 @@ target_include_directories(theia_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}"
 target_compile_options(theia_tests PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_libraries(theia_tests PRIVATE theia_engine)
 foreach(g ${GROUPS})
-    if(NOT g STREQUAL engine)
-        add_test(NAME ${g} COMMAND theia_tests ${g}/)
-        set_tests_properties(${g} PROPERTIES TIMEOUT 600)
+    set(shares 1)
+    if(g STREQUAL engine)  # as many cases as all the others together
+        set(shares 6)
+    elseif(g STREQUAL space)
+        set(shares 2)
     endif()
-endforeach()
-foreach(share RANGE 5)  # as many cases as all the others together
-    add_test(NAME engine-${share} COMMAND theia_tests engine/ ${share} 6)
-    set_tests_properties(engine-${share} PROPERTIES TIMEOUT 600)
+    math(EXPR last "${shares} - 1")
+    foreach(share RANGE ${last})
+        set(name ${g})
+        if(shares GREATER 1)
+            set(name ${g}-${share})
+        endif()
+        add_test(NAME ${name} COMMAND theia_tests ${g}/ ${share} ${shares})
+        set_tests_properties(${name} PROPERTIES TIMEOUT 600)
+    endforeach()
 endforeach()

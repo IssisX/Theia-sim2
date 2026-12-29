@@ -170,6 +170,41 @@ TEST("motion/what gets heavier finds others still out of its reach, and may beco
     CHECK_LT(length(normalize(after) - normalize(before)), 1e-4);
 }
 
+TEST("motion/a black hole that comes along, gets heavier or is dragged nearer leaves two stars that are about to crash to each other") {
+    const std::vector<PlacedBody> crash = {{kStar, 1, 0.3f, {-3, 0, 0}, {1.7f, 0.1f, 0}}, {kStar, 1, 0.3f, {3, 0, 0}, {-1.7f, -0.1f, 0}}};
+    ImpactParams p = sceneOf(crash);
+    const auto between = [&] { return toDouble(p.bodies[1].vel) - toDouble(p.bodies[0].vel); };
+    const Vec3d was = between();
+    const auto look = [&](const char* what, double most) {
+        const double hit = length(cross(toDouble(p.bodies[1].pos) - toDouble(p.bodies[0].pos), normalize(between())));
+        std::printf("    %s: %.2f times as fast, %.2f Sun radii off center\n", what, length(between()) / length(was), hit);
+        CHECK(length(between()) > 0.2 * length(was) && length(between()) < most * length(was));
+        CHECK_LT(hit, 1.0);
+    };
+    CHECK(addBody(p, kHole));
+    look("a hole of 100,000 Suns comes along", 1.001);
+    CHECK_LT(length(between() - was), 1e-4 * length(was));
+    // Both fall by it as one.
+    const Vec3d way = (toDouble(p.bodies[0].pos) + toDouble(p.bodies[1].pos)) * 0.5 - toDouble(p.bodies[2].pos);
+    const Vec3d fast = (toDouble(p.bodies[0].vel) + toDouble(p.bodies[1].vel)) * 0.5 - toDouble(p.bodies[2].vel);
+    CHECK_NEAR(length(fast) / std::sqrt(2 * moversOf(p)[2].mass / length(way)), 1.0, 0.02);
+    CHECK(dot(fast, way) < 0);
+
+    for (const float mass : {3e4f, 3e3f, 10.0f}) weighBody(p, 2, mass);
+    look("it gets as light as 10 Suns", 1.001);
+    std::vector<Motion> m = motionsOf(p);
+    putBody(p, 2, toDouble(p.bodies[0].pos) + Vec3d{0, 12, 0}, m);
+    look("it is dragged beside them", 1.001);
+    weighBody(p, 2, 1e6f);
+    look("it gets as heavy as a million Suns at once", 1.5);
+
+    // A star on its way around one hole keeps to that one when a second one like it comes along.
+    p = sceneOf({{kHole, 1e5f}, {kStar, 1, 0.3f, {92, 0, 0}, {-1.4f, 7.6f, 0}}});
+    const Vec3d around = between();
+    CHECK(addBody(p, kHole));
+    CHECK_LT(length(between() - around), 1e-4 * length(around));
+}
+
 TEST("motion/scenes grow and shrink without two bodies in one place") {
     Prng random(7);
     int most = 0;
