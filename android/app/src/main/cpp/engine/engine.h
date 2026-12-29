@@ -242,7 +242,7 @@ private:
     void beginRun();
     void markPlanets(double targetTurned, double impactorTurned, uint64_t placement);
     void lookAtPlanets(gpu::FrameUniforms& u) const;
-    void lookIntoSpace(gpu::FrameUniforms& u) const;
+    void lookIntoSpace(gpu::FrameUniforms& u, const CameraMatrices& view) const;
     double topSpeed() const;
     double looseness() const;
     void continueFrom(const Snapshot& at);

@@ -52,3 +52,27 @@ vec3 seenAt(vec3 p, out mat2 drawn, out vec2 shade, out float shadeOf) {
     }
     return p;
 }
+
+// The way to where light set out that is seen to come from `look`, `far` from the eye: seenAt() the other way around.
+vec3 wayTo(vec3 look, float far) {
+    for (uint k = MAX_HOLES; k-- > 0u;) {
+        if (fr.hole[k].w <= 0.0) continue;
+        vec3 to = fr.hole[k].xyz - fr.camPos.xyz;
+        float along = dot(to, look);
+        vec3 miss = look * along - to;
+        float p = max(length(miss), 1e-5 * far), turn = shiftOf(p, along, far - along, fr.hole[k].w);
+        look = look * cos(turn) - miss * (sin(turn) / p);
+    }
+    return look;
+}
+
+// How light that is seen to come from `look` passes planet k beside stars: from its middle to where it is nearest, in radii of
+// the planet. A black hole nearby draws planets out: all this is in a space where it is still round, and so is `way`.
+vec3 rounded(uint k, vec3 v) { return v + fr.globeLong[k].xyz * (dot(fr.globeLong[k].xyz, v) * (1.0 / fr.globeLong[k].w - 1.0)); }
+vec3 drawnOut(uint k, vec3 v) { return v + fr.globeLong[k].xyz * (dot(fr.globeLong[k].xyz, v) * (fr.globeLong[k].w - 1.0)); }
+vec3 pastGlobe(uint k, vec3 look, out vec3 way) {
+    vec3 to = fr.globe[k].xyz - fr.camPos.xyz;
+    way = normalize(rounded(k, wayTo(look, length(to))));
+    to = rounded(k, to);
+    return (way * dot(to, way) - to) / fr.globe[k].w;
+}

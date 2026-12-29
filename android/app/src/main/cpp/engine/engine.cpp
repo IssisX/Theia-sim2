@@ -1574,11 +1574,17 @@ void Engine::updateCamera(double dt) {
     camera_.setHoles(holes);
     if (scene_.hasEarth()) {
         camera_.setMost(scene_.mixed ? kMostDistance : Camera::kMaxDistance);
+        double least = Camera::kMinDistance;  // a planet beside stars is worth a closer look
+        for (const SceneBody& b : scene_.bodies)
+            if (scene_.unit.length > 1 && b.planetary() && length(camera_.goal().target - toDouble(b.pos)) < 0.3 * least) least = 2.0 * double(b.radius);
+        camera_.setLeast(least);
         const std::optional<CameraSnap> asked = std::exchange(firstSnap_, std::nullopt);
         if (asked && asked != CameraSnap::Manual) snap(*asked);
         updateGround();
         const double t = shownTime(), passed = t - std::exchange(followTime_, t);
         const SceneBody& earth = scene_.earth();
+        // So near to a planet that is gone there is nothing to see.
+        if (snap_ == CameraSnap::Track && !scene_.find(followId_) && camera_.pose().distance < Camera::kMinDistance) snap(CameraSnap::Auto);
         if (autoFrame_ && !grabbing_) {
             const double k = cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0;
             if (scene_.mixed) frameScene(k, passed);
@@ -1595,10 +1601,11 @@ void Engine::updateCamera(double dt) {
                 camera_.carry(toDouble(place - stagedPos_));
                 stagedPos_ = place;
             } else {
-                // The middle of a body jumps as soon as another one touches it or tears off, while the matter does not.
+                // The middle of a body jumps as soon as another one touches it or tears off, while the matter does not. That
+                // of a planet beside stars does not, and one may be so near that it has to be met.
                 const Vec3f was = followPos_;
                 followPos_ += b->vel * float(std::abs(passed) < (scene_.mixed ? kJump : 0.25) ? passed : 0.0);
-                followPos_ += (b->pos - followPos_) * float(ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt));
+                followPos_ += (b->pos - followPos_) * (scene_.unit.length > 1 && b->planetary() ? 1.0f : float(ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt)));
                 camera_.carry(toDouble(followPos_ - was));
             }
             if (newScene_ && snap_ == CameraSnap::Manual && !planetInSight()) {  // else the start would be a black screen
@@ -1759,7 +1766,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         for (size_t k = 1; k < FITS; k += 2) u.materialColor[k] = pal.material[1];
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
     if (scene_.mixed) u.gas.z = float(topSpeed());
-    if (stars) lookIntoSpace(u);
+    if (stars) lookIntoSpace(u, m);
     *renderer_->inputs(index).uniforms = u;
 }
 
@@ -1780,7 +1787,7 @@ double Engine::looseness() const {
 }
 
 // A scene with stars: how its gas lets light through, its black holes and the sky.
-void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
+void Engine::lookIntoSpace(gpu::FrameUniforms& u, const CameraMatrices& view) const {
     const Staging& s = builder_.staging();
     const units::Unit unit = scene_.unit;
     const double meter = 1.0 / (unit.length * units::kEarthRadiusM), m = sim_->config().particleMass, loose = looseness();
@@ -1801,7 +1808,8 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
         const Vec4f color = gasColor(11000.0 * std::sqrt(was.mass * unit.mass() / units::kSunEarths));
         const double bright = is && is->kind == ClumpKind::Star ? std::min(std::cbrt(is->massLunar * units::kLunarMass / was.mass), 1.3) / std::max(is->radius / was.radius, 1.0) : 0.0;
         u.star[stars] = {at.x, at.y, at.z, float(was.radius)};
-        u.starLook[stars] = {1.0f, float(place), place < rims_.size() ? rims_[place] : 0.9f, 0};
+        u.starLook[stars] = {1.0f, float(place), place < rims_.size() ? rims_[place] : 0.9f,
+                             float(std::pow(was.mass * unit.mass() / units::kSunEarths, 3.5) * std::min(bright, 1.0))};
         u.starColor[stars] = {color.x, color.y, color.z, float(bright)};
         u.starFrom[stars++] = {first + was.particles - outside, outside, 0, 0};
     }
@@ -1811,7 +1819,32 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     const bool goes = mode_ == RunMode::Running || playing_;
     u.space = {u.mode.x == VIEW_THERMAL ? 1.0f : 0.35f, float(age), float(stars), goes ? float(smoothstep(2.0, 10.0, hurry_)) : 0.0f};
     // The light meets them one after the other.
-    const Vec3f ahead{u.camForward.x, u.camForward.y, u.camForward.z};
+    const Vec3f ahead = view.forward;
+    std::vector<const SceneBody*> planets;
+    for (const SceneBody& b : scene_.bodies) if (b.planetary() && planets.size() < MAX_POINTS) planets.push_back(&b);
+    std::sort(planets.begin(), planets.end(), [&](const SceneBody* a, const SceneBody* b) { return dot(a->pos - b->pos, ahead) < 0; });
+    u.gas.w = float(planets.size());
+    for (size_t k = 0; k < planets.size(); ++k) {
+        const SceneBody& b = *planets[k];
+        const double earths = b.massLunar * units::kLunarMass * unit.mass();
+        // A black hole nearby draws it out, kneads it until it melts and tears it in the end: where `pull` is 1. What is left
+        // of it spreads along the way it goes.
+        const bool torn = b.kind == ClumpKind::Clump;
+        float pull = 0;
+        Vec3f along = view.up;
+        for (const SceneHole& h : scene_.holes) {
+            const Vec3f to = h.pos - b.pos;
+            const float one = b.radius * float(std::cbrt(h.mass / (b.massLunar * units::kLunarMass))) / std::max(length(to), 1e-6f);
+            if (one <= pull) continue;
+            pull = one;
+            along = normalize(torn ? b.vel - h.vel : to);
+        }
+        const float longer = 1 + 0.9f * smoothstep(0.35f, 1.0f, torn ? 1.0f : pull) + (torn ? 1.6f * smoothstep(1.0f, 2.2f, pull) : 0.0f);
+        const float drawn = drawnRadius(view, scene_, b, pxPerDp_);
+        u.globe[k] = {b.pos.x, b.pos.y, b.pos.z, drawn / std::cbrt(longer)};
+        u.globeLook[k] = {b.radius / drawn, float(earths), float(b.id), torn ? 2.0f : smoothstep(0.35f, 0.8f, pull) + smoothstep(0.8f, 1.0f, pull)};
+        u.globeLong[k] = {along.x, along.y, along.z, longer};
+    }
     std::vector<SceneHole> holes = scene_.holes;
     std::sort(holes.begin(), holes.end(), [&](const SceneHole& a, const SceneHole& b) { return dot(a.pos - b.pos, ahead) < 0; });
     for (size_t k = 0; k < std::min(holes.size(), size_t(MAX_HOLES)); ++k) {
@@ -2201,7 +2234,17 @@ void Engine::track(uint32_t id) {
     camera_.leaveGround();
     CameraPose p = camera_.goal();
     p.target = toDouble(b->pos);
-    p.distance = camera_.framingDistance(std::max(3.2 * double(b->radius), 0.8));
+    const bool alone = scene_.unit.length > 1 && b->planetary();
+    p.distance = camera_.framingDistance(std::max(3.2 * double(b->radius), alone ? 0.0 : 0.8));
+    // It comes to a planet beside a star where most of the day is seen, and some of the night.
+    double most = 0, noon = 0;
+    for (const SceneBody& o : scene_.bodies) {
+        const Vec3f to = o.pos - b->pos;
+        const double light = alone && o.kind == ClumpKind::Star ? std::pow(o.massLunar, 3.5) / double(dot(to, to)) : 0.0;
+        if (light > most) most = light, noon = std::atan2(double(to.y), double(to.x));
+    }
+    const double from = std::remainder(p.yaw - noon, 2 * kPi);
+    if (most > 0) p.yaw = noon + std::copysign(std::clamp(std::abs(from), 0.8, 1.2), from);
     camera_.moveTo(p);
 }
 

@@ -688,6 +688,52 @@ TEST("camera/a way ahead begins where it leaves the body, and who stays in place
     CHECK(stars.first > 40 && stars.second > 1.05f && stars.second < 1.6f);
 }
 
+// Also when one looks nearly along it: then much of it lies within the little ring around the planet.
+TEST("camera/a way ahead begins outside of the ring around a planet, from wherever one looks at it") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr float kPx = 3.1f;
+    ImpactParams params;
+    params.particleCount = 4000;
+    params.bodies = {{BodyType::Star, 1}, {BodyType::Planet, 1, 0.3f, {6, 0, 0}, {0, 0.41f, 0}}};
+    ScenarioBuilder builder;
+    const Staging& staging = builder.stage(params);
+    const Scene scene = mixedFromStaging(staging, 0);
+    ScenePaint paint{scene};
+    paint.staging = &staging;
+    const Vec3f planet = scene.bodies[1].pos;
+    const float radius = scene.bodies[1].radius;
+    // From far away its ring is 6 dp wide. From close by the way ahead passes the eye, or even begins behind it.
+    for (const bool close : {false, true}) {
+        float nearest = 1e9f, least = 1e9f;
+        for (int k = 0; k < 36; ++k) {
+            Camera camera = cameraFor(kLayouts[10], 1.0);
+            camera.setMost(1e5);
+            camera.setLeast(close ? 2 * radius : 0.6);
+            camera.jumpTo({close ? toDouble(planet) : Vec3d{}, close ? 6.0 * radius : camera.framingDistance(9, 1.0), k * kPi / 18, 0.1});
+            const CameraMatrices m = camera.matrices();
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), m, kPx);
+            paintScene(d, paint);
+            float x, y, x0, y0, depth;
+            if (!m.project(planet, x, y, depth)) continue;
+            const float wide = std::max(radius / m.pixelSize(depth) / kPx, 5.0f);
+            for (uint32_t i = 0; i < d.lineCount(); ++i) {
+                if (lines[i].extra.x != 0) continue;
+                const Vec3f a{lines[i].a.x, lines[i].a.y, lines[i].a.z}, b{lines[i].b.x, lines[i].b.y, lines[i].b.z};
+                for (int j = 0; j <= 100; ++j) {
+                    const Vec3f at = a + (b - a) * (float(j) / 100);
+                    if (!m.project(at, x0, y0, depth) || (close && length(at - planet) > 1)) continue;  // far behind the planet
+                    nearest = std::min(nearest, std::hypot(x0 - x, y0 - y) / kPx - wide);
+                }
+            }
+            least = std::min(least, wide);
+        }
+        std::printf("    a planet %.1f dp wide: no line nearer to it than %.1f dp\n", 2 * least, nearest);
+        CHECK(nearest > 3);
+    }
+}
+
 // Two holes with discs around each other, and a star that comes by: the bright discs are no place for a name.
 TEST("camera/the names of black holes keep off their glowing discs") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);

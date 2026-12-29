@@ -184,14 +184,19 @@ struct FrameUniforms {
     VEC4 hole[MAX_HOLES];         // of a scene with stars: place, horizon (0 = there is none)
     VEC4 holeDisc[MAX_HOLES];     // axis that matter goes around it by, as long as that reaches out in horizons, how it glows, 0 to 1
     VEC4 gas;                     // x: how opaque it is to its own light, per density and length, y: how opaque it is drawn,
-                                  // per mass and area, z: speed at the end of the ramp in any scene, 0 = the usual, w: -
+                                  // per mass and area, z: speed at the end of the ramp in any scene, 0 = the usual,
+                                  // w: how many planets there are beside its stars
     VEC4 space;                   // x: how bright the sky is (0 = black), y: shown time, for what boils and goes around,
                                   // z: how many stars there are, w: 1 where that goes too fast to be seen
     VEC4 star[MAX_STARS];         // place of what is left of it, and radius when it was whole
     VEC4 starLook[MAX_STARS];     // x: how whole it can be, 0 to 1, y: which one it is, see ownWay(), z: where its
-                                  // disc ends, in radii, w: -
+                                  // disc ends, in radii, w: how much light it gives, in Suns
     VEC4 starColor[MAX_STARS];    // of its light, w: how bright a point it is from afar
     UVEC4 starFrom[MAX_STARS];    // the particles that say how its outside lies: the first one and how many
+    VEC4 globe[MAX_POINTS];       // planets beside stars, the nearest to the eye first: place, radius that they are drawn with
+    VEC4 globeLook[MAX_POINTS];   // x: what share of that they have, y: Earth masses, z: which one it is, w: what a black hole
+                                  // does to it, 0 = nothing .. 1 = it has melted .. 2 = it is torn
+    VEC4 globeLong[MAX_POINTS];   // the way in which that draws it out, w: how many times longer than wide it is
     VEC4 spot[STAR_SPOTS];        // on each star, see markStars() in gpu/space.h
     VEC4 arc[STAR_ARCS];
     VEC4 arcWay[STAR_ARCS];

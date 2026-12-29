@@ -14,6 +14,7 @@ layout(set = 1, binding = 5) uniform samplerCube skyTex;   // see space_sky.comp
 layout(set = 1, binding = 6) uniform sampler3D grainTex;   // see space_grain.comp
 #include "star.glsl"
 #include "disc.glsl"
+#include "globe.glsl"
 
 // How gas looks that came from `home`, by how opaque it is. `size`: how far apart two dots of the picture are there, how even
 // that is, and how far apart its top and bottom would be. `star`: what a star that is whole is like there.
@@ -58,9 +59,22 @@ vec3 lightAt(vec2 uv, bool sky) {
     // `way` would have come by.
     vec3 eye = fr.camPos.xyz, look = viewRay(uv * 2.0 - 1.0), from = eye, way = look, color = vec3(0.0);
     float left = 1.0, passed = -1e9;
+    uint planet = 0u;
     for (uint k = 0u; k <= MAX_HOLES; ++k) {
         float horizon = k < MAX_HOLES ? fr.hole[k].w : 0.0, next = horizon > 0.0 ? dot(fr.hole[k].xyz - eye, fr.camForward.xyz) : 1e9;
-        // What is in front of that hole.
+        // What is in front of that hole. Planets, the nearest first:
+        vec4 ball = vec4(0.0);
+        float ballFar = 1e9;
+        for (; planet < uint(fr.gas.w); ++planet) {
+            vec3 toward, miss = pastGlobe(planet, look, toward);
+            float far = dot(fr.globe[planet].xyz - eye, fr.camForward.xyz), size = max(max(length(dFdx(miss)), length(dFdy(miss))), 1e-5);
+            if (far > next) break;
+            if (far <= 0.0 || length(miss) > 1.25 + max(fr.globeLook[planet].w - 1.0, 0.0) * 2.0 + size) continue;
+            vec4 one = globeAt(planet, miss, toward, size);
+            if (one.a > 0.0) ballFar = min(ballFar, far);
+            ball += (1.0 - ball.a) * one;
+        }
+        // Stars and their gas.
         Air star = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
         vec3 around = vec3(0.0), over = vec3(0.0), sums = vec3(0.0);
         float most = 0.0, all_ = 0.0;
@@ -69,6 +83,7 @@ vec3 lightAt(vec2 uv, bool sky) {
             if (far <= passed || far > next) continue;
             Air air = airAt(j, look, dots);
             float seen = z < 0.995 * far - 1.3 * fr.star[j].w ? 1.0 - g.a : 1.0;  // how far away gas is is known to a few in a thousand
+            if (far > ballFar) seen *= 1.0 - ball.a;
             around += seen * air.around;
             over += seen * air.over;
             if (air.calm <= 0.0) continue;
@@ -97,12 +112,10 @@ vec3 lightAt(vec2 uv, bool sky) {
         float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
         vec3 size = vec3(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)), 0.0);
         size.z = size.x / row;
-        if (z > passed && z <= next) {
-            vec4 gas = gasAt(g, was, size, star);
-            color += left * gas.rgb;
-            left *= 1.0 - gas.a;
-        }
-        color += left * around;
+        vec4 gas = z > passed && z <= next ? gasAt(g, was, size, star) : vec4(0.0);
+        color += left * (ballFar < z ? ball.rgb + (1.0 - ball.a) * gas.rgb : gas.rgb + (1.0 - gas.a) * ball.rgb);
+        color += left * (1.0 - gas.a) * around;
+        left *= (1.0 - gas.a) * (1.0 - ball.a);
         if (horizon <= 0.0) break;
 
         vec3 to = fr.hole[k].xyz - from;
