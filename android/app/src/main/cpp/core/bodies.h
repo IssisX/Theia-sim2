@@ -50,6 +50,7 @@ private:
     };
     struct Live {
         size_t member = 0;
+        Vec3f was;  // where the middle of its matter lay when it was looked at before
         Vec3f pos, vel;
         uint32_t count = 0;
         Well well;
@@ -61,7 +62,7 @@ private:
     void renameEaten();
     bool alike(size_t a, size_t b) const;  // members that began with about the same mass
     const Member& member(uint32_t id) const;
-    void look(Member& planet, std::span<const gpu::Hole> holes) const;
+    void look(Member& planet, const Vec3f& was, std::span<const gpu::Hole> holes) const;
 
     std::vector<Member> members_;
     std::vector<uint32_t> material_;

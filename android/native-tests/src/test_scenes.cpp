@@ -428,6 +428,114 @@ TEST("scenes/a planet beside a star goes its way as a heavy point, until a black
     v.done();
 }
 
+TEST("scenes/a planet that falls into a star is gone for good, also for the solver, and comes back when time runs back") {
+    const std::vector<PlacedBody> bodies = {star(1), planet(8, {5, 0.2f, 0}, {-3, 0, 0})};
+    Unseen v(bodies);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    CHECK(v.begin().bodies.size() == 2);
+    const auto there = [&] { return e.liveState().hole[0].mass > 0; };
+    CHECK(there());
+    CHECK(v.runTo(0.15) && there() && e.published().bodies.size() == 2);
+    // Without anything in its way it would be on the other side by now.
+    CHECK(v.runTo(0.9));
+    v.tell("fallen in");
+    CHECK(!there() && e.published().bodies.size() == 1);
+    CHECK(e.bookmarks().size() == 1 && e.bookmarks()[0].type == ImpactEvent::Type::Recollision);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.5);
+    // From a moment that was recorded before that.
+    e.post([](Engine& g) { g.scrubTo(0.1); g.branchHere(); });
+    v.step();
+    CHECK(there());
+    CHECK(v.runTo(0.15) && there() && e.published().bodies.size() == 2);
+    CHECK(v.runTo(0.9) && !there() && e.published().bodies.size() == 1);
+    v.done();
+}
+
+TEST("scenes/a planet does not race through a star between two moments") {
+    ImpactParams p;
+    p.particleCount = 3000;
+    p.bodies = {star(1), planet(1, {5, 0, 0})};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    std::vector<ParticleInit> laid;
+    builder.particles(laid);
+    std::vector<uint32_t> material;
+    ParticleFrame f;
+    f.resize(laid.size());
+    for (size_t i = 0; i < laid.size(); ++i) {
+        material.push_back(laid[i].material);
+        f.pos[i] = laid[i].pos - toFloat(s.bodies[0].pos);
+        f.vel[i] = {};
+        f.rho[i] = laid[i].foundRho;
+        f.u[i] = laid[i].u;
+    }
+    // Seen at each of these places, which way it takes in between is up to the watcher.
+    const auto seen = [&](std::initializer_list<Vec3f> places) {
+        SceneWatch watch;
+        watch.reset(s, material, float(s.mass / double(laid.size())));
+        double time = 0;
+        std::vector<size_t> bodies;
+        for (const Vec3f& at : places) {
+            const gpu::Hole planet{at.x, at.y, at.z, float(s.bodies[1].mass)};
+            Analysis a;
+            ImpactEvent event;
+            watch.analyze(f, {&planet, 1}, a);
+            watch.feed(time += 0.5, 0, {}, a, event);
+            bodies.push_back(a.clumps.size());
+        }
+        return bodies;
+    };
+    using Bodies = std::vector<size_t>;
+    CHECK(seen({{3, 0.1f, 0}, {-3, 0.1f, 0}, {-9, 0.1f, 0}}) == Bodies({2, 1, 1}));  // right through
+    CHECK(seen({{3, 1.5f, 0}, {-3, 1.5f, 0}, {-9, 1.5f, 0}}) == Bodies({2, 2, 2}));  // past it
+    CHECK(seen({{0, 3, 0}, {0, 0.1f, 0}, {0, -3, 0}}) == Bodies({2, 1, 1}));         // found inside
+    CHECK(seen({{-3, 0, 0}, {-9, 0, 0}, {-3, 0, 0}}) == Bodies({2, 2, 2}));          // back and forth on one side
+}
+
+TEST("scenes/a crash is seen coming in time while another one is going on") {
+    // Two pairs of small worlds. One touches slowly, and a moment later the other one ten times as fast. Before each pair was told
+    // for itself, that one was seen only once it had happened, and with steps as for the slow one its energy was off by 8 %.
+    const auto pair = [](float y, float from, float fast) {
+        return std::array{planet(0.3f, {-from, y, 0}, {fast, 0, 0}), planet(0.3f, {from, y, 0}, {-fast, 0, 0})};
+    };
+    const auto slow = pair(-20, 3, 2), quick = pair(20, 23.4f, 20);
+    Unseen v({slow[0], slow[1], quick[0], quick[1]});
+    if (!v.ok) return;
+    const Engine& e = v.engine;
+    v.begin();
+    struct Step { double time, dt; };
+    std::vector<Step> steps;
+    gpu::Touch second{};  // as it was told last before it began
+    bool both = false;
+    v.engine.post([](Engine& g) { g.resume(); g.setSpeed(0.02f); });
+    for (int i = 0; i < 20000 && double(e.liveState().timeHi) < 1.6; ++i) {
+        v.step();
+        const gpu::SimState s = e.liveState();
+        steps.push_back({s.timeHi, s.dt});
+        bool first = false, told = false;
+        for (const gpu::Touch& t : s.touch) {
+            const bool ahead = t.at > s.timeHi, isQuick = t.step < 0.004f;
+            if (t.end <= 0) continue;
+            if (ahead && isQuick) second = t, told = true;
+            first |= !ahead && !isQuick && t.end > s.timeHi;
+        }
+        both |= first && told;
+    }
+    CHECK(both && second.step > 0);
+    size_t in = 0;
+    double longest = 0;
+    for (const Step& s : steps)
+        if (s.time > second.at && s.time < second.end) longest = std::max(longest, s.dt), ++in;
+    std::printf("    from %.4f to %.4f steps of %.5f, seen %zu times: %.5f at most\n", second.at, second.end, second.step, in, longest);
+    CHECK(in > 3);
+    CHECK_LT(longest, 1.7 * second.step);  // a cycle keeps the steps that it began with, up to that
+    CHECK(v.runTo(0.4));
+    v.tell("after both");
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.5);
+    v.done();
+}
+
 TEST("scenes/what cannot be is put right before it is calculated") {
     const auto put = [](std::vector<PlacedBody> bodies) {
         ImpactParams p;

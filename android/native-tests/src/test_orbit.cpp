@@ -217,3 +217,36 @@ TEST("orbit/what is moved on past a black hole is not thrown anywhere, and what 
     std::printf("    circling 10 radii away: %.3f after 6 turns\n", apart(b));
     CHECK_NEAR(apart(b) / 10, 1.0, 0.2);
 }
+
+TEST("orbit/all who are about to touch are told, also while others do so already") {
+    const auto ball = [](const Vec3d& pos, const Vec3d& vel) { return Mover{pos, vel, 1e-6, 1}; };  // so light that all go straight
+    // Two pairs, and one body that nobody meets. Told are those that come within 1.15 times the distance at which they touch.
+    const auto meet = [&](double first) {
+        const std::vector<Meeting> m = touches({ball({-first, 0, 0}, {1, 0, 0}), ball({-4, 50, 0}, {1, 0, 0}), ball({0, 99, 0}, {}),
+                                                ball({first, 0, 0}, {-1, 0, 0}), ball({4, 50, 0}, {-1, 0, 0})}, 3, 1.15);
+        for (const Meeting& x : m) std::printf("    %d and %d in %.3f, %.3f apart, at %.2f\n", x.a, x.b, x.time, x.distance, x.speed);
+        return m;
+    };
+    const auto is = [](const Meeting& m, int a, int b, double time, double distance) {
+        return m.a == a && m.b == b && m.touch && std::abs(m.time - time) < 1e-3 && std::abs(m.distance - distance) < 1e-3 && std::abs(m.speed - 2) < 1e-3;
+    };
+    std::vector<Meeting> m = meet(1.5);
+    CHECK(m.size() == 2 && is(m[0], 0, 3, 0.35, 2.3) && is(m[1], 1, 4, 2.85, 2.3));
+    m = meet(3.95);  // hardly one after the other
+    CHECK(m.size() == 2 && is(m[0], 0, 3, 2.8, 2.3) && is(m[1], 1, 4, 2.85, 2.3));
+    m = meet(1);  // they touch right now
+    CHECK(m.size() == 2 && is(m[0], 0, 3, 0, 2) && is(m[1], 1, 4, 2.85, 2.3));
+    m = meet(0.8);  // too deep in each other to be told apart
+    CHECK(m.size() == 1 && is(m[0], 1, 4, 2.85, 2.3));
+
+    // However fast they are, and not when they go apart, pass each other, or meet later than that.
+    const auto two = [&](const Vec3d& from, const Vec3d& fast) { return touches({ball({}, {}), ball(from, fast)}, 3, 1.15); };
+    CHECK(two({1000, 1, 0}, {-5000, 0, 0}).size() == 1 && two({1000, 2.4, 0}, {-5000, 0, 0}).empty());
+    CHECK(two({2.2, 0, 0}, {1, 0, 0}).empty() && two({6, 0, 0}, {-1, 0, 0}).empty());
+    // Nor what has no surface, or does not count.
+    Mover hole = ball({}, {}), minor = ball({5, 0, 0}, {-5, 0, 0});
+    hole.radius = 0, hole.horizon = 0.1;
+    CHECK(touches({hole, ball({5, 0, 0}, {-5, 0, 0})}, 3, 1.15).empty());
+    minor.minor = true;
+    CHECK(touches({ball({}, {}), minor}, 3, 1.15).empty());
+}
