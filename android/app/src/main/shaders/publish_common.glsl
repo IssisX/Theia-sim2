@@ -6,6 +6,7 @@ layout(std430, set = 0, binding = 8) readonly buffer RampBlock { vec4 ramp[]; };
 #include "shock.glsl"
 #include "rain.glsl"
 #include "vapor.glsl"
+#include "drift.glsl"
 layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer KeyBlock { uint depthKey[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer IndexBlock { uint depthIndex[]; };
@@ -100,6 +101,14 @@ void listVapor(uint i, vec3 dv) {
     visible[k + 1u] = packMotion(dv);
 }
 
+// Queues what may lie on the surface of a sea of lava or right above it, and how it moves against Earth.
+void listSea(uint i, vec3 dv, bool above) {
+    uint n = atomicAdd(drawArgs[SEA_ARGS + 3u], 1u), k = SEA_LIST * fr.mode.z + 2u * n;
+    if ((n & 63u) == 0u) atomicAdd(drawArgs[SEA_ARGS], 1u);
+    visible[k] = i;
+    visible[k + 1u] = packDrift(dv) | (above ? SEA_ABOVE : 0u);
+}
+
 // Queues what is in a shock front, wherever in a body it is, and how it moves against Earth.
 void listFront(uint i, vec3 rel, float z, vec3 dv, float loose, uint shown) {
     if (z < fr.range.x || frontLight(shown, loose) < 0.004) return;
@@ -155,6 +164,7 @@ void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front
         if (max(vapor, loose * reach * fr.vapor.z) > 0.004 && (loose > 0.5 || rim > 12.0)) listVapor(i, dv);
         vapor *= fr.vapor.x;
     }
+    if (fr.sea.x > 0.0 && (rim > 10.0 || loose > 0.02)) listSea(i, dv, loose > 0.5);
     uint shown = packShown(front.x - lag, front.y);
     bool landing = lag == 0.0 && shown != 0u, falling = false;
     if (!landing) {

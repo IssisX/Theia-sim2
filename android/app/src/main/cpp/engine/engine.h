@@ -157,6 +157,7 @@ public:
     void setWorlds(bool on);           // planets are closed worlds of rock and lava until something breaks them
     void setSunlight(bool on);         // one sun that stands still: day and night, shadows, and air around the planets
     void setVapor(bool on);            // hot and thin matter is a cloud, not balls
+    void setSea(bool on);              // what a crash leaves is a sea of lava with rafts of crust, not balls
     void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
     void setNames(float left, float bottom);
     // Android can change the size of a dp and leave the surface as it is.
@@ -376,7 +377,7 @@ private:
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
-    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true, worlds_ = true, sunlight_ = true, vapor_ = true, tiled_ = false;
+    bool liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true, worlds_ = true, sunlight_ = true, vapor_ = true, sea_ = true, tiled_ = false;
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known
     uint32_t landing_ = 0;   // counts them, and worlds. What a picture saw before is no news for a later one

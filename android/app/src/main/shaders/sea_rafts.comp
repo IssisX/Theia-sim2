@@ -1,0 +1,35 @@
+#version 460
+// Lists the rafts that can be the nearest somewhere in each region of a sea.
+#include "particle.glsl"
+#include "sea.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint n = gl_GlobalInvocationID.x;
+    if (n >= SEA_BODIES * 6u * SEA_REGIONS * SEA_REGIONS) return;
+    uint row = n / SEA_REGIONS, side = row / SEA_REGIONS, k = side / 6u, count = min(rafts, SEA_RAFTS);
+    if (!seaThere(k)) {
+        near_[n * SEA_NEAR] = 0u;
+        return;
+    }
+    uvec2 c = (uvec2(n % SEA_REGIONS, row % SEA_REGIONS) * 2u + 1u) * (SEA_CELLS / SEA_REGIONS / 2u);
+    vec3 at = sea[(side * (SEA_CELLS + 1u) + c.y) * (SEA_CELLS + 1u) + c.x].at.xyz;
+    const uint MOST = SEA_NEAR - 1u;
+    float far[MOST];
+    uint who[MOST], found = 0u;
+    for (uint j = 0u; j < count; ++j) {
+        if (raft[j].own.z != k) continue;
+        vec3 d = raft[j].at.xyz - at;
+        float is = dot(d, d) + raft[j].at.w;
+        if (found == MOST && is >= far[MOST - 1u]) continue;
+        uint t = found < MOST ? found++ : MOST - 1u;
+        for (; t > 0u && far[t - 1u] > is; --t) {
+            far[t] = far[t - 1u];
+            who[t] = who[t - 1u];
+        }
+        far[t] = is;
+        who[t] = j;
+    }
+    near_[n * SEA_NEAR] = found;
+    for (uint t = 0u; t < found; ++t) near_[n * SEA_NEAR + 1u + t] = who[t];
+}

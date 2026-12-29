@@ -91,6 +91,15 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   the gas has. Of hot gas one sees the tops of its clouds, where rock condenses, at 2300 K and more the denser it is. Above
   the critical point of rock, about 6200 K, nothing has a surface, so there it is cloud at any density, unless the planets
   are cut open. The sun shines into it, a planet throws its shadow through it, and its light falls on the rocks around.
+- **Magma ocean:** a box to tick on the Look page, on at first. After the hit, Earth is a closed sea of lava instead of a
+  heap of balls. A net of up to 64 x 64 cells for each side of a cube around the planet lies on its uppermost rock, a cell
+  about as wide as a particle, and takes height, heat and motion from the particles there. Hot, the sea turns over in
+  cells with dark rims; as it cools, crust grows from their middles and drifts with the rock under it, and the cracks
+  between glow the wider the hotter it is below and the faster the pieces part. Above rock that still boils no crust
+  lasts. When it grows and where first is up to the simulation's own temperatures; the skin of the lava, its pieces and
+  cracks are finer than a particle, so these are drawn, from how fast rock of a known age cools. Whole crust and small
+  worlds stay as they are. Where hot rock rises in domes too steep for the net, balls show it, with the same lava on
+  them. With "Cooling" at 650 Earth is still molten after two days, at 5,000 the crust closes at about hour 40.
 - **Shock engine:** a box to tick, off at first. Artificial viscosity makes a shock by braking particles that approach each
   other, and it cannot tell a shock from matter that is gently squeezed. With the shock engine every particle also knows how
   the speed changes around it, and of a pair only the jump is braked that this does not explain (Frontiere, Raskin & Owen,
@@ -207,7 +216,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 140 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, engine | pass |
+| 141 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, engine | pass |
 | 109 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -250,6 +259,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Cost of real rock, counted for the Adreno 750 with Mesa's compiler | 932 instead of 1,142 instructions for the pass that uses it most, half the reads there, 2 % more steps; not measured on the phone yet |
 | "Synestia" with 40,000 particles, to hour 9 | the halves meet again at hour 3.8. At hour 6 the inside turns as one, at 0.4 to 0.5 of the speed of an orbit, from 1.6 Earth radii on it orbits, and 13 Moon masses lie further out than 1.2 Earth radii, up to 1 to 2 Earth radii above the middle. It still glows at hour 9. With the simple rock and 12,000 particles it is one molten body at hour 7 |
 | Vapor cloud on and off, live and in the replay, thermal and data views, at full softness | on, there is 1.7 to 2.4 times as much fire in the picture while rock boils, and nothing changes before the impact and in data views; at full softness the cloud is as soft as the rest; off, the picture is what it was |
+| Magma ocean, a 47 degree crash with 40,000 particles, Cooling at 5,000 from hour 15 | the surface cools from 5,500 K at hour 20 to 4,800 K at hour 28; crust closes from the poles, nearly everywhere at hour 40. A picture at hour 34 takes 351 ms on a computer without a GPU, 425 ms with the switch off; not measured on the phone yet |
 | Fine detail in what a hit throws out, at 0.2, 0.4, 0.6, 0.8 and 1.0 of Fuzziness | falls at every step, to 0.39 of the first with the vapor cloud and to 0.24 without; before, the cloud gave way to dots, and half was left |
 | The share of a second that physics gets, worked out from a Fold 6's own times with 250,000 particles of small worlds and 17 ms for a picture | 610 ms cool and 305 ms in severe heat, where nearly all of the picture stands still; before, 250 and about 80. Not measured on the phone yet |
 | The order of the particles, 100,000 of them, a crash of 34 degrees at 1.25 times escape speed at hour 4.2, both worlds 4 Earth radii off the middle | gravity takes a twelfth of the time and a whole round of steps a third of it, on a computer; off by 0.15 % in the median instead of 0.21 %. 182 of 1,563 groups searched the tree alone, now 6. The Fold 6 fell from 37 to 5 steps a second in this crash before; the new one is not measured there yet |

@@ -1,0 +1,71 @@
+#version 460
+// Lays the net over a sea on the uppermost matter around each knot.
+#define LAMP_BINDING 7
+#include "particle.glsl"
+#include "lamps.glsl"
+#include "sea.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint n = gl_GlobalInvocationID.x;
+    const uint ROW = SEA_CELLS + 1u;
+    if (n >= SEA_BODIES * SEA_KNOTS) return;
+    uint row = n / ROW, side = row / ROW, k = side / 6u;
+    if (!seaThere(k)) {
+        sea[n] = SeaKnot(vec4(0.0), vec4(0.0), vec4(0.0));
+        return;
+    }
+    vec2 q = vec2(n % ROW, row % ROW) / float(SEA_CELLS);
+    vec3 way = wayTo(side % 6u, q), a, b;
+    alongGround(way, a, b);
+    float cells = float(seaCells(k)), width = 1.5708 / cells;
+    ivec2 cell_ = ivec2(floor(q * cells));
+    // A plane through the particles around, that count less the farther they are.
+    float all = 0.0, some = 0.0, high = 0.0, high2 = 0.0, heat = 0.0, fresh = 0.0, gas = 0.0, there = 0.0;
+    vec2 mean = vec2(0.0), rise = vec2(0.0);
+    vec3 light = vec3(0.0), wide = vec3(0.0);  // xx, yy, xy
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x) {
+            vec3 middle;
+            uint o = seaCellBeside(k, side % 6u, cell_ + ivec2(x, y), int(cells), middle) * SEA_WORDS;
+            vec2 e = vec2(dot(middle, a), dot(middle, b));
+            float say = exp(-0.55 * dot(e, e) / (width * width));
+            all += say;
+            gas += say * float(sum[o + 9u]) / SUM_UNIT;
+            there += say * float(sum[o + 10u]) / SUM_UNIT;
+            float much = float(sum[o + 1u]) / SUM_UNIT;
+            if (much <= 0.0) continue;
+            float w = say * much, r = float(sum[o + 2u]) * seaReach(k) / SUM_UNIT / much;
+            some += w;
+            high += w * r;
+            high2 += w * r * r;
+            mean += w * e;
+            rise += w * r * e;
+            wide += w * vec3(e * e, e.x * e.y);
+            heat += say * float(sum[o + 3u]) * HEAT_MOST / SUM_UNIT;
+            fresh += say * float(sum[o + 4u]) / SUM_UNIT;
+            light += say * vec3(sum[o + 5u], sum[o + 6u], sum[o + 7u]) * (PAINT_MOST / SUM_UNIT);
+        }
+    if (some <= 1e-3) {
+        sea[n] = SeaKnot(vec4(body[k].xyz, 0.0), vec4(way, 0.0), vec4(0.0));
+        return;
+    }
+    high /= some;
+    mean /= some;
+    rise = rise / some - high * mean;
+    wide = wide / some - vec3(mean * mean, mean.x * mean.y);
+    wide.xy += 0.1 * width * width;  // a few in one line say nothing about the slope across it
+    vec2 lean = vec2(rise.x * wide.y - rise.y * wide.z, rise.y * wide.x - rise.x * wide.z) / (wide.x * wide.y - wide.z * wide.z);
+    float uneven = sqrt(max(high2 / some - high * high - dot(lean, rise), 0.0)) / seaGrain();
+    float steep = length(lean) / max(high, 0.05);
+    // A closed surface has about one particle on every square as wide as they are apart.
+    float cell = width * high / seaGrain(), cover = there / (all * cell * cell);
+    // Where all of them lie to one side, the plane says little about the height here.
+    high = max(high - clamp(dot(lean, mean), -seaGrain(), seaGrain()), 0.05);
+    float closed = smoothstep(0.35, 0.65, cover) * smoothstep(0.35, 0.65, fresh / some) * (1.0 - smoothstep(2.0, 3.0, uneven)) *
+                   (1.0 - smoothstep(1.0, 1.8, steep));
+    vec3 normal = normalize(way - (a * lean.x + b * lean.y) / max(high, 0.05));
+    vec3 at = body[k].xyz + way * (high + 0.35 * seaGrain());
+    light = fr.mode.x == VIEW_THERMAL ? (fr.lamps.x > 0.0 ? lampsAt(at, normal, 1.0) : vec3(0.0)) : light / some;
+    sea[n] = SeaKnot(vec4(at, closed), vec4(normal, 1000.0 * heat / some), vec4(light, gas / (all * cell * cell)));
+}

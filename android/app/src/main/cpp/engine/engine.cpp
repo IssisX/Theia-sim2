@@ -37,6 +37,7 @@ constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a th
 constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the light a cloud stops, see render_types.h
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
 constexpr double kTumble = 0.064, kTumbleMost = 0.0128;  // of what loose rocks turn in all, in an hour of the crash and at most in a second
+constexpr float kRaft = 0.17f;             // Earth radii across a raft of crust on a sea of lava
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
@@ -1491,6 +1492,11 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const bool flares = shocks || u.rain.x > 0 || clouds;
     if (u.quality.y < 1 && (ground > 0 || flares)) u.lamps = {flares ? 1.0f : ground, std::lerp(48.0f, float(MAX_LAMPS), ground), 0, 0};
     u.lamps.z = float(tumble_);
+    if (sea_ && !untouched && !sim_->settings().small && tiled_ && u.quality.y < 1) {
+        // One raft for each patch this wide, carried by one of the particles there.
+        const float apart = u.world[0].z;
+        u.sea = {1.0f, std::min(0.8f * (apart * apart) / (kRaft * kRaft), 1.0f), kRaft, 0.0f};
+    }
     if (clouds) {
         u.vapor = {1.0f, kVaporDense, kVaporDust, 0.0f};
         swirls(shownTime(), u.swirl);
@@ -1581,6 +1587,7 @@ void Engine::setDebrisRain(bool on) { debrisRain_ = on; }
 void Engine::setWorlds(bool on) { worlds_ = on; }
 void Engine::setSunlight(bool on) { sunlight_ = on; }
 void Engine::setVapor(bool on) { vapor_ = on; }
+void Engine::setSea(bool on) { sea_ = on; }
 void Engine::setInsets(float l, float t, float r, float b, float cornerX, float cornerY) {
     camera_.setInsets(l, t, r, b, cornerX, cornerY);
 }

@@ -31,6 +31,7 @@ class SettingsStoreTest {
         shockInside = false,
         debrisRain = false,
         vaporCloud = false,
+        magmaOcean = false,
         autoParticles = 65_536,
         lastParams = ImpactParams(
             angleDeg = 12f, velocity = 2.1f, massRatio = 0.4f, coreFraction = 0.2f, coolingBoost = 0f,

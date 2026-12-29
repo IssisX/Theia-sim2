@@ -135,7 +135,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                 it.copy(own = saved.own, ownRock = saved.ownRock).withCrash(saved.lastParams).copy(
                     viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
-                    shockInside = saved.shockInside, debrisRain = saved.debrisRain, vaporCloud = saved.vaporCloud, sound = saved.sound, haptics = saved.haptics,
+                    shockInside = saved.shockInside, debrisRain = saved.debrisRain, vaporCloud = saved.vaporCloud, magmaOcean = saved.magmaOcean,
+                    sound = saved.sound, haptics = saved.haptics,
                     pauseEvery = saved.pauseEvery,
                 )
             }
@@ -150,6 +151,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             send(Command.SHOCK_INSIDE, if (saved.shockInside) 1.0 else 0.0)
             send(Command.DEBRIS_RAIN, if (saved.debrisRain) 1.0 else 0.0)
             send(Command.VAPOR_CLOUD, if (saved.vaporCloud) 1.0 else 0.0)
+            send(Command.MAGMA_OCEAN, if (saved.magmaOcean) 1.0 else 0.0)
             push(saved.lastParams)
             pushCovered()
             window?.run { NativeEngine.setSurface(engine, surface, width, height, pxPerDp) }
@@ -655,6 +657,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         ui.update { it.copy(vaporCloud = on) }
         send(Command.VAPOR_CLOUD, if (on) 1.0 else 0.0)
         save { it.copy(vaporCloud = on) }
+    }
+
+    override fun setMagmaOcean(on: Boolean) = tap {
+        ui.update { it.copy(magmaOcean = on) }
+        send(Command.MAGMA_OCEAN, if (on) 1.0 else 0.0)
+        save { it.copy(magmaOcean = on) }
     }
 
     override fun setShockEngine(on: Boolean) = tap {
