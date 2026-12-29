@@ -1566,12 +1566,15 @@ void Engine::updateGround() {
 
 void Engine::updateCamera(double dt) {
     std::array<gpu::Vec4f, MAX_HOLES> holes{};
-    if (sim_->settings().stars)  // only there the picture shows how they bend light
+    std::vector<gpu::Vec4f> bodies;
+    if (sim_->settings().stars) {  // only there the picture shows how they bend light
         for (size_t k = 0; k < std::min(scene_.holes.size(), holes.size()); ++k) {
             const SceneHole& h = scene_.holes[k];
             holes[k] = {h.pos.x, h.pos.y, h.pos.z, h.horizon};
         }
-    camera_.setHoles(holes);
+        for (const SceneBody& b : scene_.bodies) bodies.push_back({b.pos.x, b.pos.y, b.pos.z, b.planetary() ? 1.0f : 0.0f});
+    }
+    camera_.setHoles(holes, std::move(bodies));
     if (scene_.hasEarth()) {
         camera_.setMost(scene_.mixed ? kMostDistance : Camera::kMaxDistance);
         double least = Camera::kMinDistance;  // a planet beside stars is worth a closer look

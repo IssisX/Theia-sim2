@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <random>
 #include <utility>
 
 #include "check.h"
@@ -767,6 +768,73 @@ TEST("space/two black holes do not leap aside when they change places in depth, 
     CHECK_LT(leap, 1.5 * usual);
     CHECK_LT(std::abs(x1 + x2 - float(kWide)), 0.5f);  // alike from both sides, as they are
     CHECK(out1 > 20 && std::abs(out1 - out2) <= 1 && std::abs(in1 - in2) <= 1 && std::abs(out1 - in1) <= 4);
+    CHECK_VALIDATION();
+}
+
+// The dots of a planet go by where the light has been that comes in there, its name, its ring and its way by where the planet is. Beside
+// one hole that is the same. Beside more of them the planet was outside of its own ring in one place of four.
+TEST("space/a planet beside two and more black holes sits in its own ring, and no star is moved for that") {
+    std::mt19937 dice(11);
+    const auto any = [&](float most) { return most * (2.0f * float(dice() >> 8) / float(1 << 24) - 1.0f); };
+    constexpr float kRing = 0.0053f;  // as an angle: 6 dp on the open Fold
+    int places = 0, outside = 0, lost = 0;
+    double sum = 0, worst = 0, rim = 0, star = 0;
+    for (int round = 0; round < 48; ++round) {
+        CameraMatrices m{};
+        gpu::FrameUniforms u{};
+        const Vec3f back = normalize(Vec3f{any(1), any(1), any(0.5f)});
+        m.eye = back * (850 + any(350)), m.forward = back * -1.0f, m.right = normalize(cross(m.forward, {0, 0, 1})), m.up = cross(m.right, m.forward);
+        for (int k = 0; k < 2 + round % 3; ++k)
+            u.hole[k] = m.holes[size_t(k)] = {k == 0 ? -190.0f : k == 1 ? 190.0f : any(250), k < 2 ? 0 : k == 2 ? 260.0f : -260.0f, k < 2 ? 0 : any(60), k < 2 ? 18.25f : 13 + any(5)};
+        u.camPos = {m.eye.x, m.eye.y, m.eye.z, 0}, u.camForward = {m.forward.x, m.forward.y, m.forward.z, 0};
+        u.camRight = {m.right.x, m.right.y, m.right.z, 0}, u.camUp = {m.up.x, m.up.y, m.up.z, 0};
+        std::vector<Vec4f> bodies;  // planets, then the holes and a star beside the first planet
+        while (bodies.size() < MAX_POINTS) {
+            const Vec3f at{any(600), any(600), any(200)};
+            bool gone = false;
+            m.seenAt(at, &gone);
+            for (const Vec4f& h : m.holes) gone |= length(at - Vec3f{h.x, h.y, h.z}) < 2 * h.w;
+            if (gone || length(at - m.eye) < 250) continue;
+            u.globe[bodies.size()] = {at.x, at.y, at.z, 1}, u.globeLong[bodies.size()] = {1, 0, 0, 1};
+            bodies.push_back({at.x, at.y, at.z, 1});
+        }
+        for (const Vec4f& h : m.holes) bodies.push_back({h.x, h.y, h.z, 0});
+        const Vec3f beside = Vec3f{bodies[0].x, bodies[0].y, bodies[0].z} + Vec3f{any(40), any(40), 40};
+        bodies.push_back({beside.x, beside.y, beside.z, 0});
+        const CameraMatrices before = m;
+        m.sitOn(bodies);
+        for (size_t k = MAX_POINTS; k < bodies.size(); ++k) {
+            const Vec3f at{bodies[k].x, bodies[k].y, bodies[k].z};
+            star = std::max(star, double(length(m.seenAt(at) - before.seenAt(at)) / length(at - m.eye)));
+        }
+        std::vector<Vec4f> cases;
+        for (size_t k = 0; k < MAX_POINTS; ++k) {
+            const Vec3f look = normalize(m.seenAt({bodies[k].x, bodies[k].y, bodies[k].z}) - m.eye);
+            cases.push_back({look.x, look.y, look.z, float(3 + k)});
+        }
+        const std::vector<Vec4f> miss = test::ask(kLensSpv, u, cases);
+        for (size_t k = 0; k < MAX_POINTS; ++k) {
+            const Vec3f p{bodies[k].x, bodies[k].y, bodies[k].z}, moved = m.seenAt(p) - before.seenAt(p);
+            const float away = length(p - m.eye);
+            const double off = double(length(Vec3f{miss[k].x, miss[k].y, miss[k].z})) / away;
+            ++places;
+            if (length(moved) == 0 && off > 2e-4) {
+                ++lost;  // it is seen far from there, or nowhere
+                continue;
+            }
+            outside += length(moved) > kRing * away;
+            sum += off, worst = std::max(worst, off);
+            const Vec3f edge = p + m.up * (kRing * away);  // its ring goes along
+            if (k > 0) rim = std::max(rim, double(length(m.seenAt(edge) - before.seenAt(edge) - moved)) / away);
+        }
+    }
+    std::printf("    %d places: without that %d planets would be outside of their rings. Now their middles are %.5f off the picture on average, %.5f at most (the ring reaches %.4f), its rim %.5f. %d not found, stars and holes move by %.6f\n",
+                places, outside, sum / (places - lost), worst, double(kRing), rim, lost, star);
+    CHECK(outside > places / 5);
+    CHECK_LT(worst, 2e-4);
+    CHECK_LT(rim, 0.2 * double(kRing));
+    CHECK_LT(star, 1e-6);
+    CHECK(lost < places / 50);
     CHECK_VALIDATION();
 }
 
