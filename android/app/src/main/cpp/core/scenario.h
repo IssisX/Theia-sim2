@@ -22,6 +22,7 @@ struct PlacedBody {
     float coreFraction = 0.3f;  // iron in a planet
     Vec3f pos{}, vel{};         // in the unit of the scene
     bool sameMatter(const PlacedBody& o) const { return type == o.type && mass == o.mass && coreFraction == o.coreFraction; }
+    bool operator==(const PlacedBody&) const = default;
 };
 
 struct ImpactParams {

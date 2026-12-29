@@ -455,8 +455,10 @@ void SceneWatch::track(double time, const Analysis& a, const Vec3f& shockCenter,
         const double tide = hole ? kStrongTide * other.radius * std::cbrt(hole->mass / other.mass) : 0.0;
         const double lighter = hole ? other.mass : std::min(mx.mass, my.mass);
         const Member* planet = hole ? nullptr : mx.hole >= 0 ? &mx : my.hole >= 0 ? &my : nullptr;  // beside a star, which does not feel it
-        const auto fallIn = [&] {
-            if (!quietly && !p.touching) ready_.push_back({ImpactEvent::Type::Recollision, time, 0, lighter / units::kLunarMass, planet->at});
+        const auto fallIn = [&] {  // into one star, however near another one is
+            const bool told = std::any_of(pairs_.begin(), pairs_.end(), [&](const Pair& q) { return q.touching && (q.a == planet->id || q.b == planet->id); });
+            if (!quietly && !told) ready_.push_back({ImpactEvent::Type::Recollision, time, 0, lighter / units::kLunarMass, planet->at});
+            p.touching = true;
         };
         const auto comeBy = [&](double when) { ready_.push_back({ImpactEvent::Type::Flyby, when, 0, lighter / units::kLunarMass, p.at}); };
         const double before = length(p.way), was = dot(p.way, p.speed);  // below 0: they came closer
