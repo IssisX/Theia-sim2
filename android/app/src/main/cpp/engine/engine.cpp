@@ -2292,7 +2292,7 @@ void Engine::edited(const Vec3d& shift) {
 void Engine::addBody(BodyType type) {
     if (mode_ != RunMode::Staged || launchPending_) return;
     const bool stars = params_.stars();
-    if (!bench_.add(params_, type)) return;
+    if (!theia::addBody(params_, type)) return;
     edited({});
     choose(int(params_.bodies.size()) - 1);
     newBody_ = true;
@@ -2302,7 +2302,7 @@ void Engine::addBody(BodyType type) {
 void Engine::removeBody() {
     if (!building() || bench_.chosen < 0) return;
     const bool stars = params_.stars();
-    if (!bench_.remove(params_)) return;
+    if (!theia::removeBody(params_, size_t(bench_.chosen))) return;
     edited({});
     choose(-1);
     if (stars != params_.stars()) otherUnit();
@@ -2320,7 +2320,7 @@ void Engine::weighBody(float mass) {
 
 void Engine::setWay(Way way) {
     if (!building() || bench_.chosen < 0) return;
-    bench_.setWay(params_, way);
+    theia::setWay(params_, size_t(bench_.chosen), way);
     edited({});
 }
 
@@ -2525,7 +2525,7 @@ void Engine::publish() {
     p.speedAtInfinityKms = units::kms(s.velocityAtInfinity * unit.length);
     p.topSpeedKms = s.params.scene() ? units::kms(topSpeed() * unit.length) : 0;
     if (s.params.scene()) {
-        const std::vector<Motion> motions = bench_.motions(s.params);
+        const std::vector<Motion> motions = motionsOf(s.params);
         for (size_t i = 0; i < motions.size(); ++i) p.parts.push_back({s.bodies[i].ordinal, motions[i].host, motions[i].way});
     }
     p.chosen = bench_.chosen;

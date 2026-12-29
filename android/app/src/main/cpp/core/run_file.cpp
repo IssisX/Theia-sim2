@@ -31,8 +31,9 @@ namespace {
 //    Before it, every run was a crash of two planets.
 // 9: at each moment which bodies of a scene were about to touch, or did so, and how much of a star its planets had run into.
 //    Before it, no planet stood beside a star, and only those that still have to touch are found when the run goes on.
+// 10: what each body of a scene was told to do about which other one. Before it, places and speeds tell that.
 // Moments of small worlds are longer, see core/snapshot.h. No version had them shorter, and the header says how long.
-constexpr uint32_t kVersion = 9;
+constexpr uint32_t kVersion = 10;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
@@ -88,6 +89,7 @@ void describe(Values& v, ImpactParams& p) {
     v.size(p.bodies, kMostBodies);
     for (PlacedBody& b : p.bodies) {
         v.each(b.type, b.mass, b.coreFraction, b.pos, b.vel);
+        if (v.version >= 10) v(b.told);
         v.ok &= b.type <= BodyType::Hole;
     }
 }

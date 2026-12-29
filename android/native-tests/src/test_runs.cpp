@@ -37,7 +37,7 @@ SavedRun example(size_t moments, bool small = false) {
     SavedRun r;
     r.params = {v(), v(), v(), v(), v(), v(), v(), v(), 0xFEDCBA9876543210u, kParticles, true, {v(), v(), v()}, {v(), v(), v()}, true, true};
     if (small) r.params.totalMass = kSmallMass;
-    else for (const BodyType type : {BodyType::Planet, BodyType::Star, BodyType::Hole}) r.params.bodies.push_back({type, v(), v(), {v(), v(), v()}, {v(), v(), v()}});
+    else for (const BodyType type : {BodyType::Planet, BodyType::Star, BodyType::Hole}) r.params.bodies.push_back({type, v(), v(), {v(), v(), v()}, {v(), v(), v()}, uint32_t(v())});
     r.baseEnergy = -1.0 / 3;
     r.energyScale = v();
     r.angularScale = v();
@@ -128,7 +128,7 @@ TEST("runs/a file gives back every value and every particle, even after it was d
     CHECK(p.bodies.size() == 3 && q.bodies.size() == 3);
     for (size_t i = 0; i < q.bodies.size(); ++i) {
         const PlacedBody &c = p.bodies[i], &d = q.bodies[i];
-        CHECK(c.type == d.type && c.mass == d.mass && c.coreFraction == d.coreFraction && same(c.pos, d.pos) && same(c.vel, d.vel));
+        CHECK(c.type == d.type && c.mass == d.mass && c.coreFraction == d.coreFraction && same(c.pos, d.pos) && same(c.vel, d.vel) && c.told == d.told && c.told > 0);
     }
     CHECK(a.baseEnergy == b.baseEnergy && a.energyScale == b.energyScale && a.angularScale == b.angularScale);
     CHECK(a.shockScale == b.shockScale && same(a.baseAngular, b.baseAngular) && a.branchedAtHours == b.branchedAtHours);
@@ -336,8 +336,10 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
+    for (const PlacedBody& b : a.params.bodies) drop(b.told, 0, 1);
     // Room for four holes, before planets came to stand beside stars and met them, and nothing about who is meeting whom.
     for (const Snapshot& s : a.moments) {
+        if (version >= 9) break;
         const auto it = std::find(values.begin(), values.end(), double(s.state.living));
         constexpr ptrdiff_t kNow = 3 + 19 * MAX_POINTS + 4 * MAX_TOUCHES;
         CHECK(values.end() - it > kNow && it[2] == MAX_POINTS && it[kNow - 1] == double(s.state.hole[MAX_POINTS - 1].met));
@@ -394,7 +396,7 @@ TEST("runs/files of every older version still open") {
     CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
     std::ifstream in(folder.file(), std::ios::binary);
     const std::string file((std::istreambuf_iterator<char>(in)), {});
-    for (const uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
+    for (const uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u}) {
         std::ofstream(folder.file("old"), std::ios::binary) << olderFile(file, version, a);
         SavedRun b;
         CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
@@ -406,8 +408,11 @@ TEST("runs/files of every older version still open") {
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
         const gpu::SimState &is = b.moments[2].state, &was = a.moments[2].state;
-        if (version == 8) {  // 8: as the first build with scenes wrote it
-            CHECK(b.params.bodies.size() == 3 && is.living == was.living && b.boiled == a.boiled);
+        for (const PlacedBody& body : b.params.bodies) CHECK(body.told == 0);  // 9: from before it was noted who goes by whom
+        if (version >= 8) CHECK(b.params.bodies.size() == 3 && same(b.params.bodies[2].vel, a.params.bodies[2].vel) && is.living == was.living && b.boiled == a.boiled);
+        if (version == 9) {
+            for (uint32_t k = 0; k < MAX_POINTS; ++k) CHECK(is.hole[k].mass == was.hole[k].mass && is.hole[k].met == was.hole[k].met);
+        } else if (version == 8) {  // 8: as the first build with scenes wrote it
             for (uint32_t k = 0; k < MAX_POINTS; ++k)
                 CHECK(is.hole[k].mass == (k < MAX_HOLES ? was.hole[k].mass : 0) && is.hole[k].feeding == (k < MAX_HOLES ? was.hole[k].feeding : 0) && is.hole[k].met == 0);
             for (const gpu::Touch& t : is.touch) CHECK(t.end == 0);

@@ -1,4 +1,6 @@
 // The scene builder: what a finger on the picture does to the bodies of a scene.
+#include <array>
+
 #include "check.h"
 #include "core/camera.h"
 #include "core/units.h"
@@ -31,12 +33,7 @@ Point seen(const CameraMatrices& m, const Vec3f& at) {
 
 float between(const Point& a, const Point& b) { return std::hypot(a.x - b.x, a.y - b.y); }
 
-// Nobody has told the bodies anything yet: they do what places and speeds tell.
-void setWay(ImpactParams& p, size_t body, Way way) {
-    std::vector<Motion> m = motionsOf(moversOf(p));
-    theia::setWay(p, body, way, m);
-}
-Course courseOf(const ImpactParams& p, size_t body) { return courseOf(moversOf(p), motionsOf(moversOf(p)), body); }
+Course courseOf(const ImpactParams& p, size_t body) { return courseOf(moversOf(p), motionsOf(p), body); }
 
 // A planet with a moon, and another planet that falls toward them.
 ImpactParams threeWorlds() {
@@ -82,7 +79,7 @@ struct Hand {
     }
 };
 
-Motion motionOf(const ImpactParams& p, size_t body) { return motionsOf(moversOf(p))[body]; }
+Motion motionOf(const ImpactParams& p, size_t body) { return motionsOf(p)[body]; }
 
 }  // namespace
 
@@ -204,7 +201,7 @@ TEST("bench/a tap chooses the body that is meant, or tells that it was beside al
     CHECK(bench.chosen == 1);
 }
 
-TEST("bench/what the bodies were told is remembered from one edit to the next, though places and speeds do not tell it any more") {
+TEST("bench/what the bodies were told goes with the scene wherever it is kept, though places and speeds do not tell it any more") {
     // Two stars that dance around each other, and by them a black hole that would tear them apart.
     ImpactParams p;
     p.bodies = {{kStar, 1}, {kStar, 1, 0.3f, {3.386f, 0, 0}, {-0.0553f, 0.2744f, 0}}};
@@ -212,32 +209,56 @@ TEST("bench/what the bodies were told is remembered from one edit to the next, t
     const auto dances = [&] { return length(toDouble(p.bodies[1].vel) - toDouble(p.bodies[0].vel) - dance) < 1e-4 * length(dance); };
     Bench bench;
     bench.open = true;
-    CHECK(bench.add(p, kHole));
-    CHECK(motionOf(p, 1).host == 2);  // that is how it looks
-    CHECK(bench.motions(p)[1].host == 0 && bench.motions(p)[0].host == 2 && dances());
+    CHECK(addBody(p, kHole));
+    CHECK(motionsOf(moversOf(p))[1].host == 2);  // that is how it looks
+    CHECK(motionOf(p, 1).host == 0 && motionOf(p, 0).host == 2 && dances());
+    const ImpactParams own = p;
     bench.chosen = 2;
     for (float mass = 5e4f; mass > 5; mass *= 0.5f) bench.weigh(p, mass);
-    CHECK(bench.motions(p)[1].host == 0 && dances());
+    CHECK(motionOf(p, 1).host == 0 && dances());
+
+    // Another scene comes in between, or the app is closed. It comes back as the numbers of its bodies, in a bench that knows nothing.
+    p = threeWorlds();
+    bench.chosen = 2;
+    bench.weigh(p, 0.7f);
+    p = own;
+    bench.chosen = 2;
+    bench.weigh(p, 2e4f);
+    CHECK(motionOf(p, 1).host == 0 && dances());
+    Bench other;
+    other.open = true;
+    other.chosen = 2;
+    p = own;
+    other.weigh(p, 2e4f);
+    CHECK(motionOf(p, 1).host == 0 && dances());
+    // Without them it is as if someone had just put them there. So it is with numbers that cannot be: around in a ring, or of too many.
+    const auto anew = [&](const std::array<uint32_t, 3>& told) {
+        ImpactParams q = own;
+        for (size_t i = 0; i < 3; ++i) q.bodies[i].told = told[i];
+        const std::vector<Motion> is = motionsOf(q), looks = motionsOf(moversOf(own));
+        for (size_t i = 0; i < 3; ++i)
+            if (is[i].host != looks[i].host || is[i].way != looks[i].way) return false;
+        return true;
+    };
+    const uint32_t first = own.bodies[0].told, second = own.bodies[1].told, third = own.bodies[2].told;
+    CHECK(!anew({first, second, third}));
+    CHECK(anew({0, 0, 0}) && anew({0, second, third}) && anew({first, second, 0}) && anew({first, first, first}) && anew({second, second, second}));
+    CHECK(anew({third, third, third}) && anew({first, second, 4000000000u}) && anew({first, 8, third}));
+    p = own;
 
     const CameraMatrices m = look(400, 0.9);
     Hand hand{bench, p, m};
     const Point at = seen(m, p.bodies[2].pos), stars = seen(m, p.bodies[0].pos);
     hand.drag(at, {0.5f * (at.x + stars.x), 0.5f * (at.y + stars.y)});
-    CHECK(bench.chosen == 2 && bench.motions(p)[1].host == 0 && dances());
+    CHECK(bench.chosen == 2 && motionOf(p, 1).host == 0 && dances());
     bench.chosen = 1;
     const std::optional<Bench::Arrow> arrow = bench.arrow(m, kDp, p);
     CHECK(arrow && arrow->way == Way::ByHand);
     CHECK_NEAR(arrow->speed, length(dance), 1e-3 * length(dance));
-    bench.setWay(p, Way::Circles);
-    CHECK(bench.motions(p)[1].host == 0 && bench.motions(p)[1].way == Way::Circles && !dances());
-
-    // A scene that comes from somewhere else tells itself what its bodies do.
-    p.bodies[1].pos.x += 40;
-    CHECK(bench.motions(p)[1].host == motionOf(p, 1).host && bench.motions(p)[1].way == motionOf(p, 1).way);
-    bench.chosen = 2;
-    CHECK(bench.remove(p) && p.bodies.size() == 2 && bench.motions(p)[1].host == 0);
-    bench.chosen = 1;
-    CHECK(bench.remove(p) && !bench.remove(p) && p.bodies.size() == 1);
+    setWay(p, 1, Way::Circles);
+    CHECK(motionOf(p, 1).host == 0 && motionOf(p, 1).way == Way::Circles && !dances());
+    CHECK(removeBody(p, 2) && p.bodies.size() == 2 && motionOf(p, 1).host == 0);
+    CHECK(removeBody(p, 1) && !removeBody(p, 0) && p.bodies.size() == 1);
 }
 
 TEST("bench/a star that is dragged out of a crowd or taken away leaves the others as they are, whichever way the finger goes") {
@@ -253,7 +274,7 @@ TEST("bench/a star that is dragged out of a crowd or taken away leaves the other
         ImpactParams p = crowd;
         Bench bench;
         bench.open = true;
-        CHECK(bench.motions(p)[5].host == 3 && bench.motions(p)[5].way == Way::ByHand && bench.motions(p)[3].host == 0);
+        CHECK(motionOf(p, 5).host == 3 && motionOf(p, 5).way == Way::ByHand && motionOf(p, 3).host == 0);
         CameraMatrices m = look(150, 0.9);
         const Point from = seen(m, p.bodies[3].pos);
         CHECK(bench.down(m, kDp, p, from.x, from.y));
@@ -267,8 +288,8 @@ TEST("bench/a star that is dragged out of a crowd or taken away leaves the other
         const double far = length(toDouble(p.bodies[3].pos) - toDouble(p.bodies[5].pos));
         double off = 0;
         for (const size_t i : {1, 2, 4, 5}) off = std::max(off, length(speed(p, i) - speed(crowd, i)) / length(speed(crowd, i)));
-        std::printf("    in %d steps to %.1f from the one that went by it, which goes by %d now; the speeds of the others are off by %.1e\n", steps, far, bench.motions(p)[5].host, off);
-        CHECK(far > 25 && bench.motions(p)[5].host != 3 && bench.motions(p)[5].way == Way::ByHand);
+        std::printf("    in %d steps to %.1f from the one that went by it, which goes by %d now; the speeds of the others are off by %.1e\n", steps, far, motionOf(p, 5).host, off);
+        CHECK(far > 25 && motionOf(p, 5).host != 3 && motionOf(p, 5).way == Way::ByHand);
         CHECK_LT(off, 1e-3);
         for (size_t i = 0; i < 6 && !last.bodies.empty(); ++i) {
             CHECK_LT(length(p.bodies[i].pos - last.bodies[i].pos), 0.02f);
@@ -278,10 +299,7 @@ TEST("bench/a star that is dragged out of a crowd or taken away leaves the other
     }
     // Taken away it leaves them alone just as well.
     ImpactParams p = crowd;
-    Bench bench;
-    bench.open = true;
-    bench.chosen = 3;
-    CHECK(bench.remove(p) && bench.motions(p)[4].host == 0);
+    CHECK(removeBody(p, 3) && motionOf(p, 4).host == 0);
     for (const size_t i : {1, 2, 4, 5}) CHECK_LT(length(speed(p, i - (i > 3)) - speed(crowd, i)), 1e-3 * length(speed(crowd, i)));
 }
 
@@ -294,7 +312,7 @@ TEST("bench/the slider of a mass goes back the way it came, from wherever a fing
     const auto slides = [&](int body) {
         bench.chosen = body;
         const std::vector<Mover> was = moversOf(p);
-        const std::vector<Motion> told = bench.motions(p);
+        const std::vector<Motion> told = motionsOf(p);
         const double mass = p.bodies[size_t(body)].mass, far = length(was[1].pos - was[0].pos);
         Vec3d shift;
         double most = 0;
@@ -308,7 +326,7 @@ TEST("bench/the slider of a mass goes back the way it came, from wherever a fing
         double off = 0;
         for (size_t i = 0; i < now.size(); ++i) {
             off = std::max({off, length(now[i].pos - was[i].pos) / far, length(now[i].vel - was[i].vel) / 40});
-            CHECK(bench.motions(p)[i].host == told[i].host && bench.motions(p)[i].way == told[i].way);
+            CHECK(motionOf(p, i).host == told[i].host && motionOf(p, i).way == told[i].way);
         }
         std::printf("    body %d: the holes up to %.2f times as far apart, %.1e of that off at the end, the picture by %.1e\n", body, most, off, length(shift) / far);
         CHECK_LT(off, 1e-4);
@@ -316,7 +334,7 @@ TEST("bench/the slider of a mass goes back the way it came, from wherever a fing
         return most;
     };
     CHECK(slides(0) > 1.05);
-    CHECK(bench.add(p, kHole));
+    CHECK(addBody(p, kHole));
     slides(3);
     const CameraMatrices m = look(1500, 0.9);
     Hand hand{bench, p, m};

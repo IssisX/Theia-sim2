@@ -112,16 +112,17 @@ class ScenesTest {
     }
 
     @Test fun `a scene survives the settings to the last digit`() {
-        val odd = listOf(PlacedBody(BodyType.PLANET, 0.0123f, 1f / 3, -1e-20f, 1489.99f, 1e9f, -2f / 3, Float.MIN_VALUE, 0.7f), hole, star)
+        val odd = listOf(PlacedBody(BodyType.PLANET, 0.0123f, 1f / 3, -1e-20f, 1489.99f, 1e9f, -2f / 3, Float.MIN_VALUE, 0.7f, 1439), hole, star)
         assertEquals(odd, PlacedBody.read(PlacedBody.write(odd)))
+        assertEquals("as builds up to 250 wrote it", listOf(hole.copy(x = 2f), star.copy(vz = -1f)), PlacedBody.read("HOLE 100000.0 0.3 2.0 0.0 0.0 0.0 0.0 0.0;STAR 1.0 0.3 0.0 0.0 0.0 0.0 0.0 -1.0"))
         assertEquals("", PlacedBody.write(emptyList()))
-        for (broken in listOf("", " ", ";", "STAR", "STAR 1 2 3", "COMET 1 0.3 0 0 0 0 0 0", "STAR one 0.3 0 0 0 0 0 0", "STAR 1 0.3 0 0 0 0 0 0; HOLE 5")) {
+        for (broken in listOf("", " ", ";", "STAR", "STAR 1 2 3", "COMET 1 0.3 0 0 0 0 0 0", "STAR one 0.3 0 0 0 0 0 0", "STAR 1 0.3 0 0 0 0 0 0; HOLE 5", "STAR 1 0.3 0 0 0 0 0 0 0 0")) {
             assertEquals(broken, emptyList<PlacedBody>(), PlacedBody.read(broken))
         }
     }
 
     @Test fun `the engine gets the numbers of a body in the order in which it reads them`() {
-        val body = PlacedBody(BodyType.HOLE, 1f, 3f, 4f, 5f, 6f, 7f, 8f, iron = 2f)
+        val body = PlacedBody(BodyType.HOLE, 1f, 3f, 4f, 5f, 6f, 7f, 8f, iron = 2f, told = 9)
         assertEquals(List(PlacedBody.NUMBERS - 1) { it + 1f }, body.numbers)
         assertEquals(body, PlacedBody.of(BodyType.HOLE.ordinal, body.numbers))
     }
@@ -197,6 +198,7 @@ class ScenesTest {
     @Test fun `scenes are the same if nobody could tell them apart`() {
         val bodies = SCENES[0].params.bodies
         assertTrue(bodies.sameAs(bodies.map { it.copy(x = it.x * 1.0005f) }))
+        assertTrue("it is the same start, whoever was told what", bodies.sameAs(bodies.map { it.copy(told = 7) }))
         assertFalse(bodies.sameAs(bodies.map { it.copy(x = it.x * 1.01f) }))
         assertFalse(bodies.sameAs(bodies.map { it.copy(mass = it.mass * 1.01f) }))
         assertFalse(bodies.sameAs(bodies.dropLast(1)))

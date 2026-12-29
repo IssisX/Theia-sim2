@@ -34,26 +34,28 @@ data class PlacedBody(
     val vx: Float = 0f, val vy: Float = 0f, val vz: Float = 0f,
     /** Share of iron in a planet. */
     val iron: Float = 0.3f,
+    /** What it was told to do about which other one, for the engine alone: scenario.h. It goes wherever the scene is kept. */
+    val told: Int = 0,
 ) {
-    val numbers: List<Float> get() = listOf(mass, iron, x, y, z, vx, vy, vz)
+    val numbers: List<Float> get() = listOf(mass, iron, x, y, z, vx, vy, vz, told.toFloat())
 
     companion object {
         /** So many numbers for each body go to the engine and come back: its type, then [numbers]. */
-        const val NUMBERS = 9
+        const val NUMBERS = 10
 
         fun of(type: Int, numbers: List<Float>): PlacedBody {
             val (mass, iron, x, y, z) = numbers
-            return PlacedBody(BodyType.entries[type], mass, x, y, z, numbers[5], numbers[6], numbers[7], iron)
+            return PlacedBody(BodyType.entries[type], mass, x, y, z, numbers[5], numbers[6], numbers[7], iron, numbers.getOrElse(8) { 0f }.toInt())
         }
 
         /** One line for the settings and the database. */
         fun write(bodies: List<PlacedBody>): String = bodies.joinToString(";") { "${it.type} ${it.numbers.joinToString(" ")}" }
 
-        /** Nothing at all if any of it cannot be read. */
+        /** Nothing at all if any of it cannot be read. Lines from before [told] end one number earlier. */
         fun read(line: String): List<PlacedBody> = runCatching {
             line.split(";").filter { it.isNotBlank() }.map { body ->
                 val words = body.trim().split(" ")
-                of(BodyType.valueOf(words[0]).ordinal, words.drop(1).map { it.toFloat() }.also { check(it.size == NUMBERS - 1) })
+                of(BodyType.valueOf(words[0]).ordinal, words.drop(1).map { it.toFloat() }.also { check(it.size in NUMBERS - 2..NUMBERS - 1) })
             }
         }.getOrDefault(emptyList())
     }

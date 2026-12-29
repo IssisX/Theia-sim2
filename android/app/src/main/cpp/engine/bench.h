@@ -36,34 +36,18 @@ public:
 
     std::optional<Arrow> arrow(const CameraMatrices& m, float pxPerDp, const ImpactParams& p) const;
 
-    // The edits of a scene, see core/motion.h. All but the first are about the chosen body.
-    bool add(ImpactParams& p, BodyType type);
-    bool remove(ImpactParams& p);
-    // Whatever masses a slider has been through, only the last one counts: back where it began all is as it was.
+    // A slider makes the chosen body heavier or lighter. Whatever masses it has been through, only the last one counts: back where
+    // it began all is as it was.
     Vec3d weigh(ImpactParams& p, float mass);
-    void setWay(ImpactParams& p, Way way);
-    // What each body does, as the last edit left it. Where something else has changed the scene: as places and speeds tell.
-    std::vector<Motion> motions(const ImpactParams& p) const { return p.bodies == told_.bodies ? told_.motions : motionsOf(moversOf(p)); }
 
 private:
-    struct Told { std::vector<PlacedBody> bodies; std::vector<Motion> motions; };
-
-    // An edit, `how`, is given what each body did and changes that. It is kept, for places and speeds alone do not tell all of it.
-    template <class How>
-    auto edit(ImpactParams& p, std::vector<Motion> now, How&& how) {
-        auto out = how(now);
-        told_ = {p.bodies, std::move(now)};
-        weighed_ = -1;
-        return out;
-    }
     // One of many edits by a finger or a slider: each starts from the scene as it was before the first of them.
-    void begin(const ImpactParams& p) { told_ = {p.bodies, motions(p)}, before_ = told_, shift_ = {}, weighed_ = -1; }
+    void begin(const ImpactParams& p) { before_ = p.bodies, shift_ = {}, weighed_ = -1; }
     template <class How>
     Vec3d again(ImpactParams& p, How&& how) {
-        told_ = before_;
-        p.bodies = told_.bodies;
-        const Vec3d shift = how(told_.motions);
-        told_.bodies = p.bodies;
+        p.bodies = before_;
+        const Vec3d shift = how();
+        left_ = p.bodies;
         return shift - std::exchange(shift_, shift);
     }
 
@@ -78,10 +62,9 @@ private:
     Vec3d place_;          // and where the body was before
     Vec3d offset_;         // from the finger to what it holds
     double level_ = 0;     // height of the plane that the tip of an arrow moves in
-    Told told_;            // what the last edit left
-    Told before_;          // what was there before a finger or a slider came,
-    Vec3d shift_;          // and how far all has gone with the origin since then
-    int weighed_ = -1;     // the body whose slider that is, for as long as nothing else is changed
+    std::vector<PlacedBody> before_, left_;  // the scene before a finger or a slider came, and as its last step left it,
+    Vec3d shift_;                            // and how far all has gone with the origin in between
+    int weighed_ = -1;                       // the body whose slider that was
 };
 
 }  // namespace theia
