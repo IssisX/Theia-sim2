@@ -44,7 +44,7 @@ namespace theia::gpu {
 #define MAX_STARS 8
 #define STAR_SPOTS 14
 #define STAR_ARCS 11
-#define STAR_VECS 7u              // what star_fit.comp finds out about each, see star.glsl
+#define STAR_VECS 12u             // what star_fit.comp finds out about each, see fit.glsl
 #define SPACE_SKY 1024           // dots along each side of a box around the eye that holds the light of the Milky Way
 #define SPACE_GRAIN 128          // and of a block of patterns for the gas of stars, see space_grain.comp
 #define SPACE_GRAIN_LEVELS 6     // that and coarser ones
@@ -229,7 +229,7 @@ struct LineSegment {
     VEC4 b;       // xyz, dash period in pixels (0 = solid)
     VEC4 colorA;
     VEC4 colorB;
-    VEC4 extra;   // x: 1 = coordinates are already pixels, y: occlusion strength, z: dash phase
+    VEC4 extra;   // x: 1 = coordinates are already pixels, 2 = and it has no dark edge, y: occlusion strength, z: dash phase
                   // w: 1 = starts where the segment before ended, 2 = the next one starts where this ends, 3 = both
 };
 

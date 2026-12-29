@@ -551,7 +551,7 @@ TEST("camera/names that have little room make room for each other, and stay wher
                 struct Line { float ax, ay, bx, by; };
                 std::vector<Line> leaders;
                 for (uint32_t i = 0; i < lineCount; ++i)
-                    if (lines[i].extra.x == 1) leaders.push_back({lines[i].a.x, lines[i].a.y, lines[i].b.x, lines[i].b.y});
+                    if (lines[i].extra.x > 0) leaders.push_back({lines[i].a.x, lines[i].a.y, lines[i].b.x, lines[i].b.y});
                 const auto side = [](const Line& l, float x, float y) { return (l.bx - l.ax) * (y - l.ay) - (l.by - l.ay) * (x - l.ax); };
                 const auto cross = [&](const Line& a, const Line& b) {
                     return side(a, b.ax, b.ay) * side(a, b.bx, b.by) < 0 && side(b, a.ax, a.ay) * side(b, a.bx, a.by) < 0;
@@ -626,7 +626,7 @@ TEST("camera/names of a scene go where they fit best once the view rests, and st
                 paintScene(d, paint);
                 double sum = 0;
                 for (uint32_t i = 0; i < d.lineCount(); ++i)
-                    if (lines[i].extra.x == 1) sum += std::hypot(lines[i].b.x - lines[i].a.x, lines[i].b.y - lines[i].a.y);
+                    if (lines[i].extra.x > 0) sum += std::hypot(lines[i].b.x - lines[i].a.x, lines[i].b.y - lines[i].a.y);
                 return sum;
             };
             std::array<uint8_t, 64> memory{};
@@ -1246,7 +1246,7 @@ TEST("camera/the names of black holes keep off their glowing discs") {
                 };
                 for (uint32_t i = 0; i < d.glyphCount(); ++i) covered += on(glyphs[i].rect.x + glyphs[i].rect.z / 2, glyphs[i].rect.y + glyphs[i].rect.w / 2, 0.75f);
                 for (uint32_t i = 0; i < d.lineCount(); ++i)
-                    if (lines[i].extra.x == 1) crossed += on((lines[i].a.x + lines[i].b.x) / 2, (lines[i].a.y + lines[i].b.y) / 2, 0.75f);
+                    if (lines[i].extra.x > 0) crossed += on((lines[i].a.x + lines[i].b.x) / 2, (lines[i].a.y + lines[i].b.y) / 2, 0.75f);
             }
         }
     std::printf("    %d of %d letters and %d lines on a disc, in %d pictures\n", covered, written, crossed, pictures);
@@ -1646,7 +1646,7 @@ TEST("camera/the name of a followed star that has swollen beyond the picture sti
             bool leads = false;  // from where the star is seen to its name: the line begins at the star, in the free part of the picture
             for (uint32_t i = 0; i < d.lineCount(); ++i) {
                 const auto& from = lines[i].a;
-                leads |= lines[i].extra.x == 1 && from.x > m.freeL && from.x < m.freeR && from.y > m.freeT && from.y < m.freeB;
+                leads |= lines[i].extra.x > 0 && from.x > m.freeL && from.x < m.freeR && from.y > m.freeT && from.y < m.freeB;
             }
             away += !leads;
             brackets += d.lineCount() >= 10;

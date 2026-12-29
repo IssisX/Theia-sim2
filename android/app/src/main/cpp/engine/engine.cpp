@@ -365,7 +365,8 @@ bool Engine::prepareTargets() {
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
     // Nor do stars have one.
     const bool worlds = worlds_ && renderer_->surfaces().good() && !stars;
-    if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_) return true;
+    const bool space = stars || params_.stars() || sim_->settings().stars;  // the scene can still change before this picture is drawn
+    if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_ && space == starry_) return true;
     drain();
     if (device_.lost()) return false;
     if (reconfigure_ && swapchain_) {
@@ -378,7 +379,8 @@ bool Engine::prepareTargets() {
     glowScale_ = glow;
     skinReady_ = liquid;
     tiled_ = worlds;
-    renderer_->resize(width_, height_, scale, glow, liquid, worlds);
+    starry_ = space;
+    renderer_->resize(width_, height_, scale, glow, liquid, worlds, space);
     camera_.setViewport(float(width_), float(height_));
     return true;
 }

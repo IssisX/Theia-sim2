@@ -19,6 +19,9 @@ struct Sums {
 shared Sums part_[64];
 shared vec3 rowX, rowY, rowZ, middle;
 
+vec3 homeOf(mat3 rows, vec3 v) { return vec3(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v)); }
+vec3 onPicture(vec2 v) { return fr.camRight.xyz * v.x + fr.camUp.xyz * v.y; }
+
 void main() {
     uint k = gl_WorkGroupID.x, me = gl_LocalInvocationID.x, o = k * STAR_VECS;
     uvec2 range = fr.starFrom[k].xy;
@@ -84,6 +87,21 @@ void main() {
                 fit[o + 4u] = vec4(seen, 0.0);
                 fit[o + 5u] = vec4(unbent[0].x, unbent[1].x, unbent[0].y, unbent[1].y);  // its rows
                 fit[o + 6u] = vec4(point, 0.0);
+                // The way of the eye past it for each place of the picture, back to when the star was round and no black hole had
+                // bent the light: how far it goes there for each step ahead of the eye. So it leads away from a star behind the eye.
+                // Light is bent in the plane through the star that is parallel to the picture, see gas.vert. Beside the eye there is
+                // no such plane, and light is taken as straight.
+                vec3 to = seen - fr.camPos.xyz;
+                float depth = dot(to, fr.camForward.xyz), dist = max(length(to), 1e-6), before = smoothstep(0.1, 0.3, depth / dist);
+                unbent = mat2(mix(vec2(1.0, 0.0), unbent[0], before), mix(vec2(0.0, 1.0), unbent[1], before));
+                vec3 ahead = fr.camForward.xyz, aside = onPicture(unbent[0] * (fr.camRight.w / fr.camPos.w)), above = onPicture(unbent[1] * (-1.0 / fr.camPos.w));
+                if (before > 0.0) ahead = mix(ahead, (at - fr.camPos.xyz - onPicture(unbent * vec2(dot(to, fr.camRight.xyz), dot(to, fr.camUp.xyz)))) / depth, before);
+                uint which = uint(fr.starLook[k].y);
+                fit[o + 7u] = vec4(ownWay(which, homeOf(back, fr.camPos.xyz - at)), max(depth, 0.3 * dist) * fit[o + 1u].w * fit[o + 3u].w);
+                fit[o + 8u] = vec4(ownWay(which, homeOf(back, ahead)), ahead.z);
+                fit[o + 9u] = vec4(ownWay(which, homeOf(back, aside)), aside.z);
+                fit[o + 10u] = vec4(ownWay(which, homeOf(back, above)), above.z);
+                fit[o + 11u] = vec4(fr.starLook[k].z, radius, 0.0, 0.0);
             }
         }
         barrier();

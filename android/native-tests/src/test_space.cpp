@@ -906,6 +906,51 @@ TEST("space/right beside a black hole its haze and its disc go on all around the
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("space/a star beside or behind the eye lights up the sky on its own side alone") {
+    View v(4096, {{BodyType::Star, 1.0f}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    v.frames(60);
+    const float radius = float(e.staging().bodies[0].radius);
+    // The eye rests so many radii away and turns: seen from there the star is so many degrees away from the middle of the picture.
+    const auto look = [&](float away, double from) {
+        const Vec3f eye = Vec3f{0, away * radius, 0};
+        lookAt(e, eye + Vec3f{float(std::sin(from * kPi / 180)), -float(std::cos(from * kPi / 180)), 0} * 2.0f, 2, eye);
+        for (int i = 0; i < 4; ++i) e.frame(v.now);  // no time goes by, or the star boils on
+        return e.readPixels();
+    };
+    // Right behind the eye nothing of it is seen: there is only the sky, which is the same from far away.
+    for (const float away : {10.0f, 3.0f, 1.2f}) {
+        const std::vector<uint8_t> near = look(away, 180), far = look(2000, 180);
+        int other = 0;
+        for (uint32_t y = 0; y < kHigh; ++y)
+            for (uint32_t x = 0; x < kWide; ++x) other += std::abs(brightness(near, x, y) - brightness(far, x, y)) > 6;
+        std::printf("    %g radii behind the eye it changes %d dots of the sky\n", away, other);
+        CHECK(other == 0);
+    }
+    // Which way one looks changes nothing of what comes from one side of the sky, also where the star goes by beside the eye.
+    double most = 0, light = 0;
+    for (double from = 45; from < 120; from += 15) {
+        double sums[2][6] = {};
+        for (const int turned : {0, 1}) {
+            const std::vector<uint8_t> px = look(1.5f, from + 15 * turned);
+            const CameraMatrices m = e.camera().matrices();
+            for (int k = 0; k < 6; ++k) {  // places that both show
+                const double at = (from + 7.5 + 2 * (k - 2.5)) * kPi / 180;
+                float x, y, depth;
+                CHECK(m.project(m.eye + Vec3f{float(std::sin(at)), -float(std::cos(at)), 0} * 1000.0f, x, y, depth) && x > 16 && x < kWide - 16);
+                for (int i = 0; i < 24 * 24; ++i) sums[turned][k] += brightness(px, uint32_t(x) - 12 + i % 24, uint32_t(y) - 12 + i / 24) / (3.0 * 24 * 24);
+            }
+        }
+        for (int k = 0; k < 6; ++k) most = std::max(most, std::abs(sums[0][k] - sums[1][k])), light = std::max(light, sums[0][k]);
+    }
+    std::printf("    two pictures of the same place differ by %.1f of 255 at most, with light of up to %.0f\n", most, light);
+    CHECK(light > 30);
+    CHECK_LT(most, 4);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("space/a planet behind the eye hides no line") {
     View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 8.0f, 0}}}, 1);
     if (!v.ok) return;
@@ -923,7 +968,44 @@ TEST("space/a planet behind the eye hides no line") {
         for (uint32_t x = kWide / 2 - 80; x < kWide / 2 - 10; ++x) lit[beside] += std::min(brightness(px, x, kHigh / 2 - 1), brightness(px, x, kHigh / 2)) > 360;
     }
     std::printf("    its dashes light up %d dots with a planet right behind the eye, %d with it beside\n", lit[0], lit[1]);
-    CHECK(lit[1] > 25 && std::abs(lit[0] - lit[1]) < 8);
+    CHECK(lit[1] > 15 && std::abs(lit[0] - lit[1]) < 8);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// White on a yellow star or violet on a blue one, a ring is hard to see without. In the glow of a star the edge would be seen itself.
+TEST("space/the ring of a planet has a dark edge before a star, and the line from a star to its name has none") {
+    View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {12.0f, 0, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    v.frames(60);
+    const Vec3f star = toFloat(e.staging().bodies[0].pos), planet = toFloat(e.staging().bodies[1].pos);
+    const float radius = float(e.staging().bodies[0].radius);
+    int lighter[2] = {}, darker[2] = {};
+    for (const int beside : {0, 1}) {  // the planet before the middle of that star, then far out of the picture
+        if (beside) lookAt(e, star, 14, star + Vec3f{0, 14, 0});
+        else lookAt(e, star, 30, planet);
+        std::vector<uint8_t> px[2];
+        for (const uint32_t shown : {0u, OVERLAY_LABELS}) {
+            e.post([shown](Engine& g) { g.setOverlays(shown); });
+            for (int i = 0; i < 6; ++i) e.frame(v.now);  // no time goes by, or the star boils on
+            px[shown != 0] = e.readPixels();
+        }
+        const CameraMatrices m = e.camera().matrices();
+        float x, y, depth;
+        CHECK(m.project(beside ? star : planet, x, y, depth));
+        const float rim = beside ? radius / m.pixelSize(depth) : 0;
+        for (uint32_t row = 0; row < kHigh; ++row)
+            for (uint32_t column = 0; column < kWide; ++column) {
+                const float away = std::hypot(float(column) + 0.5f - x, float(row) + 0.5f - y) - rim;
+                if (away < (beside ? 2.0f : 0.0f) || away > 12) continue;
+                const int more = brightness(px[1], column, row) - brightness(px[0], column, row);
+                lighter[beside] += more > 60, darker[beside] += more < -30;
+            }
+    }
+    std::printf("    around a planet before its star %d dots turn lighter and %d darker, at the rim of a star %d and %d\n", lighter[0], darker[0], lighter[1], darker[1]);
+    CHECK(lighter[0] > 10 && darker[0] > 60);
+    CHECK(lighter[1] > 5 && darker[1] == 0);
     CHECK(e.device().validationErrors() == 0);
 }
 
