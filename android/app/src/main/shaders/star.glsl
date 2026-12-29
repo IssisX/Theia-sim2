@@ -78,18 +78,23 @@ struct Air {
     float front;   // how far in front of the eye that would be
     float deep;    // 1 where the star is cut open and one looks at its inside
     vec3 around;   // light of its thin and hot air: a red rim, a glow and pale rays that go far out
-    vec3 over;     // arcs of gas, which stand above the disc as well
+    vec3 over;     // what lies above its disc as well: arcs of gas, and the glow of a small one
 };
 // `ray`: the way the light seems to come, `dots`: how far apart two dots of the picture are.
 Air airAt(uint k, vec3 ray, float dots) {
     Air air = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
     uint o = k * STAR_VECS;
     vec3 color = fr.starColor[k].rgb, to = fit[o + 6u].xyz - fr.camPos.xyz;
-    // From afar it is a bright point, and an eye sees that wider than it is. In dp:
+    // From afar it is a bright point, and an eye sees that wider than it is. In dp. That lies over a small disc as well, or that
+    // would be a dark spot in its own glow.
     float along = dot(to, ray), radius = fr.star[k].w;
     if (along > 0.0) {
-        float wide = 0.5 * fr.camPos.w * fr.output_.y / (along * fr.output_.z), out_ = length(ray * along - to) * wide;
-        if (out_ < 200.0) air.around = (fr.starColor[k].w * (1.0 - smoothstep(6.0, 40.0, wide * radius))) * mix(color, vec3(1.0), 0.25) * (2.4 / (1.0 + 0.10 * out_ * out_) * exp(-0.03 * out_));
+        float dp = 0.5 * fr.camPos.w * fr.output_.y / (along * fr.output_.z), disc = dp * radius, out_ = max(dp * length(ray * along - to), disc);
+        if (out_ < 200.0) {
+            vec3 glow = (fr.starColor[k].w * (1.0 - smoothstep(6.0, 40.0, disc))) * mix(color, vec3(1.0), 0.25) * (2.4 / (1.0 + 0.10 * out_ * out_) * exp(-0.03 * out_));
+            air.over = glow * (1.0 - smoothstep(3.0, 8.0, disc));
+            air.around = glow - air.over;
+        }
     }
     float whole_ = fit[o].w, rim = fr.starLook[k].z;
     to = fit[o + 4u].xyz - fr.camPos.xyz;
@@ -151,6 +156,7 @@ Air airAt(uint k, vec3 ray, float dots) {
     if (b > rim + 1.0) return air;
     // Arcs. In front of the disc the ray meets them a little above it.
     float skin = b < rim ? along - air.facing * (rim + 0.05) : 1e9;
+    vec3 arcs = vec3(0.0);
     for (int j = 0; j < STAR_ARCS; ++j) {
         float apart = fr.arc[j].w;
         vec3 foot = fr.arc[j].xyz * (rim - 0.12 * apart), d = (eye + ray * min(dot(foot - eye, ray), skin) - foot) / apart;
@@ -164,8 +170,8 @@ Air airAt(uint k, vec3 ray, float dots) {
         bool dull = j >= 6;
         vec4 pattern = grain(vec3(0.75 * line, 0.05 * turned, 0.137 * float(j)) + 0.3 * sway, 1.5 * size / apart * (1.0 + line), 1.0);
         float glow = (dull ? smoothstep(0.35, 0.80, pattern.g) : smoothstep(0.50, 0.74, pattern.a)) * exp(-2.2 * max(line - 0.4, 0.0));
-        air.over += (there * glow * (1.0 - smoothstep(2.5, 4.0, r2)) * (1.0 - smoothstep(0.0, 0.22, air.facing))) * (dull ? vec3(0.85, 0.20, 0.08) : vec3(1.20, 0.72, 0.34));
+        arcs += (there * glow * (1.0 - smoothstep(2.5, 4.0, r2)) * (1.0 - smoothstep(0.0, 0.22, air.facing))) * (dull ? vec3(0.85, 0.20, 0.08) : vec3(1.20, 0.72, 0.34));
     }
-    if (b > rim) air.over *= smoothstep(0.0, 0.004 + size, b - rim);
+    air.over += arcs * (b > rim ? smoothstep(0.0, 0.004 + size, b - rim) : 1.0);
     return air;
 }

@@ -437,6 +437,37 @@ TEST("space/cut open, a star has an even edge and hides no more of the one behin
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("space/a star of a few dots is no dark spot in its own glow") {
+    for (const float suns : {0.3f, 1.0f, 10.0f}) {
+        View v(4096, {{BodyType::Star, suns}}, 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+        v.frames(60);
+        for (const float wide : {2.0f, 3.0f, 4.5f}) {  // its radius, in dots
+            const CameraPose pose = e.camera().pose();
+            const_cast<Camera&>(e.camera()).setMost(1e5);
+            const_cast<Camera&>(e.camera()).jumpTo({{}, e.staging().bodies[0].radius / (wide * e.camera().matrices().pixelSize(1)), pose.yaw, pose.pitch});
+            v.frames(6);
+            const std::vector<uint8_t> px = e.readPixels();
+            float mx, my, depth;
+            e.camera().matrices().project({}, mx, my, depth);
+            double sum[2] = {};
+            int dots[2] = {};
+            for (uint32_t y = uint32_t(my) - 20; y < uint32_t(my) + 20; ++y)
+                for (uint32_t x = uint32_t(mx) - 20; x < uint32_t(mx) + 20; ++x) {
+                    const float away = std::hypot(float(x) + 0.5f - mx, float(y) + 0.5f - my) / wide;
+                    const int k = away > 0.4f && away < 0.8f ? 0 : away > 1.3f && away < 1.8f ? 1 : 2;
+                    if (k < 2) ++dots[k], sum[k] += brightness(px, x, y) / 3.0;
+                }
+            const double on = sum[0] / dots[0], beside = sum[1] / dots[1];
+            std::printf("    %g Suns, %g dots wide: light of %.0f of 255 on it, %.0f beside it\n", suns, 2 * wide, on, beside);
+            CHECK(on > beside);
+        }
+        CHECK(e.device().validationErrors() == 0);
+    }
+}
+
 TEST("space/the surface of a star is as fine with few particles as with many") {
     double fine[2] = {};  // how much one dot differs from the next
     for (const int many : {0, 1}) {
