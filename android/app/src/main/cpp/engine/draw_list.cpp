@@ -27,7 +27,7 @@ void DrawList::segment(const Vec3f& from, const Vec3f& to, const Color& ca, cons
     if (lineCount_ >= Renderer::kMaxLines) return;
     const auto seen = [&](const Vec3f& p) {
         Seen s;
-        s.at = camera_.seenAt(p, &s.swallowed);
+        s.at = camera_.seenAt(p, &s.swallowed, middle_ ? *middle_ : p);
         return s;
     };
     const Seen first = goesOn ? end_ : seen(from), last = seen(to);
@@ -90,7 +90,9 @@ void DrawList::circle(const Vec3f& c, const Vec3f& u, const Vec3f& v, float radi
         const float a = float(2.0 * kPi) * float(i) / float(segments);
         p[size_t(i)] = c + (u * std::cos(a) + v * std::sin(a)) * radius;
     }
+    middle_ = &c;
     polyline(p, {}, color, color, style);
+    middle_ = nullptr;
 }
 
 void DrawList::arrow(const Vec3f& a, const Vec3f& b, const Color& c, const LineStyle& style) {

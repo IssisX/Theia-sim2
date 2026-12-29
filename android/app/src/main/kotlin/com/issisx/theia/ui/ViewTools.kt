@@ -114,9 +114,9 @@ private fun Effects(screen: Screen) {
     }
     if (!stars) Txt(
         if (state.params.small) "Small worlds hit too slowly for shock waves" else "Shock engine: sharper shocks, a fifth slower",
-        size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true,
+        size = 11.sp, color = Ink.soft, shadow = true,
     )
-    if (!stars && !state.params.small) Txt("Magma ocean: more Cooling grows a crust sooner", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+    if (!stars && !state.params.small) Txt("Magma ocean: more Cooling grows a crust sooner", size = 11.sp, color = Ink.soft, shadow = true)
 }
 
 /** What is drawn besides the particles. */

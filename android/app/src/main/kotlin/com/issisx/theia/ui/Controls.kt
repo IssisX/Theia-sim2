@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -71,10 +72,6 @@ internal val Cell = 34.dp
 /** A size that has to hold words, which grow with the text size set in Android. */
 internal val Dp.forWords: Dp
     @Composable get() = this * LocalDensity.current.fontScale.coerceAtLeast(1f)
-
-/** As many of these columns as have room for their words. */
-@Composable
-internal fun columnsForWords(columns: Int): Int = (columns / LocalDensity.current.fontScale.coerceAtLeast(1f)).toInt().coerceAtLeast(1)
 
 /** Space between controls inside a panel. */
 internal val Gap = 4.dp
@@ -289,17 +286,31 @@ internal fun TickBox(on: Boolean, size: Dp) {
 
 /**
  * Choices side by side, at most [columns] in a row. Before a word would be cut, short choices give
- * width to long ones, and when that is not enough the choices wrap into more rows.
+ * width to long ones, and when that is not enough the choices wrap into more rows, [between] them this much.
+ * [more] is about the choice at place [open] and stands right below the row that this one has got into, over the full width.
  */
 @Composable
-internal fun FitGrid(columns: Int, modifier: Modifier = Modifier, gap: Dp = Gap, content: @Composable () -> Unit) {
-    Layout(content, modifier) { cells, constraints ->
+internal fun FitGrid(
+    columns: Int,
+    modifier: Modifier = Modifier,
+    gap: Dp = Gap,
+    between: Dp = gap,
+    open: Int = -1,
+    more: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    Layout(listOf(content, more), modifier) { (cells, about), constraints ->
         val space = gap.roundToPx()
+        val under = between.roundToPx()
         val need = cells.map { it.maxIntrinsicWidth(Constraints.Infinity) }
-        val rows = fitRows(need, columns, constraints.maxWidth, space)
+        val lines = mutableListOf<List<Placeable>>()
         var next = 0
-        val lines = rows.map { widths -> widths.map { cells[next++].measure(Constraints.fixedWidth(it)) } }
-        layout(constraints.maxWidth, lines.sumOf { line -> line.maxOf { it.height } } + space * maxOf(lines.size - 1, 0)) {
+        for (widths in fitRows(need, columns, constraints.maxWidth, space)) {
+            val first = next
+            lines += widths.map { cells[next++].measure(Constraints.fixedWidth(it)) }
+            if (open in first until next) about.mapTo(lines) { listOf(it.measure(Constraints(maxWidth = constraints.maxWidth))) }
+        }
+        layout(constraints.maxWidth, lines.sumOf { line -> line.maxOf { it.height } } + under * maxOf(lines.size - 1, 0)) {
             var y = 0
             for (line in lines) {
                 var x = 0
@@ -307,7 +318,7 @@ internal fun FitGrid(columns: Int, modifier: Modifier = Modifier, gap: Dp = Gap,
                     cell.placeRelative(x, y)
                     x += cell.width + space
                 }
-                y += line.maxOf { it.height } + space
+                y += line.maxOf { it.height } + under
             }
         }
     }
@@ -328,25 +339,6 @@ internal fun fitRows(need: List<Int>, columns: Int, width: Int, space: Int): Lis
         } else {
             val spare = width - space * (row.size - 1) - row.sum()
             row.mapIndexed { i, w -> (w + spare * (i + 1) / row.size - spare * i / row.size).coerceIn(0, width) }
-        }
-    }
-}
-
-/** Equal-width cells, wrapped to [columns] per row. */
-@Composable
-internal fun <T> ChoiceGrid(
-    items: List<T>,
-    columns: Int,
-    modifier: Modifier = Modifier,
-    gap: Dp = Gap,
-    cell: @Composable (T, Modifier) -> Unit,
-) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-        for (row in items.chunked(columns.coerceAtLeast(1))) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                for (item in row) cell(item, Modifier.weight(1f))
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-            }
         }
     }
 }
@@ -469,7 +461,7 @@ internal fun ValueBar(
     }
 }
 
-/** Items in [columns], with more about the one that is [open] right below its row, over the full width. [fill]: so is a last row that is short of items. */
+/** Items in [columns] or fewer, see [FitGrid], with more about the one that is [open]. [fill]: a last row that is short of items has the full width. */
 @Composable
 internal fun <T> OpeningList(
     items: List<T>,
@@ -477,13 +469,17 @@ internal fun <T> OpeningList(
     open: T?,
     gap: Dp = Gap,
     fill: Boolean = false,
-    cell: @Composable (T, Modifier) -> Unit,
+    cell: @Composable (T) -> Unit,
     more: @Composable (T) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(if (gap == Gap) Gap else 0.dp)) {
+    val between = if (gap == Gap) Gap else 0.dp
+    Column(verticalArrangement = Arrangement.spacedBy(between)) {
         for (row in items.chunked(columns)) {
-            ChoiceGrid(row, if (fill) row.size else columns, gap = gap, cell = cell)
-            if (open != null && open in row) more(open)
+            val at = row.indexOf(open)
+            FitGrid(columns, Modifier.fillMaxWidth(), gap, between, at, { if (at >= 0) more(row[at]) }) {
+                for (item in row) cell(item)
+                if (!fill) repeat(columns - row.size) { Spacer(Modifier) }
+            }
         }
     }
 }

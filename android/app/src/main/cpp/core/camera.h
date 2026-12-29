@@ -1,6 +1,8 @@
 // Damped camera, z up: in orbit around a target, or standing on Earth.
 #pragma once
 #include <array>
+#include <span>
+#include <vector>
 
 #include "core/ground.h"
 #include "core/math.h"
@@ -29,12 +31,21 @@ struct CameraMatrices {
 
     // Black holes that bend the light, and their horizons. A point is then where it is seen: see seenAt() in lens.glsl.
     std::array<Vec4f, MAX_HOLES> holes{};
+    // Planets beside stars are painted dot by dot, by where the light of each has been at their depth: pastGlobe() in lens.glsl. Where
+    // more than one hole bends it, that is not quite where seenAt() has them. So a planet is seen so far `aside` from there that it
+    // is where the picture has it. What is within `full` of it goes along, what is `reach` away or farther stays.
+    struct Planet { Vec3f at, aside; float full, reach; };
+    std::array<Planet, MAX_POINTS> planets{};
+    uint32_t planetCount = 0;
+    void sitOn(std::span<const Vec4f> bodies);  // w: 1 = a planet
 
     // Display-pixel position and view depth of a world point; false when behind the eye.
     bool project(const Vec3f& world, float& x, float& y, float& depth) const { return onDisplay(seenAt(world), x, y, depth); }
     Vec3f rayThrough(float px, float py) const;
-    // `swallowed`: whether the light from there gets into a black hole instead.
-    Vec3f seenAt(Vec3f p, bool* swallowed = nullptr) const;
+    // `swallowed`: whether the light from there gets into a black hole instead. `of`: what it is a part of, as a ring is of what is in
+    // its middle. It goes aside as that does, see Planet.
+    Vec3f seenAt(Vec3f p, bool* swallowed = nullptr) const { return seenAt(p, swallowed, p); }
+    Vec3f seenAt(Vec3f p, bool* swallowed, const Vec3f& of) const;
     // The same as project() for a point that is already where it is seen.
     bool onDisplay(const Vec3f& seen, float& x, float& y, float& depth) const;
     // World size of one display pixel at a view depth.
@@ -69,7 +80,8 @@ public:
     GroundView& ground() { return ground_; }
     const GroundView& ground() const { return ground_; }
     void setPlanet(const Vec3d& center);
-    void setHoles(const std::array<Vec4f, MAX_HOLES>& holes) { holes_ = holes; }
+    // Black holes that bend light, and all bodies beside them, see sitOn().
+    void setHoles(const std::array<Vec4f, MAX_HOLES>& holes, std::vector<Vec4f> bodies = {}) { holes_ = holes, bodies_ = std::move(bodies); }
 
     void jumpTo(const CameraPose& p) { goal_ = pose_ = p; shown_ = frame_; stop(); }
     void moveTo(const CameraPose& p);
@@ -105,6 +117,7 @@ private:
     GroundView ground_;
     Vec3d planet_{};
     std::array<Vec4f, MAX_HOLES> holes_{};
+    std::vector<Vec4f> bodies_;
     bool grounded_ = false;
     double flight_ = 0;  // 0 = in orbit .. 1 = on the ground
     float width_ = 1, height_ = 1;

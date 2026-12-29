@@ -273,7 +273,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 264 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 268 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -303,7 +303,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | A stand-in for Android that keeps every image of the window while the app is left | the app lets go after a second at most and the run goes on; before, it hung for good |
 | All native tests on an ARM processor, the kind in the phone, with every push | all pass, a run repeats bit for bit |
 | What the CPU driver of all these tests hides and a phone may not: operations whose result Vulkan leaves open, missing waits between GPU jobs, GPU memory that starts out full of garbage; native tests and 16,000 random taps | the three mistakes this showed are fixed, nothing else found |
-| All native tests, with every push, with each division, root, sine, exp, log and pow in the shaders off by an amount that Vulkan allows, once all of them too large and once all too small (`native-tests/loose_glslc.py`) | all pass; with the mistake put back that turned the picture black on the phone, one fails. Energy drift through an impact 0.035 instead of 0.029 % |
+| All native tests, with every push, with each division, root, sine, exp, log and pow in the shaders off by an amount that Vulkan allows, once all of them too large and once all too small (`native-tests/loose_glslc.py`) | all pass; with the mistake put back that turned the picture black on the phone, one fails. It also showed that light beside a hole must not be turned with a GPU's own sine: stars could sit up to one and a half dots away from their names. Energy drift through an impact 0.035 instead of 0.029 % |
 | A stand-in GPU that gives up at eight different moments of a run | the run is kept to its last recorded moment each time; before, the app crashed each time |
 | The report, with a crash record made from Android's own description of the format | names the signal, the thread and its calls |
 | The picture with and without the balls deep inside, 250,000 particles, 32 moments: from two sides, cut open, liquid skin, half soft | at most 60 of 4 million pixels differ |
@@ -359,6 +359,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | 48 random scenes of the Sandbox, 3,000 particles, 1 to 9 simulated hours | energy off by 0.8 % at most, 0.1 % on average |
 | A scene that goes on from a branch or out of a file, against the run that never stopped | 35 moments, at most 0.0007 radii of the Sun apart |
 | The ready-made scenes with 10,000 particles, one run each | what stands under their names |
+| Where stars, gas and names near a hole are seen, 697 places and eyes from 2.5 to 49 horizons away, against the exact way of light | 0.04 horizons off on average, 0.13 at most; before 0.37 and 1.17. When two holes change places in depth, the picture changes no more than in any other step; before, 3.5 times as much |
+| Whether a planet beside two to four black holes sits in the ring of its name, 384 places | in all of them, at most a third of a dot off its middle; before, 108 were outside of it |
 | Pictures of scenes with GPU memory that starts out full of garbage and with every step that Vulkan leaves open, also saved, opened, played back and branched | a value nobody had set and an overflow are fixed, nothing else found. How fast stars are on the phone is not measured yet |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 

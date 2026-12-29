@@ -249,12 +249,15 @@ Engine::~Engine() {
     }
 }
 
-void Engine::post(std::function<void(Engine&)> command) {
+uint64_t Engine::post(std::function<void(Engine&)> command) {
+    uint64_t number;
     {
         std::lock_guard lock(commandMutex_);
         commands_.push_back(std::move(command));
+        number = ++posted_;
     }
     if (wake_) wake_();
+    return number;
 }
 
 void Engine::runCommands() {
@@ -263,7 +266,10 @@ void Engine::runCommands() {
         std::lock_guard lock(commandMutex_);
         batch.swap(commands_);
     }
-    for (auto& c : batch) c(*this);
+    for (auto& c : batch) {
+        c(*this);
+        ++heard_;
+    }
     if (!batch.empty()) touch();
 }
 
@@ -1566,12 +1572,15 @@ void Engine::updateGround() {
 
 void Engine::updateCamera(double dt) {
     std::array<gpu::Vec4f, MAX_HOLES> holes{};
-    if (sim_->settings().stars)  // only there the picture shows how they bend light
+    std::vector<gpu::Vec4f> bodies;
+    if (sim_->settings().stars) {  // only there the picture shows how they bend light
         for (size_t k = 0; k < std::min(scene_.holes.size(), holes.size()); ++k) {
             const SceneHole& h = scene_.holes[k];
             holes[k] = {h.pos.x, h.pos.y, h.pos.z, h.horizon};
         }
-    camera_.setHoles(holes);
+        for (const SceneBody& b : scene_.bodies) bodies.push_back({b.pos.x, b.pos.y, b.pos.z, b.planetary() ? 1.0f : 0.0f});
+    }
+    camera_.setHoles(holes, std::move(bodies));
     if (scene_.hasEarth()) {
         camera_.setMost(scene_.mixed ? kMostDistance : Camera::kMaxDistance);
         double least = Camera::kMinDistance;  // a planet beside stars is worth a closer look
@@ -2513,6 +2522,7 @@ void Engine::publish() {
     Published p;
     const Staging& s = builder_.staging();
     const units::Unit unit = s.params.unit();
+    p.heard = heard_;
     p.params = params_;
     p.autoParticles = autoMeasured_ ? autoParticles_ : 0;
     p.hits = s.approach.hits;

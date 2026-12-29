@@ -1,5 +1,7 @@
 #include "core/camera.h"
 
+#include <optional>
+
 namespace theia {
 namespace {
 constexpr double kHalfFov = 17.0 * kPi / 180.0;  // half angle across the smaller free dimension
@@ -7,30 +9,141 @@ constexpr double kMaxPitch = 89.5 * kPi / 180.0;
 constexpr double kFlight = 1.3;  // seconds from orbit to the ground
 constexpr float kNear = 0.05f, kNearOnGround = 0.012f;
 constexpr float kShadow = 2.598f;  // horizons, see lens.glsl
+
+// From 0 at 0 to 1 at 1 without a corner.
+float gently(float x) {
+    x = std::clamp(x, 0.0f, 1.0f);
+    return x * x * (3 - 2 * x);
+}
 }  // namespace
 
-// See lens.glsl. Nothing bends the way to the middle of a hole itself, where its name is.
-Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed) const {
+// Nothing bends the way to the middle of a hole itself, where its name is.
+Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed, const Vec3f& of) const {
     if (swallowed) *swallowed = false;
+    Vec3f rel = p - eye;
+    const float far = std::max(length(rel), 1e-6f);
+    rel = rel / far;
+    Vec3f seen = rel;
+    bool bent = false;
     for (const Vec4f& hole : holes) {
-        const Vec3f rel = p - eye, to = Vec3f{hole.x, hole.y, hole.z} - eye;
-        if (hole.w <= 0) continue;
-        if (length(rel - to) < hole.w) {
+        const float size = hole.w;
+        if (size <= 0) continue;
+        const Vec3f middle{hole.x, hole.y, hole.z}, to = middle - eye;
+        if (length(p - middle) < size) {
             if (swallowed) *swallowed = true;
             continue;
         }
-        const float far = std::max(length(rel), 1e-6f), along = dot(to, rel) / far, behind = far - along;
-        const Vec3f miss = rel * (along / far) - to;
-        const float apart = length(miss), ring = 2 * hole.w * std::max(along, 0.0f) * std::max(behind, 0.0f) / far;
-        const Vec3f way = apart > 1e-5f * far ? miss / apart : up;
-        const float passes = 0.5f * (apart + std::sqrt(apart * apart + 4 * ring)), q = std::max(passes * passes, 1e-10f * far * far);
-        const float here = 1 / std::sqrt(along * along + q), there = 1 / std::sqrt(behind * behind + q), a = along * here, b = behind * there;
-        const float both = a * b >= 0 ? (a + b) / q : (there * there - here * here) / (a - b);
-        const float turn = hole.w * std::sqrt(q) / far * (there - here + behind * both);
-        if (swallowed && along > 0 && behind > 0 && passes < kShadow * hole.w * std::sqrt(1 - 1 / std::max(length(to) / hole.w, 1.0001f))) *swallowed = true;
-        p = eye + (rel * (std::cos(turn) / far) + way * std::sin(turn)) * far;
+        const float along = dot(to, rel), last = far - along, dist = std::max(length(to), 1e-3f * size);
+        Vec3f way = rel * along - to;
+        const float straight = length(way), b = std::max(straight, 1e-5f * far), away = std::sqrt(last * last + b * b);
+        way = straight > 1e-5f * far ? way / straight : up;
+        const Vec3f between = (p - middle) / away + to / dist;
+        const float pull = size / far * std::max(0.5f * away * dot(between, between) + 0.5f * b * b * (1 / dist - 1 / away) * gently(far / dist), 0.0f);
+        float passes = 0.5f * (b + std::sqrt(b * b + 4 * std::max(along, 0.0f) * pull));
+        const float turn = pull / passes * (1 + 0.2125f * std::min(size / passes, 1e3f) * (1 + along / dist) * (1 + last / away)), c = std::cos(turn), s = std::sin(turn);
+        passes = b * c + along * s;
+        if (swallowed && along > 0 && last > 0 && passes < kShadow * size * std::sqrt(1 - 1 / std::max(dist / size, 1.0001f))) *swallowed = true;
+        seen = seen + rel * (c - 1) + way * s;
+        bent = true;
     }
-    return p;
+    if (!bent) return p;
+    seen = eye + normalize(seen) * far;
+    if (planetCount == 0) return seen;
+    const Planet& near = *std::min_element(planets.begin(), planets.begin() + planetCount, [&](const Planet& a, const Planet& b) { return length(of - a.at) < length(of - b.at); });
+    return seen + near.aside * (1 - gently((length(of - near.at) - near.full) / (near.reach - near.full)));
+}
+
+// These do what those of the same names in lens.glsl do, see there.
+static float bending(float away) {
+    const float y = std::min(kShadow / away, 0.9999f);
+    return -std::log(1 - y) - y * (0.2302f + y * (0.0637f + y * (0.0292f + 0.0771f * y)));
+}
+
+static float twice(float x) {
+    x = std::min(x, 1.4f);
+    const float y = x * x;
+    return x * (2 + y * (0.33333f + y * (0.15f + y * 0.08929f)));
+}
+
+static float turned(float here, float ahead, float beside) {
+    const float c = std::sqrt(1 - 1 / std::max(here, 1.0001f)), away = here / c, toward = std::abs(ahead), low = beside / std::sqrt(2 + 2 * toward);
+    const float half = 0.5f * bending(std::max(away, kShadow * 1.0002f)) - twice(std::sqrt(0.5f) / c) + twice(std::sqrt(0.5f));
+    const float turn = twice(low / c) - twice(low) + half * (1 - toward) * (1 - toward) * (1 - toward) * (1 - toward);
+    return ahead > 0 ? bending(std::max(away * beside, kShadow * 1.0002f)) - turn : turn;
+}
+
+static float pulled(float by, float past, float size, float reach) {
+    const float away = std::hypot(past, by), turn = 0.5f * std::min(turned(away / size, past / away, by / away), 1.2f), y = turn * turn;
+    const float bow = turn * (15 - y) / (15 - 6 * y), full = 2 * bow / (1 - bow * bow);
+    const float mid = past + by * bow, far = std::hypot(mid, by), root = std::hypot(reach - mid, by);
+    const float here = mid / far, there = (reach - mid) / root;
+    const float both = here * there >= 0 ? here + there : by * by * reach * (2 * mid - reach) / (root * root * far * far * (here - there));
+    const float more = std::lerp(size, by * full / std::max(1 + here, 1e-3f), 0.5f + 0.5f * there) / (by * by) * both;
+    return more * reach * root / (root + far) + 0.5f * size * (1 / away - 1 / std::hypot(reach - past, by)) * gently(reach / away);
+}
+
+void CameraMatrices::sitOn(std::span<const Vec4f> bodies) {
+    planetCount = 0;
+    if (holes[1].w <= 0) return;  // one hole alone: seenAt() is near enough
+    const float size = std::max({holes[0].w, holes[1].w, holes[2].w, holes[3].w});
+    std::array<Planet, MAX_POINTS> found{};
+    uint32_t count = 0;
+    for (const Vec4f& body : bodies) {
+        if (body.w <= 0 || count == found.size()) continue;
+        const Vec3f p{body.x, body.y, body.z}, rel = p - eye;
+        const float far = std::max(length(rel), 1e-6f);
+        // From where light that comes in from `look` has been at that depth to the planet. `dark`: it would come out of a hole.
+        bool dark = false;
+        const auto miss = [&](const Vec3f& look) {
+            const float reach = dot(rel, look);
+            Vec3f to = rel - look * reach;
+            dark = false;
+            for (const Vec4f& h : holes) {
+                if (h.w <= 0) continue;
+                Vec3f hole = Vec3f{h.x, h.y, h.z} - eye;
+                const float past = dot(hole, look), here = length(hole) / h.w;
+                hole -= look * past;
+                const float by = std::max(length(hole), 1e-2f * h.w);
+                to -= hole * pulled(by, past, h.w, reach);
+                dark |= past > 0 && past < reach && by < kShadow * h.w * std::sqrt(1 - 1 / std::max(here, 1.0001f));
+            }
+            return to;
+        };
+        // Newton's way from a direction to one where it is none. Most need one step. There is no way where light gathers.
+        const auto find = [&](Vec3f look) -> std::optional<Vec3f> {
+            constexpr float kTry = 1e-3f;
+            for (int step = 0; step < 8; ++step) {
+                const Vec3f to = miss(look), u = normalize(cross(look, std::abs(look.z) < 0.9f ? Vec3f{0, 0, 1} : Vec3f{1, 0, 0})), v = cross(u, look);
+                if (length(to) < 1e-4f * far) return dark ? std::nullopt : std::optional(look);
+                const Vec3f du = (miss(normalize(look + u * kTry)) - to) / kTry, dv = (miss(normalize(look + v * kTry)) - to) / kTry;
+                const float a = dot(du, u), b = dot(dv, u), c = dot(du, v), d = dot(dv, v), all = a * d - b * c, x = dot(to, u), y = dot(to, v);
+                if (std::abs(all) < 1e-4f * far * far) return {};
+                const Vec3f by = (u * (b * y - d * x) + v * (c * x - a * y)) / all;
+                look = normalize(look + by * std::min(1.5f * size / (far * std::max(length(by), 1e-9f)), 1.0f));
+            }
+            return {};
+        };
+        const Vec3f first = normalize(seenAt(p) - eye), u = normalize(cross(first, up)), v = cross(u, first);
+        std::optional<Vec3f> look = find(first);
+        // Behind two holes it may not be seen between them any more. Then it is a bit further out.
+        for (int turn = look ? 8 : 0; turn < 8; ++turn) {
+            const float angle = float(turn) * float(kPi) / 4;
+            const std::optional<Vec3f> other = find(normalize(first + (u * std::cos(angle) + v * std::sin(angle)) * (4 * size / far)));
+            if (other && (!look || length(*other - first) < length(*look - first))) look = other;
+        }
+        Planet& one = found[count++];
+        one = {p, look && length(*look - first) * far < 9 * size ? (*look - first) * far : Vec3f{}, 0, 0};
+        // Its way begins there and gets back to its own place soon. No star and no hole beside it moves, however close it is: they are
+        // painted where seenAt() has them.
+        one.full = 0.008f * far;
+        one.reach = one.full + 4 * length(one.aside);
+        for (const Vec4f& other : bodies)
+            if (other.w <= 0) one.reach = std::min(one.reach, 0.9f * length(p - Vec3f{other.x, other.y, other.z}));
+        if (one.reach < 1e-6f * far) one.aside = {}, one.reach = far;  // right in the middle of one
+        one.full = std::min(one.full, 0.9f * one.reach);
+    }
+    planets = found;
+    planetCount = count;
 }
 
 bool CameraMatrices::onDisplay(const Vec3f& seen, float& x, float& y, float& depth) const {
@@ -289,6 +402,7 @@ CameraMatrices Camera::matrices() const {
     p.m[10] = 0.5f;
     p.m[11] = 1;
     m.viewProj = p * v;
+    m.sitOn(bodies_);
     return m;
 }
 

@@ -19,9 +19,13 @@ defaults:
 
 jobs:
   physics:
-    name: Physics
+    name: Physics ${{ matrix.half }} of 2
     runs-on: ubuntu-24.04-arm  # the phone's kind of processor
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]  # of the groups of tests, every other one. All of them in one job took as long as it may
     steps:
       - uses: actions/checkout@v7
       - name: Install a software Vulkan driver, validation layers and glslc
@@ -32,20 +36,21 @@ jobs:
         run: |
           (cmake -S android/native-tests -B build/native -G Ninja && cmake --build build/native) 2>&1 | tee native.log
       - name: Test
-        run: mkdir -p build/native/results && ctest --test-dir build/native --output-on-failure --parallel 2 --output-junit results/ctest.xml
+        run: mkdir -p build/native/results && ctest --test-dir build/native --tests-information ${{ matrix.half }},,2 --output-on-failure --parallel 2 --output-junit results/ctest.xml
       - name: Show failures as annotations
         if: failure()
         run: python3 .github/annotate.py native.log build/native/results
 
   # A phone's GPU rounds more loosely than the software driver above. That once turned the picture black on the phone only.
   rounding:
-    name: Rounded ${{ matrix.rounding }}
+    name: Rounded ${{ matrix.rounding }} ${{ matrix.half }} of 2
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         rounding: [up, down]
+        half: [1, 2]
     env:
       ROUNDING: ${{ matrix.rounding }}
     steps:
@@ -58,7 +63,7 @@ jobs:
         run: |
           (cmake -S android/native-tests -B build/native -G Ninja -DGLSLC="$PWD/android/native-tests/loose_glslc.py" && cmake --build build/native) 2>&1 | tee native.log
       - name: Test
-        run: mkdir -p build/native/results && ctest --test-dir build/native --output-on-failure --parallel 2 --output-junit results/ctest.xml
+        run: mkdir -p build/native/results && ctest --test-dir build/native --tests-information ${{ matrix.half }},,2 --output-on-failure --parallel 2 --output-junit results/ctest.xml
       - name: Show failures as annotations
         if: failure()
         run: python3 .github/annotate.py native.log build/native/results

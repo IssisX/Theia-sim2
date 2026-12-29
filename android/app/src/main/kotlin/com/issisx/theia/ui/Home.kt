@@ -167,7 +167,7 @@ internal fun HomeLines(screen: Screen) {
         if (!params.small && !params.scene) Rock(screen)
         Lines(screen, setupLines(screen) + particleLine(screen) + Opening(Item.PACE, "Sim speed", paceText(state.telemetry.speed)) { LivePace(screen, Modifier) })
         val forecast = if (params.scene) forecastText(state.preview) else if (meets(state.preview)) meetingText(state.preview, params.small) else null
-        if (forecast != null) Txt(forecast, size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        if (forecast != null) Txt(forecast, size = 11.sp, color = Ink.soft, shadow = true)
     }
 }
 

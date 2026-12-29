@@ -68,7 +68,7 @@ vec3 lightAt(vec2 uv, bool sky) {
     // From the eye to the nearest hole, on to the next one and out into the sky. `from`: where light that goes straight
     // `way` would have come by.
     vec3 eye = fr.camPos.xyz, look = viewRay(uv * 2.0 - 1.0), from = eye, way = look, color = vec3(0.0);
-    float left = 1.0, passed = -1e9, hides[MAX_POINTS];  // how much each planet hides there
+    float left = 1.0, passed = -1e9, hides[MAX_POINTS], turnedBy = 0.0;  // how much each planet hides there, and how far one hole has turned the light
     uint planet = 0u;
     for (uint k = 0u; k <= MAX_HOLES; ++k) {
         float horizon = k < MAX_HOLES ? fr.hole[k].w : 0.0, next = horizon > 0.0 ? dot(fr.hole[k].xyz - eye, fr.camForward.xyz) : 1e9;
@@ -139,26 +139,49 @@ vec3 lightAt(vec2 uv, bool sky) {
         left *= 1.0 - layers.a;
         if (horizon <= 0.0) break;
 
-        vec3 to = fr.hole[k].xyz - from;
-        float along = dot(to, way), far = max(length(to), 1e-9), here = far / horizon, ahead = along / far;
-        vec3 miss = to - way * along;
+        vec3 to = fr.hole[k].xyz - from, aim = way;
+        if (fr.hole[1].w > 0.0) {
+            // Light does not turn at one point of its way past a hole, but along a hyperbola. So beside this hole it has taken only a
+            // part of its turn by another one, be that behind this one or in front. What another one has turned far comes from there.
+            vec3 straight = fr.hole[k].xyz - eye, off = vec3(0.0), then = look;
+            float reach = dot(straight, look), wideOf = length(straight - look * reach);
+            for (uint i = 0u; i < MAX_HOLES && fr.hole[i].w > 0.0; ++i) {
+                if (i == k) continue;
+                vec3 other = fr.hole[i].xyz - eye;
+                float past = dot(other, look), gone = max(length(vec2(reach - past, wideOf)), horizon);
+                other -= look * past + (straight - look * reach) * horizon * (1.0 / (gone + abs(reach - past)) - 0.5 / gone);  // this hole has pulled at it too
+                vec2 pull = pulled(max(length(other), 1e-2 * fr.hole[i].w), past, fr.hole[i].w, reach);
+                off += other * pull.x;
+                then += other * pull.y;
+            }
+            then = normalize(then);
+            float sharp = smoothstep(0.7, 1.2, turnedBy);
+            to = mix(straight + (then - look) * reach - off, to, sharp);
+            aim = normalize(mix(then, way, sharp));
+        }
+        float along = dot(to, aim), far = max(length(to), 1e-9), here = far / horizon, ahead = along / far;
+        vec3 miss = to - aim * along;
         float near = length(miss), rim = outside(here, ahead, near / far), wide = max(fwidth(rim), 1e-4);
         vec3 across = dFdx(miss), below = dFdy(miss);
         miss /= max(near, 1e-9);
         vec2 spread = vec2(dots);  // the angle between two dots, toward the hole and sideways. One before it has changed that
-        if (k > 0u && ahead > 0.5) {
+        if (fr.hole[1].w > 0.0 && ahead > 0.5) {
             float toward = length(vec2(dot(across, miss), dot(below, miss)));
             spread = vec2(toward, sqrt(max(dot(across, across) + dot(below, below) - toward * toward, 0.0))) / max(along, 1e-6);
         }
         if (glows) {  // the eye can be in the middle of it, with some of it behind
-            if (fr.holeDisc[k].w > 0.0) addDisc(k, from, way, spread, dots, color, left);
-            color += left * threadAt(k, rim, ahead, wide, -miss, way);
+            if (fr.holeDisc[k].w > 0.0) addDisc(k, fr.hole[k].xyz - to, aim, spread, dots, color, left);
+            color += left * threadAt(k, rim, ahead, wide, -miss, aim);
         }
         left *= smoothstep(-wide, wide, rim);
-        float turn = turned(here, ahead, near / far);
-        vec3 nearest = from + way * along;
-        way = normalize(way * cos(turn) + miss * sin(turn));
-        from = nearest - way * along;
+        float turn = turned(here, ahead, near / far), on = dot(way, aim), by = dot(way, miss);
+        vec2 arc = turning(turn);
+        float reach = dot(fr.hole[k].xyz - from, way);
+        vec3 nearest = from + way * reach;
+        way = normalize(way + aim * (on * arc.x - by * arc.y) + miss * (by * arc.x + on * arc.y));
+        // Light that has turned far goes on from there. Had it come straight, what lies on that side of the hole would be seen beside it too.
+        from = nearest - way * (reach > 0.0 ? reach * (1.0 - smoothstep(0.8, 1.4, turn)) : reach);
+        turnedBy = max(turnedBy, turn);
         passed = next;
     }
     float blur = max(max(length(dFdx(way)), length(dFdy(way))), 1e-7);
