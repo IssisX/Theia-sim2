@@ -6,6 +6,11 @@
 #include "blast.glsl"
 #include "world.glsl"
 #include "air.glsl"
+#define NET_BINDING 9
+#define KNOT_BINDING 10
+#define CORNER_BINDING 11
+#include "net.glsl"
+#include "relief.glsl"
 layout(set = 1, binding = 0) uniform sampler2D sceneTex;
 layout(set = 1, binding = 1) uniform sampler2D depthTex;
 layout(set = 1, binding = 2) uniform sampler2D bloomTex;
@@ -159,34 +164,71 @@ vec3 vaporOver(vec3 color) {
     return color * sum.a + sum.rgb;
 }
 
-// The air around a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
+// On the ground the air goes with the crust under the eye, while the planet as a whole may still have most of its own.
+float airHere() {
+    vec2 x;
+    uint c = cellOf(normalize(turnedBack(0u, fr.camPos.xyz - fit[0].xyz)), fr.net[0], x);
+    uvec4 k = fr.net[0].x + uvec4(corner[c], corner[c + 2u], corner[c + 1u], corner[c + 5u]);
+    float whole = mix(mix(knot[k.x].at.w, knot[k.y].at.w, x.x), mix(knot[k.z].at.w, knot[k.w].at.w, x.x), x.y);
+    return mix(1.0, smoothstep(0.25, 0.9, whole), fr.groundLook.y);
+}
+
+// The air of a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
 vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
-    float much = airOf(who), size = fr.world[who].x;
+    float much = airOf(who), size = fr.world[who].x, top = 1.0 + 7.0 * AIR_HEIGHT;
+    if (who == 0u && grounded() && fr.quality.y < 1.0) much *= airHere();
     uint f = who * 2u * FIT_VECS;
     if (much <= 0.0) return color;
     vec3 o = turnedBack(f, fr.camPos.xyz - fit[f].xyz) / size, way = turnedBack(f, ray) / size;
     float scale = 1.0 / length(way);
     way *= scale;
-    float nearest = -dot(o, way);
+    far = min(far / scale, 1e3);
+    float nearest = -dot(o, way), high = length(o);
     vec3 p = o + way * nearest;
     float past = length(p);
-    if (nearest < 0.0 || past > 1.0 + 7.0 * AIR_HEIGHT) return color;
-    far /= scale;
+    if (nearest > 0.0 ? past > top : high > top) return color;
     // Glow alone is known only by its middle, which lies too deep. No way leads through a planet.
-    if (fr.quality.y >= 1.0 && past < 1.0) far = min(far, nearest);
-    // Down to the ground, or past the planet: there and out again. Between mountains a ray can get by below the round shape.
-    float in_ = sqrt(max(1.0 - past * past, 0.0)), hit = nearest - in_, by = past < 1.0 ? smoothstep(0.0, 0.06, far - nearest) : 1.0;
-    float down = airAlong(in_) * smoothstep(-0.10, -0.005, far - hit);
-    float dense = mix(down, 2.0 * AIR_LEVEL * exp(min((1.0 - past) / AIR_HEIGHT, 0.5)) * smoothstep(-0.2, 0.2, far - nearest), by);
-    vec3 n = mix(o + way * hit, p / max(past, 1e-3), by), sun = normalize(turnedBack(f, fr.sun.xyz));
-    float up = dot(n, sun), toward = dot(ray, fr.sun.xyz);
-    vec3 entry = fr.camPos.xyz + ray * (dot(n - o, way) * scale);
+    if (fr.quality.y >= 1.0 && past < 1.0 && nearest > 0.0) far = min(far, nearest - sqrt(1.0 - past * past));
+    vec3 end = o + way * far;
+    float there = length(end);
+    // Between the eye and that place the way only rises, only sinks, or does one after the other. Haze lies in the canyons
+    // for somebody who stands among them; from afar it would take the glow from the lava down there.
+    float deep = who == 0u ? 2.0 * fr.groundLook.y : 0.0;
+    float mine = airAbove(high, dot(o, way) / high, deep), its = airAbove(there, dot(end, way) / there, deep), dense;
+    vec3 most = o;  // where the air is densest
+    if (nearest <= 0.0) {
+        dense = mine - its;
+    } else if (far <= nearest) {
+        dense = its - mine;
+        most = end;
+    } else {
+        dense = 2.0 * airAbove(past, 0.0, max(deep, 0.5)) - mine - its;
+        most = p;
+    }
+    dense = max(dense, 0.0);
+    vec3 entry = fr.camPos.xyz + ray * (dot(most - o, way) * scale), sun = normalize(turnedBack(f, fr.sun.xyz));
+    float up = dot(most, sun) / max(length(most), 1e-3), toward = dot(ray, fr.sun.xyz);
     if (cutOpen())  // neither over the half that is gone nor over the face
         dense *= (1.0 - smoothstep(-0.02, 0.02, aboveCut(entry) / size)) * step(aboveCut(fr.camPos.xyz + ray * (far * scale)), -0.01);
     vec3 veil = 1.0 - exp(-airDepth(who) * much * dense);
     float glare = 0.30 * (1.0 + toward * toward) + 0.35 * pow(max(toward, 0.0), 6.0);
     float lit = otherShade(who, entry);
     return color * (1.0 - veil) + airColor(who) * veil * sunThrough(who, up) * (fr.light.x * glare * lit);
+}
+
+// How much rock lies over the eye on the ground, in Earth radii: so much more was found under it than a moment ago, or
+// Theia has just come down on it.
+float rockOver() {
+    if (!grounded()) return -1.0;
+    float most = fr.groundLook.w > 0.0 ? fr.groundLook.w : -1.0;
+    if ((fr.mode.y & LOOK_WORLDS) != 0u && distance(fr.camPos.xyz, fit[fitOf(2u)].xyz) < 1.5 * fr.world[1].x) {
+        float closed;
+        vec3 h = homeAt(2u, fr.camPos.xyz);
+        strayed(2u, fr.camPos.xyz, h, closed);
+        // net.vert draws nothing for an eye below that, and closer than range.x there are holes in it.
+        if (closed > 0.1) most = max(most, fr.world[1].x * (1.0 + RELIEF_HIGH) + 1.4 * fr.range.x - length(h));
+    }
+    return most;
 }
 
 void main() {
@@ -229,6 +271,16 @@ void main() {
         color = color * hard + litVolume(scene, ray, cosView) * soft;
     }
     if (fr.vapor.x > 0.0) color = vaporOver(color);
+    float buried = soft < 1.0 ? rockOver() : -1.0, rock = smoothstep(-0.005, 0.005, buried);
+    if (rock > 0.0) {  // the eye has been run over, and there is nothing but rock, the hotter the deeper
+        vec3 inside = vec3(0.0);
+        if (fr.mode.x == VIEW_THERMAL) {  // from 1300 K below the crust to 3000 K far down, brighter toward the middle
+            float hot = smoothstep(-0.05, 0.35, buried + 0.08 * dot(ray, fr.ground.xyz));
+            inside = mix(vec3(0.07, 0.006, 0.001), vec3(1.7, 0.52, 0.10), hot * hot);
+        }
+        color = mix(color, inside, rock);
+        ballZ = mix(ballZ, fr.range.x, rock);
+    }
     if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && fr.mode.x == VIEW_THERMAL)
         for (uint who = 0u; who < 2u; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
     color = color * fr.shock.w + front;

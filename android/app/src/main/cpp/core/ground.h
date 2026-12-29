@@ -35,6 +35,7 @@ public:
     Eye eye() const;
     const Vec3d& place() const { return up_; }
     double height() const { return height_; }
+    double buried() const { return std::max(goalHeight_ - height_ - eyeHeight_, 0.0); }  // how much rock lies over the eye right now
 
 private:
     void turnTo(const Vec3d& up);

@@ -136,7 +136,7 @@ struct FrameUniforms {
                         // z: share of the bloom, w: how much of the iron core shines through rock
     VEC4 ground;        // up from Earth's center to the eye, radius of the column looked at (0 = not on the ground)
     VEC4 groundLook;    // x: height of one bin, y: 1 = sun and hot matter light the scene as they would, not evenly
-                        // z: what is left of the even light then, w: share of a particle's face in the light it gives off
+                        // z: what is left of the even light then, w: how much rock lies over the eye, in Earth radii
     VEC4 sunRight;      // the plane that the sun shines at
     VEC4 sunUp;
     VEC4 shock;         // x: 1 = what is in a shock shines and throws sparks
