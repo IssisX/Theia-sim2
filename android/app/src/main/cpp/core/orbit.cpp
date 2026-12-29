@@ -1,6 +1,8 @@
 #include "core/orbit.h"
 
+#include <algorithm>
 #include <limits>
+#include <numeric>
 #include <utility>
 
 #include "shared/hole.h"
@@ -124,12 +126,33 @@ TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double conta
 
 void moveOn(std::vector<Mover>& bodies, double time) {
     constexpr int kMost = 400;  // enough for what is told every few hours
-    std::vector<Vec3d> pull(bodies.size());
+    const size_t n = bodies.size();
+    std::vector<Vec3d> pull(n);
+    std::vector<Mover> before;
+    std::vector<size_t> in(n);  // which black hole each of them has got into, or itself
+    std::iota(in.begin(), in.end(), size_t(0));
     double pace = pullAll(bodies, pull), left = std::abs(time);
     for (int k = 0; k < kMost && left > 0; ++k) {
-        const double dt = k + 1 == kMost ? left : std::min(kStep * pace, left);
+        // Close to a black hole there are not enough of the finest steps. Then all are longer: one leap at the end would throw a
+        // body anywhere.
+        const double dt = std::min(std::max(kStep * pace, left / (kMost - k)), left);
+        before = bodies;
         pace = advance(bodies, pull, std::copysign(dt, time));
         left -= dt;
+        bool caught = false;
+        for (size_t h = 0; h < n; ++h)
+            for (size_t i = 0; i < n; ++i) {
+                if (in[i] != i || in[h] != h || bodies[i].horizon >= bodies[h].horizon) continue;
+                // Anywhere on the way: a long step can end on the other side of the hole.
+                const Vec3d from = before[i].pos - before[h].pos, way = bodies[i].pos - bodies[h].pos - from;
+                const double nearest = std::clamp(-dot(from, way) / std::max(dot(way, way), 1e-30), 0.0, 1.0);
+                if (length(from + way * nearest) >= bodies[h].horizon) continue;
+                std::replace(in.begin(), in.end(), i, h);
+                caught = true;
+            }
+        for (size_t i = 0; i < n; ++i)
+            if (in[i] != i) bodies[i].pos = bodies[in[i]].pos, bodies[i].vel = bodies[in[i]].vel;
+        if (caught) pace = pullAll(bodies, pull);  // from where it was, the hole would throw it out again
     }
 }
 

@@ -74,8 +74,12 @@ public:
     void setGoalTarget(const Vec3d& t) { goal_.target = t; }
     void setGoalDistance(double d) { goal_.distance = std::clamp(d, kMinDistance, most_); }
     void setMost(double distance) { most_ = distance; }  // how far it may go
-    // Moves the target together with a body the camera follows.
-    void carry(const Vec3d& delta) { goal_.target += delta; pose_.target += delta; }
+    // Moves the target together with a body the camera follows, and the eye as many times as far from it.
+    void carry(const Vec3d& delta, double farther = 1) {
+        goal_.target += delta;
+        pose_.target += delta;
+        pose_.distance = std::clamp(pose_.distance * farther, kMinDistance, most_);
+    }
 
     void update(double dt);
     bool settled() const;

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <utility>
 
 #include "check.h"
 #include "core/run_file.h"
@@ -59,6 +60,18 @@ public:
 int brightness(const std::vector<uint8_t>& px, uint32_t x, uint32_t y) {
     const uint8_t* p = &px[4 * (size_t(y) * kWide + x)];
     return p[0] + p[1] + p[2];
+}
+
+// The middle of a star's disc, in dots: that is where it is red. The sky and the glow around it are not. `within`: so many dots
+// from where it should be.
+struct Spot { double x, y; };
+Spot discAt(const std::vector<uint8_t>& px, double x, double y, double within) {
+    double sum = 0, across = 0, down = 0;
+    for (uint32_t row = 0; row < kHigh; ++row)
+        for (uint32_t column = 0; column < kWide; ++column)
+            if (std::hypot(column + 0.5 - x, row + 0.5 - y) < within && px[4 * (size_t(row) * kWide + column)] > 150)
+                ++sum, across += column + 0.5, down += row + 0.5;
+    return {across / sum, down / sum};
 }
 
 double apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {  // of 255 on average
@@ -302,21 +315,57 @@ TEST("space/a fast star and its name go on together from a recorded moment") {
     const double from = e.frameClock().hours;
     for (int i = 0; i < 30; ++i) {
         e.frame(v.now += 1.0 / 60);
-        const std::vector<uint8_t> px = e.readPixels();
         const CameraMatrices m = e.camera().matrices();
         const SceneBody& star = *e.scene().find(2);
         float x = 0, y = 0, depth = 0;
         CHECK(m.project(star.pos, x, y, depth));
-        double sum = 0, across = 0, down = 0;
-        for (uint32_t row = 0; row < kHigh; ++row)
-            for (uint32_t column = 0; column < kWide; ++column)
-                if (brightness(px, column, row) > 400) ++sum, across += column, down += row;
         wide = star.radius / m.pixelSize(depth);
-        most = std::max(most, sum > 0 ? std::hypot(across / sum - x, down / sum - y) / wide : 1e9);
+        const Spot disc = discAt(e.readPixels(), x, y, 1.6 * wide);
+        most = std::max(most, std::hypot(disc.x - x, disc.y - y) / wide);
     }
     std::printf("    from %.3f to %.3f h a star %.0f dots in radius was %.3f of that beside its place at most\n", from, e.frameClock().hours, wide, most);
     CHECK(e.frameClock().hours > from + 0.05);
-    CHECK_LT(most, 0.2);
+    CHECK_LT(most, 0.1);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("space/live, time goes evenly where a star is torn, and its matter is where the clock says") {
+    // The solver's steps get much shorter there and longer again.
+    View v(4096, {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {45.0f, 0, 0}, {-40.0f, 21.0f, 0}}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(50);
+    e.post([](Engine& g) { g.start(); });
+    v.frames(1);
+    e.post([](Engine& g) {  // steered by hand, the camera stands still
+        g.touchDown(100, 100);
+        g.touchMove(101, 100);
+        g.touchUp(0, 0);
+    });
+    struct Look { double hours; float x, y; Spot disc; };
+    std::vector<Look> live;
+    double least = 1e9, most = 0;
+    for (int i = 0; i < 2000 && e.frameClock().hours < 0.28; ++i) {
+        const double hours = e.frameClock().hours;  // of the picture that comes now. The physics goes on after it
+        e.frame(v.now += 1.0 / 60);
+        if (hours > 0) least = std::min(least, e.frameClock().hours - hours), most = std::max(most, e.frameClock().hours - hours);
+        const SceneBody* star = e.scene().find(2);
+        float x = 0, y = 0, depth = 0;
+        if (hours > 0.1 && i % 6 == 0 && star && e.camera().matrices().project(star->pos, x, y, depth)) live.push_back({hours, x, y, discAt(e.readPixels(), x, y, 12)});
+    }
+    double off = 0;
+    for (const Look& l : live) {
+        e.post([&](Engine& g) { g.scrubTo(l.hours); });
+        v.frames(4);
+        CHECK_NEAR(e.frameClock().hours, l.hours, 1e-6);
+        const Spot again = discAt(e.readPixels(), l.x, l.y, 12);
+        std::printf("    %.4f h: named at %.2f %.2f, live at %.2f %.2f, played back at %.2f %.2f\n", l.hours, l.x, l.y, l.disc.x, l.disc.y, again.x, again.y);
+        off = std::max(off, std::hypot(again.x - l.disc.x, again.y - l.disc.y));
+    }
+    std::printf("    a picture goes on by %.5f to %.5f h, and played back the star is %.2f dots from where it was\n", least, most, off);
+    CHECK(live.size() > 6);
+    CHECK(least > 0.99 * 0.2 / 60 && most < 1.01 * 0.2 / 60);
+    CHECK_LT(off, 0.4);
     CHECK(e.device().validationErrors() == 0);
 }
 
@@ -347,5 +396,70 @@ TEST("space/what is blown apart is told and framed live as the player does it") 
         CHECK(played.bodies.size() == live.bodies.size() && played.bodies[0].kind == live.bodies[0].kind);
         CHECK_NEAR(played.bodies[0].massLunar, live.bodies[0].massLunar, 1e-6 * live.bodies[0].massLunar);
     }
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("space/the picture stands still while two alike stars fall into each other") {
+    View v(4096, {{BodyType::Star, 1.0f, 0.3f, {-3.0f, 0, 0}, {1.76f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {3.0f, 0, 0}, {-1.76f, 0, 0}}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(50);
+    e.post([](Engine& g) { g.start(); });
+    v.frames(20);
+    double most = 0, away = 0;
+    Vec3d last = e.camera().pose().target, before = last;
+    int pictures = 0;
+    for (; pictures < 2000 && e.frameClock().hours < 0.4; ++pictures) {
+        e.frame(v.now += 1.0 / 60);
+        const CameraPose now = e.camera().pose();
+        if (pictures > 1) most = std::max(most, length(now.target - last * 2.0 + before) / now.distance);
+        away = std::max(away, length(now.target) / now.distance);
+        before = std::exchange(last, now.target);
+    }
+    std::printf("    %d pictures up to %.3f h: it moved %.3f %% of its distance away, with jolts of %.4f %%\n", pictures, e.frameClock().hours, 100 * away, 100 * most);
+    CHECK(e.frameClock().hours >= 0.4 && pictures > 25);
+    CHECK_LT(most, 0.001);
+    CHECK_LT(away, 0.02);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("space/a star and the black hole that tears it are both in the picture when they are closest") {
+    // On its way from far off to 10 Sun radii beside it.
+    View v(4096, {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {60.0f, 0, 0}, {-26.6f, 12.0f, 0}}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(50);
+    e.post([](Engine& g) { g.start(); });
+    const double whole = std::log(e.camera().pose().distance);  // as it stood before the start
+    double closest = 1e9, at = 0, out = 0, jolt = 0, fast = 0, last = 0, widest = 0;
+    for (int i = 0; i < 2000 && e.frameClock().hours < 0.6; ++i) {
+        e.frame(v.now += 1.0 / 60);
+        const CameraMatrices m = e.camera().matrices();
+        const double distance = std::log(e.camera().pose().distance);
+        const double zoom = i ? distance - last : 0;
+        last = distance;
+        widest = std::max(widest, std::exp(distance - whole));
+        if (i > 60) {  // by then it has left the view of the whole scene
+            jolt = std::max(jolt, std::abs(zoom - fast));
+        }
+        fast = zoom;
+        const SceneBody *hole = e.scene().find(1), *star = e.scene().find(2);
+        if (!star) break;
+        const double d = length(star->pos - hole->pos);
+        double beside = 0;  // of the way from the middle of the picture to its upper edge
+        for (const SceneBody* b : {hole, star}) {
+            float x = 0, y = 0, depth = 0;
+            CHECK(m.project(b->pos, x, y, depth));
+            beside = std::max(beside, 2.0 * std::hypot(x - 0.5 * kWide, y - 0.5 * kHigh) / kHigh);
+        }
+        if (d < closest) closest = d, at = e.frameClock().hours;
+        if (d < 1.5 * closest) out = std::max(out, beside);
+    }
+    std::printf("    closest at %.3f h with %.1f Sun radii, both within %.2f of the way to the edge, jolts of the zoom %.2f %%, at most %.2f times as far away as before the start\n",
+                at, closest, out, 100 * jolt, widest);
+    CHECK(closest < 14);
+    CHECK_LT(out, 0.95);
+    CHECK_LT(widest, 1.05);
+    CHECK_LT(jolt, 0.02);
     CHECK(e.device().validationErrors() == 0);
 }

@@ -24,12 +24,12 @@ struct Solver {
     }
     double progress() const { return double(done) / slices; }
 
-    // One frame, the way Engine::recordSolver drives it. Returns how far the picture moved, in cycles.
-    double frame(Pacer& p, double dt, double asked) {
+    // One frame, the way Engine::recordSolver drives it. Returns how far the picture moved, in cycles, of the `way` it should.
+    double frame(Pacer& p, double dt, double way) {
         const double from = double(cycles) + progress(), shown = shownPhase(p);
         double spent = 0;
         bool limited = false;
-        p.begin(dt, asked);
+        p.begin(dt, way);
         while (true) {
             for (; done < slices; ++done) {
                 const double cost = sliceMs * (1 + jitter * noise());
@@ -55,7 +55,7 @@ Motion watch(Solver& s, Pacer& p, double dt, double asked, int frames) {
     Motion m;
     for (int i = 0; i < frames; ++i) {
         const double before = s.value;
-        v.push_back(s.frame(p, dt, asked));
+        v.push_back(s.frame(p, dt, asked * dt));
         m.valueLeast = std::min(m.valueLeast, s.value - before);
         m.valueMost = std::max(m.valueMost, s.value - before);
         // Colors run half a cycle ahead: they reach the latest one when the next one is due.
@@ -107,14 +107,46 @@ TEST("pacer/moves evenly when the solver cannot keep up") {
         }
 }
 
+TEST("pacer/time goes evenly while cycles get shorter and longer, and the clock knows where the picture is") {
+    // As where a star is torn. How long a cycle was is known three frames after it was finished.
+    auto lengthOf = [](long cycle) { return 0.02 + 0.2 * std::pow(std::sin(0.2 * double(cycle)), 4); };
+    for (const double sliceMs : {0.05, 8.0}) {  // a solver that keeps up, and one that does not where they are short
+        Solver s;
+        s.sliceMs = sliceMs;
+        Pacer p;
+        CycleEnds ends;
+        ends.reset(5);
+        std::vector<double> end{5.0};  // of every cycle
+        while (end.size() < 400) end.push_back(end.back() + lengthOf(long(end.size())));
+        std::vector<long> finished;
+        double least = 1e9, most = 0, wrong = 0, time = 5;
+        for (int i = 0; i < 3000; ++i) {
+            const long known = i < 3 ? 0 : finished[size_t(i) - 3];
+            if (known > 0) ends.learn(double(known), end[size_t(known)], lengthOf(known));
+            const double guess = lengthOf(known + 1), pace = 0.2 * kFrame;
+            s.frame(p, kFrame, ends.way(s.shownPhase(p), pace, guess));
+            finished.push_back(s.cycles + (s.done == s.slices));
+            const double at = std::max(s.shownPhase(p), 0.0), whole = std::floor(at);
+            const double moved = std::lerp(end[size_t(whole)], end[size_t(whole) + 1], at - whole) - time;
+            time += moved;
+            wrong = std::max(wrong, std::abs(ends.time(at, guess) - time));
+            if (i > 60) least = std::min(least, moved / pace), most = std::max(most, moved / pace);
+        }
+        std::printf("    %ld cycles, a frame goes %.3f to %.3f of the way it should, the clock is off by %.1e\n", s.cycles, least, most, wrong);
+        CHECK(s.cycles > 90);
+        CHECK_LT(wrong, 1e-9);
+        CHECK(sliceMs > 1 || (least > 1 - 1e-9 && most < 1 + 1e-9));
+    }
+}
+
 TEST("pacer/never leaves the known way") {
     Solver s;
     Pacer p;
     for (int i = 0; i < 6000; ++i) {
         // Pace, budget and frame time change abruptly.
-        const double asked = i % 700 < 350 ? 12 : 200;
+        const double asked = i % 700 < 350 ? 12 : 200, dt = i % 90 == 0 ? 0.1 : kFrame;
         s.budgetMs = i % 1100 < 500 ? 11 : 3;
-        const double moved = s.frame(p, i % 90 == 0 ? 0.1 : kFrame, asked);
+        const double moved = s.frame(p, dt, asked * dt);
         CHECK(p.shown() >= 0 && p.shown() <= 2);
         CHECK(moved >= -1e-9);
     }
