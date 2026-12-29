@@ -422,13 +422,11 @@ bool Engine::frame(double now, int64_t showAt) {
     const double turned = kTumble * units::hours(shownTime() - restTime_), most = kTumbleMost * dt;
     tumble_ += std::clamp(turned, -most, most);
     tumble_ -= std::floor(tumble_);
-    // While things move names stay where they are for as long as that is good enough. Afterwards they go where they fit best, in
-    // another scene without a thought of where those of the last one were.
-    const bool calm = scene_.mixed && camera_.settled() && !grabbing_ && !stageDirty_ && !playing_ && mode_ != RunMode::Running && shownTime() == restTime_;
-    const bool untidy = calm && calm_ <= kRest;
+    // While things move names stay where they are for as long as that is good enough. Afterwards they go where they fit best.
+    const bool calm = scene_.mixed && camera_.settled() && !grabbing_ && !stageDirty_ && !playing_ && mode_ != RunMode::Running && analyzer_.idle() &&
+                      shownTime() == restTime_;
     calm_ = calm ? calm_ + dt : 0;
-    tidy_ = untidy && calm_ > kRest;
-    if (tidy_ && std::exchange(namesAnew_, false)) labelMemory_ = {};
+    untidy_ |= !calm;
     const bool stirs = animating() || shownTime() != restTime_ || softness_ != restSoftness_;
     rested_ = stirs ? 0 : rested_ + dt;
     restTime_ = shownTime();
@@ -491,7 +489,7 @@ bool Engine::frame(double now, int64_t showAt) {
     hurry_ += (rate_ / units::hours(1.0) / GRAIN_LIFE - hurry_) * std::min(dt / 0.3, 1.0);
 
     const bool sharper = !still_ && std::min(scale_, glowScale_) < 1 && options_.renderScale <= 0;  // is still to come
-    if (animating() || sharper || untidy) touch();
+    if (animating() || sharper || (calm && untidy_)) touch();
     else --drawFrames_;
     asleep_ = drawFrames_ <= 0;
     feelBlasts();
@@ -1609,7 +1607,7 @@ void Engine::updateCamera(double dt) {
                 cameraReady_ = false;
             }
         }
-        namesAnew_ |= std::exchange(newScene_, false);
+        if (std::exchange(newScene_, false)) untidy_ = namesAnew_ = true;
         if (std::exchange(newBody_, false) && !autoFrame_ && scene_.mixed && size_t(bench_.chosen) < builder_.staging().bodies.size()) {
             const SceneBody* b = scene_.find(builder_.staging().bodies[size_t(bench_.chosen)].id);
             if (b && !inPicture(*b)) frameScene(1.0, 0);  // only as far as it takes to see all, from the same side
@@ -1617,6 +1615,8 @@ void Engine::updateCamera(double dt) {
         if (!cameraReady_) {
             camera_.jumpTo(camera_.goal());
             cameraReady_ = true;
+            labelMemory_ = {};  // names do not come sliding from there either
+            labelGlide_ = {};
         }
         if (asked == CameraSnap::Manual) takeOver();
     }
@@ -1875,7 +1875,11 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m, 
     p.labelMemory = &labelMemory_;
     p.labelGlide = &labelGlide_;
     p.seconds = float(dt);
-    p.tidy = tidy_;
+    p.tidy = untidy_ && calm_ > kRest;
+    if (p.tidy) {  // not before there is a picture in which they can do so
+        untidy_ = false;
+        if (std::exchange(namesAnew_, false)) labelMemory_ = {};  // where those of the last scene were does not count
+    }
     paintScene(d, p);
     return {d.lineCount(), d.glyphCount(), true};
 }
@@ -1883,7 +1887,7 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m, 
 void Engine::setViewMode(uint32_t mode) { viewMode_ = std::min(mode, uint32_t(VIEW_PHASE)); }
 void Engine::setOverlays(uint32_t mask) {
     overlays_ = mask;
-    calm_ = 0;  // names that come back look for their places
+    untidy_ = true;  // names that come back look for their places
 }
 
 void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f, 1.0f); }

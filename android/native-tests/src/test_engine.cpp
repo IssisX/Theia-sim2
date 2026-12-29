@@ -1009,36 +1009,84 @@ TEST("engine/in a scene that stands still no name is left on its way to another 
     r.done();
 }
 
+// Two scenes of six planets, in which the same names stand elsewhere.
+namespace {
+const std::vector<PlacedBody> kSix = {{BodyType::Planet, 1}, {BodyType::Planet, 0.7f, 0.3f, {3.2f, 0.1f, 0.4f}, {-0.6f, 0.1f, 0}},
+                                      {BodyType::Planet, 0.5f, 0.3f, {-1.8f, 2.9f, -0.3f}, {0.3f, -0.5f, 0}}, {BodyType::Planet, 0.6f, 0.3f, {-2.9f, -2.2f, 0.2f}, {0.4f, 0.4f, 0}},
+                                      {BodyType::Planet, 0.3f, 0.3f, {1.5f, -4.1f, -0.5f}, {-0.2f, 0.6f, 0}}, {BodyType::Planet, 0.4f, 0.3f, {4.9f, 2.6f, 0.1f}, {-0.5f, -0.2f, 0}}},
+                              kOtherSix = {{BodyType::Planet, 1, 0.3f, {0, 6, 0}}, {BodyType::Planet, 0.7f, 0.3f, {0, -6, 1}}, {BodyType::Planet, 0.5f, 0.3f, {1, 0, 0}},
+                                           {BodyType::Planet, 0.6f, 0.3f, {5, 1, 0}}, {BodyType::Planet, 0.3f, 0.3f, {-5, 1, 2}}, {BodyType::Planet, 0.4f, 0.3f, {-4, -4, 0}}};
+
+ImpactParams withBodies(const std::vector<PlacedBody>& bodies) {
+    ImpactParams p;
+    p.particleCount = 4000;
+    p.bodies = bodies;
+    return p;
+}
+
+size_t numbersApart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    CHECK(a.size() == b.size());
+    size_t n = 0;
+    for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) n += std::abs(int(a[i]) - int(b[i])) > 30;
+    return n;
+}
+}  // namespace
+
 // Names stay where they are for as long as that is good enough. In a scene that is opened that must not mean: where those of the last one were.
 TEST("engine/a scene that is opened looks the same whatever was there before") {
-    using enum BodyType;
-    const auto seen = [](const std::vector<std::vector<PlacedBody>>& scenes) {
+    const auto rest = [](Rig& r) {
+        for (int i = 0; i < 3000 && r.step(); ++i) {}
+        CHECK(!r.step());
+    };
+    const auto seen = [&](const std::vector<std::vector<PlacedBody>>& scenes) {
         Rig r(1e6, 1 / 60.0);
         for (const std::vector<PlacedBody>& bodies : scenes) {
-            ImpactParams p;
-            p.particleCount = 4000;
-            p.bodies = bodies;
-            r.engine.post([=](Engine& g) {
+            r.engine.post([p = withBodies(bodies)](Engine& g) {
                 g.setParams(p);
                 g.snap(CameraSnap::Auto);
             });
-            for (int i = 0; i < 3000 && r.step(); ++i) {}
+            rest(r);
         }
-        CHECK(!r.step());  // and it comes to rest
         const auto px = r.engine.readPixels();
         r.done();
         return px;
     };
-    const std::vector<PlacedBody> six = {{Planet, 1}, {Planet, 0.7f, 0.3f, {3.2f, 0.1f, 0.4f}, {-0.6f, 0.1f, 0}}, {Planet, 0.5f, 0.3f, {-1.8f, 2.9f, -0.3f}, {0.3f, -0.5f, 0}},
-                                         {Planet, 0.6f, 0.3f, {-2.9f, -2.2f, 0.2f}, {0.4f, 0.4f, 0}}, {Planet, 0.3f, 0.3f, {1.5f, -4.1f, -0.5f}, {-0.2f, 0.6f, 0}},
-                                         {Planet, 0.4f, 0.3f, {4.9f, 2.6f, 0.1f}, {-0.5f, -0.2f, 0}}},
-                                  other = {{Planet, 1, 0.3f, {0, 6, 0}}, {Planet, 0.7f, 0.3f, {0, -6, 1}}, {Planet, 0.5f, 0.3f, {1, 0, 0}},
-                                           {Planet, 0.6f, 0.3f, {5, 1, 0}}, {Planet, 0.3f, 0.3f, {-5, 1, 2}}, {Planet, 0.4f, 0.3f, {-4, -4, 0}}};
-    const auto alone = seen({six}), after = seen({other, six});
-    size_t apart = 0;
-    for (size_t i = 0; i < alone.size(); ++i) apart += std::abs(int(alone[i]) - int(after[i])) > 30;
-    std::printf("    %zu of %zu numbers differ\n", apart, alone.size());
-    CHECK(alone.size() == after.size() && apart < alone.size() / 5000);
+    const auto alone = seen({kSix}), after = seen({kOtherSix, kSix});
+
+    // Two saved runs, the second one opened while the first stands still at the very same hour, and by hand the camera stays where
+    // it is: nothing seems to have moved then. Looked for once more the names are to be found where they are.
+    const auto saved = [](const std::vector<PlacedBody>& bodies) {
+        Rig r;
+        r.engine.post([p = withBodies(bodies)](Engine& g) { g.setParams(p); });
+        r.launch();
+        CHECK(r.runTo(0.1));
+        SavedRun run = throughFile(r);
+        run.playhead = 0;
+        r.done();
+        return run;
+    };
+    const SavedRun first = saved(kSix), second = saved(kOtherSix);
+    Rig r(1e6, 1 / 60.0);
+    open(r, first);
+    r.engine.post([](Engine& g) { g.setOverlays(OVERLAY_LABELS); });
+    rest(r);
+    r.engine.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    rest(r);
+    open(r, second);
+    rest(r);
+    const auto opened = r.engine.readPixels();
+    r.engine.post([](Engine& g) { g.setOverlays(0); });
+    rest(r);
+    const auto bare = r.engine.readPixels();
+    r.engine.post([](Engine& g) { g.setOverlays(OVERLAY_LABELS); });
+    rest(r);
+    const auto again = r.engine.readPixels();
+    r.done();
+    std::printf("    %zu and %zu of %zu numbers differ, %zu belong to names\n", numbersApart(alone, after), numbersApart(opened, again), alone.size(),
+                numbersApart(bare, again));
+    CHECK(numbersApart(alone, after) < alone.size() / 5000);
+    CHECK(numbersApart(opened, again) < alone.size() / 5000);
+    CHECK(numbersApart(bare, again) > alone.size() / 500);
 }
 
 // What the GPU saw of the ground comes back pictures later, when the viewer may be somewhere else.
@@ -1527,6 +1575,44 @@ public:
 };
 
 }  // namespace
+
+// They look for them in the first picture a quarter of a second after the last movement. The window may give no image just then.
+TEST("engine/names of a scene find their best places although the window has nothing to draw into at that moment") {
+    const auto seen = [](bool gone) {
+        WindowRig r(Rig::options(1e6));
+        const auto rest = [&] {
+            for (int i = 0; i < 3000 && r.step(); ++i) {}
+        };
+        r.engine.post([p = withBodies(kSix)](Engine& g) { g.setParams(p); });
+        for (int i = 0; i < 10; ++i) r.step();
+        rest();
+        for (int stroke = 0; stroke < 5; ++stroke) {
+            for (int i = 0; i < 12; ++i) {
+                r.engine.post([](Engine& g) {
+                    g.touchDown(150, 120);
+                    g.touchMove(162, 120);
+                    g.touchUp(0, 0);
+                });
+                r.step();
+            }
+            CHECK(r.until([&] { return r.engine.camera().settled(); }));
+            if (gone) {
+                r.engine.resize(0, 0, 1.0f);
+                for (int i = 0; i < 30; ++i) r.step();
+                r.engine.resize(320, 240, 1.0f);
+            }
+            rest();
+        }
+        r.engine.detachSurface();
+        r.engine.attachOffscreen(320, 240, 1.0f);
+        rest();
+        CHECK(r.engine.device().validationErrors() == 0);
+        return r.engine.readPixels();
+    };
+    const auto there = seen(false), gone = seen(true);
+    std::printf("    %zu of %zu numbers differ\n", numbersApart(there, gone), there.size());
+    CHECK(numbersApart(there, gone) < there.size() / 5000);
+}
 
 TEST("engine/a run goes on bit for bit without a window, and the picture is there again at once") {
     Rig seen;

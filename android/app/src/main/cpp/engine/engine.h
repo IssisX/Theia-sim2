@@ -430,7 +430,7 @@ private:
     std::array<uint8_t, 64> labelMemory_{};
     std::array<TagGlide, 64> labelGlide_{};
     double calm_ = 0;        // for how long nothing has moved the names of a scene
-    bool tidy_ = false;      // in this picture they look for their best places
+    bool untidy_ = true;     // they still have to look for their best places
     bool namesAnew_ = true;  // another scene since they did so
     bool aiming_ = false, grabbing_ = false, dragged_ = false;
     AimTool aimTool_ = AimTool::Pull;
