@@ -295,4 +295,9 @@ TEST("governor/a star at rest keeps every dot on a GPU that slows down when idle
     CHECK(!g.plan().still && changes == 2);  // no going back and forth
     g.update(frame(15, false));  // something moves
     CHECK(rest(g, 30, 1, speed, changes).still);
+    // The first pictures of all take longer than any after them.
+    Governor fresh;
+    speed = 1;
+    CHECK(!rest(fresh, 400, 1, speed, changes).still);
+    CHECK(rest(fresh, 30, 5, speed, changes).still);
 }

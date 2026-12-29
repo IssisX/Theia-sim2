@@ -60,7 +60,7 @@ private:
     double sinceChange_ = 0;
     float rate_ = 60;    // pictures per second that leave physics its share
     double fewer_ = 0;   // seconds for which fewer would have done
-    bool slow_ = false;  // too slow for every dot of gas that boils, until something has moved
+    bool slow_ = false;  // has been too slow for every dot of gas that boils, until something moves
 };
 
 }  // namespace theia

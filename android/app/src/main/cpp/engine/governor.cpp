@@ -43,8 +43,8 @@ const Governor::Plan& Governor::update(const Input& in) {
     // is to start on a cool phone. From one of 20 a second to the next hardly a dot changes by more than two steps of 255. A GPU with so
     // little to do slows down, up to four times: then they are fewer, not coarser. What is to come once things move stays as it is.
     plan_.dozes = in.rests && in.boils;
-    slow_ = plan_.dozes && (slow_ || in.stillMs > (plan_.still ? 2 : 1) * kLongest);
-    plan_.still = in.rests && (!in.boils || (in.stillMs > 0 && !slow_));
+    slow_ = plan_.dozes && (slow_ || (plan_.still && in.stillMs > 2 * kLongest));
+    plan_.still = in.rests && (!in.boils || (!slow_ && in.stillMs > 0 && (plan_.still || in.stillMs < kLongest)));
     if (plan_.dozes) {
         const double ms = std::max(plan_.still ? in.stillMs : in.drawMs, 1.0);
         plan_.targetFps = float(std::clamp(500.0 * in.share * plan_.duty / ms, 0.2, 20.0));
