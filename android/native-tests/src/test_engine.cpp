@@ -2010,14 +2010,14 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
         r.frames(400);
         const auto balls = shows(false), cloud = shows(true), again = shows(false), cloudAgain = shows(true);
         std::printf("    %.1f h: %.3f of fire without, %.3f with\n", hours, red(balls), red(cloud));
-        CHECK(samePicture(balls, again));
-        CHECK(samePicture(cloud, cloudAgain));
+        CHECK(samePicture(balls, again, 1));  // the last step of a color goes with the rounding
+        CHECK(samePicture(cloud, cloudAgain, 1));
         CHECK(samePicture(balls, cloud) == (hours < 0.5));  // before the impact nothing boils
     }
     // Data colors belong to particles.
     for (uint32_t view : {VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
         e.post([=](Engine& g) { g.setViewMode(view); });
-        CHECK(samePicture(shows(false), shows(true), 1));  // the last step goes with the rounding
+        CHECK(samePicture(shows(false), shows(true), 1));
     }
     e.post([](Engine& g) {
         g.setViewMode(VIEW_THERMAL);
@@ -2082,6 +2082,10 @@ TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, 
         open(r, same);
         e.post([](Engine& g) {
             g.setViewMode(VIEW_THERMAL);
+            g.setSunlight(false);  // brown rock in the sun is red as well
+            g.setShockInside(false);  // the last blow and rock that comes down shine whatever the heat
+            g.setDebrisRain(false);
+            g.setOverlays(0);
             g.scrubTo(2.9);
         });
         r.frames(400);
@@ -2171,8 +2175,8 @@ TEST("engine/debris rain burns where rock comes down, only when it is on, and no
         r.frames(400);
         const auto dry = shows(false), rain = shows(true), again = shows(false), rainAgain = shows(true);
         std::printf("    %.1f h: light %.3f without, %.3f with\n", hours, light(dry), light(rain));
-        CHECK(samePicture(dry, again));
-        CHECK(samePicture(rain, rainAgain));
+        CHECK(samePicture(dry, again, 1));  // the last step of a color goes with the rounding
+        CHECK(samePicture(rain, rainAgain, 1));
         if (hours < 0.5) CHECK(samePicture(dry, rain));  // before the impact nothing falls
         else falling += !samePicture(dry, rain);
     }
