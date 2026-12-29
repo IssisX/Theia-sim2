@@ -90,6 +90,17 @@ void applyOutcome(Scene& s, const Outcome& o) {
     s.extent = float(o.extent);
 }
 
+// In a scene of stars: a planet, or what a black hole has left of one. What is left of all stars has the first name.
+bool planetary(const SceneBody& b) { return b.kind == ClumpKind::Planet || (b.kind == ClumpKind::Clump && b.id > 1); }
+
+// Most black holes are too small to be seen from here, and so is a planet beside stars. A little ring says where it is: how
+// large that is in pixels, 0 without one.
+float ringAround(const DrawList& d, const Scene& s, const SceneBody& b, float depth) {
+    const float dots = b.radius / d.camera().pixelSize(depth);
+    if (b.kind == ClumpKind::Hole) return kShadow * dots < d.dp(3) ? d.dp(4) : 0;
+    return s.mixed && s.unit.length > 1 && planetary(b) && dots < d.dp(3) ? d.dp(6) : 0;
+}
+
 // How far out from a black hole its disc is seen to glow, 0 without one.
 float discReach(const Scene& s, const SceneBody& b) {
     for (const SceneHole& h : s.holes)
@@ -122,6 +133,93 @@ std::optional<Oval> ovalOf(const CameraMatrices& cam, const Scene& s, const Scen
 }
 
 struct Box { float x0, y0, x1, y1; };
+bool overlap(const Box& a, const Box& b) { return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0; }
+
+// The line from a name to its body.
+struct Leader { float ax, ay, bx, by; };
+bool cross(const Leader& a, const Leader& b) {
+    const auto side = [](const Leader& l, float x, float y) { return (l.bx - l.ax) * (y - l.ay) - (l.by - l.ay) * (x - l.ax); };
+    return side(a, b.ax, b.ay) * side(a, b.bx, b.by) < 0 && side(b, a.ax, a.ay) * side(b, a.bx, a.by) < 0;
+}
+// Whether it goes through a text, or has an end in it.
+bool cuts(const Leader& l, const Box& b) {
+    const auto in = [&](float x, float y) { return x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1; };
+    return in(l.ax, l.ay) || in(l.bx, l.by) || cross(l, {b.x0, b.y0, b.x1, b.y1}) || cross(l, {b.x0, b.y1, b.x1, b.y0});
+}
+
+// How bad it is when texts, lines and bodies of a scene are in each other's way, and when a name is missing. A name only moves
+// for one of these. The rest says which of the good places is the best: the line starts free of other bodies, no way under the
+// text, close to its body, some room around it.
+constexpr int kOnText = 4096, kMissing = 3072, kOnBody = 2048, kLineThrough = 1024, kLinesCross = 512, kMoves = 160;
+constexpr int kFromOther = 48, kOnWay = 40, kFarther = 16, kNear = 8;
+
+// One of the places where a text can stand, the line to its body, and what is in its way there even without the other texts.
+struct Spot {
+    Box box;
+    Leader line;
+    int cost;
+};
+Box wider(const Box& b, float by) { return {b.x0 - by, b.y0 - by, b.x1 + by, b.y1 + by}; }
+int clash(const Spot& a, const Spot& b, float room) {
+    if (overlap(a.box, b.box)) return kOnText;
+    return kLineThrough * (cuts(a.line, b.box) + cuts(b.line, a.box)) + kLinesCross * cross(a.line, b.line) +
+           kNear * overlap(wider(a.box, room), b.box);
+}
+
+// Every text stands at one of its places, `at`. Where that is not good enough, one looks for a better place. If something is
+// still in the way, one takes each of its places by force, the others make room for it, and the best of all that is kept.
+void settle(const std::vector<std::vector<Spot>>& spots, std::vector<size_t>& at, float room, int goodEnough) {
+    std::vector<size_t> first;
+    size_t count = 0;
+    for (const std::vector<Spot>& s : spots) first.push_back(std::exchange(count, count + s.size()));
+    std::vector<int> clashes;  // of every place with every other one, once that is worth it
+    const auto between = [&](size_t i, size_t k, size_t j, size_t l) {
+        return clashes.empty() ? clash(spots[i][k], spots[j][l], room) : clashes[(first[i] + k) * count + first[j] + l];
+    };
+    const auto cost = [&](const std::vector<size_t>& to, size_t i, size_t k) {
+        int sum = spots[i][k].cost;
+        for (size_t j = 0; j < to.size(); ++j)
+            if (j != i) sum += between(i, k, j, to[j]);
+        return sum;
+    };
+    const auto good = [&](const std::vector<size_t>& to, size_t i) { return cost(to, i, to[i]) <= goodEnough; };
+    const auto look = [&](std::vector<size_t>& to, size_t i) {
+        int least = cost(to, i, to[i]);
+        for (size_t k = 0; least > goodEnough && k < spots[i].size(); ++k)
+            if (const int sum = cost(to, i, k); sum < least) least = sum, to[i] = k;
+    };
+    const auto whole = [&](const std::vector<size_t>& to) {
+        int sum = 0;
+        for (size_t i = 0; i < to.size(); ++i) {
+            sum += spots[i][to[i]].cost;
+            for (size_t j = 0; j < i; ++j) sum += between(i, to[i], j, to[j]);
+        }
+        return sum;
+    };
+    for (size_t i = 0; i < at.size(); ++i) look(at, i);
+    int least = whole(at);
+    bool better = true;
+    for (int round = 0; better && round < 8; ++round) {
+        better = false;
+        for (size_t i = 0; i < at.size(); ++i) {
+            if (good(at, i)) continue;
+            if (clashes.empty()) {
+                std::vector<Spot> all;
+                for (const std::vector<Spot>& s : spots) all.insert(all.end(), s.begin(), s.end());
+                clashes.resize(count * count);
+                for (size_t a = 0; a < count; ++a)
+                    for (size_t b = 0; b < a; ++b) clashes[a * count + b] = clashes[b * count + a] = clash(all[a], all[b], room);
+            }
+            for (size_t k = 0; k < spots[i].size(); ++k) {
+                std::vector<size_t> to = at;
+                to[i] = k;
+                for (size_t j = 0; j < to.size(); ++j)
+                    if (j != i) look(to, j);
+                if (const int sum = whole(to); sum < least) least = sum, at = std::move(to), better = true;
+            }
+        }
+    }
+}
 
 // Text laid out around what is already there, in the part of the picture no panel covers.
 class Tags {
@@ -143,12 +241,7 @@ public:
         return {std::max(c.freeL + m - b.x0, std::min(0.0f, right - m - b.x1)),
                 std::max(c.freeT + m - b.y0, std::min(0.0f, c.freeB - m - b.y1)), 0};
     }
-    bool fits(const Box& b) const {
-        const Vec3f out = inward(b);
-        return out.x == 0 && out.y == 0 && std::none_of(taken_.begin(), taken_.end(), [&](const Box& t) {
-                   return b.x0 < t.x1 && b.x1 > t.x0 && b.y0 < t.y1 && b.y1 > t.y0;
-               });
-    }
+    bool fits(const Box& b) const { return inFree(b) && !on(ways_, b); }
     void take(const Box& b) { taken_.push_back(b); }
     // A drawn line. What is placed after it stays off it.
     void takeLine(const Vec3f& from, const Vec3f& to) {
@@ -158,25 +251,34 @@ public:
         const int n = std::clamp(int(std::hypot(bx - ax, by - ay) / (2 * half)), 1, 64);
         for (int i = 0; i <= n; ++i) {
             const float x = std::lerp(ax, bx, float(i) / float(n)), y = std::lerp(ay, by, float(i) / float(n));
-            take({x - half, y - half, x + half, y + half});
+            ways_.push_back({x - half, y - half, x + half, y + half});
         }
     }
 
     // Tags cover neither bodies nor each other as long as there is room elsewhere.
-    void addBody(float x, float y, float r) { bodies_.push_back({x, y, r}); }
+    void addBody(uint32_t id, float x, float y, float r) {
+        bodies_.push_back({x, y, r});
+        ids_.push_back(id);
+    }
     // A row of balls that fill it.
-    void addOval(const Oval& o) {
+    void addOval(uint32_t id, const Oval& o) {
         const float flat = o.wide * o.wide - o.high * o.high;
         for (int i = -4; i <= 4; ++i) {
             const float t = o.wide * float(i) / 4.5f, r = std::abs(t) * o.wide < flat ? o.high * std::sqrt(1 - t * t / flat) : o.wide - std::abs(t);
-            addBody(o.x + t * o.along.x, o.y + t * o.along.y, r);
+            addBody(id, o.x + t * o.along.x, o.y + t * o.along.y, r);
         }
     }
-    bool clear(const Box& b) const {
-        return fits(b) && std::none_of(bodies_.begin(), bodies_.end(), [&](const Vec3f& c) {
-                   return std::hypot(c.x - std::clamp(c.x, b.x0, b.x1), c.y - std::clamp(c.y, b.y0, b.y1)) < c.z;
-               });
+    bool clear(const Box& b) const { return fits(b) && !onBody(b); }
+    // What is in the way of a text and of the line to its body, `id`.
+    int trouble(const Spot& s, uint32_t id = 0) const {
+        bool fromOther = false;
+        for (size_t i = 0; i < bodies_.size(); ++i)
+            fromOther |= ids_[i] != id && std::hypot(bodies_[i].x - s.line.ax, bodies_[i].y - s.line.ay) < 0.9f * bodies_[i].z;
+        return kOnText * !inFree(s.box) + kOnBody * onBody(s.box) + kOnWay * on(ways_, s.box) + kNear * !clear(wider(s.box, room())) +
+               kLineThrough * (crossesText(s.line) + crossesBody(s.line)) + kFromOther * fromOther;
     }
+    // As much of it around a text is better than less.
+    float room() const { return d_.dp(12); }
 
     // The place a centered text takes.
     Box boxOf(const Vec3f& at, const std::string& s, float size) const {
@@ -187,85 +289,108 @@ public:
         take(b);
         texts_.push_back(b);
     }
-    bool crossesText(float ax, float ay, float bx, float by) const {
-        const int n = std::max(int(std::hypot(bx - ax, by - ay) / d_.dp(3)), 1);
-        for (int i = 0; i <= n; ++i) {
-            const float x = std::lerp(ax, bx, float(i) / float(n)), y = std::lerp(ay, by, float(i) / float(n));
-            for (const Box& t : texts_)
-                if (x > t.x0 && x < t.x1 && y > t.y0 && y < t.y1) return true;
-        }
-        return false;
-    }
-    // The lines from names to their bodies. In a scene with many bodies they are kept apart from each other and from the names.
-    struct Leader { float ax, ay, bx, by; };
-    void takeLeader(const Leader& l) { leaders_.push_back(l); }
-    bool crossesLeader(const Leader& l, const Box& text) const {
-        const auto side = [](float ax, float ay, float bx, float by, float x, float y) { return (bx - ax) * (y - ay) - (by - ay) * (x - ax); };
-        const auto cross = [&](const Leader& a, const Leader& b) {
-            return side(a.ax, a.ay, a.bx, a.by, b.ax, b.ay) * side(a.ax, a.ay, a.bx, a.by, b.bx, b.by) < 0 &&
-                   side(b.ax, b.ay, b.bx, b.by, a.ax, a.ay) * side(b.ax, b.ay, b.bx, b.by, a.bx, a.by) < 0;
-        };
-        const Leader down{text.x0, text.y0, text.x1, text.y1}, up{text.x0, text.y1, text.x1, text.y0};
-        return std::any_of(leaders_.begin(), leaders_.end(), [&](const Leader& o) {
-            return cross(o, l) || cross(o, down) || cross(o, up) || (o.bx > text.x0 && o.bx < text.x1 && o.by > text.y0 && o.by < text.y1);
-        });
+    bool crossesText(const Leader& l) const {
+        return std::any_of(texts_.begin(), texts_.end(), [&](const Box& t) { return cuts(l, t); });
     }
     // Whether a line goes right across a body. It may begin at the rim of one, or in front of it.
-    bool crossesBody(float ax, float ay, float bx, float by) const {
-        const Vec3f from{ax, ay, 0}, way{bx - ax, by - ay, 0};
+    bool crossesBody(const Leader& l) const {
+        const Vec3f from{l.ax, l.ay, 0}, way{l.bx - l.ax, l.by - l.ay, 0};
         return std::any_of(bodies_.begin(), bodies_.end(), [&](const Vec3f& c) {
-            const Vec3f to{c.x - ax, c.y - ay, 0};
+            const Vec3f to{c.x - l.ax, c.y - l.ay, 0};
             const float t = std::clamp(dot(to, way) / std::max(dot(way, way), 1e-6f), 0.0f, 1.0f);
             return c.z > d_.dp(3) && length(from + way * t - Vec3f{c.x, c.y, 0}) < 0.9f * c.z && length(to) >= 0.9f * c.z;
         });
     }
-    // Centers the text on the first wish that is free, or free once it is pushed inside, otherwise on the first one. `offBodies`:
-    // first it looks for one that covers no body either.
-    void put(const std::vector<Vec3f>& wishes, const std::string& s, float size, const Color& c, bool offBodies = false) {
+    // Centers the text on the first wish that is free, or free once it is pushed inside, otherwise on the first one.
+    void put(const std::vector<Vec3f>& wishes, const std::string& s, float size, const Color& c) {
         auto box = [&](const Vec3f& p) { return boxOf(p, s, size); };
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
         Vec3f at = wishes.front();
         if (!sees(at.x, at.y, w, h)) return;
-        auto free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return offBodies ? clear(box(p)) : fits(box(p)); });
-        if (offBodies && free == wishes.end()) free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p)); });
+        auto free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p)); });
         if (free == wishes.end()) free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p + inward(box(p)))); });
         if (free != wishes.end()) at = *free;
         at = at + inward(box(at));
         takeText(box(at));
         d_.text(at.x, at.y, s, size, c, Align::Center);
     }
+    // A text that makes room for the names of a scene: all places where it can stand, the best ones first. `below`: a second line.
+    struct Loose {
+        std::string text, below;
+        float size;
+        Color color;
+        std::vector<Vec3f> at;
+        std::vector<Spot> spots;
+        size_t pick = 0;
+    };
+    std::optional<Loose> loose;
+    // Keeps such a text until it is written, if there is a place for it where less than `tooMuch` is in its way. Close to the
+    // edge it is pushed back into view.
+    bool offer(int tooMuch, const std::vector<Vec3f>& places, const std::string& s, float size, const Color& c, const std::string& below = "") {
+        Loose l{s, below, size, c, {}, {}};
+        const auto boxAt = [&](const Vec3f& p) {
+            const Box one = boxOf(p, s, size), two = below.empty() ? one : boxOf(p + Vec3f{0, d_.dp(13), 0}, below, size);
+            return Box{std::min(one.x0, two.x0), one.y0, std::max(one.x1, two.x1), two.y1};
+        };
+        for (const Vec3f& p : places) {
+            const Vec3f push = inward(boxAt(p)), at = p + push;
+            Spot spot{boxAt(at), {at.x, at.y, at.x, at.y}, 0};
+            spot.cost = trouble(spot) + int(l.at.size()) + int(length(push) / d_.dp(4)) + (sees(p.x, p.y, 0, 0) ? 0 : 2 * kOnText);
+            l.at.push_back(at);
+            l.spots.push_back(spot);
+            if (spot.cost < l.spots[l.pick].cost) l.pick = l.at.size() - 1;
+        }
+        if (l.at.empty() || l.spots[l.pick].cost >= tooMuch) return false;
+        loose = l;
+        return true;
+    }
+    void writeLoose() {
+        if (!loose) return;
+        const Vec3f& at = loose->at[loose->pick];
+        takeText(loose->spots[loose->pick].box);
+        d_.text(at.x, at.y, loose->text, loose->size, loose->color, Align::Center);
+        if (!loose->below.empty()) d_.text(at.x, at.y + d_.dp(13), loose->below, loose->size, loose->color, Align::Center);
+    }
     // A text about a ring, anywhere along it: at the first of 16 places around that is free, or not at all. `memory` keeps it
-    // where it was for as long as nothing gets in its way. `below`: a second line.
+    // where it was for as long as nothing gets in its way.
     template <class Place>
-    bool putAround(const Place& place, const std::string& s, float size, const Color& c, uint8_t* memory, const std::string& below = "") {
+    void putAround(const Place& place, const std::string& s, float size, const Color& c, uint8_t* memory) {
         auto free = [&](int k, bool bodiesToo) {
-            const std::optional<Vec3f> p = place(float(k & 1 ? -(k + 1) / 2 : k / 2) * float(kPi / 8));
+            const std::optional<Vec3f> p = place(turnOf(k));
             if (!p) return false;
-            const Vec3f next = *p + Vec3f{0, d_.dp(13), 0};
-            Box b = boxOf(*p, s, size);
-            if (!below.empty()) {
-                const Box more = boxOf(next, below, size);
-                b = {std::min(b.x0, more.x0), b.y0, std::max(b.x1, more.x1), more.y1};
-            }
+            const Box b = boxOf(*p, s, size);
             if (!(bodiesToo ? clear(b) : fits(b))) return false;
             takeText(b);
             d_.text(p->x, p->y, s, size, c, Align::Center);
-            if (!below.empty()) d_.text(next.x, next.y, below, size, c, Align::Center);
             if (memory) *memory = uint8_t(k);
             return true;
         };
-        if (memory && free(*memory & 15, true)) return true;
+        if (memory && free(*memory & 15, true)) return;
         for (bool bodiesToo : {true, false})
             for (int k = 0; k < 16; ++k)
-                if (free(k, bodiesToo)) return true;
-        return false;
+                if (free(k, bodiesToo)) return;
     }
+    // How far around the ring the places are: here, a bit to one side, a bit to the other ...
+    static float turnOf(int k) { return float(k & 1 ? -(k + 1) / 2 : k / 2) * float(kPi / 8); }
 
 private:
+    static bool on(const std::vector<Box>& things, const Box& b) {
+        return std::any_of(things.begin(), things.end(), [&](const Box& t) { return overlap(b, t); });
+    }
+    bool inFree(const Box& b) const {
+        const Vec3f out = inward(b);  // of a text that was pushed inside, a digit can still be off
+        return std::max(std::abs(out.x), std::abs(out.y)) < 0.01f && !on(taken_, b);
+    }
+    bool onBody(const Box& b) const {
+        return std::any_of(bodies_.begin(), bodies_.end(), [&](const Vec3f& c) {
+            return std::hypot(c.x - std::clamp(c.x, b.x0, b.x1), c.y - std::clamp(c.y, b.y0, b.y1)) < c.z;
+        });
+    }
+
     DrawList& d_;
-    std::vector<Box> taken_, texts_;
-    std::vector<Leader> leaders_;
+    std::vector<Box> taken_, texts_, ways_;
     std::vector<Vec3f> bodies_;  // center and radius in pixels
+    std::vector<uint32_t> ids_;  // and whose it is
 };
 
 // Where the surface of a body in a scene can be at most. What a black hole has drawn out into a ribbon has none left.
@@ -295,99 +420,129 @@ std::array<float, 8> glideTo(TagGlide& t, const std::array<float, 8>& goal, bool
 // Name tag tied to the body's limb by a short leader. It stays where it was in the previous frame
 // for as long as it covers nothing there, so tags do not hop around while bodies pass each other. Where there is no room
 // at all a small body goes without.
-void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory, TagGlide* glide,
-           float seconds) {
-    float x, y, depth;
-    const CameraMatrices& cam = d.camera();
-    if (!cam.project(b.pos, x, y, depth)) return;
-    if (!tags.sees(x, y, d.dp(40), d.dp(40))) return;
-    const float r = std::min(b.radius / cam.pixelSize(depth), cam.height);
-    const Color c = bodyColor(b.kind);
-    const std::string name = bodyName(b.kind, b.ordinal, s.unit.length < 1);
-    const bool earth = b.kind == ClumpKind::Earth;  // needs no explanation
-    const std::string detail = earth ? "" : massText(b, s);
-    const float size = 11.0f, small = 9.0f, line = d.dp(8);
-    const float w = std::max(d.textWidth(name, size), d.textWidth(detail, small)) + d.dp(12), h = d.dp(earth ? 15 : 27);
-    const float outward = x >= awayFrom ? 1.0f : -1.0f;
-
-    // The leader starts on the limb, or outside the corner brackets of a tracked body.
-    const float limb = tracked ? r + d.dp(9) : 0.7071f * std::min(r, float(limbOf(b, s.unit)) / cam.pixelSize(depth));
-    const std::optional<Oval> disc = ovalOf(cam, s, b);  // of a black hole: there it starts at the rim of that
+struct Label {
+    static constexpr int kPlaces = 16;
+    static constexpr float kName = 11.0f, kDetail = 9.0f;
+    static constexpr uint8_t kChosen = 16, kBack = 32;  // in a scene: a place that was free, and not where nobody has looked yet
     // In a scene a tag stays on its side when its body has passed the others, and it moves out while its body swells. A leader
     // that would run back under its own name ends at the edge of that.
     struct Place { float side, ax, ay, ex, ey; };
-    const float first = s.mixed ? 1.0f : outward;
-    auto place = [&](int k) {
+
+    DrawList& d;
+    const Tags& view;
+    uint32_t id;
+    bool mixed, tracked;
+    float x, y, r, limb, w, h, outward;
+    Color color;
+    std::string name, detail;
+    std::optional<Oval> disc;  // of a black hole: there the leader starts at the rim of that
+    int pick = -1;             // its place, or it has none
+
+    Label(DrawList& to, const Tags& tags, const Scene& s, const SceneBody& b, const Vec3f& seen, float awayFrom, bool followed, bool brief)
+        : d(to), view(tags), id(b.id), mixed(s.mixed), tracked(followed), x(seen.x), y(seen.y) {
+        const CameraMatrices& cam = d.camera();
+        r = std::min(b.radius / cam.pixelSize(seen.z), cam.height);
+        // The leader starts on the limb, on the little ring around it, or outside the corner brackets of a tracked body.
+        limb = tracked ? r + d.dp(9) : 0.7071f * std::max(std::min(r, float(limbOf(b, s.unit)) / cam.pixelSize(seen.z)), ringAround(d, s, b, seen.z));
+        disc = ovalOf(cam, s, b);
+        color = bodyColor(b.kind);
+        name = bodyName(b.kind, b.ordinal, s.unit.length < 1);
+        if (b.kind != ClumpKind::Earth && (!brief || tracked)) detail = massText(b, s);  // that one needs no explanation
+        w = std::max(d.textWidth(name, kName), d.textWidth(detail, kDetail)) + d.dp(12);
+        h = d.dp(detail.empty() ? 15 : 27);
+        outward = x >= awayFrom ? 1.0f : -1.0f;
+    }
+
+    Place place(int k) const {
+        const float first = mixed ? 1.0f : outward;
         const float side = k & 1 ? -first : first, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(float(12 + 18 * (k >> 2)));
         const float out = disc ? std::max(limb, 0.7071f * disc->rim(0.7071f * side, 0.7071f * up)) : limb;
-        const float ax = x + side * out, ay = y + up * out, on = s.mixed ? std::max(0.7071f * r - out, 0.0f) + reach : reach;
-        return Place{side, ax, ay, ax + side * on, ay + up * on};
-    };
-    auto boxOf = [&](const Place& p) {
-        return Box{p.side > 0 ? p.ex : p.ex - w, p.ey - line, p.side > 0 ? p.ex + w : p.ex, p.ey - line + h};
-    };
+        const float ax = x + side * out, ay = y + up * out, on = mixed ? std::max(0.7071f * r - out, 0.0f) + reach : reach;
+        return {side, ax, ay, ax + side * on, ay + up * on};
+    }
+    Box boxOf(const Place& p) const {
+        const float top = p.ey - d.dp(8);
+        return {p.side > 0 ? p.ex : p.ex - w, top, p.side > 0 ? p.ex + w : p.ex, top + h};
+    }
     // Close to the edge a tag is pushed back into view.
-    auto pushed = [&](int k) {
+    Place pushed(int k) const {
         Place p = place(k);
-        const Vec3f push = tags.inward(boxOf(p));
+        const Vec3f push = view.inward(boxOf(p));
         p.ex += push.x;
         p.ey += push.y;
         return p;
-    };
-    auto back = [&](const Place& p) { return s.mixed && (p.ex - p.ax) * p.side <= 0; };
-    auto leader = [&](const Place& p) {
-        if (!back(p)) return Tags::Leader{p.ax, p.ay, p.ex, p.ey};
+    }
+    bool back(const Place& p) const { return mixed && (p.ex - p.ax) * p.side <= 0; }
+    Leader leader(const Place& p) const {
+        if (!back(p)) return {p.ax, p.ay, p.ex, p.ey};
         const Box b = boxOf(p);
-        return Tags::Leader{p.ax, p.ay, std::clamp(p.ax, b.x0 + d.dp(8), b.x1 - d.dp(8)), std::clamp(p.ay, b.y0, b.y1)};
-    };
-    auto free = [&](const Place& p, float room = 0) {
-        const Tags::Leader l = leader(p);
-        const Box b = boxOf(p);
-        return tags.clear({b.x0 - room, b.y0 - room, b.x1 + room, b.y1 + room}) && !tags.crossesText(l.ax, l.ay, l.bx, l.by) &&
-               (!s.mixed || (!tags.crossesBody(l.ax, l.ay, l.bx, l.by) && !tags.crossesLeader(l, b)));
-    };
-    auto cost = [&](int k) {
+        return {p.ax, p.ay, std::clamp(p.ax, b.x0 + d.dp(8), b.x1 - d.dp(8)), std::clamp(p.ay, b.y0, b.y1)};
+    }
+    bool free(const Tags& tags, const Place& p) const { return tags.clear(boxOf(p)) && !tags.crossesText(leader(p)); }
+    int cost(const Tags& tags, int k) const {
         const Place at = place(k), in = pushed(k);
-        return free(at) ? 0 : free(in) ? 1 : tags.clear(boxOf(at)) || tags.clear(boxOf(in)) ? 2 : tags.fits(boxOf(at)) ? 3 : 4;
-    };
-    constexpr uint8_t kChosen = 16, kBack = 32;  // in a scene: a place that was free, and not where nobody has looked yet
-    int pick = memory ? *memory & 15 : 0, best = s.mixed && !(memory && *memory & kChosen) ? 5 : cost(pick);
-    if (best > 1)
-        for (int i = 0; i < 16; ++i)
-            if (const int k = s.mixed && outward < 0 ? i ^ 1 : i, c = s.mixed && free(pushed(k), d.dp(12)) ? -1 : cost(k); c < best) {
-                best = c;
-                pick = k;
-            }
-    // Two names on each other tell less than one.
-    if (best > 3 && !tracked && !earth) return;
-    const Place p = pushed(pick);
-    const Tags::Leader l = leader(p);
-    const uint8_t now = uint8_t(s.mixed ? pick | kChosen | (back(p) ? kBack : 0) : pick);
-    const bool elsewhere = memory && *memory != now;
-    if (memory) *memory = now;
-    tags.takeText(boxOf(p));
-    tags.takeLeader(l);
-    // The two ends of the leader, how long its last piece is, and the text: from where it goes to the right, or 1: to the left.
-    const float last = back(p) ? 0 : p.side * d.dp(5), tx = p.ex + p.side * d.dp(9), toLeft = p.side > 0 ? 0.0f : 1.0f;
-    std::array<float, 8> off{};
-    if (glide) off = glideTo(*glide, {l.ax - x, l.ay - y, l.bx - x, l.by - y, last, tx - x, p.ey - y, toLeft}, elsewhere, seconds);
-    const float bx = l.bx + off[2], by = l.by + off[3];
-    d.line2d(l.ax + off[0], l.ay + off[1], bx, by, c.withAlpha(0.8f), 1.0f);
-    if (last + off[4] != 0) d.line2d(bx, by, bx + (last + off[4]), by, c.withAlpha(0.8f), 1.0f);
-    const auto write = [&](const std::string& t, float sizeDp, const Color& color, float below) {
-        d.text(tx + off[5] - (toLeft + off[7]) * d.textWidth(t, sizeDp), p.ey + below + off[6], t, sizeDp, color, Align::Left);
-    };
-    write(name, size, c, 0);
-    if (!earth) write(detail, small, kMuted, d.dp(12));
-    if (tracked) {
+        return free(tags, at) ? 0 : free(tags, in) ? 1 : tags.clear(boxOf(at)) || tags.clear(boxOf(in)) ? 2 : tags.fits(boxOf(at)) ? 3 : 4;
+    }
+    // Finds a place beside what is there already, and takes it.
+    void choose(Tags& tags, const uint8_t* memory) {
+        pick = memory ? *memory & 15 : 0;
+        int best = cost(tags, pick);
+        if (best > 1)
+            for (int k = 0; k < kPlaces; ++k)
+                if (const int c = cost(tags, k); c < best) {
+                    best = c;
+                    pick = k;
+                }
+        // Two names on each other tell less than one.
+        if (best > 3 && !tracked && !detail.empty()) pick = -1;
+        take(tags);
+    }
+    void take(Tags& tags) const {
+        if (pick >= 0) tags.takeText(boxOf(pushed(pick)));
+    }
+    // In a scene: all its places, those away from the others first, and at the end that it has none. It rather stays where it was.
+    std::vector<Spot> spots(const Tags& tags, const uint8_t* memory) {
+        pick = memory && *memory & kChosen ? *memory & 15 : -1;
+        std::vector<Spot> all;
+        for (int k = 0; k < kPlaces; ++k) {
+            const Place p = pushed(k);
+            all.push_back({boxOf(p), leader(p), 0});
+            all.back().cost = tags.trouble(all.back(), id) + kFarther * (k >> 2) + ((outward < 0 ? k ^ 1 : k) & 3) +
+                              (pick < 0 || k == pick ? 0 : kMoves);
+        }
+        constexpr float kNowhere = -1e9f;
+        all.push_back({{kNowhere, kNowhere, kNowhere, kNowhere}, {kNowhere, kNowhere, kNowhere, kNowhere}, tracked ? 100 * kMissing : kMissing});
+        return all;
+    }
+
+    void draw(uint8_t* memory, TagGlide* glide, float seconds) const {
+        if (pick < 0) return;
+        const Place p = pushed(pick);
+        const Leader l = leader(p);
+        const uint8_t now = uint8_t(mixed ? pick | kChosen | (back(p) ? kBack : 0) : pick);
+        const bool elsewhere = memory && *memory != now;
+        if (memory) *memory = now;
+        // The two ends of the leader, how long its last piece is, and the text: from where it goes to the right, or 1: to the left.
+        const float last = back(p) ? 0 : p.side * d.dp(5), tx = p.ex + p.side * d.dp(9), toLeft = p.side > 0 ? 0.0f : 1.0f;
+        std::array<float, 8> off{};
+        if (glide) off = glideTo(*glide, {l.ax - x, l.ay - y, l.bx - x, l.by - y, last, tx - x, p.ey - y, toLeft}, elsewhere, seconds);
+        const float bx = l.bx + off[2], by = l.by + off[3];
+        d.line2d(l.ax + off[0], l.ay + off[1], bx, by, color.withAlpha(0.8f), 1.0f);
+        if (last + off[4] != 0) d.line2d(bx, by, bx + (last + off[4]), by, color.withAlpha(0.8f), 1.0f);
+        const auto write = [&](const std::string& t, float sizeDp, const Color& c, float below) {
+            d.text(tx + off[5] - (toLeft + off[7]) * d.textWidth(t, sizeDp), p.ey + below + off[6], t, sizeDp, c, Align::Left);
+        };
+        write(name, kName, color, 0);
+        if (!detail.empty()) write(detail, kDetail, kMuted, d.dp(12));
+        if (!tracked) return;
         const float q = r + d.dp(7), t = std::min(d.dp(9), q * 0.6f);
         for (int k = 0; k < 4; ++k) {  // corner brackets
             const float sx = k & 1 ? 1.0f : -1.0f, sy = k & 2 ? 1.0f : -1.0f;
-            d.line2d(x + sx * q, y + sy * q, x + sx * (q - t), y + sy * q, c, 1.5f);
-            d.line2d(x + sx * q, y + sy * q, x + sx * q, y + sy * (q - t), c, 1.5f);
+            d.line2d(x + sx * q, y + sy * q, x + sx * (q - t), y + sy * q, color, 1.5f);
+            d.line2d(x + sx * q, y + sy * q, x + sx * q, y + sy * (q - t), color, 1.5f);
         }
     }
-}
+};
 
 // Only where nothing else is written: what a planet is called matters more, and every tenth number is enough.
 void gridNumbers(DrawList& d, Tags& tags, const units::Unit& unit) {
@@ -667,7 +822,11 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
             if (!d.camera().project(center + Vec3f{std::cos(facing), std::sin(facing), 0} * torn, x, y, depth)) return {};
             return Vec3f{x, y + d.dp(13), 0};
         };
-        if (tags.putAround(beside, "TORN INSIDE THIS RING", 9.5f, kRust, nullptr, fast)) return;
+        std::vector<Vec3f> around;
+        for (const float up : {0.0f, 39.0f, -14.0f})  // below the ring, above it, or farther below
+            for (int k = 0; k < 16; ++k)
+                if (const std::optional<Vec3f> at = beside(Tags::turnOf(k))) around.push_back(*at - Vec3f{0, d.dp(up), 0});
+        if (tags.offer(kOnBody, around, "TORN INSIDE THIS RING", 9.5f, kRust, fast)) return;
     }
     if (!d.camera().project(toFloat(m.at), x, y, depth)) return;
     float beside = d.dp(16);
@@ -684,7 +843,8 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
         const float limb = float(one->radius) / d.camera().pixelSize(bz) + d.dp(11);
         wishes.insert(wishes.end(), {{x, by + limb, 0}, {x, by - limb, 0}});
     }
-    tags.put(wishes, fast, 10.0f, kRust, true);
+    if (!tags.sees(x, y + beside, 0.5f * d.textWidth(fast, 10.0f), d.dp(6))) return;
+    if (!tags.offer(kOnText, wishes, fast, 10.0f, kRust)) tags.put(wishes, fast, 10.0f, kRust);
 }
 
 }  // namespace
@@ -969,9 +1129,6 @@ Scene mixedFromRecording(const Staging& staging, const Recorder& recorder, doubl
     return s;
 }
 
-// In a scene of stars: a planet, or what a black hole has left of one. What is left of all stars has the first name.
-static bool planetary(const SceneBody& b) { return b.kind == ClumpKind::Planet || (b.kind == ClumpKind::Clump && b.id > 1); }
-
 // The names of the bodies and of the rings around Earth.
 static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Scene& s = p.scene;
@@ -987,11 +1144,9 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     for (const SceneBody& b : s.bodies) {
         float bx, by, bz;
         if (!d.camera().project(b.pos, bx, by, bz)) continue;
-        const float dots = b.radius / d.camera().pixelSize(bz);
-        // Most black holes are too small to be seen from here, and so is a planet beside stars. A little ring says where it is.
-        const bool planet = s.mixed && s.unit.length > 1 && planetary(b);
-        if ((b.kind == ClumpKind::Hole && kShadow * dots < d.dp(3)) || (planet && dots < d.dp(3)))
-            d.circle(b.pos, d.camera().right, d.camera().up, d.dp(planet ? 6 : 4) * d.camera().pixelSize(bz), bodyColor(b.kind), {planet ? 1.0f : 1.4f, 0.0f, 0.0f}, 24);
+        if (const float ring = ringAround(d, s, b, bz); ring > 0)
+            d.circle(b.pos, d.camera().right, d.camera().up, ring * d.camera().pixelSize(bz), bodyColor(b.kind),
+                     {b.kind == ClumpKind::Hole ? 1.4f : 1.0f, 0.0f, 0.0f}, 24);
     }
     // From the ground only what is above the horizon has a name to show.
     auto hidden = [&](const SceneBody& b) {
@@ -1001,15 +1156,55 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
         return b.kind == ClumpKind::Earth || (along < 0 && dot(eye, eye) - along * along < limit * limit);
     };
     auto memory = [&](size_t slot) { return p.labelMemory ? &(*p.labelMemory)[slot] : nullptr; };
-    const size_t slots = p.labelMemory ? p.labelMemory->size() - 2 : 1;  // the last two are for the rings
+    const size_t slots = p.labelMemory ? p.labelMemory->size() - 3 : 1;  // the last three are for the rings and the forecast
     const auto glide = [&](size_t slot) { return s.mixed && p.labelGlide ? &(*p.labelGlide)[slot] : nullptr; };
     if (p.labelGlide)
         for (TagGlide& t : *p.labelGlide) t.before = std::exchange(t.drawn, false);
+    // Where many names have little room, on the small screen beside a page, a name has to do without the mass.
+    const CameraMatrices& cam = d.camera();
+    const float room = (cam.freeR - cam.freeL) * (cam.freeB - cam.freeT);
+    const bool brief = s.mixed && float(std::min(s.bodies.size(), size_t(8))) * d.dp(100) * d.dp(27) > 0.15f * room;
+    std::vector<Label> all;
+    std::vector<size_t> slot;
     size_t shown = 0;
     for (const SceneBody& b : s.bodies)
-        if (!hidden(b) && shown++ < 8)
-            label(d, tags, s, b, b.kind == ClumpKind::Earth ? earthX + 1.0f : earthX, p.trackId == b.id && b.id > 1,
-                  memory(b.id % slots), glide(b.id % slots), p.seconds);
+        if (!hidden(b) && shown++ < 8 && d.camera().project(b.pos, x, y, depth) && tags.sees(x, y, d.dp(40), d.dp(40))) {
+            const float awayFrom = b.kind == ClumpKind::Earth ? earthX + 1.0f : earthX;
+            all.emplace_back(d, tags, s, b, Vec3f{x, y, depth}, awayFrom, p.trackId == b.id && b.id > 1, brief);
+            slot.push_back(b.id % slots);
+        }
+    if (s.mixed) {
+        // The names and the text about what is going to happen make room for each other.
+        std::vector<std::vector<Spot>> spots;
+        std::vector<size_t> at;
+        bool known = true;
+        for (size_t i = 0; i < all.size(); ++i) {
+            spots.push_back(all[i].spots(tags, memory(slot[i])));
+            at.push_back(all[i].pick < 0 ? Label::kPlaces : size_t(all[i].pick));
+            known &= all[i].pick >= 0;
+        }
+        uint8_t* const kept = memory(slots + 2);
+        if (tags.loose) {
+            spots.push_back(tags.loose->spots);
+            at.push_back(tags.loose->pick);
+            if (kept && *kept && *kept <= spots.back().size()) {
+                at.back() = *kept - 1u;
+                for (size_t k = 0; k < spots.back().size(); ++k) spots.back()[k].cost += k == at.back() ? 0 : 2 * kMoves;
+            }
+        }
+        settle(spots, at, tags.room(), known ? kMoves : 0);
+        for (size_t i = 0; i < all.size(); ++i) all[i].pick = at[i] < Label::kPlaces ? int(at[i]) : -1;
+        if (tags.loose) tags.loose->pick = at.back();
+        if (kept) *kept = uint8_t(tags.loose ? at.back() + 1 : 0);
+    } else {
+        Tags taken = tags;
+        for (size_t i = 0; i < all.size(); ++i) all[i].choose(taken, memory(slot[i]));
+    }
+    tags.writeLoose();
+    for (size_t i = 0; i < all.size(); ++i) {
+        all[i].take(tags);
+        all[i].draw(memory(slot[i]), glide(slot[i]), p.seconds);
+    }
     const Vec3f c = s.earth().pos;
     // Beside the ring at some angle, on the side away from its center.
     float cx, cy;
@@ -1059,13 +1254,15 @@ void paintScene(DrawList& d, const ScenePaint& p) {
     Tags tags(d);
     float x, y, depth;
     for (const SceneBody& b : s.bodies) {
-        const float glow = b.kind == ClumpKind::Star ? d.dp(9) : 0.0f;  // of a star that is far away there is more than its disc
-        if (d.camera().project(b.pos, x, y, depth)) tags.addBody(x, y, std::max(b.radius / d.camera().pixelSize(depth), glow));
-        if (const std::optional<Oval> o = ovalOf(d.camera(), s, b)) tags.addOval(*o);
+        if (!d.camera().project(b.pos, x, y, depth)) continue;
+        const float glow = b.kind == ClumpKind::Star ? d.dp(9) : ringAround(d, s, b, depth);  // of a far star there is more than its disc
+        tags.addBody(b.id, x, y, std::max(b.radius / d.camera().pixelSize(depth), glow));
+        if (const std::optional<Oval> o = ovalOf(d.camera(), s, b)) tags.addOval(b.id, *o);
     }
     if (p.staging && s.mixed) outlook(d, tags, p);
     else if (p.staging) approach(d, tags, p);
     if ((p.overlays & OVERLAY_LABELS) && s.hasEarth()) names(d, tags, p);
+    else tags.writeLoose();
     if (p.overlays & OVERLAY_GRID) gridNumbers(d, tags, s.unit);
 }
 
