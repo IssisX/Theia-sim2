@@ -10,6 +10,7 @@
 #include "core/run_file.h"
 #include "core/scenario.h"
 #include "core/snapshot.h"
+#include "core/star.h"
 #include "core/units.h"
 #include "engine/engine.h"
 #include "engine/scene.h"
@@ -151,6 +152,53 @@ TEST("scenes/a star stays as it was built, at rest and in flight") {
     CHECK_NEAR(radius[1] / radius[0], 1.0, 0.03);
     CHECK_NEAR(hottest[1] / hottest[0], 1.0, 0.1);
     CHECK(hottest[0] > 9e6 && hottest[0] < 17e6);  // 15.7 million K in the middle of the Sun, which has fused some of its hydrogen
+}
+
+TEST("scenes/the lightest star beside giants holds together, however few particles it is made of") {
+    // Built with an error in the energy, stars of few particles fell into a point.
+    double least = 1e9, most = 0;
+    for (uint32_t count = kFewestEach; count < 700; count += 1 + count / 12)
+        for (float suns : {0.1f, 0.2f, 0.35f, 0.6f, 1.0f, 2.0f, 5.0f, 14.0f, 30.0f, 60.0f}) {
+            const double mass = suns * kSun;
+            const Star made = makeStar(mass, count, kSoftening * usualSpacing(mass / count, true), count);
+            float densest = 0, farthest = 0;
+            for (const ParticleInit& q : made.particles) {
+                CHECK(q.u > 0 && q.u < 1e3f && q.foundRho > 0);
+                densest = std::max(densest, q.foundRho);
+                farthest = std::max(farthest, length(q.pos));
+            }
+            CHECK(made.particles.size() == count && farthest < made.radius);
+            least = std::min(least, densest / made.centralDensity);
+            most = std::max(most, densest / made.centralDensity);
+        }
+    std::printf("    the densest particle has %.2f to %.2f of the density in the middle of such a star\n", least, most);
+    CHECK(least > 0.1 && most < 1);
+    // Its share of the particles would be none at all here.
+    ImpactParams p;
+    for (int k = 0; k < 7; ++k) p.bodies.push_back(star(kHeaviestStar, {100.0f * float(k), 0, 0}));
+    p.bodies.push_back(star(kLightestStar, {0, 100, 0}));
+    for (uint32_t n : {kMinParticles, 10000u}) {
+        p.particleCount = n;
+        ScenarioBuilder builder;
+        const Staging staged = builder.stage(p);
+        std::vector<ParticleInit> all;
+        builder.particles(all);
+        uint32_t sum = 0;
+        for (const BodyState& b : staged.bodies) CHECK(b.particles >= kFewestEach), sum += b.particles;
+        CHECK(sum == n && all.size() == n);
+    }
+    // And it is still there after an hour, no wider and no narrower.
+    Unseen v({star(60, {-90, 0, 0}), star(60, {90, 0, 0}), star(0.1f, {0, 0, 200})});
+    if (!v.ok) return;
+    const Published before = v.begin();
+    CHECK(v.runTo(1));
+    const Published after = v.engine.published();
+    v.tell("the giants and the dwarf");
+    std::printf("    radius of the dwarf %.1f, was %.1f Earth radii\n", radiusOf(after, 3), radiusOf(before, 3));
+    CHECK(after.bodies.size() == 3 && after.telemetry.outcome.wholePercent > 99);
+    CHECK_NEAR(radiusOf(after, 3) / radiusOf(before, 3), 1.0, 0.2);
+    CHECK_LT(std::abs(after.telemetry.energyDriftPct), 0.1);
+    v.done();
 }
 
 TEST("scenes/a giant black hole takes a star whole, keeps the books, and gives it back when time runs back") {

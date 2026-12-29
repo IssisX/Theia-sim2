@@ -60,6 +60,7 @@ constexpr float kMinMassRatio = 0.02f, kMaxMassRatio = 0.5f;
 constexpr float kMinCoreFraction = 0.05f, kMaxCoreFraction = 0.7f;
 constexpr float kMostSpin = 9.0f;  // a day of 2.7 hours: much faster, and a planet no longer holds together
 constexpr uint32_t kMinParticles = 2048, kMaxParticles = 262144;
+constexpr uint32_t kFewestEach = 48;  // particles of a body in a scene. With half of them gone it still counts as one, see bodies.cpp
 // Bodies of a scene. Bigger holes have their tearing distance too far out for the grid of the solver.
 constexpr float kLightestPlanet = 0.01f, kHeaviestPlanet = 8.0f, kLightestStar = 0.1f, kHeaviestStar = 60.0f;
 constexpr float kLightestHole = 1e-6f, kHeaviestHole = 2e7f, kHeaviestNearPlanets = 10.0f;

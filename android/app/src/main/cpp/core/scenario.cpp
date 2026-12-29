@@ -231,8 +231,20 @@ const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
     builtRatio_ = -1;  // the crash of two planets has to start anew after this
     builtSeed_ = p.seed;
     builtMeasured_ = p.measured();
+    std::vector<uint32_t> counts;
     double share = 0;
     uint32_t given = 0;
+    for (const PlacedBody& b : p.bodies)
+        if (solid(b)) {
+            share += massOf(b, unit);
+            const uint32_t upTo = counts.size() + 1 == solids ? p.particleCount : uint32_t(std::lround(share / particleMass));
+            counts.push_back(upTo - given);
+            given = upTo;
+        }
+    // Beside giants the lightest would be left with next to none. It gets enough to be a body, at the cost of the heaviest.
+    const size_t heaviest = size_t(std::max_element(counts.begin(), counts.end()) - counts.begin());
+    for (uint32_t& count : counts)
+        if (count < kFewestEach) counts[heaviest] -= kFewestEach - count, count = kFewestEach;
     size_t k = 0;
     for (const PlacedBody& b : p.bodies) {
         const double mass = massOf(b, unit);
@@ -255,23 +267,22 @@ const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
             continue;
         }
         Part& part = parts_[k];
-        share += mass;
-        const uint32_t upTo = k + 1 == solids ? p.particleCount : uint32_t(std::lround(share / particleMass)), count = upTo - given;
+        const uint32_t count = counts[k];
+        const double own = count > kFewestEach ? mass : count * particleMass;  // what its particles weigh
         const uint64_t seed = p.seed ^ (k * 0x5bd1e995u);
-        given = upTo;
         if (part.particles.size() != count || part.particleMass != particleMass || !part.made.sameMatter(b)) {
             if (b.type == BodyType::Star) {
-                Star star = makeStar(mass, count, kSoftening * usualSpacing(particleMass, true), seed);
+                Star star = makeStar(own, count, kSoftening * usualSpacing(particleMass, true), seed);
                 part.particles = std::move(star.particles);
                 part.body = {star.mass, star.radius, star.coreRadius, {}, {}, count, inCore(part.particles)};
             } else {
-                const PlanetProfile planet = solveProfile(mass, b.coreFraction, p.measured());
+                const PlanetProfile planet = solveProfile(own, b.coreFraction, p.measured());
                 part.particles = placeParticles(planet, count, false, seed);
                 part.body = bodyOf(planet, 0, part.particles);
             }
             for (ParticleInit& q : part.particles) q.material |= uint32_t(k) << 1;
             part.body.type = b.type;
-            part.body.most = count ? double(length(part.particles[size_t(kMostShare * (count - 1))].pos)) : 0.0;  // from the inside out
+            part.body.most = double(length(part.particles[size_t(kMostShare * (count - 1))].pos));  // from the inside out
             part.made = b;
             part.particleMass = particleMass;
             changed = true;
