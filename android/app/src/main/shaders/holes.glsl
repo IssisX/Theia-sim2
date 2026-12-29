@@ -24,11 +24,12 @@ vec4 holePull(uint k, vec3 from, inout float quick) {
     return vec4(-pull * from, m * holeDepth(x) / r - 0.5 * pull * (r - away) * (r + away));
 }
 
-// How quickly something flies past a hole, as an inverse square like `quick`. That is no more than the pull for all that the hole
-// holds and what fell in from far away. But what is faster would be through it and out again before a step is over.
-float haste(uint k, vec3 at, vec3 v) {
+// How quickly matter flies past a hole, as an inverse square like `quick`. That is no more than the pull for all that the hole
+// holds and what fell in from far away. But what is faster would be through it and out again before a step is over. A hole
+// that is lost in the width of a single particle, `wide`, needs no shorter steps for being smaller still.
+float haste(uint k, vec3 at, vec3 v, float wide) {
     vec3 from = at - holeAt(k, 0.0), past = v - vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz);
-    float r = max(length(from), 0.5 * st.hole[k].reach);
+    float r = max(length(from), max(0.5 * st.hole[k].reach, wide));
     return st.hole[k].horizon > 0.0 ? 0.5 * dot(past, past) / (r * r) : 0.0;
 }
 

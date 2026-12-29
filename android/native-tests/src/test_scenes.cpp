@@ -263,6 +263,25 @@ TEST("scenes/a star that is much faster than a black hole could make it does not
     CHECK(v.telemetry().outcome.swallowedPercent > 90);
     CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.1);
     v.done();
+
+    // The lightest hole there can be is lost in the width of a single particle, which weighs hundreds of times as much. It goes
+    // right through, and steps short enough to catch it would be shorter than the shortest there are.
+    Unseen w({hole(1e-6f), star(1, {-10, 0, 0}, {200, 0, 0})});
+    if (!w.ok) return;
+    w.begin();
+    float least = 1;
+    w.engine.post([](Engine& e) { e.resume(); });
+    for (int i = 0; i < 2000 && w.hours() < 0.15; ++i) {
+        w.step();
+        least = std::min(least, w.engine.liveState().dt);
+    }
+    CHECK(w.runTo(0.15));
+    w.tell("the lightest one went through");
+    std::printf("    the shortest step was %.3g of code time\n", double(least));
+    CHECK(w.telemetry().outcome.swallowedPercent == 0 && w.telemetry().outcome.wholePercent > 99);
+    CHECK_LT(std::abs(w.telemetry().energyDriftPct), 0.5);
+    CHECK(least > 4e-5f);
+    w.done();
 }
 
 TEST("scenes/a giant black hole takes a star whole, keeps the books, and gives it back when time runs back") {
