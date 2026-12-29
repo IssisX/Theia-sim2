@@ -645,13 +645,14 @@ void trails(DrawList& d, const ScenePaint& p) {
         const bool hole = b.kind == ClumpKind::Hole;
         const float hidden = hole ? b.radius : 2 * b.radius;  // so near the body is in the way for good
         const bool alone = mixed && p.scene.unit.length > 1 && b.planetary();  // without particles: see globe.glsl
-        // The way of a hole is gone by the time it gets to its glowing disc, and that of a planet that comes apart when it gets to
-        // the cloud of that: how much of it is left at a place.
+        // The way of a hole is gone by the time it gets to its glowing disc, and that of a star or a planet when it gets to that,
+        // or from close by it would be a stick in a ball: how much of it is left at a place.
+        constexpr float kGone = 1.2f, kWhole = 2.2f;  // in radii of the body
         const std::optional<Oval> disc = ovalOf(d.camera(), p.scene, b);
-        const float apart = alone ? std::clamp(2 * tidesOn(p.scene, b).done - 2, 0.0f, 1.0f) : 0, cloud = alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : 0;
+        const float ball = !mixed || hole ? 0 : alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : b.radius;
         const auto left = [&](const Vec3f& at) {
             float x, y, depth;
-            if (apart > 0) return 1 - apart * (1 - std::clamp(length(at - path.back().pos) / cloud - 1.2f, 0.0f, 1.0f));
+            if (ball > 0) return std::clamp((length(at - path.back().pos) / ball - kGone) / (kWhole - kGone), 0.0f, 1.0f);
             if (!disc || !d.camera().project(from0 + at, x, y, depth)) return 1.0f;
             return std::clamp((1 / disc->rim(x - disc->x, y - disc->y) - 1) / 0.35f, 0.0f, 1.0f);
         };
@@ -682,10 +683,10 @@ void trails(DrawList& d, const ScenePaint& p) {
                 const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
                 // Newest end is widest and brightest.
                 const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
-                if (apart > 0) {  // one piece can be far longer than that cloud is wide
+                if (ball > 0) {  // one piece can be far longer than the body is wide
                     const Vec3f start = from;
                     const float f = f0, away = length(start - path.back().pos), nearer = length(to - path.back().pos);
-                    for (const float edge : {2.2f * cloud, 1.2f * cloud}) {
+                    for (const float edge : {kWhole * ball, kGone * ball}) {
                         if (away <= edge || nearer >= edge) continue;
                         const float share = (away - edge) / (away - nearer);
                         go(lerp(start, to, share), std::lerp(f, f1, share));

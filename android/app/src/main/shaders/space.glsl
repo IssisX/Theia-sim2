@@ -60,7 +60,7 @@ vec3 homeBeside(vec2 uv, vec3 here) {
 // The light that comes in at a dot of the picture, but for that of shocks and the shine of bright things.
 vec3 lightAt(vec2 uv, bool sky) {
     float row = abs(dFdy(uv.y)), dots = 2.0 * row / fr.camPos.w;  // the size of a dot, which is not always one of the display
-    vec2 four = 4.0 * vec2(dFdx(uv.x), dFdy(uv.y));
+    vec2 beside = vec2(dFdx(uv.x), dFdy(uv.y));                    // to the next dot
     vec4 g = textureLod(gasTex, uv, 0.0);
     float z = g.a > 1e-3 ? textureLod(depthTex, uv, 0.0).r / g.a : 1e6;
     vec3 home = textureLod(homeTex, uv, 0.0).xyz / max(g.a, 1e-4);
@@ -122,9 +122,12 @@ vec3 lightAt(vec2 uv, bool sky) {
         vec3 was = mix(home, star.home, whole), right = dFdx(was), down = dFdy(was);
         if (glows && g.a > 0.002 && whole < 1.0) {
             // How fast that changes decides how large the swirls of stirred gas are. Told from one dot to the next it would be
-            // another one in each block of 2 x 2 dots.
-            right = mix((homeBeside(uv + vec2(four.x, 0.0), home) - homeBeside(uv - vec2(four.x, 0.0), home)) / 8.0, right, whole);
-            down = mix((homeBeside(uv + vec2(0.0, four.y), home) - homeBeside(uv - vec2(0.0, four.y), home)) / 8.0, down, whole);
+            // another one in each block of 2 x 2 dots. Close by, where a particle is many dots wide, it changes by less within a few
+            // dots than this picture can hold. So it is told from about as far away as half a particle.
+            float far = max(min(0.5 * sqrt(fr.gas.y * fr.replay.z) / (z * dots), 0.05 / row), 4.0);
+            vec2 there = far * beside;
+            right = mix((homeBeside(uv + vec2(there.x, 0.0), home) - homeBeside(uv - vec2(there.x, 0.0), home)) / (2.0 * far), right, whole);
+            down = mix((homeBeside(uv + vec2(0.0, there.y), home) - homeBeside(uv - vec2(0.0, there.y), home)) / (2.0 * far), down, whole);
         }
         float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
         vec3 size = vec3(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)), 0.0);

@@ -1002,65 +1002,73 @@ double lightOn(const CameraMatrices& m, const std::vector<gpu::LineSegment>& lin
     return light;
 }
 
-// A planet beside stars on its way into a hole, seen from close by. First its ball hides the end of its trail, then there is no
-// more than a cloud, through which one would see it.
-TEST("camera/the trail of a planet that a black hole tears fades away before what is left of it, and never by leaps") {
+// A planet beside stars on its way into a hole, seen from close by, and a star. A trail up to the middle of one looks like a stick
+// in a ball, and what a hole leaves of a planet is no more than a cloud, through which one would see it.
+TEST("camera/the trail of a planet or a star fades away before it, and before what a black hole leaves of it, and never by leaps") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
     std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
     constexpr double kInterval = 0.5, kStart = 60;
-    const auto at = [&](double time) {
-        Clump c;
-        c.id = 3;
-        c.kind = ClumpKind::Planet;
-        c.radius = 0.018;
-        c.mass = 8 * units::kSunMass / units::kSunEarths;
-        c.pos = {kStart - time, 0.05 * time, 0};
-        c.vel = {-1, 0.05, 0};
-        return c;
-    };
-    Recorder history;
-    history.reset(1, {4096, {}, 0}, kInterval);
-    const std::vector<uint32_t> words(SNAPSHOT_WORDS);
-    for (int i = 0; i <= 90; ++i) {
-        history.append(kInterval * i, {}, words.data());
-        Snapshot& s = *history.find(history.back().serial);
-        s.clumps = {at(kInterval * i)};
-        s.analyzed = true;
+    for (const bool star : {false, true}) {
+        const auto at = [&](double time) {
+            Clump c;
+            c.id = 3;
+            c.kind = star ? ClumpKind::Star : ClumpKind::Planet;
+            c.radius = star ? 1 : 0.018;
+            c.mass = (star ? units::kSunEarths : 8.0) * units::kSunMass / units::kSunEarths;
+            c.pos = {kStart - time, 0.05 * time, 0};
+            c.vel = {-1, 0.05, 0};
+            return c;
+        };
+        Recorder history;
+        history.reset(1, {4096, {}, 0}, kInterval);
+        const std::vector<uint32_t> words(SNAPSHOT_WORDS);
+        for (int i = 0; i <= 90; ++i) {
+            history.append(kInterval * i, {}, words.data());
+            Snapshot& s = *history.find(history.back().serial);
+            s.clumps = {at(kInterval * i)};
+            s.analyzed = true;
+        }
+        Camera camera = cameraFor(kLayouts[0], 1.0);
+        camera.setLeast(0.01);
+        double whole = 0, apart = 0, beside = 1, before = -1, leap = 0;
+        for (double time = 15; time < 44; time += 0.1) {
+            Scene scene = sceneFromRecording(history, time);
+            scene.mixed = true;
+            scene.unit = {units::kStarLength};
+            SceneHole h{1};
+            h.mass = 1e5 * units::kSunMass;
+            h.horizon = 0.42f;
+            scene.holes = {h};
+            SceneBody& b = scene.bodies[0];
+            const float torn = star ? 0 : tidesOn(scene, b).done;
+            if (torn >= 2) b.kind = ClumpKind::Clump;
+            camera.jumpTo({toDouble(b.pos), 14.0 * b.radius, -1.2, 0.4});
+            const CameraMatrices m = camera.matrices();
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), m, 2.625f);
+            ScenePaint paint{scene};
+            paint.overlays = OVERLAY_TRAILS;
+            paint.history = &history;
+            paintScene(d, paint);
+            float x0, y0, depth;
+            CHECK(m.project(b.pos, x0, y0, depth));
+            const float wide = (star ? b.radius : drawnRadius(m, scene, b, 2.625f)) / m.pixelSize(depth);
+            const auto light = [&](float from, float to) {
+                return lightOn(m, lines, d.lineCount(), [&](float x, float y) { const float r = std::hypot(x - x0, y - y0) / wide; return r >= from && r < to; });
+            };
+            const double inside = light(0, 1);
+            (torn >= 1.5f ? apart : whole) = std::max(torn >= 1.5f ? apart : whole, inside);
+            if (torn < 1) beside = std::min(beside, light(2, 6));
+            if (before >= 0) leap = std::max(leap, std::abs(inside - before));
+            before = inside;
+        }
+        std::printf("    %s: light of %.3f up to it, %.2f beside it, %.3f into what is left of it, changes by %.3f at most from one picture to the next\n",
+                    star ? "star" : "planet", whole, beside, apart, leap);
+        CHECK(whole < 0.05);
+        CHECK(apart < 0.02);
+        CHECK(beside > 0.35);
+        CHECK(leap < 0.05);
     }
-    Camera camera = cameraFor(kLayouts[0], 1.0);
-    camera.setLeast(0.01);
-    double whole = 0, apart = 0, before = -1, leap = 0;
-    for (double time = 15; time < 44; time += 0.1) {
-        Scene scene = sceneFromRecording(history, time);
-        scene.mixed = true;
-        scene.unit = {units::kStarLength};
-        SceneHole h{1};
-        h.mass = 1e5 * units::kSunMass;
-        h.horizon = 0.42f;
-        scene.holes = {h};
-        SceneBody& b = scene.bodies[0];
-        if (tidesOn(scene, b).done >= 2) b.kind = ClumpKind::Clump;
-        const Tides tides = tidesOn(scene, b);
-        camera.jumpTo({toDouble(b.pos), 0.25, -1.2, 0.4});
-        const CameraMatrices m = camera.matrices();
-        DrawList d;
-        d.begin(lines.data(), glyphs.data(), m, 2.625f);
-        ScenePaint paint{scene};
-        paint.overlays = OVERLAY_TRAILS;
-        paint.history = &history;
-        paintScene(d, paint);
-        float x0, y0, depth;
-        CHECK(m.project(b.pos, x0, y0, depth));
-        const float wide = drawnRadius(m, scene, b, 2.625f) / m.pixelSize(depth);
-        const double inside = lightOn(m, lines, d.lineCount(), [&](float x, float y) { return std::hypot(x - x0, y - y0) < wide; });
-        (tides.done >= 1.5f ? apart : whole) = std::max(tides.done >= 1.5f ? apart : whole, inside);
-        if (before >= 0) leap = std::max(leap, std::abs(inside - before));
-        before = inside;
-    }
-    std::printf("    light of %.2f up to a whole planet, %.3f into what is left of one, changes by %.3f at most from one picture to the next\n", whole, apart, leap);
-    CHECK(whole > 0.4);
-    CHECK(apart < 0.02);
-    CHECK(leap < 0.08);
 }
 
 TEST("camera/the trail of a black hole fades away before its glowing disc, and never by leaps") {
