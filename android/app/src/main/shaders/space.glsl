@@ -103,7 +103,7 @@ vec3 lightAt(vec2 uv, bool sky) {
         }
         if (along > 0.0) {
             if (glows) {
-                if (fr.holeDisc[k].w > 0.0) addDisc(k, from, way, spread, color, left);
+                if (fr.holeDisc[k].w > 0.0) addDisc(k, from, way, spread, dots, color, left);
                 color += left * threadAt(k, away, wide, -miss, way);
             }
             left *= smoothstep(SHADOW - wide, SHADOW + wide, away);

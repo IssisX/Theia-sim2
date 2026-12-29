@@ -11,8 +11,9 @@ namespace {
 constexpr double kStarving = 1e-6;               // code mass per time that has to come to light for a disc to glow, and
 constexpr double kDecades = 5;                   // from that on how many times ten as much for all of its glow
 constexpr double kFades = units::fromHours(0.3);  // for holes of up to 100,000 Suns. Heavier ones take longer
-constexpr double kLights = units::fromHours(0.15);  // no disc lights up faster than in this time
-constexpr double kSpreads = units::fromHours(0.45);  // nor gets to its full size
+constexpr double kLights = 1 / units::fromHours(0.13);  // no disc lights up faster than that, and it gets there gently:
+constexpr double kGently = kLights / units::fromHours(0.13);  // when in between two moments matter came in, nobody knows
+constexpr double kSpreads = units::fromHours(0.45);  // a disc needs that long to get to its full size
 constexpr double kInner = 3.0, kEnd = 14.0;      // that, in horizons, and from where on: nearer than that matter falls in
 constexpr double kShreds = 1.38;                 // how much farther out than its glow its last shreds are
 // Light goes down as (1 + t / fades)^(-5/3). These three that go down evenly are never further from that than a tenth.
@@ -69,7 +70,10 @@ void Discs::goOn(Holes& holes, const gpu::SimState& a, const gpu::SimState& b, d
             f.light[i] = f.light[i] * left + std::max(gained, 0.0) / span * (kShare[i] * kLasts[i] / kAll) * (1 - left);
             all += f.light[i];
         }
-        f.glow = std::min(std::clamp(std::log10(std::max(all, 1e-12) / kStarving) / kDecades, 0.0, 1.0), f.glow + dt / kLights);
+        const double goal = std::clamp(std::log10(std::max(all, 1e-12) / kStarving) / kDecades, 0.0, 1.0);
+        const double faster = std::min(f.faster + kGently * dt, kLights), risen = f.glow + 0.5 * (f.faster + faster) * dt;
+        f.faster = goal > risen ? faster : 0;
+        f.glow = std::min(goal, risen);
         f.end = f.glow > 0 ? std::min(room(a, b, k, t), std::max(f.end, kInner) + dt * (kEnd - kInner) / kSpreads) : 0.0;
     }
 }

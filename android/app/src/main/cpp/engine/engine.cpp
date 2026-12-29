@@ -1933,6 +1933,8 @@ Shot tightly(const Outlook& before, double least) {
 // Below, `ago` is how long before the shown moment, if everything had gone straight since then.
 template <class Thing>
 Vec3d placeOf(const Thing& x, double ago) { return toDouble(x.pos) - toDouble(x.vel) * ago; }
+// How far around a black hole there is something to see: its bent sky, and its disc once that has grown.
+double seenAround(const SceneHole& h) { return std::max(3.0 * kShadow, 0.8 * h.disc.end) * h.horizon; }
 
 // The matter of a scene, and a black hole or a planet beside stars as soon as that comes near: both are in the picture when
 // they are closest.
@@ -1948,7 +1950,7 @@ Shot closely(const Scene& scene, const Staging& s, bool stars, double least, dou
         shot.radius = wide;
     };
     for (const SceneHole& h : scene.holes)
-        take(placeOf(h, ago), 3.0 * kShadow * h.horizon, std::max({kClose * least, 12.0 * h.horizon, 1.1 * closestTo(s, h.id)}));
+        take(placeOf(h, ago), seenAround(h), std::max({kClose * least, 12.0 * h.horizon, 1.1 * closestTo(s, h.id)}));
     if (stars)  // its planets are none of its matter
         for (const SceneBody& b : scene.bodies)
             if (b.kind == ClumpKind::Planet) take(placeOf(b, ago), least, kClose * least);
@@ -1981,7 +1983,7 @@ Shot fromAfar(const Scene& scene, const Staging& s, double least, double ago) {
             take(p, b.radius, stays(p));
             known = std::max(known, stays(p) * (length(p - middle) + b.radius));
         }
-    for (const SceneHole& h : scene.holes) take(placeOf(h, ago), 3.0 * kShadow * h.horizon, stays(placeOf(h, ago)));
+    for (const SceneHole& h : scene.holes) take(placeOf(h, ago), seenAround(h), stays(placeOf(h, ago)));
     take(middle, kRoom * scene.extent, together * smoothstep(1.0, 1.25, scene.extent / known));  // what is torn and lies further out
     shot.radius = std::max(kMargin * shot.radius, std::max(1.6 * least, kNever * size));
     return shot;

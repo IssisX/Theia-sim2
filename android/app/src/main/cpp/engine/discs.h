@@ -22,7 +22,8 @@ public:
 private:
     struct Fed {
         double light[3]{};  // that what has come in gives, mass per time
-        double glow = 0, end = 0;
+        double glow = 0, faster = 0;  // and how fast that rises
+        double end = 0;
     };
     using Holes = std::array<Fed, MAX_POINTS>;
     struct Kept {

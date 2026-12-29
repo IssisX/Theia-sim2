@@ -54,8 +54,8 @@ vec4 discLight(vec3 axis, float end, vec3 at, float r, vec3 way, float glow, vec
 // Adds the disc of a hole, front to back. `left`: what still gets through. Light goes around a hole in a plane, and there
 // u = 1 / distance follows u'' = 3/2 u^2 - u over the angle. It can cross the disc in front of the hole and once more behind
 // it. What has gone farther around is a ring as thin as a thread, see threadAt(). `dots`: the angle between two dots of the
-// picture, toward the hole and sideways.
-void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, inout vec3 light, inout float left) {
+// picture, toward the hole and sideways, `plain`: what that is where nothing bends the light.
+void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, float plain, inout vec3 light, inout float left) {
     float horizon = fr.hole[k].w, glow = fr.holeDisc[k].w, end = length(fr.holeDisc[k].xyz);
     vec3 o = (from - fr.hole[k].xyz) / horizon, axis = fr.holeDisc[k].xyz / end;
     float far = length(o);
@@ -86,6 +86,8 @@ void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, inout vec3 light, inout flo
         vec3 at = out_ * cos(goal) + side * sin(goal), ahead = side * cos(goal) - out_ * sin(goal), way = normalize(ahead - at * (du / u));
         vec2 wide = vec2(length(dots * vec2(v, du * tilt)) / (u * u), far * max(dots.x, dots.y) / max(abs(dot(way, axis)), 0.12));
         vec4 c = discLight(axis, end, at, 1.0 / u, way, glow, wide);
+        // An image that is squeezed thinner than a dot would be hit by some and missed by others.
+        c.a *= smoothstep(0.6, 2.0, max(end - DISC_IN, 4.0 * far * plain) / max(wide.x, 1e-6));
         light += left * c.a * c.rgb;
         left *= 1.0 - c.a;
     }

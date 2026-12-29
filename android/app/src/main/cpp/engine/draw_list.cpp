@@ -30,24 +30,15 @@ void DrawList::segment(const Vec3f& from, const Vec3f& to, const Color& ca, cons
         s.at = camera_.seenAt(p, &s.swallowed);
         return s;
     };
-    Seen a = goesOn ? end_ : seen(from);
-    end_ = seen(to);
-    // Behind a black hole a straight way is seen bent, and is drawn in as many pieces as that takes.
-    int pieces = 1;
-    if (camera_.holes[0].w > 0) {
-        const Vec3f middle = camera_.seenAt((from + to) * 0.5f);
-        const float depth = dot(middle - camera_.eye, camera_.forward);
-        const float off = depth > 0 ? length(middle - (a.at + end_.at) * 0.5f) / camera_.pixelSize(depth) : 0;
-        pieces = std::clamp(int(std::ceil(std::sqrt(off * 4))), 1, 32);
-    }
+    const Seen first = goesOn ? end_ : seen(from), last = seen(to);
+    end_ = last;
     float x = 0, y = 0, depth = 0;
-    bool visible = s.dashDp > 0 && camera_.onDisplay(a.at, x, y, depth);
-    for (int k = 1; k <= pieces && lineCount_ < Renderer::kMaxLines; ++k) {
-        const float f0 = float(k - 1) / float(pieces), f1 = float(k) / float(pieces);
-        const Seen b = k == pieces ? end_ : seen(lerp(from, to, f1));
+    bool visible = s.dashDp > 0 && camera_.onDisplay(first.at, x, y, depth);
+    const auto draw = [&](const Seen& a, const Seen& b, float f0, float f1) {
+        if (lineCount_ >= Renderer::kMaxLines) return;
         if (goesOn) lines_[lineCount_ - 1].extra.w = wentOn_ ? 3.0f : 2.0f;  // written whole: this memory is slow to read
         wentOn_ = goesOn;
-        const Color c0 = pieces == 1 ? ca : blend(ca, cb, f0), c1 = pieces == 1 ? cb : blend(ca, cb, f1);
+        const Color c0 = f0 > 0 ? blend(ca, cb, f0) : ca, c1 = f1 < 1 ? blend(ca, cb, f1) : cb;
         gpu::LineSegment& l = lines_[lineCount_++];
         l.a = {a.at.x, a.at.y, a.at.z, s.widthDp * pxPerDp_ * 0.5f};
         l.b = {b.at.x, b.at.y, b.at.z, s.dashDp * pxPerDp_};
@@ -55,12 +46,23 @@ void DrawList::segment(const Vec3f& from, const Vec3f& to, const Color& ca, cons
         l.colorB = {c1.r, c1.g, c1.b, b.swallowed ? 0 : c1.a};
         l.extra = {0, s.occlusion, phase, goesOn ? 1.0f : 0.0f};
         goesOn = true;
-        a = b;
-        if (s.dashDp <= 0) continue;
+        if (s.dashDp <= 0) return;
         const float x0 = x, y0 = y;
         const bool was = std::exchange(visible, camera_.onDisplay(b.at, x, y, depth));
         if (was && visible) phase = std::fmod(phase + std::hypot(x - x0, y - y0), s.dashDp * pxPerDp_);
-    }
+    };
+    // Behind a black hole a straight way is seen bent: it is cut in halves until each is as straight as the display can show.
+    const bool bent = camera_.holes[0].w > 0;
+    const auto cut = [&](const auto& again, const Seen& a, const Seen& b, float f0, float f1) -> void {
+        const float f = (f0 + f1) / 2;
+        if (!bent || f1 - f0 < 0.02f) return draw(a, b, f0, f1);
+        const Seen middle = seen(lerp(from, to, f));
+        const float away = dot(middle.at - camera_.eye, camera_.forward);
+        if (away <= 0 || length(middle.at - (a.at + b.at) * 0.5f) < 0.5f * camera_.pixelSize(away)) return draw(a, b, f0, f1);
+        again(again, a, middle, f0, f);
+        again(again, middle, b, f, f1);
+    };
+    cut(cut, first, last, 0, 1);
 }
 
 void DrawList::line(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style, bool goesOn) {
