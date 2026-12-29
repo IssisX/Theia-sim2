@@ -1583,15 +1583,23 @@ void Engine::updateCamera(double dt) {
         updateGround();
         const double t = shownTime(), passed = t - std::exchange(followTime_, t);
         const SceneBody& earth = scene_.earth();
-        // So near to a planet that is gone there is nothing to see.
-        if (snap_ == CameraSnap::Track && !scene_.find(followId_) && camera_.pose().distance < Camera::kMinDistance) snap(CameraSnap::Auto);
+        // What it follows in a scene is gone: swallowed, or part of another one. It goes on with that one, as there is nothing left
+        // to see where it is.
+        if (scene_.mixed && snap_ == CameraSnap::Track && !scene_.find(followId_)) {
+            const SceneBody* with = nullptr;
+            float nearest = 3;
+            for (const SceneBody& b : scene_.bodies)
+                if (const float far = length(b.pos - followPos_) / b.radius; far < nearest) nearest = far, with = &b;
+            if (with) track(with->id);
+            else snap(CameraSnap::Auto);
+        }
         if (autoFrame_ && !grabbing_) {
             const double k = cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0;
             if (scene_.mixed) frameScene(k, passed);
             else frameAll(k);
         } else if (!autoFrame_) {
             const SceneBody* b = scene_.find(followId_);
-            if (!b) {  // merged or torn apart: stay with Earth
+            if (!b) {  // in a crash of two, merged or torn apart: stay with Earth
                 if (snap_ == CameraSnap::Track) takeOver();
                 follow(1);
                 b = &earth;

@@ -778,8 +778,8 @@ TEST("space/a planet behind a star is not seen, not even at the rim of others be
     CHECK(differ == 0);
 }
 
-// It goes the whole way with it, up to where nothing of it is left, and then shows what there is.
-TEST("space/the camera goes right up to a planet, stays with it and comes back when a black hole has it") {
+// It goes the whole way with it, up to where nothing of it is left, and then shows what has it.
+TEST("space/the camera goes right up to a planet, stays with it and goes on with the black hole that has it") {
     View v(2048, {{BodyType::Hole, 1e6f}, {BodyType::Star, 1.0f, 0.3f, {0, 400.0f, 0}}, {BodyType::Planet, 1.0f, 0.3f, {60.0f, 0, 0}, {-150.0f, 4.0f, 0}}}, 1);
     if (!v.ok) return;
     Engine& e = v.engine;
@@ -819,7 +819,36 @@ TEST("space/the camera goes right up to a planet, stays with it and comes back w
     CHECK(off < 0.02f);
     CHECK(gone == 60 && before < 1 && e.camera().pose().distance > 50 && leap < 2);
     CHECK(offMiddle(e.scene().holes[0].pos) < 0.5f);
+    CHECK(e.published().camera == CameraSnap::Track && e.published().trackedId == e.staging().bodies[0].id);
     CHECK(e.device().validationErrors() == 0);
+}
+
+// Else it would be left behind in an empty sky.
+TEST("space/the camera goes on with whatever has the star that it followed, a black hole or another star") {
+    for (const bool hole : {true, false}) {
+        const std::vector<PlacedBody> bodies = hole ? std::vector<PlacedBody>{{BodyType::Hole, 4.3e6f}, {BodyType::Star, 1.0f, 0.3f, {80.0f, 0, 0}, {-150.0f, 40.0f, 40.0f}}}
+                                                    : std::vector<PlacedBody>{{BodyType::Star, 1.0f}, {BodyType::Star, 0.5f, 0.3f, {2.2f, 0, 0}, {-0.6f, 0.05f, 0}}};
+        View v(2048, bodies, 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        v.frames(40);
+        const uint32_t other = e.staging().bodies[0].id, star = e.staging().bodies[1].id;
+        e.post([=](Engine& g) { g.track(star), g.start(); });
+        int with = 0, i = 0;
+        for (; i < 1500 && (e.mode() == RunMode::Staged || e.scene().find(star)); ++i) v.frames(1), with += e.published().trackedId == star;
+        v.frames(80);
+        const SceneBody* b = e.scene().find(other);
+        CHECK(b != nullptr);
+        if (!b) return;
+        float x, y, depth;
+        const bool seen = e.camera().matrices().project(b->pos, x, y, depth);
+        const double off = seen ? std::hypot(x - kWide * 0.5f, y - kHigh * 0.5f) / kWide : 9, large = b->radius / e.camera().pose().distance;
+        std::printf("    followed for %d pictures, then with body %u: %.3f of a width off the middle, radius %.3f of the distance\n", with, e.published().trackedId, off, large);
+        CHECK(with > 1 && i < 1500);
+        CHECK(e.published().camera == CameraSnap::Track && e.published().trackedId == other);
+        CHECK(off < 0.05 && large > 0.05 && large < 0.4);
+        CHECK(e.device().validationErrors() == 0);
+    }
 }
 
 TEST("space/the surface of a star is as fine with few particles as with many") {
