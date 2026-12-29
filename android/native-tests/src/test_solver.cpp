@@ -1,6 +1,8 @@
 // The GPU solver against brute force, conservation through a giant impact, and determinism.
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <random>
 
 #include "core/materials.h"
 #include "core/units.h"
@@ -592,6 +594,77 @@ TEST("solver/the lists have room for the largest particle count") {
     CHECK_LT(noNear, groups / 100);
     CHECK_LT(noLeafLists, leaves / 100);
     CHECK_LT(size_t(crowded), heads.size() / 100);
+    CHECK_VALIDATION();
+}
+
+// Matter that is torn apart is crowded in places, so lists run over there, and what is far off reaches across half of the scene, so
+// whole groups have too many leaves near by. All of these once searched the tree one by one, which took longer than all else.
+TEST("solver/also in scattered matter every list holds whoever may come near, and next to nobody searches alone") {
+    constexpr uint32_t n = 24000;
+    constexpr double kCloud = 40;  // so many times as wide as the ball in its middle, which is as heavy
+    SimSettings settings;
+    settings.stars = true;
+    settings.particles = n;
+    settings.totalMass = units::kSunMass;
+    settings.coolingBoost = 0;
+    GpuSim sim(test::gpu().device, *test::gpu().sort);
+    sim.configure(settings);
+    ParticleState matter;
+    std::minstd_rand dice(7);
+    auto throwOne = [&] { return double(dice() - 1) / double(dice.max()); };
+    for (uint32_t i = 0; i < n; ++i) {
+        const bool ball = i % 2 == 0;
+        const double r = ball ? std::cbrt(throwOne()) : std::pow(kCloud, throwOne()), z = 2 * throwOne() - 1, a = 2 * kPi * throwOne();
+        const double flat = r * std::sqrt(1 - z * z), m = sim.config().particleMass;
+        matter.posMass.push_back({float(flat * std::cos(a)), float(flat * std::sin(a)), float(r * z), float(m)});
+        matter.velU.push_back({0, 0, 0, 0.1f});
+        matter.rho.push_back(float(0.5 * n * m / (4 * kPi) / (ball ? 1.0 / 3 : r * r * r * std::log(kCloud))));
+        matter.material.push_back(kSilicate);
+    }
+    gpu::SimState at{};
+    at.living = n;
+    vk::Buffer staging = test::gpu().device.createBuffer(sim.stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
+    test::gpu().device.immediate([&](VkCommandBuffer cmd) { sim.recordRestore(cmd, staging, matter, at, 1e9); });
+    for (int cycle = 0; cycle < 6; ++cycle) test::gpu().device.immediate([&](VkCommandBuffer cmd) { sim.recordFullCycle(cmd); });
+    test::gpu().device.destroy(staging);
+
+    const uint32_t groups = sim.config().level[GROUP_LEVEL].y, leaves = sim.config().level[0].y;
+    const auto groupRows = test::download<gpu::UVec4>(*sim.arrays().group, size_t(groups) * GROUP_ROWS);
+    const auto leafRows = test::download<gpu::UVec4>(*sim.arrays().leafLists, size_t(leaves) * LEAF_ROWS);
+    uint32_t lostGroups = 0, lostLeaves = 0, alone = 0;
+    for (uint32_t g = 0; g < groups; ++g) lostGroups += groupRows[size_t(g) * GROUP_ROWS].z == LISTS_NONE;
+    for (uint32_t l = 0; l < leaves; ++l) lostLeaves += leafRows[size_t(l) * LEAF_ROWS].x == LISTS_NONE;
+
+    const auto heads = test::download<test::Meta>(*sim.arrays().listHead, n);  // entries, and what the list serves
+    const auto list = test::download<uint32_t>(*sim.arrays().list, size_t(n + 63) / 64 * 64 * LIST_ROWS * 4);
+    const auto pos = test::download<Vec4f>(*sim.arrays().pos, n);
+    auto reach = [&](uint32_t k) { return 1.99999 * std::bit_cast<float>(heads[k].bits); };  // the furthest its kernel gets before the next lists
+    uint32_t pairs = 0, missing = 0, wrong = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t entries = heads[i].id;
+        if (entries > 4 * LIST_ROWS) {
+            ++alone;
+            continue;
+        }
+        if (i % 5) continue;
+        std::vector<uint32_t> own;
+        for (uint32_t e = 0; e < entries; ++e) own.push_back(list[4 * ((size_t(i >> 6) * LIST_ROWS + (e >> 2)) * 64 + (i & 63u)) + (e & 3u)]);
+        std::sort(own.begin(), own.end());
+        wrong += std::adjacent_find(own.begin(), own.end()) != own.end() || (entries && own.back() >= n);
+        for (uint32_t j = 0; j < n; ++j) {
+            const double r = length(Vec3d{pos[i].x, pos[i].y, pos[i].z} - Vec3d{pos[j].x, pos[j].y, pos[j].z});
+            if (r >= std::max(reach(i), reach(j))) continue;
+            ++pairs;
+            missing += !std::binary_search(own.begin(), own.end(), j);
+        }
+    }
+    std::printf("    of %u groups %u are near too many leaves, of %u leaves %u, of %u particles %u search alone; "
+                "of %u pairs lists lack %u\n", groups, lostGroups, leaves, lostLeaves, n, alone, pairs, missing);
+    CHECK(lostGroups > groups / 20);  // else this would show nothing
+    CHECK_LT(lostLeaves, leaves / 20);
+    CHECK_LT(alone, n / 200);
+    CHECK_LT(wrong, 1);
+    CHECK_LT(missing, 1);
     CHECK_VALIDATION();
 }
 
