@@ -74,7 +74,7 @@ void takeParticles(uint begin) {
         vec3 from = p.xyz - holeAt(by, 0.0), fast = v.xyz - vec3(st.hole[by].vx, st.hole[by].vy, st.hole[by].vz);
         vec4 pull = holePull(by, from, none);
         sums[o].w += p.w;
-        sums[o + 1u] += p.w * vec4(fast, 0.5 * dot(fast, fast) + v.w + pull.w);
+        sums[o + 1u] += p.w * vec4(fast, 0.5 * dot(fast, fast) + v.w + pull.w + ledger[i]);  // the heat it gave off in this cycle too
         sums[o + 2u] += vec4(p.w * cross(from, fast), 1.0);
         sums[o + 3u].xyz += p.w * from;
         sums[o + 4u].xyz += p.w * pull.xyz;
@@ -90,9 +90,14 @@ void takeParticles(uint begin) {
     }
 }
 
+// The energy of the motion of two heavy points about each other.
+float atPlay(uint k, uint other) {
+    vec3 fast = vec3(st.hole[other].vx, st.hole[other].vy, st.hole[other].vz) - vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz);
+    return 0.5 * holeMass(k) * holeMass(other) / (holeMass(k) + holeMass(other)) * dot(fast, fast);
+}
+
 // Whether a hole takes in another one, or a planet that comes within its reach.
 bool takes(uint k, uint other) {
-    if (holeMass(other) == 0.0 || st.hole[k].horizon == 0.0) return false;
     bool planet = st.hole[other].horizon == 0.0;
     return (planet || holeMass(k) >= holeMass(other)) &&
            distance(holeAt(k, 0.0), holeAt(other, 0.0)) < (planet ? st.hole[k].reach : holeTouch(k, other));
@@ -105,7 +110,8 @@ void unite(uint k, uint other) {
     vec3 x = holeAt(k, 0.0) + more / both * from, v = vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz) + more / both * fast;
     vec3 a = (m * vec3(st.hole[k].ax, st.hole[k].ay, st.hole[k].az) + more * vec3(st.hole[other].ax, st.hole[other].ay, st.hole[other].az)) / both;
     vec3 spin = m * more / both * cross(from, fast) + vec3(st.hole[other].spinX, st.hole[other].spinY, st.hole[other].spinZ);
-    st.hole[k].heat += st.hole[other].heat + m * more / both * 0.5 * dot(fast, fast) + m * more * holePair(k, other).w;
+    st.hole[k].heat += st.hole[other].heat + atPlay(k, other) + m * more * holePair(k, other).w;
+    st.hole[k].met = max(st.hole[k].met, st.hole[other].horizon > 0.0 ? st.hole[other].met : 0.0);
     st.hole[k].mass += st.hole[other].mass;
     st.hole[k].swallowed += st.hole[other].swallowed;
     st.hole[k].x = x.x; st.hole[k].y = x.y; st.hole[k].z = x.z;
@@ -176,8 +182,11 @@ void takeUp() {
         if (st.dt > 0.0 && st.hole[k].horizon > 0.0) st.hole[k].feeding = mix(more / st.dt, st.hole[k].feeding, exp(-st.dt / HOLE_LATELY));
     }
     for (uint k = 0u; k < cfg.holes; ++k)
-        for (uint other = 0u; other < cfg.holes; ++other)
-            if (other != k && takes(k, other)) unite(k, other);
+        for (uint other = 0u; other < cfg.holes; ++other) {
+            if (other == k || holeMass(other) == 0.0 || st.hole[k].horizon == 0.0) continue;
+            st.hole[k].met = max(st.hole[k].met, atPlay(k, other));
+            if (takes(k, other)) unite(k, other);
+        }
     st.living -= min(gone, st.living);
     if (quick > 0.0) st.dtCandidate = min(st.dtCandidate, floatBitsToUint(HOLE_PAIR / sqrt(quick)));
 }

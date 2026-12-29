@@ -173,31 +173,71 @@ TEST("scenes/the lightest star beside giants holds together, however few particl
         }
     std::printf("    the densest particle has %.2f to %.2f of the density in the middle of such a star\n", least, most);
     CHECK(least > 0.1 && most < 1);
-    // Its share of the particles would be none at all here.
-    ImpactParams p;
-    for (int k = 0; k < 7; ++k) p.bodies.push_back(star(kHeaviestStar, {100.0f * float(k), 0, 0}));
-    p.bodies.push_back(star(kLightestStar, {0, 100, 0}));
-    for (uint32_t n : {kMinParticles, 10000u}) {
-        p.particleCount = n;
+    // All particles weigh the same, so it takes many for the lightest to be a body at all. Nobody pays for that with its weight.
+    std::vector<PlacedBody> suns, earths;
+    for (int k = 0; k < 7; ++k) suns.push_back(star(kHeaviestStar, {100.0f * float(k), 0, 0})), earths.push_back(planet(kHeaviestPlanet, {20.0f * float(k), 0, 0}));
+    suns.push_back(star(kLightestStar, {0, 100, 0})), earths.push_back(planet(kLightestPlanet, {0, 20, 0}));
+    for (const std::vector<PlacedBody>& bodies : {suns, earths, {star(1), star(1, {10, 0, 0})}, {star(5), star(5, {90, 0, 0}), star(0.1f, {0, 90, 0})}}) {
+        ImpactParams p;
+        p.bodies = bodies;
+        const uint32_t n = p.particleCount = fewestFor(p);
         ScenarioBuilder builder;
         const Staging staged = builder.stage(p);
-        std::vector<ParticleInit> all;
-        builder.particles(all);
-        uint32_t sum = 0;
-        for (const BodyState& b : staged.bodies) CHECK(b.particles >= kFewestEach), sum += b.particles;
-        CHECK(sum == n && all.size() == n);
+        const double each = staged.mass / n;
+        uint32_t sum = 0, fewest = n;
+        double off = 0;
+        for (size_t k = 0; k < bodies.size(); ++k) {
+            const uint32_t count = staged.bodies[k].particles;
+            sum += count;
+            fewest = std::min(fewest, count);
+            off = std::max(off, std::abs(count * each / massOf(bodies[k], p.unit()) - 1));
+        }
+        std::printf("    %zu bodies: %u particles, the lightest has %u, weights off by %.2f %% at most\n", bodies.size(), n, fewest, 100 * off);
+        CHECK(sum == n && n >= kMinParticles && fewest >= (n < kMaxParticles ? kFewestEach : kFewestEach - 3));
+        CHECK_LT(off, 0.5 / kFewestEach + 1e-3);
     }
-    // And it is still there after an hour, no wider and no narrower.
-    Unseen v({star(60, {-90, 0, 0}), star(60, {90, 0, 0}), star(0.1f, {0, 0, 200})});
+    // With too few asked for there are more. It is still there after an hour, no wider and no narrower.
+    Unseen v({star(5, {-90, 0, 0}), star(5, {90, 0, 0}), star(0.1f, {0, 0, 200})});
     if (!v.ok) return;
     const Published before = v.begin();
+    CHECK(before.telemetry.particles > kParticles && before.params.particleCount == kParticles);
     CHECK(v.runTo(1));
     const Published after = v.engine.published();
     v.tell("the giants and the dwarf");
-    std::printf("    radius of the dwarf %.1f, was %.1f Earth radii\n", radiusOf(after, 3), radiusOf(before, 3));
+    std::printf("    %u particles, radius of the dwarf %.1f, was %.1f Earth radii\n", after.telemetry.particles, radiusOf(after, 3), radiusOf(before, 3));
     CHECK(after.bodies.size() == 3 && after.telemetry.outcome.wholePercent > 99);
     CHECK_NEAR(radiusOf(after, 3) / radiusOf(before, 3), 1.0, 0.2);
     CHECK_LT(std::abs(after.telemetry.energyDriftPct), 0.1);
+    v.done();
+}
+
+TEST("scenes/two holes that unite late are measured against what they had at play") {
+    // The planet falls first. When the holes meet they have far more energy than anything had at the start.
+    Unseen v({hole(1e-3f), hole(1e-3f, {0, 30, 0}), planet(1, {8, 0, 0})});
+    if (!v.ok) return;
+    v.begin();
+    CHECK(v.runTo(0.5));
+    v.tell("the planet has fallen");
+    CHECK(v.telemetry().outcome.swallowedPercent > 10 && v.engine.published().bodies.size() >= 2);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 1);
+    CHECK(v.runTo(1.9));
+    v.tell("the holes have united");
+    int holes = 0;
+    for (const gpu::Hole& h : v.engine.liveState().hole) holes += h.horizon > 0;
+    CHECK(holes == 1);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 1);
+    v.done();
+}
+
+TEST("scenes/what rock radiates right before a hole takes it stays in the books") {
+    // Such a hole weighs little more than the planet that it flies through, and heats what falls into it to a glow.
+    Unseen v({planet(2, {-3, 0, 0}, {1.9f, 0.1f, 0}), hole(1e-5f, {3, 0, 0}, {-1.1f, 0, 0})});
+    if (!v.ok) return;
+    v.begin();
+    CHECK(v.runTo(0.9));
+    v.tell("the hole has come out again");
+    CHECK(v.telemetry().outcome.swallowedPercent > 3 && v.telemetry().outcome.swallowedPercent < 50);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 1.5);
     v.done();
 }
 

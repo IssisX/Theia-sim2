@@ -819,6 +819,7 @@ void Engine::applyStaging() {
     ImpactParams p = params_;
     if (!p.particleCount) p.particleCount = autoParticles_;
     p = sanitized(p);
+    p.particleCount = std::max(p.particleCount, fewestFor(p));
     const ImpactParams old = builder_.staging().params;
     const double targetSpin = builder_.staging().target.spin, impactorSpin = builder_.staging().impactor.spin;
     const uint64_t matter = builder_.placement();
@@ -2346,7 +2347,12 @@ void Engine::touchUp(float vx, float vy, bool tapped) {
 // The latest moment of a run at which all sums are complete. Within a cycle the black holes have swallowed more already than
 // the matter is short of in them.
 const gpu::SimState& Engine::lastBooks() const { return recorder_.empty() ? live_ : recorder_.back().state; }
-double Engine::energyDrift(const gpu::SimState& s) const { return (totalEnergy(s) - baseEnergy_) / energyScale_ * 100.0; }
+double Engine::energyDrift(const gpu::SimState& s) const {
+    double most = energyScale_;
+    for (const gpu::Hole& h : s.hole)
+        if (h.horizon > 0) most = std::max(most, double(h.met));  // two holes on each other have more than all matter around them
+    return (totalEnergy(s) - baseEnergy_) / most * 100.0;
+}
 double Engine::angularDrift(const gpu::SimState& s) const {
     return length(angularMomentum(s) - baseAngular_) / angularScale_ * 100.0;
 }

@@ -148,7 +148,7 @@ struct Hole {
     float swallowed, heat;     // mass, and the energy that is lost with it
     float spinX, spinY, spinZ; // angular momentum about the hole that came with it
     float feeding;             // mass per time, over the last while. Of a planet: see brake() in sim_holes.comp
-    float met;                 // of a planet: how much gas it has run into, in its own masses
+    float met;                 // of a planet: how much gas it has run into, in its own masses. Of a hole: see atPlay() there, the most so far
 };
 
 // Two bodies of a scene that are about to meet, or do so right now. Steps get shorter by and by until that moment, and stay
