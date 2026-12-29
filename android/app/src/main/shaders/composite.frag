@@ -167,9 +167,12 @@ float airHere() {
 
 // The air of a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
 vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
-    float much = airOf(who), size = fr.world[who].x, top = 1.0 + 7.0 * AIR_HEIGHT;
-    if (who == 0u && grounded() && fr.quality.y < 1.0) much *= airHere();
     uint f = who * 2u * FIT_VECS;
+    float size = fr.world[who].x, top = 1.0 + 7.0 * AIR_HEIGHT;
+    vec3 to = fit[f].xyz - fr.camPos.xyz, beside = cross(to, ray);
+    if (dot(beside, beside) > 4.0 * size * size) return color;  // most of the picture: far beside it, however much tides stretch it
+    float much = airOf(who);
+    if (who == 0u && grounded() && fr.quality.y < 1.0) much *= airHere();
     if (much <= 0.0) return color;
     vec3 o = turnedBack(f, fr.camPos.xyz - fit[f].xyz) / size, way = turnedBack(f, ray) / size;
     float scale = 1.0 / length(way);
