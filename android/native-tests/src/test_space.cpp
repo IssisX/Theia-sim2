@@ -1290,9 +1290,9 @@ void place(uint32_t* w, const Vec3f& p, float size, float mass, float heat) {
     w[5] = 255u | 128u << 8 | 255u << 16;
 }
 
-// Threads of gas that lie far behind each other and side by side in the picture, and a wide cloud between them. No single depth is
-// right for the cloud there: it is behind each near thread and before each far one, from dot to dot.
-TEST("space/a wide cloud is behind the near one and before the far one of two threads of gas right beside each other") {
+// Threads of gas side by side in the picture that lie far behind each other, and a wide cloud between them. No single depth is right for
+// the cloud there: from dot to dot it is behind the threads that are nearer and before the others.
+TEST("space/a wide cloud is behind the near ones and before the far ones of threads of gas right beside each other") {
     constexpr uint32_t kCount = 8192;
     View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-2.0f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {2.0f, 0, 0}}}, 0.68f, 0.36f);
     if (!v.ok) return;
@@ -1306,35 +1306,38 @@ TEST("space/a wide cloud is behind the near one and before the far one of two th
     e.post([&](Engine& g) { run = g.capture(); });
     v.frames(1);
     CHECK(run.moments.size() >= 3);
-    // The eye is at x = 15. `dot`: one of the picture of the gas, as an angle.
-    const float mass = float(2 * 0.2557 / kCount), dot = 0.0045f;
-    std::mt19937 random(7);
-    const auto spread = [&] { return float(random()) / float(random.max()) * 2 - 1; };
-    for (Snapshot& m : run.moments) {
-        std::shared_ptr<uint32_t[]> words(new uint32_t[kCount * SNAPSHOT_WORDS]);
-        for (uint32_t i = 0; i < kCount; ++i) {
-            const bool cloud = i % 2, far = i / 2 % 2;
-            const float depth = cloud ? 16.5f : far ? 24.0f : 6.0f, size = (cloud ? 20.0f : 1.0f) * dot * depth;
-            const float aside = cloud ? 150 * spread() : float(8 * (int(random() % 6) - 3) + (far ? 4 : 0)) + 1.0f + spread();
-            place(&words[i * SNAPSHOT_WORDS], {15 - depth, aside * dot * depth, (cloud ? 120 : 30) * spread() * dot * depth}, size, mass, 0.05f);
+    const float mass = float(2 * 0.2557 / kCount), dot = 0.0045f;  // one of the picture of the gas, as an angle
+    for (const std::vector<float>& threads : {std::vector<float>{6.0f, 24.0f}, {6.0f, 15.0f, 24.0f}}) {
+        std::mt19937 random(7);
+        const auto spread = [&] { return float(random()) / float(random.max()) * 2 - 1; };
+        const int kinds = int(threads.size());
+        for (Snapshot& m : run.moments) {
+            std::shared_ptr<uint32_t[]> words(new uint32_t[kCount * SNAPSHOT_WORDS]);
+            for (uint32_t i = 0; i < kCount; ++i) {
+                const bool cloud = i % 2;
+                const int kind = int(i / 2) % kinds;
+                const float depth = cloud ? 16.5f : threads[kind], size = (cloud ? 20.0f : 1.0f) * dot * depth;
+                const float aside = cloud ? 150 * spread() : 4.0f * float(kinds * (int(random() % 6) - 3) + kind) + 1.0f + spread();
+                place(&words[i * SNAPSHOT_WORDS], {15 - depth, aside * dot * depth, (cloud ? 120 : 30) * spread() * dot * depth}, size, mass, 0.05f);
+            }
+            m.words = std::move(words);
         }
-        m.words = std::move(words);
+        e.post([&](Engine& g) { g.open(run); });
+        v.frames(3);
+        e.post([](Engine& g) { g.pinch(1, 0, 0); });  // a camera held by hand
+        v.frames(1);
+        const_cast<Camera&>(e.camera()).jumpTo({{0, 0, 0}, 15, 0, 0});
+        std::vector<uint8_t> px[2];
+        for (const bool plain : {false, true}) {
+            e.post([=](Engine& g) { g.setOverlays(plain ? LOOK_PLAIN : 0); });
+            v.frames(4);
+            px[plain] = e.readPixels();
+        }
+        const Gap gap = between(px[0], px[1]);
+        std::printf("    %d threads: %.2f of 255 apart on average, a square by %.1f at most, %.2f %% of all dots by more than 16\n", kinds, gap.mean, gap.square, 100 * gap.dots);
+        CHECK(gap.mean > 0);  // it is drawn in two ways
+        CHECK(gap.mean < 3 && gap.square < 12 && gap.dots < 0.005);
     }
-    e.post([&](Engine& g) { g.open(run); });
-    v.frames(3);
-    e.post([](Engine& g) { g.pinch(1, 0, 0); });  // a camera held by hand
-    v.frames(1);
-    const_cast<Camera&>(e.camera()).jumpTo({{0, 0, 0}, 15, 0, 0});
-    std::vector<uint8_t> px[2];
-    for (const bool plain : {false, true}) {
-        e.post([=](Engine& g) { g.setOverlays(plain ? LOOK_PLAIN : 0); });
-        v.frames(4);
-        px[plain] = e.readPixels();
-    }
-    const Gap gap = between(px[0], px[1]);
-    std::printf("    %.2f of 255 apart on average, a square by %.1f at most, %.2f %% of all dots by more than 16\n", gap.mean, gap.square, 100 * gap.dots);
-    CHECK(gap.mean > 0);  // it is drawn in two ways
-    CHECK(gap.mean < 3 && gap.square < 12 && gap.dots < 0.005);  // with one depth for both 4.6, 94 and 0.045
     CHECK(e.device().validationErrors() == 0);
 }
 

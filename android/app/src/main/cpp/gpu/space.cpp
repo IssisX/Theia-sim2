@@ -83,12 +83,12 @@ Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, 
     fine_ = particles("gas.vert", "gas.frag", gas, false);
     wideCores_ = particles("gas_core.vert", "nothing.frag", large, true);
     wide_ = particles("gas.vert", "gas_wide.frag", large, false);
-    keep_ = device.createGraphics({"fullscreen.vert", "gas_keep.frag", drawPL_, {f.pair}, Blend::None});
+    keep_ = device.createGraphics({"fullscreen.vert", "gas_keep.frag", drawPL_, {f.glow}, Blend::None});
     where_ = device.createGraphics({"fullscreen.vert", "gas_where.frag", drawPL_, {f.glow}, Blend::None});
     layAtop_ = device.createGraphics({"fullscreen.vert", "gas_lay.frag", drawPL_, gas, Blend::Atop});
     layBehind_ = device.createGraphics({"fullscreen.vert", "gas_lay.frag", drawPL_, gas, Blend::Behind});
-    rimsAtop_ = device.createGraphics({"fullscreen.vert", "gas_lay_rim.frag", drawPL_, gas, Blend::Atop});
-    rimsBehind_ = device.createGraphics({"fullscreen.vert", "gas_lay_rim.frag", drawPL_, gas, Blend::Behind});
+    eachAtop_ = device.createGraphics({"fullscreen.vert", "gas_lay_each.frag", drawPL_, gas, Blend::Atop});
+    eachBehind_ = device.createGraphics({"fullscreen.vert", "gas_lay_each.frag", drawPL_, gas, Blend::Behind});
     const auto near = [&](const char* vertex, const char* fragment) { return device.createGraphics({vertex, fragment, drawPL_, {f.glow}, Blend::Behind}); };
     gas_ = near("space_gas.vert", "space_gas.frag");
     air_ = near("space_air.vert", "space_air.frag");
@@ -113,7 +113,7 @@ Space::~Space() {
     vkDestroyDescriptorPool(d, pool_, nullptr);
     device_.destroy(sky_);
     device_.destroy(grain_);
-    for (VkPipeline p : {cores_, fine_, keep_, where_, wideCores_, wide_, layAtop_, layBehind_, rimsAtop_, rimsBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_}) vkDestroyPipeline(d, p, nullptr);
+    for (VkPipeline p : {cores_, fine_, keep_, where_, wideCores_, wide_, layAtop_, layBehind_, eachAtop_, eachBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_}) vkDestroyPipeline(d, p, nullptr);
     for (VkPipeline p : small_) vkDestroyPipeline(d, p, nullptr);
     for (VkPipeline p : picture_) vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {drawPL_, makePL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -240,9 +240,9 @@ void Space::drawWide(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Image
 void Space::layWide(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const {
     begin(cmd, frame);
     drawAll(cmd, layAtop_, 1, If::Wide, args);
-    drawAll(cmd, rimsAtop_, 1, If::Rims, args);
+    drawAll(cmd, eachAtop_, 1, If::Wide, args);
     drawAll(cmd, layBehind_, 0, If::Wide, args);
-    drawAll(cmd, rimsBehind_, 0, If::Rims, args);
+    drawAll(cmd, eachBehind_, 0, If::Rims, args);  // what is behind all else needs that only there
 }
 
 void Space::begin(VkCommandBuffer cmd, VkDescriptorSet frame) const {

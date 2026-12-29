@@ -5,7 +5,7 @@ layout(location = 0) in vec2 vUv;
 layout(location = 1) flat in vec4 vGlow;
 layout(location = 2) flat in vec4 vHome;
 layout(location = 3) in vec2 vShade;
-layout(location = 4) flat in vec3 vMore;
+layout(location = 4) flat in vec4 vMore;
 layout(location = 5) in vec4 vRay;
 layout(location = 6) flat in vec4 vRim;
 layout(location = 7) flat in vec4 vCalm;
@@ -24,6 +24,6 @@ float gasHere(vec2 away, float there, out vec3 light) {
     alpha *= clamp(8.3 * dot(vShade, vShade) - 7.8, 0.0, 1.0);   // no light gets out of a black hole
     if (alpha <= 0.0) discard;
     // Toward the rim one looks through less of it, into cooler gas that lies higher. That of a hot star is still white there.
-    light = vGlow.rgb + vMore * exp2(vec3(0.5, vRim.zw) * log2(max(1.0 - away.x, 1e-4)));
+    light = vGlow.rgb + vMore.rgb * exp2(vec3(0.5, vRim.zw) * log2(max(1.0 - away.x, 1e-4)));
     return alpha;
 }

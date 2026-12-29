@@ -52,7 +52,7 @@ private:
     VkSampler smooth_, leveled_, around_;  // the last begins again where a block ends
     VkDescriptorSetLayout imagesLayout_, makeLayout_;
     VkPipelineLayout drawPL_, makePL_;
-    VkPipeline cores_, fine_, keep_, where_, wideCores_, wide_, layAtop_, layBehind_, rimsAtop_, rimsBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_;
+    VkPipeline cores_, fine_, keep_, where_, wideCores_, wide_, layAtop_, layBehind_, eachAtop_, eachBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_;
     VkPipeline small_[3], picture_[3];  // the last step without a black hole, with one, with several
     vk::Image sky_, grain_;
     VkDescriptorPool pool_;

@@ -17,7 +17,7 @@ layout(location = 0) out vec2 vUv;
 layout(location = 1) flat out vec4 vGlow;    // light, optical depth through the center. Of a star that is whole: light at the rim
 layout(location = 2) flat out vec4 vHome;    // where in its star it was at first, in radii of that, and view depth
 layout(location = 3) out vec2 vShade;        // from the middle of a black hole's shadow, in radii of that
-layout(location = 4) flat out vec3 vMore;    // how much more light that is in the middle of its disc
+layout(location = 4) flat out vec4 vMore;    // how much more light that is in the middle of its disc, and see behindStar()
 layout(location = 5) out vec4 vRay;          // see lookPast()
 layout(location = 6) flat out vec4 vRim;     // see discOf(), and how green and blue fall off toward its rim
 layout(location = 7) flat out vec4 vCalm;    // how far this gas belongs to it, how large it is, the bit of that star, see gas_where.frag, and how
@@ -36,14 +36,14 @@ void main() {
     vGlow = vec4(s.light, s.tau);
     vHome = vec4(ownWay(star, first), z);
     vShade = s.shade + off * s.shadeOf;
-    vMore = vec3(0.0);
+    vMore = vec4(vec3(0.0), behindStar(z));
     vRay = vec4(0.0, 0.0, 1.0, 0.0);
     vRim = vec4(0.0);
     vCalm = vec4(calm.x, size, fit[o + 11u].z, calm.x * calm.y);
     if (calm.x > 0.0) {
         float hot = clamp(1.7 * s.light.b / max(s.light.r, 1e-6) - 0.6, 0.0, 1.0);
-        vMore = s.light * mix(vec3(0.84, 0.95, 0.99), vec3(0.85), hot) * (calm.x * calm.y);
-        vGlow.rgb -= vMore;
+        vMore.rgb = s.light * mix(vec3(0.84, 0.95, 0.99), vec3(0.85), hot) * (calm.x * calm.y);
+        vGlow.rgb -= vMore.rgb;
         vRay = lookPast(o, p.posH.xyz, (fr.camRight.xyz * vUv.x + fr.camUp.xyz * vUv.y) * size);
         vRim = vec4(discOf(o, star, dotAt(z)), mix(vec2(0.75, 1.25), vec2(0.5), hot));
     }

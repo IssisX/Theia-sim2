@@ -393,7 +393,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
         for (int i = 0; i < 3; ++i) gasWide_[i] = device_.createImage(WIDE_PARTS * gw, gh, i == 1 ? kPair : kHdr, kUse);
         gasCores_ = device_.createImage(w, h, kCores, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
         wideCores_ = device_.createImage(WIDE_PARTS * gw, gh, kCores, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-        gasOwn_ = device_.createImage(w, h, kPair, kUse);
+        gasOwn_ = device_.createImage(w, h, kHdr, kUse);
     }
     liquid_ = liquid;
     if (liquid) {
