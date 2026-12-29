@@ -140,25 +140,26 @@ vec3 lightAt(vec2 uv, bool sky) {
         if (horizon <= 0.0) break;
 
         vec3 to = fr.hole[k].xyz - from;
-        float along = dot(to, way);
+        float along = dot(to, way), far = max(length(to), 1e-9), here = far / horizon, ahead = along / far;
         vec3 miss = to - way * along;
-        float near = length(miss), away = near / horizon, wide = max(fwidth(away), 1e-4);
+        // How far away light would have passed the hole. Behind the eye that goes on growing, to twice as far as beside it. The dark
+        // ends at `rim` = 0. An eye nearer than 1.5 horizons sees the sky only in a cone straight away from the hole.
+        float near = length(miss), beside = here / closer(here), away = near * beside / far;
+        if (ahead < 0.0) away = 2.0 * beside - away;
+        float rim = away - (here > 1.5 ? SHADOW : 2.0 * beside - SHADOW), wide = max(fwidth(away), 1e-4);
         vec3 across = dFdx(miss), below = dFdy(miss);
         miss /= max(near, 1e-9);
         vec2 spread = vec2(dots);  // the angle between two dots, toward the hole and sideways. One before it has changed that
-        if (k > 0u) {
+        if (k > 0u && ahead > 0.5) {
             float toward = length(vec2(dot(across, miss), dot(below, miss)));
             spread = vec2(toward, sqrt(max(dot(across, across) + dot(below, below) - toward * toward, 0.0))) / max(along, 1e-6);
         }
-        if (along > 0.0) {
-            if (glows) {
-                if (fr.holeDisc[k].w > 0.0) addDisc(k, from, way, spread, dots, color, left);
-                color += left * threadAt(k, away, wide, -miss, way);
-            }
-            left *= smoothstep(SHADOW - wide, SHADOW + wide, away);
+        if (glows) {  // the eye can be in the middle of it, with some of it behind
+            if (fr.holeDisc[k].w > 0.0) addDisc(k, from, way, spread, dots, color, left);
+            color += left * threadAt(k, rim, ahead, wide, -miss, way);
         }
-        // Half of the turn comes before the light is nearest to the hole and half after that. The eye is not infinitely far away.
-        float turn = 0.5 * bending(max(away, SHADOW * 1.0002)) * (1.0 + along / max(length(to), 1e-9));
+        left *= smoothstep(-wide, wide, rim);
+        float turn = turned(here, ahead, near / far);
         vec3 nearest = from + way * along;
         way = normalize(way * cos(turn) + miss * sin(turn));
         from = nearest - way * along;

@@ -14,12 +14,16 @@
 #include "core/scenario.h"
 #include "core/units.h"
 #include "engine/engine.h"
+#include "gpu.h"
 
 using namespace theia;
 
 namespace {
 
 constexpr uint32_t kWide = 640, kHigh = 480, kTile = 80;
+constexpr uint32_t kLensSpv[] = {
+#include "test_lens.comp.inc"
+};
 
 class View {
 public:
@@ -589,6 +593,105 @@ TEST("space/a planet by a black hole is seen where its name says, and as a ring 
     CHECK(e.device().validationErrors() == 0);
 }
 
+// By how much light has turned that comes to an eye resting `here` horizons away from a hole, at `angle` from the middle of it:
+// u = 1 / distance follows u'' = 3/2 u^2 - u over the angle that it has gone around the hole. 0 for light from the hole itself.
+double turnedBy(double here, double angle) {
+    double u = 1 / here, v = u * std::sqrt(1 - u) / std::tan(angle), gone = 0;
+    const double h = 2e-3;
+    const auto pull = [](double w) { return 1.5 * w * w - w; };
+    for (; gone < 40; gone += h) {
+        const double k1 = pull(u), l1 = v, k2 = pull(u + h / 2 * l1), l2 = v + h / 2 * k1, k3 = pull(u + h / 2 * l2), l3 = v + h / 2 * k2, k4 = pull(u + h * l3), l4 = v + h * k3;
+        const double next = u + h / 6 * (l1 + 2 * l2 + 2 * l3 + l4);
+        v += h / 6 * (k1 + 2 * k2 + 2 * k3 + k4);
+        if (next >= 1) return 0;
+        if (next <= 0) return gone + h * u / (u - next) - (kPi - angle);
+        u = next;
+    }
+    return 0;
+}
+
+TEST("space/the sky around a black hole is bent as the exact way of light says, for an eye right beside it too") {
+    struct Look {
+        double here, angle;
+    };
+    std::vector<Look> looks;
+    std::vector<Vec4f> cases;
+    const auto take = [&](double here, double degrees) {
+        const double a = degrees * kPi / 180;
+        looks.push_back({here, degrees});
+        cases.push_back({float(here), float(std::cos(a)), float(std::sin(a)), 0});
+    };
+    for (double here : {2.5, 3.3, 5.4, 8.0, 18.0, 60.0, 400.0}) {
+        const double shadow = std::acos((1 - 1.5 / here) * std::sqrt(1 + 3 / here)) * 180 / kPi;
+        for (double wider : {1.02, 1.1, 1.3, 2.0}) take(here, shadow * wider);
+        for (double degrees : {45, 60, 75, 85, 95, 105, 120, 135, 150, 165, 178})
+            if (degrees > 1.02 * shadow) take(here, degrees);
+    }
+    const size_t exact = looks.size();
+    for (double here : {1.7, 2.0, 2.2, 2.5, 3.3, 5.4, 18.0}) take(here, 89.99), take(here, 90.01);
+    const size_t deep = looks.size();
+    for (double here : {0.0, 0.7, 1.0, 1.01, 1.2, 1.5}) take(here, 170), take(here, 179.9);  // nearer than that the sky is a small round
+    const std::vector<Vec4f> turned = test::ask(kLensSpv, gpu::FrameUniforms{}, cases);
+    double worst[2] = {};
+    for (size_t i = 0; i < exact; ++i) {
+        const double want = turnedBy(looks[i].here, looks[i].angle * kPi / 180), off = std::abs(turned[i].x - want);
+        double& most = worst[looks[i].here > 5];
+        most = std::max(most, (off - 1e-4) / want);
+        if (off > (looks[i].here > 5 ? 0.015 : 0.03) * want + 1e-4)
+            std::printf("    from %.1f horizons away at %.1f degrees: %.3f degrees, should be %.3f\n", looks[i].here, looks[i].angle, turned[i].x * 180 / kPi, want * 180 / kPi);
+    }
+    double edge = 0;
+    for (size_t i = exact; i < deep; i += 2) edge = std::max(edge, std::abs(double(turned[i].x) - turned[i + 1].x) * 180 / kPi);
+    std::printf("    %.1f percent off from 2.5 to 5 horizons away, %.1f from there on. Right beside the hole a step of %.3f degrees\n", 100 * worst[0], 100 * worst[1], edge);
+    CHECK(exact > 80);
+    CHECK_LT(worst[0], 0.03);
+    CHECK_LT(worst[1], 0.015);
+    CHECK_LT(edge, 0.1);  // no crease in the sky
+    for (size_t i = deep; i < looks.size(); ++i) CHECK(turned[i].x > 0 && turned[i].x < (looks[i].angle < 175 ? 2.5 : 0.03));
+    CHECK_VALIDATION();
+}
+
+// Whoever follows a planet or a star that a giant hole has caught is that close to the hole, and sees all of this around the eye.
+TEST("space/right beside a black hole its haze and its disc go on all around the eye") {
+    // The star falls in at once, from a side, so that the disc is tilted by 45 degrees.
+    View v(2048, {{BodyType::Hole, 4.3e6f}, {BodyType::Star, 1.0f, 0.3f, {80.0f, 0, 0}, {-150.0f, 40.0f, 40.0f}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(20);
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); g.start(); });
+    for (int i = 0; i < 400 && (e.mode() == RunMode::Staged || e.scene().holes.empty()); ++i) v.frames(1);
+    CHECK(!e.scene().holes.empty());
+    if (e.scene().holes.empty()) return;
+    // How much brighter, of red, the picture is on one side of the line where the hole is right beside the eye. Up and down through
+    // the middle, seen from so many horizons beside the hole.
+    const auto step = [&](float away, const Vec3f& way, double& light) {
+        const SceneHole& h = e.scene().holes[0];
+        const Vec3f eye = h.pos + Vec3f{0, -away * h.horizon, 0};
+        lookAt(e, eye + way * 2.0f, 2, eye);
+        v.frames(3);
+        const std::vector<uint8_t> px = e.readPixels();
+        double sides[2] = {};
+        for (uint32_t y = 0; y < kHigh; ++y)
+            for (uint32_t k = 2; k < 6; ++k) sides[0] += px[4 * (size_t(y) * kWide + kWide / 2 - 1 - k)], sides[1] += px[4 * (size_t(y) * kWide + kWide / 2 + k)];
+        light = (sides[0] + sides[1]) / (8.0 * kHigh);
+        return std::abs(sides[0] - sides[1]) / (4.0 * kHigh);
+    };
+    double light = 0;
+    const double haze = step(2.7f, {-1, 0, 0}, light);
+    std::printf("    before it glows: light of %.1f beside the eye, %.2f more on one side\n", light, haze);
+    CHECK(light > 15);
+    CHECK_LT(haze, 0.1 * light);
+    for (int i = 0; i < 1200 && e.scene().holes[0].disc.end < 13; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(10);
+    const Disc glowing = e.scene().holes[0].disc;
+    const double disc = step(6.0f, {0.5f, 0, -0.866f}, light);
+    std::printf("    its disc glows with %.2f and reaches out to %.1f: light of %.1f beside the eye, %.2f more on one side\n", glowing.glow, glowing.end, light, disc);
+    CHECK(light > 30);
+    CHECK_LT(disc, 0.4 * light);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("space/a planet behind the eye hides no line") {
     View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 8.0f, 0}}}, 1);
     if (!v.ok) return;
@@ -675,8 +778,8 @@ TEST("space/a planet behind a star is not seen, not even at the rim of others be
     CHECK(differ == 0);
 }
 
-// It goes the whole way with it, up to where nothing of it is left, and then shows what there is.
-TEST("space/the camera goes right up to a planet, stays with it and comes back when a black hole has it") {
+// It goes the whole way with it, up to where nothing of it is left, and then shows what has it.
+TEST("space/the camera goes right up to a planet, stays with it and goes on with the black hole that has it") {
     View v(2048, {{BodyType::Hole, 1e6f}, {BodyType::Star, 1.0f, 0.3f, {0, 400.0f, 0}}, {BodyType::Planet, 1.0f, 0.3f, {60.0f, 0, 0}, {-150.0f, 4.0f, 0}}}, 1);
     if (!v.ok) return;
     Engine& e = v.engine;
@@ -716,7 +819,36 @@ TEST("space/the camera goes right up to a planet, stays with it and comes back w
     CHECK(off < 0.02f);
     CHECK(gone == 60 && before < 1 && e.camera().pose().distance > 50 && leap < 2);
     CHECK(offMiddle(e.scene().holes[0].pos) < 0.5f);
+    CHECK(e.published().camera == CameraSnap::Track && e.published().trackedId == e.staging().bodies[0].id);
     CHECK(e.device().validationErrors() == 0);
+}
+
+// Else it would be left behind in an empty sky.
+TEST("space/the camera goes on with whatever has the star that it followed, a black hole or another star") {
+    for (const bool hole : {true, false}) {
+        const std::vector<PlacedBody> bodies = hole ? std::vector<PlacedBody>{{BodyType::Hole, 4.3e6f}, {BodyType::Star, 1.0f, 0.3f, {80.0f, 0, 0}, {-150.0f, 40.0f, 40.0f}}}
+                                                    : std::vector<PlacedBody>{{BodyType::Star, 1.0f}, {BodyType::Star, 0.5f, 0.3f, {2.2f, 0, 0}, {-0.6f, 0.05f, 0}}};
+        View v(2048, bodies, 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        v.frames(40);
+        const uint32_t other = e.staging().bodies[0].id, star = e.staging().bodies[1].id;
+        e.post([=](Engine& g) { g.track(star), g.start(); });
+        int with = 0, i = 0;
+        for (; i < 1500 && (e.mode() == RunMode::Staged || e.scene().find(star)); ++i) v.frames(1), with += e.published().trackedId == star;
+        v.frames(80);
+        const SceneBody* b = e.scene().find(other);
+        CHECK(b != nullptr);
+        if (!b) return;
+        float x, y, depth;
+        const bool seen = e.camera().matrices().project(b->pos, x, y, depth);
+        const double off = seen ? std::hypot(x - kWide * 0.5f, y - kHigh * 0.5f) / kWide : 9, large = b->radius / e.camera().pose().distance;
+        std::printf("    followed for %d pictures, then with body %u: %.3f of a width off the middle, radius %.3f of the distance\n", with, e.published().trackedId, off, large);
+        CHECK(with > 1 && i < 1500);
+        CHECK(e.published().camera == CameraSnap::Track && e.published().trackedId == other);
+        CHECK(off < 0.05 && large > 0.05 && large < 0.4);
+        CHECK(e.device().validationErrors() == 0);
+    }
 }
 
 TEST("space/the surface of a star is as fine with few particles as with many") {
@@ -978,6 +1110,14 @@ TEST("space/what is blown apart is told and framed live as the player does it") 
         CHECK(played.bodies.size() == live.bodies.size() && played.bodies[0].kind == live.bodies[0].kind);
         CHECK_NEAR(played.bodies[0].massLunar, live.bodies[0].massLunar, 1e-6 * live.bodies[0].massLunar);
     }
+    // Whoever follows one of the two sees all of it from then on, there is no star left to look at.
+    e.post([](Engine& g) { g.scrubTo(0.2), g.track(1); });
+    v.frames(20);
+    CHECK(e.published().camera == CameraSnap::Track && e.scene().find(1)->radius > 0);
+    e.post([](Engine& g) { g.scrubTo(0.75); });
+    v.rested();
+    std::printf("    followed until it is blown apart, then seen from %.2f\n", e.camera().pose().distance);
+    CHECK(e.published().camera == CameraSnap::Auto && e.camera().pose().distance > 25);
     CHECK(e.device().validationErrors() == 0);
 }
 

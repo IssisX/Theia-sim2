@@ -524,7 +524,7 @@ struct Label {
     const Tags& view;
     uint32_t id;
     bool mixed, tracked;
-    float x, y, r, limb, w, h, outward;
+    float x, y, r, limb, swell, w, h, outward;
     Color color;
     std::string name, detail;
     std::optional<Oval> disc;  // of a black hole: there the leader starts at the rim of that
@@ -534,8 +534,12 @@ struct Label {
         : d(to), view(tags), id(b.id), mixed(s.mixed), tracked(followed), x(seen.x), y(seen.y) {
         const CameraMatrices& cam = d.camera();
         r = std::min(b.radius / cam.pixelSize(seen.z), cam.height);
-        // The leader starts on the limb, on the little ring around it, or outside the corner brackets of a tracked body.
-        limb = tracked ? r + d.dp(9) : 0.7071f * std::max(std::min(r, float(limbOf(b, s.unit)) / cam.pixelSize(seen.z)), ringAround(d, s, b, seen.z));
+        // The leader starts on the limb, on the little ring around it, or outside the corner brackets of a tracked body. Those of
+        // one that has swollen since it was tracked can lie beyond the picture, and there is no way out to its edge either.
+        const float room = 0.5f * std::min(cam.freeR - cam.freeL, cam.freeB - cam.freeT);
+        const bool framed = tracked && (!mixed || r + d.dp(16) < room);
+        limb = framed ? r + d.dp(9) : 0.7071f * std::max(std::min(r, float(limbOf(b, s.unit)) / cam.pixelSize(seen.z)), ringAround(d, s, b, seen.z));
+        swell = mixed ? std::min(r, 0.6f * room) : 0;
         disc = ovalOf(cam, s, b);
         color = bodyColor(b.kind);
         name = bodyName(b.kind, b.ordinal, s.unit.length < 1);
@@ -549,7 +553,7 @@ struct Label {
         const float first = mixed ? 1.0f : outward;
         const float side = k & 1 ? -first : first, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(float(12 + 18 * (k >> 2)));
         const float out = disc ? std::max(limb, 0.7071f * disc->rim(0.7071f * side, 0.7071f * up)) : limb;
-        const float ax = x + side * out, ay = y + up * out, on = mixed ? std::max(0.7071f * r - out, 0.0f) + reach : reach;
+        const float ax = x + side * out, ay = y + up * out, on = std::max(0.7071f * swell - out, 0.0f) + reach;
         return {side, ax, ay, ax + side * on, ay + up * on};
     }
     Box boxOf(const Place& p) const {
