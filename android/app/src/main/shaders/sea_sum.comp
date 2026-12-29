@@ -22,7 +22,7 @@ void main() {
     vec3 d;
     uint k = seaOf(p.posH.xyz, d);
     float r = length(d);
-    if (r > seaReach(k) || r < 1e-3) return;
+    if (!seaThere(k) || r > seaReach(k) || r < 1e-3) return;
     vec3 middle;
     uint o = seaCell(k, d / r, middle) * SEA_WORDS;
     float deep = (uintBitsToFloat(near_[o / SEA_WORDS]) - r) / seaGrain(), w = (1.0 - smoothstep(0.7, 1.9, deep)) * smoothstep(-3.8, -2.6, deep);

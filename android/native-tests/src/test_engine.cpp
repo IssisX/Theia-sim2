@@ -2096,6 +2096,31 @@ TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, 
         std::printf("    %.1f MJ/kg of heat: %.3f of fire\n", heat * 62.6, fire.back());
     }
     CHECK(fire[1] < 0.95 * fire[0] && fire[2] < 0.95 * fire[1]);
+
+    // Without a core that holds together there is no sea, however hot all of it is.
+    SavedRun thin = run;
+    for (Snapshot& m : thin.moments) {
+        const size_t words = size_t(kParticles) * SNAPSHOT_WORDS;
+        auto thinned = std::make_shared<uint32_t[]>(words);
+        std::copy_n(m.words.get(), words, thinned.get());
+        for (size_t i = 0; i < words; i += SNAPSHOT_WORDS) {
+            thinned[i + 3] = (thinned[i + 3] & 0xFFFFu) | half(0.12f) << 16;
+            thinned[i + 4] = (thinned[i + 4] & 0xFFFF0000u) | half(0.1f);
+        }
+        m.words = thinned;
+    }
+    open(r, thin);
+    e.post([](Engine& g) {
+        g.setViewMode(VIEW_MATERIAL);  // with the sea on, hot balls look like its lava
+        g.scrubTo(2.9);
+    });
+    r.frames(400);
+    const auto bare = shows(false);
+    size_t seen = 0;
+    for (size_t i = 0; i < bare.size(); i += 4) seen += bare[i] > 40;
+    std::printf("    %zu dots of thin matter\n", seen);
+    CHECK(seen > 200);
+    CHECK(samePicture(bare, shows(true), 1));
     r.done();
 }
 
