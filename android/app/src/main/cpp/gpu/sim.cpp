@@ -169,7 +169,7 @@ void GpuSim::configure(const SimSettings& s) {
     const MaterialSet& set = materials(s.small);
     c.mat[kSilicate] = set.mat[kSilicate];
     c.mat[kIron] = set.mat[kIron];
-    c.holes = uint32_t(std::min<size_t>(s.holes.size(), MAX_HOLES));
+    c.holes = uint32_t(std::min<size_t>(s.holes.size(), MAX_POINTS));
     c.horizonPerMass = float(2.0 / (unit.light() * unit.light()));
     if (c.holes) {
         // Room for the speed at which matter goes over the edge of a hole.
@@ -488,6 +488,13 @@ void GpuSim::recordSnapshot(VkCommandBuffer cmd, uint32_t taken) {
         dispatch(cmd, snapshotStress_, cfg_.n);
     }
     vk::computeBarrier(cmd);
+}
+
+void GpuSim::recordApproach(VkCommandBuffer cmd, double at, double over, double speed, double density) {
+    const double support = 2.0 * kSmoothing * std::cbrt(cfg_.particleMass / density);
+    const float approach[] = {float(over + 2.0 * support / speed), float(kContactStep * support / speed), float(at)};
+    static_assert(offsetof(gpu::SimState, approachAt) == offsetof(gpu::SimState, approachEnd) + 8);
+    updateState(cmd, offsetof(gpu::SimState, approachEnd), approach, sizeof approach);
 }
 
 void GpuSim::recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed) {

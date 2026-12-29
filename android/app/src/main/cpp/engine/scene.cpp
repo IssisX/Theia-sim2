@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <optional>
 
+#include "core/star.h"
 #include "core/units.h"
 
 namespace theia {
@@ -106,8 +107,8 @@ public:
     // The way a box has to move to lie in it.
     Vec3f inward(const Box& b) const {
         const CameraMatrices& c = d_.camera();
-        const float m = d_.dp(4);
-        return {std::max(c.freeL + m - b.x0, std::min(0.0f, c.freeR - m - b.x1)),
+        const float m = d_.dp(4), right = b.y0 < c.namesY ? std::min(c.freeR, c.namesX) : c.freeR;
+        return {std::max(c.freeL + m - b.x0, std::min(0.0f, right - m - b.x1)),
                 std::max(c.freeT + m - b.y0, std::min(0.0f, c.freeB - m - b.y1)), 0};
     }
     bool fits(const Box& b) const {
@@ -155,8 +156,8 @@ public:
         }
         return false;
     }
-    // Centers the text on the first wish that is free, otherwise on the first one, pushed inside. `offBodies`: first it looks for
-    // one that covers no body either.
+    // Centers the text on the first wish that is free, or free once it is pushed inside, otherwise on the first one. `offBodies`:
+    // first it looks for one that covers no body either.
     void put(const std::vector<Vec3f>& wishes, const std::string& s, float size, const Color& c, bool offBodies = false) {
         auto box = [&](const Vec3f& p) { return boxOf(p, s, size); };
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
@@ -164,6 +165,7 @@ public:
         if (!sees(at.x, at.y, w, h)) return;
         auto free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return offBodies ? clear(box(p)) : fits(box(p)); });
         if (offBodies && free == wishes.end()) free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p)); });
+        if (free == wishes.end()) free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p + inward(box(p)))); });
         if (free != wishes.end()) at = *free;
         at = at + inward(box(at));
         takeText(box(at));
@@ -202,6 +204,14 @@ private:
     std::vector<Vec3f> bodies_;  // center and radius in pixels
 };
 
+// Where the surface of a body in a scene can be at most. What a black hole has drawn out into a ribbon has none left.
+double limbOf(const SceneBody& b, const units::Unit& u) {
+    constexpr double kPuffed = 1.6;  // times as wide as one that has cooled down
+    const double mass = b.massLunar * units::kLunarMass;
+    const double whole = b.kind == ClumpKind::Star ? starRadius(mass) : b.kind == ClumpKind::Planet ? planetRadius(mass * u.mass()) / u.length : 1e30;
+    return std::min(double(b.radius), kPuffed * whole);
+}
+
 // Name tag tied to the body's limb by a short leader. It stays where it was in the previous frame
 // for as long as it covers nothing there, so tags do not hop around while bodies pass each other. Where there is no room
 // at all a small body goes without.
@@ -220,7 +230,7 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
     const float outward = x >= awayFrom ? 1.0f : -1.0f;
 
     // The leader starts on the limb, or outside the corner brackets of a tracked body.
-    const float limb = tracked ? r + d.dp(9) : r * 0.7071f;
+    const float limb = tracked ? r + d.dp(9) : 0.7071f * std::min(r, float(limbOf(b, s.unit)) / cam.pixelSize(depth));
     struct Place { float side, ax, ay, ex, ey; };
     auto place = [&](int k) {
         const float side = k & 1 ? -outward : outward, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(float(12 + 18 * (k >> 2)));
@@ -334,7 +344,7 @@ void trails(DrawList& d, const ScenePaint& p) {
     std::vector<Point> path;
     int drawn = 0;
     for (const SceneBody& b : p.scene.bodies) {
-        if (b.kind == ClumpKind::Earth || (mixed && b.kind == ClumpKind::Clump)) continue;
+        if (b.kind == ClumpKind::Earth || (mixed && b.kind == ClumpKind::Clump && p.scene.unit.length <= 1)) continue;
         if (++drawn > 6 + 2 * mixed) break;
         path.clear();
         for (size_t i = begin; i <= end; ++i) {
@@ -469,6 +479,43 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
     }
 }
 
+const char* wayText(Way w) {
+    switch (w) {
+        case Way::Falls: return "falls in";
+        case Way::Circles: return "circles";
+        case Way::Passes: return "flies past";
+        case Way::Rests: return "let go";
+        default: return "";
+    }
+}
+
+// What a finger can take hold of in the scene builder: every body has a ring, the chosen one a brighter one and an arrow with
+// a knob, which throws it.
+void handles(DrawList& d, Tags& tags, const ScenePaint& p) {
+    const std::vector<BodyState>& bodies = p.staging->bodies;
+    const Vec3f right = d.camera().right, up = d.camera().up;
+    float x, y, depth;
+    for (size_t i = 0; i < bodies.size(); ++i) {
+        const Vec3f at = toFloat(bodies[i].pos);
+        if (!d.camera().project(at, x, y, depth)) continue;
+        const bool chosen = int(i) == p.chosen;
+        const float size = d.camera().pixelSize(depth), ring = std::max(float(bodies[i].radius), d.dp(9) * size) + d.dp(chosen ? 4.0f : 3.0f) * size;
+        d.circle(at, right, up, ring, kAmber.withAlpha(chosen ? 1.0f : 0.4f), {chosen ? 2.0f : 1.2f, chosen ? 0.0f : 4.0f, 0.0f}, 48);
+    }
+    if (!p.arrow) return;
+    const Bench::Arrow& a = *p.arrow;
+    if (!d.camera().project(a.tip, x, y, depth)) return;
+    const float size = d.camera().pixelSize(depth);
+    d.line(a.from, a.tip, kAmber.withAlpha(0.7f), kAmber, {2.4f, 0.0f, 0.0f});
+    d.circle(a.tip, right, up, d.dp(3) * size, kAmber, {6.0f, 0.0f, 0.0f}, 16);
+    d.circle(a.tip, right, up, d.dp(11) * size, kAmber.withAlpha(p.pulling ? 1.0f : 0.6f), {p.pulling ? 2.0f : 1.4f, 0.0f, 0.0f}, 32);
+    tags.takeLine(a.from, a.tip);
+    const std::string way = wayText(a.way), fast = a.speed > 0 ? speedText(a.speed, p.scene.unit) : "";
+    std::vector<Vec3f> wishes;
+    for (const float off : {20.0f, 34.0f}) wishes.insert(wishes.end(), {{x, y - d.dp(off), 0}, {x, y + d.dp(off), 0}});
+    tags.put(wishes, way.empty() || fast.empty() ? way + fast : way + ", " + fast, 10.5f, kAmber);
+}
+
 // Where the bodies of a scene are going to go until two of them meet, and what happens there.
 void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Staging& s = *p.staging;
@@ -480,6 +527,7 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     };
     const Vec3f right = d.camera().right, up = d.camera().up;
     float x, y, depth;
+    if (p.building) handles(d, tags, p);
     for (size_t i = 0; i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
         const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));
@@ -641,20 +689,25 @@ SceneHole holeFrom(uint32_t id, const gpu::Hole& h) {
     return {id, {h.x, h.y, h.z}, {h.vx, h.vy, h.vz}, h.horizon, h.reach, double(h.mass) + h.swallowed, {}};
 }
 
-// The black holes of a scene that are still there, each at its shown place.
+// The black holes of a scene that are still there, and the planets beside its stars, each at its shown place.
 template <class Place>
 void addHoles(Scene& s, const Staging& staging, const Place& place) {
     size_t k = 0;
-    for (const BodyState& b : staging.bodies)
-        if (b.type == BodyType::Hole)
-            if (const std::optional<SceneHole> h = place(b, k++)) s.holes.push_back(*h);
-    for (SceneBody& b : s.bodies)
-        for (const SceneHole& h : s.holes)
-            if (b.kind == ClumpKind::Hole && b.id == h.id) {
-                b.pos = h.pos;
-                b.vel = h.vel;
-                b.radius = kShadow * h.horizon;
+    for (const BodyState* b : staging.points()) {
+        const std::optional<SceneHole> h = place(*b, k++);
+        const bool hole = b->type == BodyType::Hole;
+        if (!h) {  // swallowed since the bodies were told apart
+            std::erase_if(s.bodies, [&](const SceneBody& x) { return x.id == b->id && (x.kind == ClumpKind::Hole) == hole; });
+            continue;
+        }
+        if (hole) s.holes.push_back(*h);
+        for (SceneBody& x : s.bodies)
+            if ((x.kind == ClumpKind::Hole) == hole && x.id == h->id) {
+                x.pos = h->pos;
+                x.vel = h->vel;
+                if (hole) x.radius = kShadow * h->horizon;
             }
+    }
 }
 
 // Lets the bodies of a scene go on by themselves, and all matter that is to be seen as if it were one ball: as a whole nothing
@@ -728,7 +781,7 @@ Scene mixedFromStaging(const Staging& staging, double time) {
         x.distance = length(b.pos - main.pos);
         x.orbit = elementsFromState(b.pos - main.pos, b.vel - main.vel, main.mass + b.mass);
         s.bodies.push_back(x);
-        if (b.type == BodyType::Hole) continue;
+        if (!b.solid()) continue;
         s.middle += x.pos * float(b.mass);
         s.drift += x.vel * float(b.mass);
         all += b.mass;
@@ -737,7 +790,7 @@ Scene mixedFromStaging(const Staging& staging, double time) {
     s.middle = s.middle / float(all);
     s.drift = s.drift / float(all);
     for (const BodyState& b : staging.bodies)
-        if (b.type != BodyType::Hole) s.extent = std::max(s.extent, length(toFloat(b.pos) - s.middle) + float(b.radius));
+        if (b.solid()) s.extent = std::max(s.extent, length(toFloat(b.pos) - s.middle) + float(b.radius));
     std::stable_partition(s.bodies.begin(), s.bodies.end(), [](const SceneBody& b) { return b.id == 1; });
     s.planetMass = main.mass;
     s.planetRadius = float(main.radius);
@@ -796,6 +849,9 @@ Scene mixedFromRecording(const Staging& staging, const Recorder& recorder, doubl
     return s;
 }
 
+// In a scene of stars: a planet, or what a black hole has left of one. What is left of all stars has the first name.
+static bool planetary(const SceneBody& b) { return b.kind == ClumpKind::Planet || (b.kind == ClumpKind::Clump && b.id > 1); }
+
 // The names of the bodies and of the rings around Earth.
 static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Scene& s = p.scene;
@@ -806,9 +862,10 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
         float bx, by, bz;
         if (!d.camera().project(b.pos, bx, by, bz)) continue;
         const float dots = b.radius / d.camera().pixelSize(bz);
-        // Most black holes are too small to be seen from here. A little ring says where it is.
-        if (b.kind == ClumpKind::Hole && kShadow * dots < d.dp(3))
-            d.circle(b.pos, d.camera().right, d.camera().up, d.dp(4) * d.camera().pixelSize(bz), bodyColor(b.kind), {1.4f, 0.0f, 0.0f}, 24);
+        // Most black holes are too small to be seen from here, and so is a planet beside stars. A little ring says where it is.
+        const bool planet = s.mixed && s.unit.length > 1 && planetary(b);
+        if ((b.kind == ClumpKind::Hole && kShadow * dots < d.dp(3)) || (planet && dots < d.dp(3)))
+            d.circle(b.pos, d.camera().right, d.camera().up, d.dp(planet ? 6 : 4) * d.camera().pixelSize(bz), bodyColor(b.kind), {planet ? 1.0f : 1.4f, 0.0f, 0.0f}, 24);
     }
     // From the ground only what is above the horizon has a name to show.
     auto hidden = [&](const SceneBody& b) {
@@ -846,12 +903,30 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     }
 }
 
+// Beside stars a planet is far too small to be seen: a point of light, and a dark one on the disc of a star that it passes.
+static void planets(DrawList& d, const Scene& s) {
+    const Vec3f eye = d.camera().eye;
+    for (const SceneBody& b : s.bodies) {
+        float x, y, depth;
+        if (!planetary(b) || !d.camera().project(b.pos, x, y, depth)) continue;
+        const Vec3f way = normalize(b.pos - eye);
+        const bool passes = std::any_of(s.bodies.begin(), s.bodies.end(), [&](const SceneBody& c) {
+            const float along = dot(c.pos - eye, way);
+            return c.kind == ClumpKind::Star && along > length(b.pos - eye) && length(c.pos - eye - way * along) < c.radius;
+        });
+        const float size = d.camera().pixelSize(depth), earths = float(b.massLunar * units::kLunarMass * s.unit.mass());
+        const float dots = std::max(b.radius / size, d.dp(std::max(2.2f + 0.25f * std::log2(earths), 1.3f)));
+        d.circle(b.pos, d.camera().right, d.camera().up, 0.5f * dots * size, passes ? rgb(0x1A1008) : rgb(0xD6E6FF), {dots / d.dp(1), 0.0f, 1.0f}, 12);
+    }
+}
+
 void paintScene(DrawList& d, const ScenePaint& p) {
     const Scene& s = p.scene;
     if ((p.overlays & OVERLAY_TRAILS) && p.history) {
         trails(d, p);
         if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
     }
+    if (s.mixed && s.unit.length > 1) planets(d, s);
     Tags tags(d);
     float x, y, depth;
     for (const SceneBody& b : s.bodies)

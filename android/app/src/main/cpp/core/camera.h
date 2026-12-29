@@ -45,11 +45,10 @@ public:
     static constexpr double kMinDistance = 0.6, kMaxDistance = 320.0;
 
     void setViewport(float width, float height);
-    // Pixels of the viewport under interface panels: along each edge, and how far one in the top
-    // left corner reaches. The scene is framed in the largest circle they leave free.
+    // Pixels of the viewport under interface panels: along each edge, and how far one in the top left corner reaches. The
+    // scene is framed in the largest circle that they and the names of the pages in the top right corner leave free.
     void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
-    // The names of the pages lie over the scene, only tags stay off them.
-    void setNames(float left, float bottom) { namesX_ = left, namesY_ = bottom; }
+    void setNames(float left, float bottom);
 
     void orbit(float dx, float dy);           // display pixels
     void pan(float dx, float dy);

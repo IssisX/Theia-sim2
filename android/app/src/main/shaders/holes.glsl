@@ -53,9 +53,15 @@ vec3 placeInTree(uint i, bool justNow) {
     return at;
 }
 
+// So near two holes are one: nothing goes around them any more. Half as near the pull of any two heavy points fades.
+float holeTouch(uint k, uint other) {
+    return max(max(st.hole[k].reach, st.hole[other].reach), HOLE_NEAR * (st.hole[k].horizon + st.hole[other].horizon));
+}
+
 // Two holes pull each other as one does whose horizon is as wide as both together: that is the same from either side.
 vec4 holePair(uint k, uint other) {
     vec3 from = holeAt(k, 0.0) - holeAt(other, 0.0);
-    float both = st.hole[k].horizon + st.hole[other].horizon, r = max(length(from), 0.5 * max(st.hole[k].reach, st.hole[other].reach));
-    return vec4(-from * holeGrip(both / r) / (r * r * r), holeDepth(both / r) / r);
+    float away = length(from), r = max(away, 0.5 * holeTouch(k, other)), x = (st.hole[k].horizon + st.hole[other].horizon) / r;
+    float pull = holeGrip(x) / (r * r * r);
+    return vec4(-pull * from, holeDepth(x) / r - 0.5 * pull * (r - away) * (r + away));
 }

@@ -76,6 +76,11 @@ struct Published {
     // black hole tears the other one.
     struct Encounter { uint32_t a = 0, b = 0; bool touch = false; double hours = 0, distance = 0, torn = 0, speedKms = 0; } encounter;
     double topSpeedKms = 0;           // of a scene: the bright end of the colors for speed
+    // Of each body of a scene before its start: its name, the one it goes by (-1 = none) and what it does about that.
+    struct Part { uint32_t ordinal = 0; int host = -1; Way way = Way::ByHand; };
+    std::vector<Part> parts;
+    int chosen = -1;                  // of them, in the scene builder
+    int taps = 0;                     // of a finger there, beside all bodies
     std::vector<Clump> bodies;        // Earth first
     std::vector<uint32_t> ordinals;   // for bodyName()
     uint32_t trackedId = 0;
@@ -174,9 +179,17 @@ public:
     void setAiming(bool on);
     void setAimTool(AimTool t) { aimTool_ = t; }
     void setAimPlane(AimPlane p) { aimPlane_ = p; }
+    // The scene builder: while it is open, a finger chooses the bodies of a scene, moves and throws them. The others are
+    // about the chosen one, before the start.
+    void setBuilding(bool on);
+    void choose(int body);  // -1 = none
+    void addBody(BodyType type);
+    void removeBody();
+    void weighBody(float mass);  // in the unit of its kind
+    void setWay(Way way);
     void touchDown(float x, float y);
     void touchMove(float x, float y);
-    void touchUp(float vx, float vy);  // pixels per second
+    void touchUp(float vx, float vy, bool tapped = false);  // pixels per second
     void pinch(float scale, float dx, float dy);
 
     void setThermal(int status) { thermalStatus_ = status; }
@@ -244,6 +257,7 @@ private:
     bool submit(VkCommandBuffer cmd, const vk::Swapchain::Frame* output, VkFence done);
     bool giveUp();
     void recordSolver(VkCommandBuffer cmd, Slot& s, double dt);
+    void foresee(VkCommandBuffer cmd);
     void copyState(VkCommandBuffer cmd, const vk::Buffer& to);
     void advanceReplay(double dt);
     void updateScene(double dt);
@@ -272,6 +286,7 @@ private:
     double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
     double shownTime() const;
     const gpu::SimState& shownState() const;
+    const gpu::SimState& lastBooks() const;
     double energyDrift(const gpu::SimState& s) const;
     double angularDrift(const gpu::SimState& s) const;
     double frontStrength(double power) const;  // of shock fronts, 1 = a usual impact
@@ -279,12 +294,16 @@ private:
     double softHit(const ImpactEvent& e) const;
     float escapeRadius() const;
     bool aimPoint(float x, float y, Vec3f& out) const;
+    bool building() const { return bench_.open && mode_ == RunMode::Staged && params_.scene() && !launchPending_; }
+    void edited(const Vec3d& shift);  // a body of the scene, with which all went that far
+    void otherUnit();                 // the scene has its first star, or lost its last
     void follow(uint32_t id);
     void takeOver();
     void frameAll(double k);
     void frameScene(double k, double passed);  // `passed`: code time since the picture before
     Vec3f stagedPlace() const;
     bool planetInSight() const;
+    bool inPicture(const SceneBody& b) const;
     void touch() { drawFrames_ = int(kFrameSlots) + 1; }
 
     Options options_;
@@ -390,6 +409,7 @@ private:
     std::optional<CameraSnap> firstSnap_;    // asked for before there was anything to look at
     bool autoFrame_ = true;
     bool newScene_ = false;                  // since the camera was last looked after
+    bool newBody_ = false;                   // the same: the chosen one, which has to be seen
     bool cameraReady_ = false;               // before, nobody can see what a finger would move, nor does the camera know
     double autoRadius_ = 0;
     Vec3d autoCenter_{};
@@ -411,7 +431,9 @@ private:
     AimTool aimTool_ = AimTool::Pull;
     AimPlane aimPlane_ = AimPlane::Orbital;
     Vec3f sling_{}, grabOffset_{};
-    float touchX_ = 0, touchY_ = 0;
+    float touchX_ = 0, touchY_ = 0, downX_ = 0, downY_ = 0;
+    double downAt_ = 0;
+    Bench bench_;
 
     // Quality and timing.
     Governor governor_;

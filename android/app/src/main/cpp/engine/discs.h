@@ -16,15 +16,15 @@ struct Disc {
 
 class Discs {
 public:
-    // Of each hole of a scene, at `time`. `live`: the latest that the solver told, while a run is on.
-    std::array<Disc, MAX_HOLES> at(const Recorder& recorder, const gpu::SimState* live, double time);
+    // Of each heavy point of a scene, at `time`: planets have none. `live`: the latest that the solver told, while a run is on.
+    std::array<Disc, MAX_POINTS> at(const Recorder& recorder, const gpu::SimState* live, double time);
 
 private:
     struct Fed {
         double light[3]{};  // that what has come in gives, mass per time
         double glow = 0, end = 0;
     };
-    using Holes = std::array<Fed, MAX_HOLES>;
+    using Holes = std::array<Fed, MAX_POINTS>;
     struct Kept {
         uint64_t serial;
         Holes holes;

@@ -6,9 +6,12 @@ import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.EventKind
 import com.issisx.theia.model.Meeting
 import com.issisx.theia.model.Overlay
+import com.issisx.theia.model.Part
 import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.ShockShare
+import com.issisx.theia.model.Way
+import com.issisx.theia.model.bodyName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -33,7 +36,11 @@ class EngineStateTest {
         for (b in bodies) addAll(listOf(b.type.ordinal.toDouble()) + b.numbers.map { it.toDouble() })
         addAll(listOf(65_536.0, 1.0, 45.0, 9.5, 1.05, 0.0, 0.71, 1.18, 2.4))
         addAll(if (bodies.isEmpty()) listOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0) else listOf(1.0, 0.0, 1.55, 1115.0, 5068.5, 60_800.0))
-        addAll(listOf(98_765.0, 4.0, camera.toDouble()))
+        add(98_765.0)
+        add(bodies.size.toDouble())
+        bodies.forEachIndexed { i, _ -> addAll(listOf(i + 1.0, i - 1.0, 2.0)) }
+        addAll(listOf(bodies.size - 1.0, 5.0))
+        addAll(listOf(4.0, camera.toDouble()))
         add(2.0)
         addAll(listOf(1.0, 0.0, 1.0, 80.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 31.0, 4662.0))
         addAll(listOf(4.0, 3.0, 1.0, 1.012, 6.74, 6.38, 5.65, 0.114, 22.5, 1.5, 0.2, 3002.0))
@@ -114,6 +121,8 @@ class EngineStateTest {
         val values = state(bodies = scene)
         val s = decodeState(values, values.size)
         assertEquals(scene, s.params.bodies)
+        assertEquals(listOf(Part(1, -1, Way.CIRCLES), Part(2, 0, Way.CIRCLES)), s.parts)
+        assertEquals(1 to 5, s.chosen to s.taps)
         assertEquals(Meeting(touch = false, hours = 1.55, distance = 1115.0, torn = 5068.5, speedKms = 60_800.0), s.preview.meeting)
     }
 

@@ -19,6 +19,7 @@ constexpr double kOne = 0.3;          // bodies whose middles are this close, in
 constexpr double kAlike = 1.1;        // times as heavy, or less: as good as the same
 constexpr double kTouching = 0.9;     // of the sum of both radii
 constexpr double kStrongTide = 2.5;   // tearing distances: further out a black hole only bends the way of a body
+constexpr double kComesBy = 1.2;      // times as far away it has to have been, or else it only circles
 constexpr double kMostStays = 0.2;    // of the mass: with less than that left, those that leave are watched too
 constexpr double kNearlyAll = 0.98;   // of the matter: the cloud that a collision throws off reaches as far out as this
 constexpr double kCloud = 3.0;        // times as far out as what stays: up to there it is part of the picture
@@ -84,14 +85,18 @@ void SceneWatch::reset(const Staging& scene, std::span<const uint32_t> material,
         m.mass = b.mass;
         m.radius = b.radius;
         m.most = b.most;
-        if (b.type == BodyType::Hole) m.hole = hole++;
-        else m.bits = bits++;
+        if (b.solid()) m.bits = bits++;
+        else m.hole = hole++;
         members_.push_back(m);
     }
     pairs_.clear();
-    for (size_t i = 0; i < members_.size(); ++i)
-        for (size_t k = 0; k < i; ++k)
-            if (members_[i].hole < 0 || members_[k].hole < 0) pairs_.push_back({members_[k].id, members_[i].id});
+    for (const bool holes : {false, true})  // those with a black hole last, see track()
+        for (size_t i = 0; i < members_.size(); ++i)
+            for (size_t k = 0; k < i; ++k) {
+                const Member &a = members_[k], &b = members_[i];
+                if (a.hole >= 0 && b.hole >= 0 && a.kind == ClumpKind::Planet && b.kind == ClumpKind::Planet) continue;  // two heavy points
+                if ((a.kind == ClumpKind::Hole || b.kind == ClumpKind::Hole) == holes) pairs_.push_back({a.id, b.id});
+            }
     ready_.clear();
     have_ = active_ = met_ = false;
     lastTime_ = lastDissipated_ = 0;
@@ -104,8 +109,11 @@ void SceneWatch::reset(const Staging& scene, std::span<const uint32_t> material,
 void SceneWatch::restore(double time, double dissipated, std::span<const uint8_t> membership, const Analysis& then) {
     std::array<uint8_t, 256> own{};
     for (size_t m = 0; m < members_.size(); ++m) {
-        const auto c = std::find_if(then.clumps.begin(), then.clumps.end(), [&](const Clump& x) { return x.id == members_[m].id && x.kind == members_[m].kind; });
+        const auto c = std::find_if(then.clumps.begin(), then.clumps.end(), [&](const Clump& x) {
+            return x.id == members_[m].id && (x.kind == members_[m].kind || (members_[m].kind == ClumpKind::Planet && members_[m].hole >= 0));
+        });
         members_[m].gone = c == then.clumps.end();
+        members_[m].torn = !members_[m].gone && c->kind != members_[m].kind;
         if (!members_[m].gone) own[size_t(c - then.clumps.begin()) + 1] = uint8_t(m + 1);
         else met_ = true;
     }
@@ -230,6 +238,15 @@ void SceneWatch::renameEaten() {
     }
 }
 
+// A planet beside stars does not come out of one again. So near to a black hole that this tears it apart, what is left of
+// it goes on as a cloud that stays small for long, compared to a star.
+void SceneWatch::look(Member& planet, std::span<const gpu::Hole> holes) const {
+    planet.gone |= std::any_of(live_.begin(), live_.end(), [&](const Live& l) { return double(length(l.pos - planet.at)) < l.well.most; });
+    planet.torn |= std::any_of(holes.begin(), holes.end(), [&](const gpu::Hole& h) {
+        return h.horizon > 0 && double(length(Vec3f{h.x, h.y, h.z} - planet.at)) < planet.radius * std::cbrt((double(h.mass) + h.swallowed) / planet.mass);
+    });
+}
+
 void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> holes, Analysis& out) {
     const size_t n = f.size();
     live_.clear();
@@ -259,8 +276,14 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
     for (size_t m = 0; m < members_.size(); ++m) {
         Member& b = members_[m];
         if (b.hole >= 0) {
-            b.gone = size_t(b.hole) >= holes.size() || holes[size_t(b.hole)].mass <= 0;
-            if (!b.gone) swallowed += double(holes[size_t(b.hole)].swallowed);
+            const bool there = size_t(b.hole) < holes.size() && holes[size_t(b.hole)].mass > 0;
+            if (there) {
+                const gpu::Hole& h = holes[size_t(b.hole)];
+                swallowed += double(h.swallowed);
+                b.at = {h.x, h.y, h.z};
+            }
+            if (b.kind == ClumpKind::Hole || !there) b.gone = !there;
+            else look(b, holes);
         }
         if (!b.gone) who.push_back(m);
     }
@@ -284,7 +307,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
         if (b.hole >= 0) {
             const gpu::Hole& h = holes[size_t(b.hole)];
             c.mass = double(h.mass) + h.swallowed;
-            c.radius = h.horizon;
+            c.radius = b.kind == ClumpKind::Hole ? double(h.horizon) : b.radius;
             c.pos = {h.x, h.y, h.z};
             c.vel = {h.vx, h.vy, h.vz};
         } else {
@@ -296,7 +319,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
             c.meanTempK *= each;
         }
         c.id = b.id;
-        c.kind = b.kind;
+        c.kind = b.torn ? ClumpKind::Clump : b.kind;
     }
     std::sort(who.begin(), who.end(), [&](size_t a, size_t b) {
         const auto rank = [&](size_t m) { return std::pair{made[m].id == 1 ? 0 : 1, -made[m].mass}; };
@@ -401,34 +424,65 @@ void SceneWatch::track(double time, const Analysis& a, const Vec3f& shockCenter,
         active_ = true;
         pending_ = {met_ ? ImpactEvent::Type::Recollision : ImpactEvent::Type::PeakImpact, time, 0, mass / units::kLunarMass, shockCenter};
     };
+    uint32_t crashed = 0;  // bits: ids. What has just crashed into something else is not torn by a black hole as well
     for (Pair& p : pairs_) {
         if (p.lost) continue;
         const Clump *x = find(p.a), *y = find(p.b);
         const Member &mx = member(p.a), &my = member(p.b);
-        const Member* hole = mx.hole >= 0 ? &mx : my.hole >= 0 ? &my : nullptr;
+        if (mx.kind == ClumpKind::Hole && my.kind == ClumpKind::Hole) {
+            p.lost = !x || !y;
+            const Member& gone = x ? my : mx;
+            if (!p.lost || quietly || !have_ || crashed >> gone.id & 1u) continue;
+            crashed |= 1u << gone.id;  // which of the others has it does not matter
+            ready_.push_back({met_ ? ImpactEvent::Type::Recollision : ImpactEvent::Type::PeakImpact, time, 0, gone.mass / units::kLunarMass, gone.at});
+            met_ = true;
+            continue;
+        }
+        const Member* hole = mx.kind == ClumpKind::Hole ? &mx : my.kind == ClumpKind::Hole ? &my : nullptr;
         const Member& other = hole == &mx ? my : mx;
         const double tide = hole ? kStrongTide * other.radius * std::cbrt(hole->mass / other.mass) : 0.0;
         const double lighter = hole ? other.mass : std::min(mx.mass, my.mass);
-        if (!x || !y) {  // one of them is gone: into the other, or torn before it was closest
+        const Member* planet = hole ? nullptr : mx.hole >= 0 ? &mx : my.hole >= 0 ? &my : nullptr;  // beside a star, which does not feel it
+        const auto fallIn = [&] {
+            if (!quietly && !p.touching) ready_.push_back({ImpactEvent::Type::Recollision, time, 0, lighter / units::kLunarMass, planet->at});
+        };
+        const auto comeBy = [&](double when) { ready_.push_back({ImpactEvent::Type::Flyby, when, 0, lighter / units::kLunarMass, p.at}); };
+        // Fast ones are far apart in one moment and through each other in the next. How near they came on the way from there.
+        const auto nearest = [&](const Vec3d& to) {
+            const Vec3d step = to - p.way;
+            const double square = dot(step, step);
+            return length(p.way + step * (square > 0 ? std::clamp(-dot(p.way, step) / square, 0.0, 1.0) : 0.0));
+        };
+        const double before = length(p.way), was = dot(p.way, p.speed);  // below 0: they came closer
+        if (!x || !y) {  // one of them is gone: into the other, or torn before it was closest. Or both, blown to bits
             p.lost = true;
-            const Clump* left = x ? x : y;
-            if (quietly || !have_ || !left) continue;
-            if (!hole && p.apart < 1.6 * (mx.radius + my.radius) && !p.touching) collide(lighter);
-            if (hole && p.closing < 0 && p.apart < tide) ready_.push_back({ImpactEvent::Type::Flyby, time, 0, lighter / units::kLunarMass, p.at});
+            if (quietly || !have_) continue;
+            const bool near = nearest(p.way + p.speed * (time - lastTime_)) < 1.6 * (mx.radius + my.radius);
+            if (planet && near && !planet->torn) fallIn();
+            if (!hole && !planet && near && !p.touching) collide(lighter);
+            if (!hole && near) crashed |= 1u << p.a | 1u << p.b;
+            if (hole && !(crashed >> other.id & 1u) && was < 0 && before < tide && p.farthest > kComesBy * before) comeBy(time);
             continue;
         }
-        const Vec3d way = y->pos - x->pos;
-        const double apart = length(way), closing = dot(way, y->vel - x->vel), was = std::exchange(p.closing, closing);
-        const double before = std::exchange(p.apart, apart);
+        const Vec3d way = y->pos - x->pos, speed = y->vel - x->vel;
+        const double apart = length(way), closing = dot(way, speed);
         p.at = toFloat((hole == &mx ? y : x)->pos);
+        p.farthest = std::max(p.farthest, apart);
         if (hole) {
-            if (!quietly && was < 0 && closing >= 0 && std::min(apart, before) < tide)
-                ready_.push_back({ImpactEvent::Type::Flyby, std::lerp(lastTime_, time, was / (was - closing)), 0, lighter / units::kLunarMass, p.at});
+            if (have_ && was < 0 && closing >= 0) {
+                const double closest = std::min(apart, before);
+                if (!quietly && closest < tide && p.farthest > kComesBy * closest) comeBy(std::lerp(lastTime_, time, was / (was - closing)));
+                p.farthest = apart;
+            }
         } else {
-            const bool touches = apart < kTouching * (x->radius + y->radius);
-            if (touches && !p.touching) collide(lighter);
-            p.touching = touches || (p.touching && apart < 1.2 * (x->radius + y->radius));
+            const double touch = x->radius + y->radius;
+            const bool touches = (have_ && !quietly ? nearest(way) : apart) < kTouching * touch;
+            if (touches && planet) fallIn();
+            else if (touches && !p.touching) collide(lighter);
+            p.touching = touches || (p.touching && apart < 1.2 * touch);
         }
+        p.way = way;
+        p.speed = speed;
     }
 }
 

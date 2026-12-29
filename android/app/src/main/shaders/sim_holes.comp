@@ -1,7 +1,7 @@
 #version 460
-// Black holes, step by step. pc.a says which part:
+// Black holes, step by step, and planets beside stars, which are heavy points as well. pc.a says which part:
 // 0: they move on while the matter does.
-// 1: every run of 64 particles sums up how it pulls each hole, and what comes too near is swallowed.
+// 1: every run of 64 particles sums up how it pulls each of them, and what comes too near to a hole is swallowed.
 // 2: sums of 64 such sums, pc.count of them from row pc.first on, to row pc.b on.
 // 3: the holes take up what is left to add, and with it the rest of their own kick.
 // What is swallowed lies far outside from then on, without mass: see sim_keys.comp. A hole gets all it had: mass, momentum,
@@ -13,7 +13,7 @@ layout(local_size_x = 64) in;
 
 // Rows of each hole: pull on all matter, mass swallowed | momentum and energy of that, seen from the hole
 // | its angular momentum, number of particles | its place times mass | what of the pull went to it.
-#define ROWS (HOLE_ROWS * MAX_HOLES)
+#define ROWS (HOLE_ROWS * MAX_POINTS)
 
 vec4 sums[ROWS];
 
@@ -32,18 +32,18 @@ void takeParticles(uint begin) {
     for (uint i = begin; i < min(begin + 64u, cfg.n); ++i) {
         vec4 p = pos[i];
         if (p.w == 0.0) continue;
-        uint by = MAX_HOLES;
+        uint by = MAX_POINTS;
         float nearest = 1.0, none = 0.0;
         for (uint k = 0u; k < cfg.holes; ++k) {
             vec3 from = p.xyz - holeAt(k, 0.0);
             sums[HOLE_ROWS * k].xyz += p.w * holePull(k, from, none).xyz;
             float near = length(from) / st.hole[k].reach;
-            if (near < nearest) {
+            if (near < nearest && st.hole[k].horizon > 0.0) {
                 nearest = near;
                 by = k;
             }
         }
-        if (by == MAX_HOLES) continue;
+        if (by == MAX_POINTS) continue;
         uint o = HOLE_ROWS * by;
         vec4 v = vel[i];
         vec3 from = p.xyz - holeAt(by, 0.0), fast = v.xyz - vec3(st.hole[by].vx, st.hole[by].vy, st.hole[by].vz);
@@ -65,7 +65,14 @@ void takeParticles(uint begin) {
     }
 }
 
-// One hole goes into another once each lies within the other's reach.
+// Whether a hole takes in another one, or a planet that comes within its reach.
+bool takes(uint k, uint other) {
+    if (holeMass(other) == 0.0 || st.hole[k].horizon == 0.0) return false;
+    bool planet = st.hole[other].horizon == 0.0;
+    return (planet || holeMass(k) >= holeMass(other)) &&
+           distance(holeAt(k, 0.0), holeAt(other, 0.0)) < (planet ? st.hole[k].reach : holeTouch(k, other));
+}
+
 void unite(uint k, uint other) {
     float m = holeMass(k), more = holeMass(other), both = m + more;
     vec3 from = holeAt(other, 0.0) - holeAt(k, 0.0);
@@ -89,7 +96,7 @@ void unite(uint k, uint other) {
 void takeUp() {
     float quick = 0.0;
     uint gone = 0u;
-    vec3 others[MAX_HOLES];
+    vec3 others[MAX_POINTS];
     for (uint k = 0u; k < cfg.holes; ++k) {
         others[k] = vec3(0.0);
         for (uint other = 0u; other < cfg.holes; ++other) {
@@ -123,10 +130,9 @@ void takeUp() {
     }
     for (uint k = 0u; k < cfg.holes; ++k)
         for (uint other = 0u; other < cfg.holes; ++other)
-            if (other != k && holeMass(other) > 0.0 && holeMass(k) >= holeMass(other) &&
-                distance(holeAt(k, 0.0), holeAt(other, 0.0)) < min(st.hole[k].reach, st.hole[other].reach)) unite(k, other);
+            if (other != k && takes(k, other)) unite(k, other);
     st.living -= min(gone, st.living);
-    if (quick > 0.0) st.dtCandidate = min(st.dtCandidate, floatBitsToUint(HOLE_PACE / sqrt(quick)));
+    if (quick > 0.0) st.dtCandidate = min(st.dtCandidate, floatBitsToUint(HOLE_PAIR / sqrt(quick)));
 }
 
 void main() {

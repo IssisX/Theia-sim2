@@ -11,8 +11,8 @@ internal class Gestures(private val output: Output, private val slop: Float = 0f
     interface Output {
         fun down(x: Float, y: Float)
         fun move(x: Float, y: Float)
-        /** Speed at which the finger left, in pixels per second. */
-        fun up(vx: Float, vy: Float)
+        /** Speed at which the finger left, in pixels per second, and whether all of it was a tap. */
+        fun up(vx: Float, vy: Float, tapped: Boolean)
         fun pinch(scale: Float, dx: Float, dy: Float)
     }
 
@@ -38,7 +38,7 @@ internal class Gestures(private val output: Output, private val slop: Float = 0f
 
     /** The set of fingers changed; [xs] and [ys] hold those still down. */
     fun fingersChanged(xs: FloatArray, ys: FloatArray) {
-        if (phase == Phase.SINGLE) output.up(0f, 0f)
+        if (phase == Phase.SINGLE) output.up(0f, 0f, false)
         if (xs.size >= 2) {
             phase = Phase.MULTI
             measure(xs, ys)
@@ -67,14 +67,14 @@ internal class Gestures(private val output: Output, private val slop: Float = 0f
     fun lastUp(vx: Float, vy: Float, atMillis: Long = Long.MAX_VALUE) {
         val tapped = phase == Phase.SINGLE && still && atMillis - downAt <= TAP_MILLIS
         // A tap must not set the view spinning.
-        if (phase == Phase.SINGLE) output.up(if (tapped) 0f else vx, if (tapped) 0f else vy)
+        if (phase == Phase.SINGLE) output.up(if (tapped) 0f else vx, if (tapped) 0f else vy, tapped)
         phase = Phase.NONE
         if (tapped) onTap()
     }
 
     /** The system took the touch away. */
     fun canceled() {
-        if (phase == Phase.SINGLE) output.up(0f, 0f)
+        if (phase == Phase.SINGLE) output.up(0f, 0f, false)
         phase = Phase.NONE
     }
 

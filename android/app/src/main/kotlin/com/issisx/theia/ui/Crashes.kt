@@ -33,13 +33,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Kind
 import com.issisx.theia.model.Leaves
-import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.Preset
-import com.issisx.theia.model.SCENES
+import com.issisx.theia.model.kind
 import com.issisx.theia.model.lastOf
 import com.issisx.theia.model.moonZone
-import com.issisx.theia.model.ready
+import com.issisx.theia.model.presets
 import com.issisx.theia.model.usual
 import kotlin.math.PI
 import kotlin.math.cbrt
@@ -47,35 +47,42 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * The ready-made crashes, named after what comes out, or the scenes with stars and black holes, and the user's own. A tap goes
- * there, and a tap on another one back. Each kind is found as it was left.
+ * The ready-made crashes of a kind, named after what comes out, and the user's own. A tap goes there, and a tap on another
+ * one back. Each kind is found as it was left.
  */
 @Composable
 internal fun Crashes(screen: Screen) {
     val params = screen.state.params
     val usual = screen.state.usual
-    fun take(it: ImpactParams) {
+    val kind = screen.state.kind
+    fun take(it: ImpactParams, to: Kind = kind) {
         if (screen.state.aiming) screen.actions.setAiming(false)
-        screen.actions.setParams(it)
+        screen.actions.setUp(it, sandbox = to == Kind.SANDBOX)
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Segments(2, Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
-            Segment("Planets", !params.scene, { if (params.scene) take(screen.state.lastOf(scene = false)) })
-            Segment("Stars, black holes", params.scene, { if (!params.scene) take(screen.state.lastOf(scene = true)) })
+        Segments(3, Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
+            for (it in Kind.entries) Segment(it.title, it == kind, { if (it != kind) take(screen.state.lastOf(it), it) })
         }
         val pick: @Composable (Preset, Modifier) -> Unit = { preset, modifier ->
             val next = preset.like(usual)
             Pick(preset.name, preset.outcome(next.realRock), preset.fits(params), modifier, { take(next) }) { LeftPicture(preset.leaves) }
         }
-        val (small, large) = (if (params.scene) SCENES else PRESETS).partition { it.params.small }
-        val picked = params.ready
-        Title(if (params.scene) "Pick what happens" else "Pick what comes out")
+        val (small, large) = kind.presets.partition { it.params.small }
+        val picked = kind.presets.find { it.fits(params) }
+        Title(
+            when (kind) {
+                Kind.PLANETS -> "Pick what comes out"
+                Kind.STARS -> "Pick what happens"
+                Kind.SANDBOX -> "Pick a start"
+            },
+        )
         ChoiceGrid(large + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
             if (preset != null) {
                 pick(preset, modifier)
             } else {
-                val own = screen.state.run { if (params.scene) ownScene else own }
-                Pick("My own", ownText(own), own != null && picked == null, modifier, { own?.let { take(it.calculatedLike(usual)) } }) {
+                val own = screen.state.own[kind]
+                val none = if (kind == Kind.SANDBOX) "Move or add a body" else "Move a slider"
+                Pick("My own", own?.let(::ownText) ?: none, own != null && picked == null, modifier, { own?.let { take(it.calculatedLike(usual)) } }) {
                     if (params.scene) ScenePicture((own ?: params).bodies) else HitPicture(own ?: params)
                 }
             }
@@ -95,14 +102,20 @@ internal fun Crashes(screen: Screen) {
 }
 
 /** Says where the crash lies, not what will come of it. */
-internal fun ownText(own: ImpactParams?): String = when {
-    own == null -> "Move a slider"
+internal fun ownText(own: ImpactParams): String = when {
     own.scene -> ownSceneText(own.bodies)
     own.custom != null -> "Aimed by hand"
     own.small -> "Two small, cold worlds"
     moonZone(own)?.holds(own.angleDeg, own.velocity) == true -> "In the Moon range"
     else -> "Outside the Moon range"
 }
+
+internal val Kind.title: String
+    get() = when (this) {
+        Kind.PLANETS -> "Planets"
+        Kind.STARS -> "Stars, black holes"
+        Kind.SANDBOX -> "Sandbox"
+    }
 
 @Composable
 internal fun Title(text: String, modifier: Modifier = Modifier) =
@@ -132,9 +145,10 @@ internal fun Choice(name: String, outcome: String, picked: Boolean, modifier: Mo
 private fun Field(height: Dp, words: String, picked: Boolean, modifier: Modifier, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val high = height.forWords
     Row(
         modifier
-            .height(height)
+            .height(high)
             .clip(Corner)
             .background(if (picked) Ink.picked else Ink.field(pressed))
             .semantics(mergeDescendants = true) {
@@ -145,7 +159,7 @@ private fun Field(height: Dp, words: String, picked: Boolean, modifier: Modifier
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(3.dp, height).background(if (picked) Ink.amber else Color.Transparent))
+        Box(Modifier.size(3.dp, high).background(if (picked) Ink.amber else Color.Transparent))
         content()
     }
 }

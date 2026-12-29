@@ -21,11 +21,13 @@ import com.issisx.theia.engine.NativeEngine.Command
 import com.issisx.theia.engine.NativeEngine.RunFile
 import com.issisx.theia.model.AimPlane
 import com.issisx.theia.model.AimTool
+import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.Covered
 import com.issisx.theia.model.Experiment
 import com.issisx.theia.model.Filing
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Kind
 import com.issisx.theia.model.LabCell
 import com.issisx.theia.model.LabCrash
 import com.issisx.theia.model.NightLab
@@ -35,7 +37,9 @@ import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.Telemetry
 import com.issisx.theia.model.ViewMode
+import com.issisx.theia.model.Way
 import com.issisx.theia.model.holdsBack
+import com.issisx.theia.model.kind
 import com.issisx.theia.model.labWorld
 import com.issisx.theia.model.withCrash
 import java.io.File
@@ -54,7 +58,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -133,7 +139,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         viewModelScope.launch {
             val saved = store.settings.first()
             ui.update {
-                it.copy(own = saved.own, ownScene = saved.ownScene, ownRock = saved.ownRock).withCrash(saved.lastParams).copy(
+                it.copy(own = saved.own, sandbox = saved.sandbox, ownRock = saved.ownRock).withCrash(saved.lastParams).copy(
                     viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
                     shockInside = saved.shockInside, debrisRain = saved.debrisRain, vaporCloud = saved.vaporCloud, magmaOcean = saved.magmaOcean,
@@ -165,6 +171,10 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             labRuns.crashes.collect { list -> ui.update { it.copy(lab = it.lab.copy(crashes = list)) } }
         }
         viewModelScope.launch { album.state.collect { state -> ui.update { it.copy(album = state) } } }
+        viewModelScope.launch {
+            ready.await()
+            ui.map { it.kind == Kind.SANDBOX }.distinctUntilChanged().collect { send(Command.SANDBOX, if (it) 1.0 else 0.0) }
+        }
     }
 
     /**
@@ -241,7 +251,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     internal val touch = object : Gestures.Output {
         override fun down(x: Float, y: Float) = touching { NativeEngine.touchDown(engine, x, y) }
         override fun move(x: Float, y: Float) = touching { NativeEngine.touchMove(engine, x, y) }
-        override fun up(vx: Float, vy: Float) = touching { NativeEngine.touchUp(engine, vx, vy) }
+        override fun up(vx: Float, vy: Float, tapped: Boolean) = touching { NativeEngine.touchUp(engine, vx, vy, tapped) }
         override fun pinch(scale: Float, dx: Float, dy: Float) = touching { NativeEngine.pinch(engine, scale, dx, dy) }
     }
 
@@ -276,7 +286,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             haptics.rest()
             sound.rest()
             val params = lab?.own ?: ui.value.params
-            save { it.copy(lastParams = params, own = ui.value.own, ownScene = ui.value.ownScene, ownRock = ui.value.ownRock) }
+            save { it.setUpAs(ui.value, params) }
         }
     }
 
@@ -413,6 +423,9 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                 telemetry = s.telemetry,
                 currentExperimentId = if (aimed) null else it.currentExperimentId,
                 preview = s.preview,
+                parts = s.parts,
+                chosen = s.chosen,
+                taps = s.taps,
                 bodies = s.bodies,
                 trackedId = s.trackedId,
                 bookmarks = s.bookmarks,
@@ -515,10 +528,24 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         action()
     }
 
-    override fun setParams(params: ImpactParams) = change {
+    override fun setParams(params: ImpactParams) = setUp(params, ui.value.sandbox)
+
+    override fun setUp(params: ImpactParams, sandbox: Boolean) = change {
         particlesBefore = null
-        ui.update { it.withCrash(params) }
+        ui.update { it.copy(sandbox = sandbox).withCrash(params) }
         push(params)
+    }
+
+    override fun choose(body: Int) = tap { send(Command.CHOOSE, body.toDouble()) }
+    override fun addBody(type: BodyType) = tap { edit(Command.ADD_BODY, type.ordinal.toDouble()) }
+    override fun removeBody() = tap { edit(Command.REMOVE_BODY) }
+    override fun setBodyMass(mass: Float) = edit(Command.BODY_MASS, mass.toDouble())
+    override fun setBodyWay(way: Way) = tap { edit(Command.BODY_WAY, way.ordinal.toDouble()) }
+
+    /** The engine changes the scene by itself, as with a finger on the picture, and what has come of it is read back. */
+    private fun edit(command: Command, value: Double = 0.0) = change {
+        particlesBefore = null
+        send(command, value)
     }
 
     private fun set(params: ImpactParams) {
@@ -532,7 +559,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             if (ui.value.aiming) setAiming(false)
             expect(true)
             send(Command.START)
-            save { it.copy(lastParams = ui.value.params, own = ui.value.own, ownScene = ui.value.ownScene, ownRock = ui.value.ownRock) }
+            save { it.setUpAs(ui.value) }
         }
     }
 
@@ -760,7 +787,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             expect(false)
             send(Command.RESET)
             // The count it really ran with: "automatic" may mean another number by now.
-            setParams(run.params.copy(particles = run.particles))
+            setUp(run.params.copy(particles = run.particles), sandbox = false)
             return@tap
         }
         open(runs.file(id), id)
@@ -773,6 +800,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (result == RunFile.OK) {
             unconfirmed = null  // the settings are those of the opened run now
             particlesBefore = null
+            if (!byItself) ui.update { it.copy(sandbox = false) }  // its own kind of page tells best what it is
             read()
             moveOn()
             if (id == KEPT) {
@@ -1092,3 +1120,7 @@ internal fun fileProblem(what: Filing, result: RunFile): String? = when (result)
 
 /** Bit n stands for the overlay with ordinal n. */
 internal fun maskOf(overlays: Set<Overlay>): Double = overlays.sumOf { 1 shl it.ordinal }.toDouble()
+
+/** What the next start of the app finds set up. */
+private fun AppSettings.setUpAs(state: SimUiState, params: ImpactParams = state.params) =
+    copy(lastParams = params, own = state.own, sandbox = state.sandbox, ownRock = state.ownRock)

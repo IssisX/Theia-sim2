@@ -6,7 +6,7 @@ using namespace theia;
 
 namespace {
 
-struct Panels { float width, height, left, top, right, bottom, cornerX, cornerY; };
+struct Panels { float width, height, left, top, right, bottom, cornerX, cornerY, namesX = 0, namesY = 0; };
 
 // The screens of a Galaxy Z Fold 6, some with panels folded away, and windows with hardly any room.
 constexpr Panels kLayouts[] = {
@@ -15,12 +15,16 @@ constexpr Panels kLayouts[] = {
     {968, 2376, 0, 194, 152, 690, 546, 480},  {968, 2376, 0, 194, 0, 1600, 0, 0},
     {2160, 1856, 0, 182, 0, 131, 546, 440},   {900, 900, 400, 300, 400, 400, 600, 450},
     {900, 500, 500, 300, 500, 300, 700, 400},
+    // With the names of the pages: the cover, the large screen, and his cover, where everything is larger.
+    {968, 2376, 0, 0, 0, 1350, 520, 190, 794, 480}, {1856, 2160, 719, 0, 0, 0, 1274, 155, 1671, 745},
+    {968, 2376, 0, 0, 0, 1683, 598, 155, 781, 744},
 };
 
 Camera cameraFor(const Panels& p, double radius) {
     Camera c;
     c.setViewport(p.width, p.height);
     c.setInsets(p.left, p.top, p.right, p.bottom, p.cornerX, p.cornerY);
+    if (p.namesY > 0) c.setNames(p.namesX, p.namesY);
     c.jumpTo({{0.4, -0.2, 0}, c.framingDistance(radius, 1.0), -1.1, 0.45});
     for (int i = 0; i < 200; ++i) c.update(0.05);
     return c;
@@ -46,6 +50,7 @@ TEST("camera/the framed sphere stays clear of every panel") {
             if (!room) continue;
             CHECK(x > p.left - 1 && x < p.width - p.right + 1 && y > p.top - 1 && y < p.height - p.bottom + 1);
             CHECK(x > p.cornerX - 1 || y > p.cornerY - 1);
+            if (p.namesY > 0) CHECK(x < p.namesX + 1 || y > p.namesY - 1);
         }
     }
     // Without a corner panel nothing is given away: the circle touches the nearer edges.

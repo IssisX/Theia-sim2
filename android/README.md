@@ -62,14 +62,16 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Stars:** balls of hot gas that carry their own weight, from a tenth of a Sun to 60 Suns, on the same solver as the
   planets. Inside they are built as Eddington's models of stars are. What pushes back is the pressure of the gas and of the
   light caught in it: next to nothing in the Sun, but much of it in heavy stars and where streams of gas crash into each
-  other. Such a scene counts in masses and radii of the Sun, where a planet weighs less than one particle, so none can be in
-  it. Nothing burns in there: stars do not age or explode, and none collapses into a black hole, however much gas comes
-  together. Gas cools only by spreading out, because within hours stars lose next to nothing by shining.
+  other. Such a scene counts in masses and radii of the Sun, where a planet weighs less than one particle: beside stars it is
+  one heavy point that goes its way until a star or a hole has it, drawn as a point of light with a ring around it. Nothing
+  burns in there: stars do not age or explode, and none collapses into a black hole, however much gas comes together. Gas
+  cools only by spreading out, because within hours stars lose next to nothing by shining.
 - **Black holes:** one heavy point each, up to 20 million Suns, that pulls on everything and is pulled itself. Close to it
   Newton's law is wrong: orbits turn about it, and there is no way back from too near. A small formula puts that right within
   a hundredth for matter that falls in from far away (Wegg 2012, arXiv:1202.5336, his potential C). Three horizons out, where
   nothing circles any more, or where a turn would take less than a minute or two, matter is swallowed: the hole takes over its
-  mass and momentum, and the sums of energy and spin still add up. Near planets a hole weighs ten Suns at most. The one that
+  mass and momentum, and the sums of energy and spin still add up. Two holes are one as soon as they are three horizons of
+  both apart; the waves in space that real ones send out are not calculated. Near planets a hole weighs ten Suns at most. The one that
   tears up Earth is as heavy as Jupiter and 18 feet across, so a ring marks its place, and it swallows what comes within
   1,250 miles.
 - **Stars and holes, calculated or painted:** calculated are where the gas goes, how dense and hot it is, and the way of
@@ -168,6 +170,12 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   mark shows where nothing of the star holds together (half the distance at which tides begin to tear it: Guillochon &
   Ramirez-Ruiz 2013, arXiv:1206.2350). In the picture a ring around the hole shows where the tearing starts. Runs of scenes
   are recorded, played back, branched, saved and compared like all others. The night lab knows planets only.
+- **Sandbox:** the third name there. Any mix of up to eight planets, stars and black holes, four of them holes: start from one
+  of eight ready-made scenes, from two giant holes that merge between three stars to six worlds that fall together, or from
+  your own. "Planet", "Star" and "Black hole" put another body in. A tap on a body, in the picture or in the list, opens how
+  heavy it is and what it does about the one it goes by: falls in, circles, flies past, let go. It keeps doing that, however
+  you drag it or change what it goes by, and whatever circles it comes along. Its arrow throws it. Dashed lines show the ways
+  until the first two meet, at which speed that is, and the ring in which a hole tears. Bodies cannot be put into each other.
 - **Synestia:** one of the ready-made crashes, two halves that hit fast and nearly head-on while both turn as fast as they
   can. They part, meet again, and what is left is no planet any more but a spinning, glowing doughnut of rock vapor (Lock &
   Stewart 2017, doi:10.1002/2016JE005239). It takes real rock: with the simple one the vapor falls back within two hours. So
@@ -244,8 +252,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 167 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their gas, light and sky, engine | pass |
-| 137 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 191 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their gas, light and sky, engine | pass |
+| 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |

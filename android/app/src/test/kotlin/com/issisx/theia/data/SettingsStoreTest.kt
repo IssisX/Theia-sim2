@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Kind
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.PlacedBody
@@ -42,8 +43,12 @@ class SettingsStoreTest {
             seed = -9, particles = 20_000, custom = CustomLaunch(1f, 2f, 3f, 4f, 5f, 6f),
             earthSpin = 7.5f, theiaSpin = -3f, shockEngine = true, realRock = true, small = true,
         ),
-        own = ImpactParams(angleDeg = 5f, velocity = 1.82f, massRatio = 0.17f, coreFraction = 0.7f, particles = 150_000, theiaSpin = 9f),
-        ownScene = ImpactParams(seed = 12, bodies = listOf(PlacedBody(BodyType.HOLE, 4_300_000f), PlacedBody(BodyType.STAR, 0.7f, 200.5f, 1e-7f, -3f, -20f, 1f / 3, 0f))),
+        own = mapOf(
+            Kind.PLANETS to ImpactParams(angleDeg = 5f, velocity = 1.82f, massRatio = 0.17f, coreFraction = 0.7f, particles = 150_000, theiaSpin = 9f),
+            Kind.STARS to ImpactParams(seed = 12, bodies = listOf(PlacedBody(BodyType.HOLE, 4_300_000f), PlacedBody(BodyType.STAR, 0.7f, 200.5f, 1e-7f, -3f, -20f, 1f / 3, 0f))),
+            Kind.SANDBOX to ImpactParams(seed = 13, bodies = List(8) { PlacedBody(BodyType.PLANET, 0.1f * it, x = 9f * it) }),
+        ),
+        sandbox = true,
     )
 
     @Test fun `nothing stored gives the defaults`() {
@@ -66,9 +71,9 @@ class SettingsStoreTest {
 
     @Test fun `a scene that cannot be read is none`() {
         val stored = mutablePreferencesOf().apply { write(changed.copy(lastParams = SCENES[0].params), "phone") }
-        for (key in listOf("bodies", "scene_bodies")) stored[stringPreferencesKey(key)] = "COMET 1 2 3"
+        for (key in listOf("bodies", "scene_bodies", "sandbox_bodies")) stored[stringPreferencesKey(key)] = "COMET 1 2 3"
         assertEquals(ImpactParams(), stored.toSettings("phone").lastParams)
-        assertNull(stored.toSettings("phone").ownScene)
+        assertEquals("the planets are still there", setOf(Kind.PLANETS), stored.toSettings("phone").own.keys)
     }
 
     @Test fun `going back to a normal launch clears the slingshot`() {
