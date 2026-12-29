@@ -358,7 +358,7 @@ TEST("space/a star looks the same whether or not there is another one behind it"
         e.post([](Engine& g) { g.snap(CameraSnap::Top); });
         v.frames(120);
         const CameraPose pose = e.camera().pose();
-        std::array<float, 3> front{}, behind{};  // their middles, and how far from there it is looked at: well inside their rims
+        std::array<float, 3> front{}, behind{};  // their middles, and how far from there it is looked at: up to their rims
         const auto seen = [&](float aside) {
             ImpactParams p = e.staging().params;
             p.bodies = pair(aside);
@@ -372,7 +372,7 @@ TEST("space/a star looks the same whether or not there is another one behind it"
                 float depth = 0;
                 std::array<float, 3>& o = near ? front : behind;
                 m.project(toFloat(where(near)), o[0], o[1], depth);
-                o[2] = 0.6f / m.pixelSize(depth);
+                o[2] = 0.8f / m.pixelSize(depth);
             }
             return e.readPixels();
         };
@@ -394,6 +394,78 @@ TEST("space/a star looks the same whether or not there is another one behind it"
         CHECK(there < 1.5 * beside);
         CHECK(e.device().validationErrors() == 0);
     }
+}
+
+TEST("space/cut open, a star has an even edge and hides no more of the one behind it than its own half") {
+    // Two blue giants, seen from a little above. Only the glow around them is red, and the sky is dark. They fly apart to the
+    // sides: the ways ahead of them must not lie where it is looked at.
+    View v(8192, {{BodyType::Star, 10.0f, 0.3f, {4.4f, 0, 0}, {0, 400, 0}}, {BodyType::Star, 10.0f, 0.3f, {-4.4f, 0, 0}, {0, -400, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.setCutOpen(true); g.snap(CameraSnap::Manual); });
+    v.frames(120);
+    const auto starAt = [](const std::vector<uint8_t>& px, float x, float y) {
+        const uint8_t* c = &px[4 * (size_t(y) * kWide + size_t(x))];
+        return c[2] > 0.8f * c[0] && c[2] > 100;
+    };
+    float x, y, depth;
+    const_cast<Camera&>(e.camera()).jumpTo({{}, 26.0, 0, 0.7});
+    v.frames(20);
+    std::vector<uint8_t> px = e.readPixels();
+    int edge = 0, dents = 0;
+    for (const BodyState& b : e.staging().bodies)
+        for (int k = 0; k < 360; ++k) {
+            const double turn = k * kPi / 180, out = 0.78 * b.radius;  // with so few particles its gas ends at 0.82
+            e.camera().matrices().project({float(b.pos.x + out * std::cos(turn)), float(b.pos.y + out * std::sin(turn)), 0}, x, y, depth);
+            ++edge;
+            dents += !starAt(px, x, y);
+        }
+    // Lower down, the edge of the first lies over the second: from the middle of one to that of the other there is star.
+    const_cast<Camera&>(e.camera()).jumpTo({{}, 26.0, 0, 0.3});
+    v.frames(20);
+    px = e.readPixels();
+    float front, behind;
+    e.camera().matrices().project(toFloat(e.staging().bodies[0].pos), x, front, depth);
+    e.camera().matrices().project(toFloat(e.staging().bodies[1].pos), x, behind, depth);
+    int dots = 0, holes = 0;
+    for (float down = behind + 5; down < front - 5; ++down)
+        for (float across = x - 40; across < x + 40; ++across) ++dots, holes += !starAt(px, across, down);
+    std::printf("    %d of %d places along the edges are missing, and %d of %d dots between the two\n", dents, edge, holes, dots);
+    CHECK(dents == 0);
+    CHECK(dots > 3000);
+    CHECK(holes == 0);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+TEST("space/the surface of a star is as fine with few particles as with many") {
+    double fine[2] = {};  // how much one dot differs from the next
+    for (const int many : {0, 1}) {
+        View v(many ? 32768 : 2048, {{BodyType::Star, 1.0f}}, 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        e.post([](Engine& g) { g.snap(CameraSnap::Top); });
+        v.frames(120);
+        const CameraPose pose = e.camera().pose();
+        e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+        v.frames(1);
+        const_cast<Camera&>(e.camera()).jumpTo({{}, 4.0, pose.yaw, pose.pitch});
+        v.frames(20);
+        const std::vector<uint8_t> px = e.readPixels();
+        const CameraMatrices m = e.camera().matrices();
+        float mx, my, depth;
+        m.project({}, mx, my, depth);
+        int dots = 0;
+        for (uint32_t y = 0; y < kHigh; ++y)
+            for (uint32_t x = 0; x < kWide; ++x) {
+                if (std::hypot(float(x) - mx, float(y) - my) * m.pixelSize(depth) > 0.5f) continue;
+                ++dots;
+                fine[many] += (std::abs(brightness(px, x + 1, y) - brightness(px, x, y)) + std::abs(brightness(px, x, y + 1) - brightness(px, x, y))) / 6.0;
+            }
+        fine[many] /= dots;
+        std::printf("    %d particles: one dot differs from the next by %.2f of 255\n", many ? 32768 : 2048, fine[many]);
+        CHECK(e.device().validationErrors() == 0);
+    }
+    CHECK(fine[0] > 0.92 * fine[1]);
 }
 
 TEST("space/played back, matter is there until a black hole has it, and no longer") {

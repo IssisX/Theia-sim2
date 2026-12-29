@@ -20,8 +20,6 @@ layout(set = 1, binding = 6) uniform sampler3D grainTex;   // see space_grain.co
 vec4 gasAt(vec4 g, vec3 home, vec3 size, Air star) {
     if (g.a < 0.002 || fr.mode.x != VIEW_THERMAL) return g;
     float calm = star.calm;
-    g *= 1.0 - calm * star.bare;
-    if (g.a < 0.002) return vec4(0.0);
     // Where there is enough of it gas looks as if it had a surface. That of a star ends in a sharp rim, and the few particles
     // farther out are no more than a haze.
     float thick = -log(max(1.0 - g.a, 5e-4)), solid = max(smoothstep(0.8, 1.9, thick), calm * star.disc * smoothstep(0.02, 0.15, g.a));
@@ -29,8 +27,6 @@ vec4 gasAt(vec4 g, vec3 home, vec3 size, Air star) {
     vec3 color = g.rgb / g.a;
     float hot = smoothstep(0.35, 0.95, color.b / max(color.r, 1e-3));
     color *= mix(vec3(1.0), vec3(0.8, 0.45, 0.25), calm * (1.0 - solid));
-    vec3 rim = vec3(0.50, 0.30, 0.16);
-    color *= mix(vec3(1.0), rim + (1.0 - rim) * sqrt(star.facing), calm * star.disc);
     // At the edge of stirred gas one looks into less of it, and so into cooler gas that lies higher: flames.
     vec3 flames = mix(vec3(0.85, 0.20, 0.15), vec3(1.0, 0.46, 0.17), smoothstep(0.02, 0.45, thick));
     color *= mix(mix(flames, vec3(1.0), smoothstep(0.1, 2.6, thick)), vec3(1.0), calm);
@@ -57,10 +53,6 @@ vec3 lightAt(vec2 uv, bool sky) {
     vec4 g = textureLod(gasTex, uv, 0.0);
     float z = g.a > 1e-3 ? textureLod(depthTex, uv, 0.0).r / g.a : 1e6;
     vec3 home = textureLod(homeTex, uv, 0.0).xyz / max(g.a, 1e-4);
-    vec3 right = dFdx(home), down = dFdy(home);
-    float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
-    vec3 size = vec3(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)), 0.0);
-    size.z = size.x / row;
     bool glows = fr.mode.x == VIEW_THERMAL;
     // From the eye to the nearest hole, on to the next one and out into the sky. `from`: where light that goes straight
     // `way` would have come by.
@@ -69,7 +61,7 @@ vec3 lightAt(vec2 uv, bool sky) {
     for (uint k = 0u; k <= MAX_HOLES; ++k) {
         float horizon = k < MAX_HOLES ? fr.hole[k].w : 0.0, next = horizon > 0.0 ? dot(fr.hole[k].xyz - eye, fr.camForward.xyz) : 1e9;
         // What is in front of that hole.
-        Air star = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, 0.0, vec3(0.0), vec3(0.0));
+        Air star = Air(0.0, 0.0, 0.0, vec3(0.0), 0.0, 0.0, vec3(0.0), vec3(0.0));
         vec3 around = vec3(0.0), over = vec3(0.0), sums = vec3(0.0);
         float most = 0.0, all_ = 0.0;
         for (uint j = 0u; glows && j < uint(fr.space.z); ++j) {
@@ -97,8 +89,16 @@ vec3 lightAt(vec2 uv, bool sky) {
             star.facing = sums.z / all_;
         }
         color += left * over;
+        // Where gas came from is known only as finely as there are particles. As long as that agrees with a star that is whole,
+        // it is where that says. How deep one looks into the star does not matter.
+        float aside = length(home - star.home * clamp(dot(home, star.home) / max(dot(star.home, star.home), 1e-6), 0.7, 1.1));
+        vec3 was = mix(home, star.home, smoothstep(0.0, 0.3, star.calm) * (1.0 - smoothstep(0.10, 0.28, aside)));
+        vec3 right = dFdx(was), down = dFdy(was);
+        float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
+        vec3 size = vec3(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)), 0.0);
+        size.z = size.x / row;
         if (z > passed && z <= next) {
-            vec4 gas = gasAt(g, home, size, star);
+            vec4 gas = gasAt(g, was, size, star);
             color += left * gas.rgb;
             left *= 1.0 - gas.a;
         }
