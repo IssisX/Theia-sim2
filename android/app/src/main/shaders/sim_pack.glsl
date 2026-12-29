@@ -18,6 +18,9 @@ uint packSize(vec4 size) {
     return q.x | q.y << 8 | q.z << 16 | q.w << 24;
 }
 
+// How far off a packed place may be.
+float packRounding(vec4 size) { return 0.6 * length(size.xyz) / PACK_STEPS; }
+
 // Where four particles are as seen from `from`, which is given from the leaf's lowest corner.
 void packedOffsets(uvec4 row, vec3 from, vec3 size, out vec4 dx, out vec4 dy, out vec4 dz) {
     vec3 grain = size / PACK_STEPS;

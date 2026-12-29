@@ -55,8 +55,9 @@ struct ParticleState {
 
 class GpuSim {
 public:
-    // Search is the density of particles that have no lists yet, which costs many times as much.
-    enum class Pass : uint8_t { Sort, Drift, Tree, Search, Density, Hydro, Reach, Groups, Leaves, Lists, Gravity, Kick, Clock, Finish, Count };
+    // Search is the density of particles that have no lists yet, which costs many times as much. Fit goes over the queue of
+    // those whose list ran over.
+    enum class Pass : uint8_t { Sort, Drift, Tree, Search, Density, Hydro, Reach, Groups, Leaves, Lists, Fit, Gravity, Kick, Clock, Finish, Count };
     static constexpr int kPassCount = int(Pass::Count);
     static constexpr uint32_t kCycle = 4;  // steps per gravity evaluation
     static const char* passName(Pass p);
@@ -146,10 +147,10 @@ public:
     View view() const;
     // Solver state in its own order, for tests.
     struct Arrays {
-        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *surf, *meta, *listHead, *group, *leafLists, *stress;
+        const vk::Buffer *pos, *vel, *acc, *grav, *pred, *thermo, *aux, *surf, *meta, *list, *listHead, *group, *leafLists, *stress;
     };
     Arrays arrays() const {
-        return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &surf_, &meta_, &listHead_, &group_, &leafLists_, &stress_};
+        return {&pos_, &vel_, &acc_, &grav_, &pred_, &thermo_, &aux_, &surf_, &meta_, &list_, &listHead_, &group_, &leafLists_, &stress_};
     }
 
 private:

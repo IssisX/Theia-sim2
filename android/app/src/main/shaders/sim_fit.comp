@@ -1,69 +1,75 @@
 #version 460
-// Finds a reach that suits the list for each particle whose list ran over. Where matter is thin, particles reach
-// far, and the few that reach into a planet from there had up to 35,000 neighbors where 90 are usual, nearly all
-// at the kernel's rim where it is next to zero. Particles go in lockstep, so everyone waited for those few. Now
-// a particle reaches as far as its list lasts. The density pass holds its smoothing length to that, and the
-// particle leaves the queue. Only one that too many others reach out to goes on as it was.
+// Finds a reach that suits the list for each particle whose list ran over, or whose leaf does not know which leaves are
+// near by. sim_lists.comp then goes by that reach.
+// Lists reach further than kernels do, for what comes closer before they are built again. With more neighbors than usual, a
+// list goes without most of that. Where that does not do, the particle itself reaches less far: where matter is thin, particles
+// reach far, and the few that reach into a planet or a star from there had up to 35,000 neighbors where 90 are usual, nearly all
+// at the kernel's rim where it is next to zero. The density pass holds the smoothing length to what the list is good for. Only
+// one that too many others reach out to goes on without a list.
 #define POS_ACCESS readonly
 #define PRED_ACCESS readonly
+#define SCRATCH_ACCESS readonly
+#define SCRATCH_BITS
 #define LIST_ACCESS
 #include "sim_common.glsl"
+#include "sim_near.glsl"
 layout(local_size_x = 64) in;
 
-const uint ROOM = 4u * LIST_ROWS, RINGS = 32u;
-const float SPARE = 1.05;  // the list's reach over the longest kernel it serves, for what moves within a cycle
+// How far one has to reach for a neighbor, as the number of a ring. The outer rings hold who is only there because lists reach
+// further than kernels. The inner ones lead from the whole kernel of the particle down to half of it.
+const int RINGS = 32, INNER = 16;
+int rings = RINGS;  // that still belong to its reach
+uint inRing[RINGS], within = 0u;  // how many are in these rings
+uint sure = 0u, comers = 0u;      // nearer than all rings or reaching out to i, and the latter alone
+float h;
+
+bool enough() { return sure > ROOM; }
+
+// The reach that so many rings make.
+void reachOut() {
+    grow = 2.0 * mix(SPARE, cfg.listReach, max(float(rings - INNER), 0.0) / float(RINGS - INNER));
+    ri = grow * h * min(0.5 + 0.5 * float(rings) / float(INNER), 1.0);
+}
+
+void visit(uint leaf) {
+    uint k = PACK_ROWS * leaf;
+    uvec4 head = scratch[k];
+    vec3 from = xi - uintBitsToFloat(head.xyz);
+    vec4 size = packedSize(head.w);
+    float rounding = packRounding(size), there = float(int(st.living - leaf * TREE_ARITY));
+    for (uint part = 0u; part < 2u; ++part) {
+        uvec4 row = scratch[k + 1u + part];
+        vec4 dx, dy, dz;
+        packedOffsets(row, from, size.xyz, dx, dy, dz);
+        vec4 lacks = vec4(row >> 27) / 32.0;
+        // How far it is, in kernels of i and of the other. A little less, so that sim_lists.comp finds no more than are counted here.
+        vec4 r = 0.49999 * max(sqrt(dx * dx + dy * dy + dz * dz) - rounding, 0.0);
+        vec4 own = r / h, other = r / (size.w * (1.0 - lacks * lacks)), least = min(own, other);
+        vec4 inner = float(INNER) * (2.0 * own / SPARE - 1.0);
+        vec4 outer = float(INNER) + float(RINGS - INNER) * (least - SPARE) / (cfg.listReach - SPARE);
+        bvec4 comes = lessThan(other, vec4(SPARE)), nobody = greaterThanEqual(vec4(0.0, 1.0, 2.0, 3.0) + 4.0 * float(part), vec4(there));
+        vec4 ring = mix(mix(inner, outer, greaterThanEqual(least, vec4(SPARE))), vec4(-1.0), comes);
+        ivec4 at = ivec4(floor(mix(clamp(ring, -1.0, float(RINGS)), vec4(RINGS), nobody)));
+        comers += uint(bitCount(bitsOf(comes) & ~bitsOf(nobody)));
+        for (int e = 0; e < 4; ++e) {
+            sure += uint(at[e] < 0);
+            uint one = uint(at[e] >= 0 && at[e] < rings);
+            within += one;
+            inRing[clamp(at[e], 0, RINGS - 1)] += one;
+        }
+    }
+    if (sure + within <= ROOM || rings == 0) return;
+    while (sure + within > ROOM && rings > 0) within -= inRing[--rings];
+    reachOut();
+}
 
 void main() {
-    uint k = gl_GlobalInvocationID.x;
-    if (k >= min(listHead[walkerCount()].x, cfg.walkerRoom)) return;
-    uint i = listHead[walkerSlot(k)].x;
-    vec3 xi = pos[i].xyz;
-    float grow = 2.0 * cfg.listReach, ring = grow * pred[i].w / float(RINGS);
-    uint inRing[RINGS], within = 0u, comers = 0u, found = 0u;
-    for (uint r = 0u; r < RINGS; ++r) inRing[r] = 0u;
-    uint rings = RINGS;  // that still belong to its reach
-
-    for (int turn = 0; turn < 2; ++turn) {  // first find the reach, then make the list
-        int lvl = int(cfg.levels) - 1;
-        uint idx = 0u;
-        while (true) {
-            vec4 lo = boxMin(cfg.level[lvl].x + idx);
-            vec3 d = max(max(lo.xyz - xi, xi - boxMax(cfg.level[lvl].x + idx).xyz), vec3(0.0));
-            float reach = max(ring * float(rings), grow * lo.w);
-            if (dot(d, d) < reach * reach) {
-                if (lvl > 0) {
-                    --lvl;
-                    idx *= TREE_ARITY;
-                    continue;
-                }
-                for (uint j = idx * TREE_ARITY; j < min((idx + 1u) * TREE_ARITY, cfg.n); ++j) {
-                    float r = distance(pos[j].xyz, xi);
-                    bool comes = r < grow * pred[j].w;  // reaches out to i, however far i does
-                    uint at = uint(r / ring);
-                    if (turn == 1) {
-                        if (comes || at < rings) {
-                            list[listRow(i, found >> 2)][found & 3u] = j;
-                            ++found;
-                        }
-                    } else if (comes) {
-                        ++comers;
-                    } else if (at < rings) {
-                        ++inRing[at];
-                        ++within;
-                    }
-                }
-                while (comers + within > ROOM && rings > RINGS / 2u) within -= inRing[--rings];
-            }
-            if (!treeNext(lvl, idx)) break;
-        }
-        if (comers > ROOM) return;
-        listHead[i].y = floatBitsToUint(ring * float(rings) / (2.0 * SPARE));
-        if (comers + within > ROOM) return;  // half as far at most, the rest is for the next cycle
-    }
-    listHead[i].x = found;
-    listHead[walkerSlot(k)].x = cfg.n;  // nobody
-    while ((found & 3u) != 0u) {
-        list[listRow(i, found >> 2)][found & 3u] = cfg.n;
-        ++found;
-    }
+    if (gl_GlobalInvocationID.x >= pc.count || !waits(pc.first + gl_GlobalInvocationID.x, i)) return;
+    xi = pos[i].xyz;
+    h = pred[i].w;
+    for (int r = 0; r < RINGS; ++r) inRing[r] = 0u;
+    reachOut();
+    lookAround();
+    // Half as far at most, the rest is for the next cycle.
+    listHead[i] = uvec2(sure + within > ROOM ? 0u : floatBitsToUint(grow), floatBitsToUint(comers > ROOM ? cfg.listReach * h : 0.5 * ri / SPARE));
 }

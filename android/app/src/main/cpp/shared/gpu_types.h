@@ -34,10 +34,10 @@ using uint = std::uint32_t;
 #define MAX_LEVELS 8
 
 // Neighbor lists: rows of four particle indices, interleaved over the 64 particles of a workgroup.
-// Particles with more neighbors than that queue up. Most of them only reach too far, see sim_fit.comp. The rest
-// search the tree in every pass, in workgroups of their own, because a GPU moves 64 or 128 particles in step and
-// one that takes long holds up the others. The queue has room for one particle in WALKER_SHARE; who comes after
-// that searches in place.
+// Particles with more neighbors than that queue up, and sim_fit.comp finds a reach for them that the list has room for.
+// The few that still have too many are walkers: they search the tree in every pass, in workgroups of their own, because a
+// GPU moves 64 or 128 particles in step and one that takes long holds up the others. There is room for one walker in
+// WALKER_SHARE particles; who comes after that searches in place.
 #define LIST_ROWS 32u
 #define LIST_QUEUED 0xFFFFFFFFu
 #define WALKER_SHARE 16u
@@ -128,7 +128,7 @@ struct SimConfig {
     float listReach;      // neighbor lists cover this many times the kernel support
     float substeps;       // steps per gravity evaluation
     float groupOpen;      // scales a cell's squared opening radius for walks shared by a group
-    uint walkerRoom;      // length of the queue described at LIST_ROWS, whole workgroups
+    uint walkerRoom;      // for so many walkers, see LIST_ROWS, whole workgroups
     float speedStep;      // of velocities as neighbors read them, see sim_mates.glsl
     uint pushDrop;        // digits that their pressure goes without, see there
     uint holes;           // heavy points: black holes, and planets beside stars
