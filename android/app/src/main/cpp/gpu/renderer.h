@@ -80,6 +80,7 @@ public:
 
     uint32_t sceneWidth() const { return width_; }
     uint32_t sceneHeight() const { return height_; }
+    const vk::Image& soft() const { return scene_; }  // the picture of all that is blurry
 
 private:
     struct Slot;
@@ -87,12 +88,13 @@ private:
     void releaseTargets();
     void releaseParticles();
     void beginPass(VkCommandBuffer cmd, std::span<const VkImageView> colors, uint32_t w, uint32_t h, bool clear,
-                   VkImageView depth = VK_NULL_HANDLE);
+                   VkImageView depth = VK_NULL_HANDLE, bool keepDepth = true);
     void drawShadows(VkCommandBuffer cmd, const Slot& s);
     void drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool particles);
     void drawSkin(VkCommandBuffer cmd, const Slot& s, int layer);
     void drawFront(VkCommandBuffer cmd, const Slot& s, bool particles);
     void drawVapor(VkCommandBuffer cmd, const Slot& s, bool particles);
+    void drawGas(VkCommandBuffer cmd, const Slot& s);
 
     vk::Device& device_;
     const RadixSortPipelines& sortPipelines_;
@@ -101,7 +103,7 @@ private:
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, depthLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_;
     VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_;
-    VkPipeline publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_;
+    VkPipeline publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_;
     VkSampler sampler_, nearest_, boxSampler_;
     VkFormat ballFormat_;
     vk::Image atlas_, shadowMap_;
@@ -134,7 +136,9 @@ private:
     vk::Image scene_, depth_, normal_, bloom_[kBloomLevels];  // the soft volume, at most half the display size
     vk::Image front_;  // light of shock fronts, half of that
     vk::Image cloud_;  // light of the vapor and how much of the rest it lets through, as large
-    vk::Image near_;   // of a scene with stars, as large as the ball layers: all that is in front of the sky
+    // Of a scene with stars, as large as the ball layers: all that is in front of the sky. Then in dots WIDE_DOTS times as large as the
+    // glow: where that is, and what of it is wide, its light, depth and home, see gas_wide.frag. For each size what hides the rest.
+    vk::Image near_, gasWhere_, gasWide_[3], gasCores_, wideCores_;
     VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE, depthSet_ = VK_NULL_HANDLE, ldrSet_ = VK_NULL_HANDLE, skinSet_[3]{};
     VkDescriptorSet bloomSet_[kBloomLevels + 1]{};  // 0 samples the scene, k samples bloom level k - 1
 };

@@ -6,8 +6,12 @@
 // 7 to 10 how one looks past it, as if it was still round: its middle to the eye, and how large a dot is there; where each step ahead
 //         of the eye leads in the middle of the picture, and by how much more to the right and down, with how far up that goes in the
 //         scene. In its radii, turned its own way
-// 11      where its disc ends, its radius
-layout(std430, set = 0, binding = 8) readonly buffer FitBlock { vec4 fit[]; };
+// 11      where its disc ends, its radius, if all of its gas is drawn in larger dots 2 to the power of k, else 0, see
+//         gas_wide.frag
+#ifndef FIT_BINDING
+#define FIT_BINDING 8
+#endif
+layout(std430, set = 0, binding = FIT_BINDING) readonly buffer FitBlock { vec4 fit[]; };
 float starDepth(uint k) { return fit[k * STAR_VECS + 2u].w; }
 vec3 toHome(uint o, vec3 v) { return vec3(dot(fit[o + 1u].xyz, v), dot(fit[o + 2u].xyz, v), dot(fit[o + 3u].xyz, v)); }
 

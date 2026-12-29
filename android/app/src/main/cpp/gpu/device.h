@@ -109,9 +109,12 @@ public:
         std::string_view vertex, fragment;
         VkPipelineLayout layout = VK_NULL_HANDLE;
         std::vector<VkFormat> colorFormats;
-        enum class Blend { None, Premultiplied, Additive, Behind } blend = Blend::None;  // the last: what is there already hides it
+        // Behind: what is there already hides it. Atop: it hides what is there, and is seen only as far as there is something.
+        // Nothing: it leaves only its depth.
+        enum class Blend { None, Premultiplied, Additive, Behind, Atop, Nothing } blend = Blend::None;
         VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        VkFormat depthFormat = VK_FORMAT_UNDEFINED;  // set = tested and written, nearer is greater
+        VkFormat depthFormat = VK_FORMAT_UNDEFINED;  // set = tested, nearer is greater
+        bool depthWritten = true;
         bool frontOnly = false;                      // leaves out what turns its back on the eye
     };
     VkPipeline createGraphics(const GraphicsDesc& desc);

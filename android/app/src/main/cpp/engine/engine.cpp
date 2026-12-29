@@ -1660,7 +1660,9 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.camUp = {m.up.x, m.up.y, m.up.z, m.offsetX};
     u.camForward = {m.forward.x, m.forward.y, m.forward.z, m.offsetY};
     const float w = float(renderer_->sceneWidth()), h = float(renderer_->sceneHeight());
+    const float softW = float(renderer_->soft().width), softH = float(renderer_->soft().height);
     u.target = {w, h, 1.0f / w, 1.0f / h};
+    u.soft = {softW, softH, 1.0f / softW, 1.0f / softH};
     u.output_ = {float(width_), float(height_), pxPerDp_, kBloom};
     const float ground = float(camera_.flight()), near = m.nearest, far = std::max(kFar, 3.0f * float(camera_.pose().distance));
     if (ground > 0) u.groundLook = {float(groundBin()), ground, std::lerp(1.0f, 0.25f, ground), 0.0f};

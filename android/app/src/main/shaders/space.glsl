@@ -17,9 +17,8 @@ layout(push_constant) uniform Push {
 } pc;
 const uint FIRST = 1u;
 
-// The place of a dot, 0 to 1, and from the middle of the picture as viewRay() has it.
+// The place of a dot, 0 to 1.
 vec2 placeOf(vec2 pixel) { return pixel * pc.texel; }
-vec2 fromMiddle(vec2 uv) { return uv * 2.0 - 1.0 - vec2(fr.camUp.w, fr.camForward.w); }
 // The angle between two dots.
 float dotAngle() { return 2.0 * pc.texel.y / fr.camPos.w; }
 

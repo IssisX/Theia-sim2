@@ -12,7 +12,7 @@ constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto IMAGE = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 constexpr VkShaderStageFlags CS = VK_SHADER_STAGE_COMPUTE_BIT, FS = VK_SHADER_STAGE_FRAGMENT_BIT, VS = VK_SHADER_STAGE_VERTEX_BIT;
 constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
-constexpr uint32_t kImages = 7;  // the five targets, the sky, the grain
+constexpr uint32_t kImages = 11;  // five of the targets, the sky, the grain, the other targets
 
 struct Make { uint32_t seed, theia, side, size, from, to, level; };  // see box.glsl
 
@@ -42,6 +42,10 @@ struct Space::Step {  // see space.glsl
     float texel[2], from, to, after, until;
     uint32_t which;
 };
+struct Space::Pass {  // see gas.vert
+    float place[4];
+    uint32_t before;
+};
 
 void markStars(gpu::FrameUniforms& u) {
     std::copy(std::begin(kSpots), std::end(kSpots), u.spot);
@@ -49,7 +53,7 @@ void markStars(gpu::FrameUniforms& u) {
     std::copy(std::begin(kArcWays), std::end(kArcWays), u.arcWay);
 }
 
-Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, VkFormat glow, VkFormat depth, VkFormat small, VkFormat output)
+Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, const Formats& f)
     : device_(device), smooth_(smooth) {
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
@@ -68,19 +72,34 @@ Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, 
     drawPL_ = device.createPipelineLayout(sets, sizeof(Step), VS | FS);
     makePL_ = device.createPipelineLayout({&makeLayout_, 1}, sizeof(Make), CS);
     using Blend = vk::Device::GraphicsDesc::Blend;
-    particles_ = device.createGraphics({"gas.vert", "gas.frag", drawPL_, {glow, depth, glow}, Blend::Premultiplied});
-    const auto near = [&](const char* vertex, const char* fragment) { return device.createGraphics({vertex, fragment, drawPL_, {glow}, Blend::Behind}); };
+    const std::vector<VkFormat> gas{f.glow, f.glow, f.glow}, large{f.glow, f.pair, f.glow};
+    const auto particles = [&](const char* vertex, const char* fragment, const std::vector<VkFormat>& into, bool cores) {
+        vk::Device::GraphicsDesc d{vertex, fragment, drawPL_, into, cores ? Blend::Nothing : Blend::Premultiplied};
+        d.depthFormat = f.cores;
+        d.depthWritten = cores;
+        return device.createGraphics(d);
+    };
+    cores_ = particles("gas_core.vert", "nothing.frag", gas, true);
+    fine_ = particles("gas.vert", "gas.frag", gas, false);
+    wideCores_ = particles("gas_core.vert", "nothing.frag", large, true);
+    wide_ = particles("gas.vert", "gas_wide.frag", large, false);
+    where_ = device.createGraphics({"fullscreen.vert", "gas_where.frag", drawPL_, {f.pair}, Blend::None});
+    layAtop_ = device.createGraphics({"fullscreen.vert", "gas_lay.frag", drawPL_, gas, Blend::Atop});
+    layBehind_ = device.createGraphics({"fullscreen.vert", "gas_lay.frag", drawPL_, gas, Blend::Behind});
+    rimsAtop_ = device.createGraphics({"fullscreen.vert", "gas_lay_rim.frag", drawPL_, gas, Blend::Atop});
+    rimsBehind_ = device.createGraphics({"fullscreen.vert", "gas_lay_rim.frag", drawPL_, gas, Blend::Behind});
+    const auto near = [&](const char* vertex, const char* fragment) { return device.createGraphics({vertex, fragment, drawPL_, {f.glow}, Blend::Behind}); };
     gas_ = near("space_gas.vert", "space_gas.frag");
     air_ = near("space_air.vert", "space_air.frag");
     arc_ = near("space_arc.vert", "space_arc.frag");
     globe_ = near("space_globe.vert", "space_globe.frag");
     hole_ = near("space_hole.vert", "space_hole.frag");
     holes_ = near("space_hole.vert", "space_holes.frag");
-    shine_ = device.createGraphics({"fullscreen.vert", "space_shine.frag", drawPL_, {glow}, Blend::None});
+    shine_ = device.createGraphics({"fullscreen.vert", "space_shine.frag", drawPL_, {f.glow}, Blend::None});
     constexpr const char* kLast[] = {"space.frag", "space_bent.frag", "space_tangled.frag"};
     for (size_t k = 0; k < std::size(kLast); ++k) {
-        small_[k] = device.createGraphics({"fullscreen.vert", kLast[k], drawPL_, {small}, Blend::None});
-        picture_[k] = device.createGraphics({"fullscreen.vert", kLast[k], drawPL_, {output}, Blend::None});
+        small_[k] = device.createGraphics({"fullscreen.vert", kLast[k], drawPL_, {f.small}, Blend::None});
+        picture_[k] = device.createGraphics({"fullscreen.vert", kLast[k], drawPL_, {f.output}, Blend::None});
     }
     makeSky_ = device.createCompute("space_sky.comp", makePL_);
     makeGrain_ = device.createCompute("space_grain.comp", makePL_);
@@ -93,7 +112,7 @@ Space::~Space() {
     vkDestroyDescriptorPool(d, pool_, nullptr);
     device_.destroy(sky_);
     device_.destroy(grain_);
-    for (VkPipeline p : {particles_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_}) vkDestroyPipeline(d, p, nullptr);
+    for (VkPipeline p : {cores_, fine_, where_, wideCores_, wide_, layAtop_, layBehind_, rimsAtop_, rimsBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_}) vkDestroyPipeline(d, p, nullptr);
     for (VkPipeline p : small_) vkDestroyPipeline(d, p, nullptr);
     for (VkPipeline p : picture_) vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {drawPL_, makePL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -102,10 +121,10 @@ Space::~Space() {
 }
 
 void Space::bind(const Targets& t) {
-    const vk::Image* images[] = {t.gas, t.depth, t.home, t.bloom, t.near};
+    const vk::Image* images[] = {t.gas, t.depth, t.home, t.bloom, t.near, t.where, t.wide[0], t.wide[1], t.wide[2]};
     vk::Binding b[std::size(images)];
     for (uint32_t i = 0; i < std::size(images); ++i) {
-        b[i] = {i, IMAGE};
+        b[i] = {i < 5 ? i : i + 2, IMAGE};
         b[i].image = images[i];
         b[i].sampler = smooth_;
     }
@@ -173,11 +192,51 @@ void Space::make() {
     THEIA_LOGI("Sky and grain of stars made in %.0f ms", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
 }
 
-void Space::drawGas(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& corners, uint32_t particles) const {
-    vkCmdBindPipeline(cmd, GFX, particles_);
-    vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 1, &frame, 0, nullptr);
+void Space::drawParticles(VkCommandBuffer cmd, VkPipeline pipeline, const Pass& pass, Kind kind, const vk::Buffer& corners, const vk::Buffer& args) const {
+    vkCmdBindPipeline(cmd, GFX, pipeline);
+    vkCmdPushConstants(cmd, drawPL_, VS | FS, 0, sizeof pass, &pass);
     vkCmdBindIndexBuffer(cmd, corners.handle, 0, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(cmd, particles * 6, 1, 0, 0, 0);
+    vkCmdDrawIndexedIndirect(cmd, args.handle, 4 * GAS_ARGS + uint32_t(kind) * sizeof(VkDrawIndexedIndirectCommand), 1, sizeof(VkDrawIndexedIndirectCommand));
+}
+
+void Space::drawAll(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t before, If there, const vk::Buffer& args) const {
+    const Pass pass{{}, before};
+    vkCmdBindPipeline(cmd, GFX, pipeline);
+    vkCmdPushConstants(cmd, drawPL_, VS | FS, 0, sizeof pass, &pass);
+    vkCmdDrawIndirect(cmd, args.handle, 4 * GAS_ARGS + 2 * sizeof(VkDrawIndexedIndirectCommand) + uint32_t(there) * sizeof(VkDrawIndirectCommand), 1, sizeof(VkDrawIndirectCommand));
+}
+
+void Space::drawFine(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& corners, const vk::Buffer& args) const {
+    begin(cmd, frame);
+    for (const VkPipeline p : {cores_, fine_}) drawParticles(cmd, p, {{1, 1, 0, 0}, 0}, Kind::Fine, corners, args);
+}
+
+void Space::drawWhere(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const {
+    begin(cmd, frame);
+    drawAll(cmd, where_, 0, If::Wide, args);
+}
+
+void Space::drawWide(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Image& gas, const vk::Image& where, const vk::Buffer& corners, const vk::Buffer& args) const {
+    begin(cmd, frame);
+    // The picture of the gas begins one of the larger dots after this one.
+    const float x = float(gas.width) / float(WIDE_DOTS * where.width), y = float(gas.height) / float(WIDE_DOTS * where.height);
+    for (const uint32_t before : {0u, 1u}) {
+        const VkViewport half{float(before * where.width), 0, float(where.width), float(where.height), 0, 1};
+        const VkRect2D inside{{int32_t(before * where.width), 0}, {where.width, where.height}};
+        vkCmdSetViewport(cmd, 0, 1, &half);
+        vkCmdSetScissor(cmd, 0, 1, &inside);
+        const Pass pass{{x, y, x + 2.0f / float(where.width) - 1, y + 2.0f / float(where.height) - 1}, before};
+        if (!before) drawParticles(cmd, wideCores_, pass, Kind::Wide, corners, args);  // in the other half some are seen only in part
+        drawParticles(cmd, wide_, pass, Kind::Wide, corners, args);
+    }
+}
+
+void Space::layWide(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const {
+    begin(cmd, frame);
+    drawAll(cmd, layAtop_, 1, If::Wide, args);
+    drawAll(cmd, rimsAtop_, 1, If::Rims, args);
+    drawAll(cmd, layBehind_, 0, If::Wide, args);
+    drawAll(cmd, rimsBehind_, 0, If::Rims, args);
 }
 
 void Space::begin(VkCommandBuffer cmd, VkDescriptorSet frame) const {

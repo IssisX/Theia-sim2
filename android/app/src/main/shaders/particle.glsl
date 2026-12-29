@@ -29,6 +29,8 @@ vec3 ownWay(uint star, vec3 home) {
     return home;
 }
 
+const float CALM_LEAST = 0.2;  // how whole a star has to be, or how far a particle has to belong to that, to count as such
+
 // 1 inside a body, 0 for matter too thin to act as a fluid.
 float condensedShare(float rho) { return smoothstep(0.03, 0.11, rho); }
 

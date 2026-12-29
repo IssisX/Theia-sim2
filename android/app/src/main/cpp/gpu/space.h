@@ -13,34 +13,44 @@ class Space {
 public:
     // `frame`: the set that the renderer has for a frame. `smooth` averages between dots. `small`: the picture before it is
     // brought to the size of the display.
-    Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, VkFormat glow, VkFormat depth, VkFormat small, VkFormat output);
+    struct Formats { VkFormat glow, pair, cores, small, output; };
+    Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, const Formats& formats);
     ~Space();
     // What of the picture is drawn before the last pass. Needs an idle device.
     struct Targets {
-        const vk::Image *gas, *depth, *home, *bloom, *near;
+        const vk::Image *gas, *depth, *home, *bloom, *near, *where, *wide[3];
     };
     void bind(const Targets& targets);
     // Works out the images, unless they are there.
     void make();
 
-    // Each inside of a pass. The gas goes into `gas`, `depth` and `home`, with six corners for each of `particles`. `near` takes all
-    // that is in front of the sky, one behind the other. The shine is what of that is bright enough to spread. `u` is what the set
-    // `frame` holds.
-    void drawGas(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& corners, uint32_t particles) const;
+    // Each inside of a pass. The gas goes into `gas`, `depth` and `home`, six `corners` for each particle, as many as `args` says, see
+    // GAS_ARGS: first what needs every dot. Then, in larger dots, where that is, and all other gas, which is laid over it at last.
+    // `near` takes all that is in front of the sky, one behind the other. The shine is what of that is bright enough to spread. `u` is
+    // what the set `frame` holds.
+    void drawFine(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& corners, const vk::Buffer& args) const;
+    void drawWhere(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const;
+    void drawWide(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Image& gas, const vk::Image& where, const vk::Buffer& corners, const vk::Buffer& args) const;
+    void layWide(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const;
     void drawNear(VkCommandBuffer cmd, VkDescriptorSet frame, const gpu::FrameUniforms& u, const vk::Image& near) const;
     void drawShine(VkCommandBuffer cmd, VkDescriptorSet frame) const;
     void draw(VkCommandBuffer cmd, VkDescriptorSet frame, const gpu::FrameUniforms& u, uint32_t width, uint32_t height, bool small) const;
 
 private:
     struct Step;
+    struct Pass;
     void begin(VkCommandBuffer cmd, VkDescriptorSet frame) const;
+    enum class Kind { Fine, Wide };
+    void drawParticles(VkCommandBuffer cmd, VkPipeline pipeline, const Pass& pass, Kind kind, const vk::Buffer& corners, const vk::Buffer& args) const;
+    enum class If { Wide, Rims };  // there is wide gas, or a whole star is made of that
+    void drawAll(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t before, If there, const vk::Buffer& args) const;  // every dot
     void draw(VkCommandBuffer cmd, VkPipeline pipeline, const Step& step, uint32_t corners, uint32_t things = 1, uint32_t first = 0) const;
 
     vk::Device& device_;
     VkSampler smooth_, leveled_, around_;  // the last begins again where a block ends
     VkDescriptorSetLayout imagesLayout_, makeLayout_;
     VkPipelineLayout drawPL_, makePL_;
-    VkPipeline particles_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_;
+    VkPipeline cores_, fine_, where_, wideCores_, wide_, layAtop_, layBehind_, rimsAtop_, rimsBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_;
     VkPipeline small_[3], picture_[3];  // the last step without a black hole, with one, with several
     vk::Image sky_, grain_;
     VkDescriptorPool pool_;
