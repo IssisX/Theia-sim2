@@ -100,8 +100,12 @@ public:
     // Snapshots come by themselves, one per interval. This one holds the end of a finished cycle whether it is
     // due or not; all `taken` before it must have been consumed.
     void recordSnapshot(VkCommandBuffer cmd, uint32_t taken);
-    // Two bodies of so dense a matter are going to touch: steps get shorter up to then, and are short until it is `over`.
-    void recordApproach(VkCommandBuffer cmd, double at, double over, double speed, double density);
+    // How long steps may be while two bodies of so dense a matter meet, from `at` until it is `over`.
+    gpu::Touch touchOf(double at, double over, double speed, double density) const;
+    // All that are about to meet or do so right now, the first ones first. Those told before do not count any more.
+    void recordTouches(VkCommandBuffer cmd, std::span<const gpu::Touch> touches);
+    // A heavy point is no more, and nobody has taken it over.
+    void recordGone(VkCommandBuffer cmd, uint32_t point);
     void recordSnapshotAck(VkCommandBuffer cmd, uint32_t consumed);
     void recordSnapshotInterval(VkCommandBuffer cmd, double interval);
 
@@ -190,6 +194,7 @@ private:
     size_t cursor_ = 0;        // the pass at hand
     uint32_t offset_ = 0;      // particles of it that are done
     uint64_t cycles_ = 0;      // since the last upload or launch
+    std::array<gpu::Touch, MAX_TOUCHES> told_{};  // what the solver knows of those that meet
     bool shockEngine_ = false; // calculates the cycle at hand
     bool strainKnown_ = false; // from the step before
     bool stressKnown_ = false; // the stress in it, likewise
