@@ -19,10 +19,10 @@ float heatOf(float r, float glow) { return mix(8000.0, 26000.0, glow) * pow(DISC
 
 // Light of the disc where the path of a ray crosses it, at `r` times the place `at`, going `way`, and how opaque it is there.
 // `end`: how far out the disc reaches, `wide`: how much of it a dot of the picture takes in from the hole outward, and around
-// it, all in horizons.
-vec4 discLight(vec3 axis, float end, vec3 at, float r, vec3 way, float glow, vec2 wide) {
+// it, all in horizons. `whole`: 0 where it is too thin to be seen.
+vec4 discLight(vec3 axis, float end, vec3 at, float r, vec3 way, float glow, vec2 wide, float whole) {
     // Behind the hole a dot takes in much of it. Two places on either side of its middle stand for all of that at the edge.
-    float soft = 0.25 * wide.x / r, first = smoothstep(DISC_IN - 0.25 - 0.5 * wide.x, DISC_IN + 0.35 + 0.5 * wide.x, r);
+    float soft = 0.25 * wide.x / r, first = whole * smoothstep(DISC_IN - 0.25 - 0.5 * wide.x, DISC_IN + 0.35 + 0.5 * wide.x, r);
     vec2 last = r / vec2(1.0 + soft, max(1.0 - soft, 0.1));
     if (first <= 0.0 || last.x > end) return vec4(0.0);
     r = max(r, DISC_IN - 0.3);
@@ -85,9 +85,9 @@ void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, float plain, inout vec3 lig
         gone = goal;
         vec3 at = out_ * cos(goal) + side * sin(goal), ahead = side * cos(goal) - out_ * sin(goal), way = normalize(ahead - at * (du / u));
         vec2 wide = vec2(length(dots * vec2(v, du * tilt)) / (u * u), far * max(dots.x, dots.y) / max(abs(dot(way, axis)), 0.12));
-        vec4 c = discLight(axis, end, at, 1.0 / u, way, glow, wide);
         // An image that is squeezed thinner than a dot would be hit by some and missed by others.
-        c.a *= smoothstep(0.6, 2.0, max(end - DISC_IN, 4.0 * far * plain) / max(wide.x, 1e-6));
+        float whole = smoothstep(0.6, 2.0, max(end - DISC_IN, 4.0 * far * plain) / max(wide.x, 1e-6));
+        vec4 c = discLight(axis, end, at, 1.0 / u, way, glow, wide, whole);
         light += left * c.a * c.rgb;
         left *= 1.0 - c.a;
     }
