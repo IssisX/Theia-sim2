@@ -142,44 +142,63 @@ public:
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
         return {at.x - w, at.y - h, at.x + w, at.y + h};
     }
-    // Centers the text on the first wish that is free, otherwise on the first one, pushed inside.
-    void put(std::initializer_list<Vec3f> wishes, const std::string& s, float size, const Color& c) {
+    void takeText(const Box& b) {
+        take(b);
+        texts_.push_back(b);
+    }
+    bool crossesText(float ax, float ay, float bx, float by) const {
+        const int n = std::max(int(std::hypot(bx - ax, by - ay) / d_.dp(3)), 1);
+        for (int i = 0; i <= n; ++i) {
+            const float x = std::lerp(ax, bx, float(i) / float(n)), y = std::lerp(ay, by, float(i) / float(n));
+            for (const Box& t : texts_)
+                if (x > t.x0 && x < t.x1 && y > t.y0 && y < t.y1) return true;
+        }
+        return false;
+    }
+    // Centers the text on the first wish that is free, otherwise on the first one, pushed inside. `offBodies`: first it looks for
+    // one that covers no body either.
+    void put(const std::vector<Vec3f>& wishes, const std::string& s, float size, const Color& c, bool offBodies = false) {
         auto box = [&](const Vec3f& p) { return boxOf(p, s, size); };
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
-        Vec3f at = *wishes.begin();
+        Vec3f at = wishes.front();
         if (!sees(at.x, at.y, w, h)) return;
-        for (const Vec3f& p : wishes)
-            if (fits(box(p))) {
-                at = p;
-                break;
-            }
+        auto free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return offBodies ? clear(box(p)) : fits(box(p)); });
+        if (offBodies && free == wishes.end()) free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p)); });
+        if (free != wishes.end()) at = *free;
         at = at + inward(box(at));
-        take(box(at));
+        takeText(box(at));
         d_.text(at.x, at.y, s, size, c, Align::Center);
     }
     // A text about a ring, anywhere along it: at the first of 16 places around that is free, or not at all. `memory` keeps it
-    // where it was for as long as nothing gets in its way.
+    // where it was for as long as nothing gets in its way. `below`: a second line.
     template <class Place>
-    void putAround(const Place& place, const std::string& s, float size, const Color& c, uint8_t* memory) {
+    bool putAround(const Place& place, const std::string& s, float size, const Color& c, uint8_t* memory, const std::string& below = "") {
         auto free = [&](int k, bool bodiesToo) {
             const std::optional<Vec3f> p = place(float(k & 1 ? -(k + 1) / 2 : k / 2) * float(kPi / 8));
             if (!p) return false;
-            const Box b = boxOf(*p, s, size);
+            const Vec3f next = *p + Vec3f{0, d_.dp(13), 0};
+            Box b = boxOf(*p, s, size);
+            if (!below.empty()) {
+                const Box more = boxOf(next, below, size);
+                b = {std::min(b.x0, more.x0), b.y0, std::max(b.x1, more.x1), more.y1};
+            }
             if (!(bodiesToo ? clear(b) : fits(b))) return false;
-            take(b);
+            takeText(b);
             d_.text(p->x, p->y, s, size, c, Align::Center);
+            if (!below.empty()) d_.text(next.x, next.y, below, size, c, Align::Center);
             if (memory) *memory = uint8_t(k);
             return true;
         };
-        if (memory && free(*memory & 15, true)) return;
+        if (memory && free(*memory & 15, true)) return true;
         for (bool bodiesToo : {true, false})
             for (int k = 0; k < 16; ++k)
-                if (free(k, bodiesToo)) return;
+                if (free(k, bodiesToo)) return true;
+        return false;
     }
 
 private:
     DrawList& d_;
-    std::vector<Box> taken_;
+    std::vector<Box> taken_, texts_;
     std::vector<Vec3f> bodies_;  // center and radius in pixels
 };
 
@@ -219,8 +238,10 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
         p.ey += push.y;
         return p;
     };
+    auto free = [&](const Place& p) { return tags.clear(boxOf(p)) && !tags.crossesText(p.ax, p.ay, p.ex, p.ey); };
     auto cost = [&](int k) {
-        return tags.clear(boxOf(place(k))) ? 0 : tags.clear(boxOf(pushed(k))) ? 1 : tags.fits(boxOf(place(k))) ? 2 : 3;
+        const Place at = place(k), in = pushed(k);
+        return free(at) ? 0 : free(in) ? 1 : tags.clear(boxOf(at)) || tags.clear(boxOf(in)) ? 2 : tags.fits(boxOf(at)) ? 3 : 4;
     };
     int pick = memory ? *memory & 15 : 0, best = cost(pick);
     if (best > 1)
@@ -230,10 +251,10 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
                 pick = k;
             }
     // Two names on each other tell less than one.
-    if (best > 2 && !tracked && !earth) return;
+    if (best > 3 && !tracked && !earth) return;
     if (memory) *memory = uint8_t(pick);
     const Place p = pushed(pick);
-    tags.take(boxOf(p));
+    tags.takeText(boxOf(p));
     d.line2d(p.ax, p.ay, p.ex, p.ey, c.withAlpha(0.8f), 1.0f);
     d.line2d(p.ex, p.ey, p.ex + p.side * d.dp(5), p.ey, c.withAlpha(0.8f), 1.0f);
     const Align align = p.side > 0 ? Align::Left : Align::Right;
@@ -468,26 +489,34 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     if (m.a < 0) return;
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
     const BodyState* hole = a.type == BodyType::Hole ? &a : b.type == BodyType::Hole ? &b : nullptr;
-    const std::string fast = speedText(m.speed, p.scene.unit);
+    const std::string fast = (!hole ? "meet at " : m.touch ? "falls in at " : "passes at ") + speedText(m.speed, p.scene.unit);
     if (hole && s.contactDistance > 0) {
         const Vec3f center = toFloat(hole->pos);
         const float torn = float(s.contactDistance);
         d.circle(center, {1, 0, 0}, {0, 1, 0}, torn, kRust.withAlpha(0.8f), {1.4f, 6.0f, 0.2f}, 96);
-        tags.putAround([&](float turn) -> std::optional<Vec3f> {
+        const auto beside = [&](float turn) -> std::optional<Vec3f> {
             const float facing = std::atan2(d.camera().eye.y - center.y, d.camera().eye.x - center.x) + turn;
             if (!d.camera().project(center + Vec3f{std::cos(facing), std::sin(facing), 0} * torn, x, y, depth)) return {};
             return Vec3f{x, y + d.dp(13), 0};
-        }, "TORN INSIDE THIS RING", 9.5f, kRust, nullptr);
+        };
+        if (tags.putAround(beside, "TORN INSIDE THIS RING", 9.5f, kRust, nullptr, fast)) return;
     }
     if (!d.camera().project(toFloat(m.at), x, y, depth)) return;
+    float beside = d.dp(16);
     if (!hole) {
         const float reach = float(std::min(a.radius, b.radius));
         d.circle(toFloat(m.at), right, up, reach, kRust.withAlpha(0.9f), {1.4f, 5.0f, 0.2f});
-        const float px = reach / d.camera().pixelSize(depth) + d.dp(11);
-        tags.put({{x, y + px, 0}, {x, y - px, 0}}, "meet at " + fast, 10.0f, kRust);
-    } else {
-        tags.put({{x, y + d.dp(16), 0}, {x, y - d.dp(16), 0}, {x, y + d.dp(32), 0}, {x, y - d.dp(32), 0}}, "passes at " + fast, 10.0f, kRust);
+        beside = reach / d.camera().pixelSize(depth) + d.dp(11);
     }
+    std::vector<Vec3f> wishes;
+    for (int k = 0; k < 16; ++k) wishes.push_back({x, y + (k & 1 ? -1.0f : 1.0f) * (beside + d.dp(float(14 * (k >> 1)))), 0});
+    for (const BodyState* one : {&a, &b}) {  // or beyond a large star
+        float bx, by, bz;
+        if (!d.camera().project(toFloat(one->pos), bx, by, bz)) continue;
+        const float limb = float(one->radius) / d.camera().pixelSize(bz) + d.dp(11);
+        wishes.insert(wishes.end(), {{x, by + limb, 0}, {x, by - limb, 0}});
+    }
+    tags.put(wishes, fast, 10.0f, kRust, true);
 }
 
 }  // namespace
@@ -765,7 +794,6 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
         float bx, by, bz;
         if (!d.camera().project(b.pos, bx, by, bz)) continue;
         const float dots = b.radius / d.camera().pixelSize(bz);
-        tags.addBody(bx, by, dots);
         // Most black holes are too small to be seen from here. A little ring says where it is.
         if (b.kind == ClumpKind::Hole && kShadow * dots < d.dp(3))
             d.circle(b.pos, d.camera().right, d.camera().up, d.dp(4) * d.camera().pixelSize(bz), bodyColor(b.kind), {1.4f, 0.0f, 0.0f}, 24);
@@ -813,6 +841,9 @@ void paintScene(DrawList& d, const ScenePaint& p) {
         if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
     }
     Tags tags(d);
+    float x, y, depth;
+    for (const SceneBody& b : s.bodies)
+        if (d.camera().project(b.pos, x, y, depth)) tags.addBody(x, y, b.radius / d.camera().pixelSize(depth));
     if (p.staging && s.mixed) outlook(d, tags, p);
     else if (p.staging) approach(d, tags, p);
     if ((p.overlays & OVERLAY_LABELS) && s.hasEarth()) names(d, tags, p);

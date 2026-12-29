@@ -410,3 +410,70 @@ TEST("camera/on the ground the picture sticks to the finger, two fingers walk, a
         }
     CHECK_NEAR(c.ground().place().x, 1.0, 0.01);
 }
+
+TEST("camera/the texts of a scene cover no star, no line and not each other") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr float kPx = 2.625f;
+    const PlacedBody hole{BodyType::Hole, 1e5f}, giant{BodyType::Hole, 1e7f};
+    // A star that is torn, one that falls in, a small one that hits a large one, two of a size, and Earth next to a hole.
+    const std::vector<PlacedBody> scenes[] = {
+        {hole, {BodyType::Star, 1, 0.3f, {92.8f, 0, 0}, {-1.38f, 7.65f, 0}}},
+        {giant, {BodyType::Star, 1, 0.3f, {430, 0, 0}, {-107, 20, 0}}},
+        {{BodyType::Star, 10}, {BodyType::Star, 1, 0.3f, {15, 0, 0}, {-0.6f, 0.03f, 0}}},
+        {{BodyType::Star, 1}, {BodyType::Star, 1, 0.3f, {6, 0, 0}, {-0.41f, 0.02f, 0}}},
+        {{BodyType::Hole, 9.551e-4f}, {BodyType::Planet, 1, 0.3f, {14, 0, 0}, {-5.5f, 3.6f, 0}}}};
+    for (const std::vector<PlacedBody>& bodies : scenes) {
+        int covered = 0, onto = 0, written = 0, texts = 0;
+        ImpactParams params;
+        params.particleCount = 4000;
+        params.bodies = bodies;
+        ScenarioBuilder builder;
+        const Staging& staging = builder.stage(params);
+        const Scene scene = mixedFromStaging(staging, 0);
+        CHECK(scene.mixed && scene.bodies.size() == 2);
+        const float across = length(scene.bodies[1].pos - scene.bodies[0].pos);
+        for (const Panels& p : {kLayouts[0], kLayouts[1], kLayouts[4], kLayouts[6]})
+            for (int step = 0; step < 24; ++step) {
+                Camera camera = cameraFor(p, 1.0);
+                camera.setMost(1e5);
+                camera.jumpTo({toDouble((scene.bodies[0].pos + scene.bodies[1].pos) * 0.5f), camera.framingDistance(0.75 * across, 1.0), 0.26 * step, 0.45});
+                const CameraMatrices m = camera.matrices();
+                auto draw = [&](uint32_t overlays) {
+                    DrawList d;
+                    d.begin(lines.data(), glyphs.data(), m, kPx);
+                    ScenePaint paint{scene};
+                    paint.overlays = overlays;
+                    paint.staging = &staging;
+                    paintScene(d, paint);
+                    return int(d.glyphCount());
+                };
+                const int others = draw(0);  // names come after what is said about the meeting
+                written = draw(OVERLAY_LABELS);
+                texts += written > 35 && others > 15;
+                struct Disc { float x, y, r; } disc[2];
+                for (int k = 0; k < 2; ++k) {
+                    float depth;
+                    CHECK(m.project(scene.bodies[size_t(k)].pos, disc[k].x, disc[k].y, depth));
+                    disc[k].r = scene.bodies[size_t(k)].radius / m.pixelSize(depth);
+                }
+                // In front of a large star there is no other place for a small one's name.
+                const bool apart = std::hypot(disc[1].x - disc[0].x, disc[1].y - disc[0].y) > disc[0].r + disc[1].r;
+                for (int i = 0; i < written; ++i) {
+                    const auto& a = glyphs[i].rect;
+                    for (int k = 0; k < 2; ++k)
+                        covered += scene.bodies[size_t(k)].kind == ClumpKind::Star && (apart || i < others) &&
+                                   std::hypot(a.x + a.z / 2 - disc[k].x, a.y + a.w / 2 - disc[k].y) < disc[k].r;
+                    for (int k = i + 1; k < written; ++k) {
+                        const auto& b = glyphs[k].rect;
+                        onto += std::min(a.x + a.z, b.x + b.z) - std::max(a.x, b.x) > 0.6f * std::min(a.z, b.z) &&
+                                std::min(a.y + a.w, b.y + b.w) - std::max(a.y, b.y) > 0.3f * std::min(a.w, b.w);
+                    }
+                }
+            }
+        std::printf("    %d pictures with all their texts, %d letters on a star, %d on others\n", texts, covered, onto);
+        CHECK(texts > 80);
+        CHECK_NEAR(covered, 0, 0.5);
+        CHECK_NEAR(onto, 0, 0.5);
+    }
+}
