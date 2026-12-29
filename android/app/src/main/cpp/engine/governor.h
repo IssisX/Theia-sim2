@@ -34,6 +34,7 @@ public:
         float glowScale = 1.0f;    // for everything that is blurry
         float duty = 1;          // share of the GPU time that heat leaves, for pictures and physics
         bool halt = false;       // too hot to simulate at all
+        bool full = false;       // physics takes all that pictures leave: the GPU is to have no pauses
     };
 
     const Plan& update(const Input& in);

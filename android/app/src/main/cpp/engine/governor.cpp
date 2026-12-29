@@ -7,7 +7,7 @@
 namespace theia {
 namespace {
 
-constexpr double kGpuUtilization = 0.95;  // leave the compositor some time every frame
+constexpr double kGpuUtilization = 0.95;  // of the time, where nobody waits for more
 constexpr double kDotsPerPicture = 2;     // a movement this small from one picture to the next looks even
 constexpr double kFewerAfter = 1;         // seconds
 constexpr float kRates[] = {60, 40, 30, 20, 15, 10, 5};  // pictures per second that suit displays of 60 and 120 Hz
@@ -38,17 +38,18 @@ const Governor::Plan& Governor::update(const Input& in) {
     plan_.halt = in.thermalStatus >= kThermalEmergency;
 
     // Heat comes from pictures and physics alike, so what it leaves of the GPU's time is for both.
-    const double part = kGpuUtilization * in.share * plan_.duty;
+    plan_.full = in.simulating && in.behind && !in.hand && !plan_.halt && in.share >= 1 && plan_.duty >= 1;
+    const double part = plan_.full ? 1.0 : kGpuUtilization * in.share * plan_.duty;
     if (in.hand) {
         rate_ = fps;
         fewer_ = 0;
     } else {
-        // Pictures never take more than their own share: all of it without physics, three quarters beside it. Where physics
-        // lags behind it also gets the time of pictures that would show next to nothing new, and half of the share.
+        // Pictures never take more than their own share: all of it without physics, three quarters beside it, two thirds where
+        // physics lags behind. Then it also gets the time of pictures that would show next to nothing new, and half of the share.
         const float enough = in.thermalStatus >= kThermalSevere ? 20 : 30;
         const bool lags = in.simulating && in.behind, calm = lags && in.stir < kDotsPerPicture * enough;
         const float most = calm ? std::min(fps, enough) : fps;
-        const double fit = in.drawMs > 0 ? 1000.0 * part * (!in.simulating ? 1.0 : calm ? 0.5 : 0.75) / in.drawMs : 1e9;
+        const double fit = in.drawMs > 0 ? 1000.0 * part * (!in.simulating ? 1.0 : calm ? 0.5 : lags ? 2.0 / 3.0 : 0.75) / in.drawMs : 1e9;
         const auto fits = [&](float r) { return r <= most && r <= (r > rate_ ? fit / 1.1 : fit); };
         float rate = kRates[std::size(kRates) - 1];
         if (fits(fps)) {

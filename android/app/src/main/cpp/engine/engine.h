@@ -14,6 +14,7 @@
 
 #include "core/run_file.h"
 #include "engine/analyzer.h"
+#include "engine/budget.h"
 #include "engine/governor.h"
 #include "engine/pacer.h"
 #include "engine/scene.h"
@@ -122,6 +123,8 @@ public:
     bool frame(double now, int64_t showAt = 0);
     double rest() const { return rest_; }  // seconds to leave the GPU alone before the next frame() in the background
     float targetFps() const { return governor_.plan().targetFps; }
+    // How long after its beginning a picture may be ready, in pictures. The GPU does what is in reserve first.
+    float patience() const { return governor_.plan().full ? 1.3f : 0.9f; }
 
     // --- Render thread: commands --------------------------------------------------------------
     void setParams(const ImpactParams& p);  // before launch only; particleCount 0 = automatic
@@ -200,6 +203,7 @@ private:
         bool pending = false, launched = false, running = false;
         bool drawn = false;  // also holds a picture, not only physics
         bool drawnLast = false;  // after the physics
+        double expectedMs = 0;   // of the GPU for all of it, 0 = nobody counts on it
         bool still = false;      // the picture is one at rest, see still_
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
@@ -399,7 +403,8 @@ private:
     float displayHz_ = 120;
     std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
     bool passMeasured_ = false;
-    double owed_ = 0;  // nanoseconds that physics took beyond its share
+    double bestSortNs_ = 1e9;
+    Budget budget_;
     Vec3f lastEye_{};
     double drawMs_ = 0, gpuMs_ = 0, idleMs_ = 0;  // of the GPU, per frame
     std::array<double, Renderer::kParts> partMs_{};  // what drawMs_ consists of

@@ -15,9 +15,9 @@ using Clock = std::chrono::steady_clock;  // the same clock Choreographer counts
 
 namespace {
 // When a picture begun now is meant to appear: at the first refresh of the display that Android still takes it for when
-// it is ready a whole picture's time later. 0 when Android names none.
-int64_t momentFor(const AChoreographerFrameCallbackData* data, int64_t period) {
-    const int64_t ready = AChoreographerFrameCallbackData_getFrameTimeNanos(data) + period * 9 / 10;
+// it takes `time` to be ready. 0 when Android names none.
+int64_t momentFor(const AChoreographerFrameCallbackData* data, int64_t time) {
+    const int64_t ready = AChoreographerFrameCallbackData_getFrameTimeNanos(data) + time;
     int64_t moment = 0;
     for (size_t i = 0, n = AChoreographerFrameCallbackData_getFrameTimelinesLength(data); i < n; ++i) {
         // Half a refresh of the fastest panel earlier is still after the refresh before.
@@ -167,7 +167,7 @@ void Host::onVsync(const AChoreographerFrameCallbackData* data) {
         return;
     }
     nextDue_ = t - nextDue_ > period ? t + period : nextDue_ + period;
-    const bool more = engine_.frame(double(t) * 1.0e-9, momentFor(data, period));
+    const bool more = engine_.frame(double(t) * 1.0e-9, momentFor(data, int64_t(double(period) * engine_.patience())));
     // Lets the panel slow down with us, but not the menus, which keep its pace.
     if (const float fps = engine_.targetFps(), rate = fps < 40 ? 60.0f : fps; rate != frameRate_) {
         frameRate_ = rate;
