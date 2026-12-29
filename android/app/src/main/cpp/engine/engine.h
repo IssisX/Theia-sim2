@@ -305,6 +305,7 @@ private:
     void frameScene(double k, double passed);  // `passed`: code time since the picture before
     Vec3f stagedPlace() const;
     bool planetInSight() const;
+    bool startInSight() const;
     bool inPicture(const SceneBody& b) const;
     void touch() { drawFrames_ = int(kFrameSlots) + 1; }
 
@@ -415,6 +416,7 @@ private:
     bool newScene_ = false;                  // since the camera was last looked after
     bool newBody_ = false;                   // the same: the chosen one, which has to be seen
     bool unseen_ = false;                    // the same: it may be of another size, and is to be seen whole once
+    std::optional<CameraPose> closeUp_;      // from here the run was started by hand, with some of the scene outside the picture
     bool cameraReady_ = false;               // before, nobody can see what a finger would move, nor does the camera know
     double autoRadius_ = 0;
     Vec3d autoCenter_{};

@@ -944,6 +944,8 @@ void Engine::markPlanets(double targetTurned, double impactorTurned, uint64_t pl
 
 void Engine::beginRun() {
     drain();
+    closeUp_.reset();
+    if (snap_ == CameraSnap::Manual && !startInSight()) closeUp_ = camera_.goal();
     const Staging& s = builder_.staging();
     renderer_->setMaterials(materials_, measuredRock());
     // So far the picture turned and not the planets. Now the matter at each place takes along what was seen there last.
@@ -1636,7 +1638,7 @@ void Engine::updateCamera(double dt) {
                 followPos_ += (b->pos - followPos_) * (scene_.unit.length > 1 && b->planetary() ? 1.0f : float(ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt)));
                 camera_.carry(toDouble(followPos_ - was));
             }
-            if (snap_ == CameraSnap::Manual && (unseen || (newScene_ && !planetInSight()))) {  // else the start would be a black screen
+            if (snap_ == CameraSnap::Manual && (unseen || (newScene_ && !startInSight()))) {
                 if (scene_.mixed) frameScene(1.0, 0);
                 else frameAll(1.0);
                 cameraReady_ = false;
@@ -2156,6 +2158,17 @@ bool Engine::planetInSight() const {
         if (x > -reach && x < m.width + reach && y > -reach && y < m.height + reach) return true;
     }
     return false;
+}
+
+// Whether the next start is seen from where fingers have left the camera. Planets are as large as before, so one of them is enough: with
+// none it would be a black screen. A scene has often come together by then and begins much wider than that. There all of it has to be in
+// the picture, or as much as somebody wanted who had come closer before the last start and has not moved since.
+bool Engine::startInSight() const {
+    if (!scene_.mixed) return planetInSight();
+    const CameraPose& here = camera_.goal();
+    if (closeUp_ && length(here.target - closeUp_->target) < 1e-3 * here.distance && std::abs(here.distance / closeUp_->distance - 1) < 1e-3)
+        return planetInSight();
+    return std::all_of(scene_.bodies.begin(), scene_.bodies.end(), [this](const SceneBody& b) { return inPicture(b); });
 }
 
 // Whether the middle of a body lies in the part that no panel covers.

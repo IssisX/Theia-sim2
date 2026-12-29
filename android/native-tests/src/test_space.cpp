@@ -1228,10 +1228,34 @@ TEST("space/a scene that is picked or opened is seen whole once, wherever the ca
         CHECK(whole(view == CameraSnap::Track ? "with Theia" : "from the ground", CameraSnap::Auto));
     }
 
+    // The next start is seen whole as well where fingers went closer during the run, and from as near as the last one was started from.
+    const auto start = [&] {
+        e.post([](Engine& g) { g.start(); });
+        for (int i = 0; i < 1000 && units::hours(e.recorder().endTime()) < 0.1; ++i) v.frames(1);
+    };
+    const auto closer = [&] {
+        e.post([](Engine& g) { g.pinch(4, 0, 0); });
+        v.frames(60);
+    };
+    const auto again = [&] {
+        e.post([](Engine& g) { g.pause(), g.reset(); });
+        v.frames(60);
+        CHECK(e.mode() == RunMode::Staged && e.published().camera == CameraSnap::Manual);
+    };
+    set(close, true);
+    start();
+    closer();
+    again();
+    CHECK(whole("Manual, after a run one has gone closer to", CameraSnap::Manual));
+    closer();
+    mine = e.camera().pose();
+    start();
+    again();
+    CHECK(same(e.camera().pose(), mine, 1e-6));
+
     SavedRun run;
     set(close, true);
-    e.post([](Engine& g) { g.start(); });
-    for (int i = 0; i < 1000 && units::hours(e.recorder().endTime()) < 0.1; ++i) v.frames(1);
+    start();
     e.post([&](Engine& g) { g.pause(), run = g.capture(), g.reset(); });
     v.frames(1);
     set(wide, true);
