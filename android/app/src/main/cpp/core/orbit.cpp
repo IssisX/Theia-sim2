@@ -13,31 +13,37 @@ namespace {
 constexpr double kNearlyTorn = 2.5;  // tearing distances: further out a black hole only bends the way of a body
 constexpr int kMostSteps = 20000;
 constexpr double kStep = 0.01;       // of the shortest time in which anything changes
+constexpr double kStepAhead = 0.1;   // the same for a quick look ahead, and how many steps that takes at most
+constexpr int kMostAhead = 200;
 
-// Pull on each body, and the shortest time in which anything changes.
-double pullAll(const std::vector<Mover>& bodies, std::vector<Vec3d>& pull) {
+// Pull on each body, and the shortest time in which anything changes. Those that are so close together that this would be
+// less than `least` pull each other as if they were inside of each other: that never throws anyone.
+double pullAll(const std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double least = 0) {
     double pace = std::numeric_limits<double>::infinity();
     std::fill(pull.begin(), pull.end(), Vec3d{});
     for (size_t i = 0; i < bodies.size(); ++i)
         for (size_t k = 0; k < i; ++k) {
             const Mover &a = bodies[i], &b = bodies[k];
             const Vec3d way = b.pos - a.pos;
-            // Inside each other they are no points any more.
-            const double d = std::max(length(way), std::max(0.5 * (a.radius + b.radius), 1e-9)), u = 1.0 / (d * d * d);
-            pull[i] += way * (u * b.mass * double(holeGrip(float(std::min(b.horizon / d, 0.9)))));
-            pull[k] -= way * (u * a.mass * double(holeGrip(float(std::min(a.horizon / d, 0.9)))));
-            pace = std::min({pace, std::sqrt(d * d * d / (a.mass + b.mass)), d / std::max(length(b.vel - a.vel), 1e-9)});
+            // Inside each other they are no points any more. Two holes pull like one as wide as both, see holes.glsl.
+            const double mass = a.mass + b.mass, horizon = a.horizon + b.horizon;
+            const double inside = 0.5 * std::max(a.radius + b.radius, kLastOrbit * horizon);
+            const double d = std::max({length(way), inside, std::cbrt(mass * least * least), 1e-9});
+            const double u = double(holeGrip(float(horizon / d))) / (d * d * d);
+            pull[i] += way * (u * b.mass);
+            pull[k] -= way * (u * a.mass);
+            pace = std::min({pace, std::sqrt(d * d * d / mass), d / std::max(length(b.vel - a.vel), 1e-9)});
         }
     return pace;
 }
 
 // `pull`: of where they are, and then of where they get. Returns the pace there.
-double advance(std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double dt) {
+double advance(std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double dt, double least = 0) {
     for (size_t i = 0; i < bodies.size(); ++i) {
         bodies[i].vel += pull[i] * (0.5 * dt);
         bodies[i].pos += bodies[i].vel * dt;
     }
-    const double pace = pullAll(bodies, pull);
+    const double pace = pullAll(bodies, pull, least);
     for (size_t i = 0; i < bodies.size(); ++i) bodies[i].vel += pull[i] * (0.5 * dt);
     return pace;
 }
@@ -125,19 +131,20 @@ TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double conta
 }
 
 void moveOn(std::vector<Mover>& bodies, double time) {
-    constexpr int kMost = 400;  // enough for what is told every few hours
+    constexpr double kMost = 400;  // steps, enough for what is told every few hours
+    // Close to a black hole there are not enough of the finest steps. Then all are longer, and what would change within a few of
+    // them pulls more softly: one leap would throw a body anywhere.
+    const double step = std::abs(time) / kMost, least = 4 * step;
     const size_t n = bodies.size();
     std::vector<Vec3d> pull(n);
     std::vector<Mover> before;
     std::vector<size_t> in(n);  // which black hole each of them has got into, or itself
     std::iota(in.begin(), in.end(), size_t(0));
-    double pace = pullAll(bodies, pull), left = std::abs(time);
-    for (int k = 0; k < kMost && left > 0; ++k) {
-        // Close to a black hole there are not enough of the finest steps. Then all are longer: one leap at the end would throw a
-        // body anywhere.
-        const double dt = std::min(std::max(kStep * pace, left / (kMost - k)), left);
+    double pace = pullAll(bodies, pull, least), left = std::abs(time);
+    while (left > 0) {
+        const double dt = std::min(std::max(kStep * pace, step), left);
         before = bodies;
-        pace = advance(bodies, pull, std::copysign(dt, time));
+        pace = advance(bodies, pull, std::copysign(dt, time), least);
         left -= dt;
         bool caught = false;
         for (size_t h = 0; h < n; ++h)
@@ -152,7 +159,7 @@ void moveOn(std::vector<Mover>& bodies, double time) {
             }
         for (size_t i = 0; i < n; ++i)
             if (in[i] != i) bodies[i].pos = bodies[in[i]].pos, bodies[i].vel = bodies[in[i]].vel;
-        if (caught) pace = pullAll(bodies, pull);  // from where it was, the hole would throw it out again
+        if (caught) pace = pullAll(bodies, pull, least);  // from where it was, the hole would throw it out again
     }
 }
 
@@ -166,20 +173,23 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     // How far apart each two were, and whether they were coming closer.
     std::vector<double> apart(n * n, 0.0);
     std::vector<bool> closing(n * n, false);
+    Meeting aside;
     const auto look = [&] {
         for (size_t i = 0; i < n; ++i)
             for (size_t k = 0; k < i; ++k) {
                 const Mover &a = bodies[i], &b = bodies[k];
                 const double d = length(a.pos - b.pos), was = std::exchange(apart[i * n + k], d);
                 const bool hole = a.horizon > 0 || b.horizon > 0;
-                const bool touch = d <= (hole ? 3 * (a.horizon + b.horizon) : a.radius + b.radius);
+                const bool touch = d <= (hole ? kLastOrbit * (a.horizon + b.horizon) : a.radius + b.radius);
                 const bool passed = closing[i * n + k] && d > was;
                 closing[i * n + k] = t > 0 ? d < was : dot(a.pos - b.pos, a.vel - b.vel) < 0;
                 // Two black holes have nothing to tear.
                 const double torn = a.horizon > 0 ? b.tornAt(a) : hole ? a.tornAt(b) : 0.0;
-                if (out.first.a < 0 && (touch || (passed && was < kNearlyTorn * torn)))
-                    out.first = {int(k), int(i), touch, t, touch ? d : was, length(a.vel - b.vel), (a.pos + b.pos) * 0.5};
-                if (touch) return true;
+                const bool minor = a.minor || b.minor;
+                Meeting& m = minor ? aside : out.first;
+                if (m.a < 0 && (touch || (passed && was < kNearlyTorn * torn)))
+                    m = {int(k), int(i), touch, t, touch ? d : was, length(a.vel - b.vel), (a.pos + b.pos) * 0.5};
+                if (touch && !minor) return true;
             }
         return false;
     };
@@ -197,6 +207,37 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     }
     for (size_t i = 0; i < n; ++i) out.paths[i].push_back(toFloat(bodies[i].pos));
     out.duration = t;
+    if (out.first.a < 0) out.first = aside;
+    return out;
+}
+
+std::vector<Meeting> touches(std::vector<Mover> bodies, double maxTime, double room) {
+    const size_t n = bodies.size();
+    std::vector<Meeting> out;
+    std::vector<bool> known(n * n, false);
+    const auto solid = [](const Mover& m) { return m.radius > 0 && m.horizon <= 0 && !m.minor; };
+    std::vector<Vec3d> pull(n);
+    double pace = pullAll(bodies, pull), t = 0;
+    for (int step = 0; step < kMostAhead && t < maxTime; ++step) {
+        const double dt = std::min(kStepAhead * pace, maxTime - t);
+        for (size_t i = 0; i < n; ++i)
+            for (size_t k = 0; k < i; ++k) {
+                const Mover &a = bodies[k], &b = bodies[i];
+                if (known[i * n + k] || !solid(a) || !solid(b)) continue;
+                // Straight on for so short a time: |way + speed t| = close.
+                const Vec3d way = b.pos - a.pos, speed = b.vel - a.vel;
+                const double touch = a.radius + b.radius, close = room * touch, d = length(way);
+                const double in = dot(way, speed), far = d * d - close * close, fast = dot(speed, speed), root = in * in - fast * far;
+                if (in >= 0 || root < 0 || d <= (2 - room) * touch) continue;  // on their way apart, past each other, or in each other
+                const double when = far > 0 ? far / (-in + std::sqrt(root)) : 0.0;
+                if (when >= dt) continue;
+                known[i * n + k] = true;
+                out.push_back({int(k), int(i), true, t + when, std::min(d, close), std::sqrt(fast), (a.pos + b.pos) * 0.5});
+            }
+        pace = advance(bodies, pull, dt);
+        t += dt;
+    }
+    std::sort(out.begin(), out.end(), [](const Meeting& a, const Meeting& b) { return a.time < b.time; });
     return out;
 }
 

@@ -35,11 +35,14 @@ struct TrajectoryPrediction {
 TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double contactDistance, double maxTime,
                                        int maxPoints);
 
+constexpr double kLastOrbit = 3.0;  // horizons: nearer than that nothing goes around a black hole
+
 // One of many bodies that all pull on each other, as if its mass were in its middle.
 struct Mover {
     Vec3d pos, vel;
     double mass = 0, radius = 0;  // a black hole has no surface, only
     double horizon = 0;           // from where nothing returns. It pulls harder than Newton says where it is near
+    bool minor = false;           // a planet beside stars: others do not care whether they meet it
     // A body that comes this close to a black hole is torn apart by it.
     double tornAt(const Mover& hole) const { return radius * std::cbrt(hole.mass / mass); }
 };
@@ -58,8 +61,12 @@ struct Meeting {
 struct Forecast {
     std::vector<std::vector<Vec3f>> paths;  // of each body, start first. They end where two of them touch
     double duration = 0;
-    Meeting first;
+    Meeting first;                          // between two that matter, if there is one
 };
 Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints);
+
+// All pairs with a surface that come within `room` times the distance at which they touch, however fast they are, in the order
+// in which they do. Those that are that close now and still come closer are the first, until they are as deep in each other.
+std::vector<Meeting> touches(std::vector<Mover> bodies, double maxTime, double room);
 
 }  // namespace theia

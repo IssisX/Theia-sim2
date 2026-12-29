@@ -17,6 +17,7 @@ namespace {
 constexpr double kPace = 0.2 * 3600.0 / units::kTimeS;  // 1x: 0.2 simulated hours per second, in code time
 constexpr double kFirstInterval = 0.1;    // code time between snapshots until the recorder thins them
 constexpr double kEditPause = 0.25;       // seconds without edits before the bodies settle again
+constexpr double kPressTime = 0.3;        // seconds: a finger that rests on a body for longer means it, tap or not
 constexpr double kPublishEvery = 0.1;
 // Physics in the background is handed over in portions this long. Phones let apps take turns on the GPU
 // between portions, so a long one would make whatever is on the screen stutter.
@@ -36,6 +37,12 @@ constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
 // too wide a picture has to be to wait for what grows, as a power of e, and by how much code time a picture can be later than
 // the one before without being another moment.
 constexpr double kMostDistance = 20000.0, kRoom = 1.35, kClose = 18.0, kComing = 3.0, kWaits = 0.5, kJump = 0.5;
+// Where all bodies are watched: room around them, and in sizes of the scene at its start, how far from the main one a body
+// stays in the picture and how close that gets at most.
+constexpr double kMargin = 1.06, kStays = 1.6, kNever = 0.2;
+// Steps get short ahead of a touch: how much code time ahead it is looked for, and how close that is, in distances at which
+// round bodies would touch.
+constexpr double kLookAhead = 3.0, kTouchRoom = 1.15;
 constexpr float kBloom = 0.12f;
 constexpr float kCoreShine = 0.92f;  // share of the iron core seen through a thin layer of rock
 constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the light a cloud stops, see render_types.h
@@ -56,10 +63,10 @@ constexpr float kMaxLaunchSpeed = 4.0f, kMaxLaunchDistance = 14.0f;
 
 std::vector<gpu::Hole> holesOf(const Staging& staging) {
     std::vector<gpu::Hole> out;
-    for (const BodyState& b : staging.bodies) {
-        if (b.type != BodyType::Hole) continue;
-        gpu::Hole h{float(b.pos.x), float(b.pos.y), float(b.pos.z), float(b.mass), float(b.vel.x), float(b.vel.y), float(b.vel.z), float(b.radius)};
-        h.reach = float(b.reach);
+    for (const BodyState* b : staging.points()) {
+        gpu::Hole h{float(b->pos.x), float(b->pos.y), float(b->pos.z), float(b->mass), float(b->vel.x), float(b->vel.y), float(b->vel.z)};
+        h.horizon = b->type == BodyType::Hole ? float(b->radius) : 0.0f;
+        h.reach = float(b->reach);
         out.push_back(h);
     }
     return out;
@@ -105,14 +112,18 @@ Clump inEarths(Clump c, const units::Unit& u) {
     return c;
 }
 
-// What a body has at its fastest when it falls past a black hole. All in all that is next to nothing, for the hole pulls it
-// in as deep. But it is what a step can get wrong.
+// What a body has at its fastest when it falls past a black hole, at least where that would tear it. All in all that is next
+// to nothing, for the hole pulls it in as deep. But it is what a step can get wrong.
 double energyAtPlay(const Staging& s) {
+    double most = 0;
+    for (const BodyState& hole : s.bodies)
+        if (hole.type == BodyType::Hole)
+            for (const BodyState* b : s.solid()) most = std::max(most, b->mass * hole.mass / std::max(hole.reach, b->radius * std::cbrt(hole.mass / b->mass)));
     const Meeting& m = s.forecast.first;
-    if (m.a < 0) return 0;
+    if (m.a < 0) return most;
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
-    if (a.type != BodyType::Hole && b.type != BodyType::Hole) return 0;
-    return 0.5 * (a.type == BodyType::Hole ? b.mass : a.mass) * m.speed * m.speed;
+    if (a.type != BodyType::Hole && b.type != BodyType::Hole) return most;
+    return std::max(most, 0.5 * a.mass * b.mass / (a.mass + b.mass) * m.speed * m.speed);
 }
 
 // What a run is measured against: the angular momentum that there is to get wrong, and about what a usual impact of its
@@ -120,7 +131,8 @@ double energyAtPlay(const Staging& s) {
 struct Measure { double spin, power; };
 Measure measureOf(const Staging& s) {
     const Meeting& first = s.forecast.first;
-    const bool mixed = s.params.scene(), meets = !mixed || first.a >= 0;
+    // A planet beside stars gives next to nothing to what it hits.
+    const bool mixed = s.params.scene(), meets = !mixed || (first.a >= 0 && !s.bodies[size_t(first.a)].point && !s.bodies[size_t(first.b)].point);
     const BodyState &a = mixed && meets ? s.bodies[size_t(first.a)] : s.target, &b = mixed && meets ? s.bodies[size_t(first.b)] : s.impactor;
     double mass, speed, way;
     if (meets && a.type != BodyType::Hole && b.type != BodyType::Hole) {
@@ -136,9 +148,11 @@ Measure measureOf(const Staging& s) {
     // Drift of a nearly head-on run is measured against what a grazing one would carry.
     // Spins against the orbit take away from the sum, not from what there is to get wrong.
     double spin = std::abs(s.target.angularMomentum) + std::abs(s.impactor.angularMomentum);
-    if (mixed)
-        for (const BodyState& x : s.bodies) spin += x.mass * length(cross(x.pos, x.vel));
-    else
+    if (mixed) {
+        double all = 0;
+        for (const BodyState& x : s.bodies) all += x.mass;
+        for (const BodyState& x : s.bodies) spin += x.mass * std::max(length(cross(x.pos, x.vel)), 0.1 * std::sqrt(2 * all * length(x.pos)));
+    } else
         spin += length(cross(b.pos - a.pos, b.vel - a.vel)) * mass;
     return {std::max(0.1 * mass * way * speed, spin), 0.1 * mass * speed * speed * speed / way};
 }
@@ -733,7 +747,7 @@ bool touching(const Scene& s) {
     for (size_t i = 0; i < s.bodies.size(); ++i)
         for (size_t k = i + 1; k < s.bodies.size(); ++k) {
             const SceneBody &a = s.bodies[i], &b = s.bodies[k];
-            const auto solid = [](const SceneBody& c) { return c.kind == ClumpKind::Planet || c.kind == ClumpKind::Star; };
+            const auto solid = [&](const SceneBody& c) { return c.kind == (s.unit.length > 1 ? ClumpKind::Star : ClumpKind::Planet); };
             if (solid(a) && solid(b) && length(a.pos - b.pos) < 1.3f * (a.radius + b.radius)) return true;
         }
     return false;
@@ -793,6 +807,8 @@ void Engine::setParams(const ImpactParams& p) {
         return;
     }
     launchPending_ = false;  // a START was for the crash as it was then
+    const auto same = [](const PlacedBody& a, const PlacedBody& b) { return a.type == b.type && length(a.pos - b.pos) == 0 && length(a.vel - b.vel) == 0; };
+    if (!std::equal(p.bodies.begin(), p.bodies.end(), params_.bodies.begin(), params_.bodies.end(), same)) choose(-1);  // another scene
     params_ = p;
     stageDirty_ = true;
     lastEdit_ = now_;
@@ -806,7 +822,15 @@ void Engine::applyStaging() {
     const ImpactParams old = builder_.staging().params;
     const double targetSpin = builder_.staging().target.spin, impactorSpin = builder_.staging().impactor.spin;
     const uint64_t matter = builder_.placement();
+    // In a scene names go by mass. The camera stays with the body that it followed, whatever that is called now.
+    const std::vector<BodyState>& before = builder_.staging().bodies;
+    const size_t tracked = size_t(std::find_if(before.begin(), before.end(), [&](const BodyState& b) { return b.id == trackId_; }) - before.begin());
+    const size_t many = before.size();
     const Staging& s = builder_.stage(p);
+    if (trackId_ && tracked < many) {
+        if (s.bodies.size() == many) trackId_ = followId_ = s.bodies[tracked].id;
+        else snap(CameraSnap::Auto);
+    }
     if (!sim_->madeFor(p.particleCount, p.small())) applyParticleCount(p.particleCount);
     const auto same = [](const PlacedBody& a, const PlacedBody& b) { return a.sameMatter(b); };
     rebuild_ |= builder_.placement() != matter || !std::equal(p.bodies.begin(), p.bodies.end(), old.bodies.begin(), old.bodies.end(), same) ||
@@ -913,6 +937,7 @@ void Engine::beginRun() {
     fronts_.clear();
     felt_ = 0;
     clumps_.clear();
+    contacts_.clear();
     membership_.clear();
     ++membershipVersion_;
     outcome_ = {};
@@ -962,6 +987,46 @@ void Engine::copyState(VkCommandBuffer cmd, const vk::Buffer& to) {
     vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_HOST_READ_BIT);
+}
+
+// Two bodies of a scene can close in on each other so fast that a step as long as before would put them inside each other.
+// Who meets whom after the first hit is not known at the start, so every picture looks a little ahead.
+void Engine::foresee(VkCommandBuffer cmd) {
+    std::vector<Mover> bodies;
+    std::vector<uint32_t> ids;
+    const auto add = [&](uint32_t id, const Vec3d& pos, const Vec3d& vel, double mass, double radius, bool hole, bool minor) {
+        bodies.push_back({pos, vel, mass, hole ? 0 : radius, hole ? radius : 0, minor});
+        ids.push_back(id);
+    };
+    for (const Clump& c : clumps_)
+        if (c.kind != ClumpKind::Clump) add(c.id, c.pos, c.vel, c.mass, c.radius, c.kind == ClumpKind::Hole, params_.stars() && c.kind == ClumpKind::Planet);
+    if (clumps_.empty())
+        for (const BodyState& b : builder_.staging().bodies) add(b.id, b.pos, b.vel, b.mass, b.radius, b.type == BodyType::Hole, b.point);
+    const double from = clumps_.empty() ? 0.0 : analyzedAt_;
+    // Once a meeting has begun it counts until it is over, even when nobody can tell the two apart any more.
+    std::erase_if(contacts_, [&](const Contact& c) { return c.touch.at > liveTime_ || c.touch.end <= liveTime_; });
+    for (const Meeting& m : touches(bodies, liveTime_ + kLookAhead - from, kTouchRoom)) {
+        const Mover &a = bodies[size_t(m.a)], &b = bodies[size_t(m.b)];
+        const double at = from + m.time, in = (m.distance - (2 - kTouchRoom) * (a.radius + b.radius)) / m.speed;
+        const auto density = [](const Mover& x) { return x.mass / (4.0 / 3.0 * kPi * x.radius * x.radius * x.radius); };
+        const Contact c{std::minmax({ids[size_t(m.a)], ids[size_t(m.b)]}), sim_->touchOf(at, at + in, m.speed, std::max(density(a), density(b)))};
+        const auto known = std::find_if(contacts_.begin(), contacts_.end(), [&](const Contact& x) { return x.who == c.who; });
+        if (known != contacts_.end()) *known = c;
+        else contacts_.push_back(c);
+    }
+    std::vector<gpu::Touch> all;
+    for (const Contact& c : contacts_) all.push_back(c.touch);
+    std::sort(all.begin(), all.end(), [](const gpu::Touch& a, const gpu::Touch& b) { return a.at < b.at; });
+    sim_->recordTouches(cmd, all);
+}
+
+// A planet that has fallen into a star is part of it, see SceneWatch::look(). It weighed less than one particle, so all that is
+// left to do is to take its heavy point away.
+void Engine::forgetPlanets(VkCommandBuffer cmd) {
+    const std::vector<const BodyState*> points = builder_.staging().points();
+    for (uint32_t k = 0; k < points.size() && !clumps_.empty(); ++k)
+        if (points[k]->point && live_.hole[k].mass > 0 && std::none_of(clumps_.begin(), clumps_.end(), [&](const Clump& c) { return c.id == points[k]->id; }))
+            sim_->recordGone(cmd, k);
 }
 
 void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
@@ -1019,8 +1084,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
             for (const BodyState* b : bodies) velocities.push_back(toFloat(b->vel));
             const TrajectoryPrediction& way = staged.approach;
             if (sim_->config().holes) sim_->recordHoles(cmd, holesOf(staged));
-            // Gas is soft, and feels in time that something comes.
-            sim_->recordLaunch(cmd, velocities, way.contactTime, way.hits && !staged.params.stars() ? way.impactSpeed : 0.0);
+            sim_->recordLaunch(cmd, velocities, way.contactTime, way.hits && !staged.params.scene() ? way.impactSpeed : 0.0);
             s.launched = true;
             launchNow_ = false;
             break;
@@ -1031,6 +1095,10 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         for (const BodyState* b : bodies) placed_.push_back(b->pos);
     }
     work_ = Work::None;
+    if (mode_ == RunMode::Running && staged.params.scene()) {
+        foresee(cmd);
+        forgetPlanets(cmd);
+    }
 
     stamp();
     const bool governed = options_.solverMs <= 0 && !background_;
@@ -1138,6 +1206,7 @@ void Engine::reset() {
     fronts_.clear();
     felt_ = 0;
     clumps_.clear();
+    contacts_.clear();
     membership_.clear();
     ++membershipVersion_;
     outcome_ = {};
@@ -1237,6 +1306,7 @@ void Engine::continueFrom(const Snapshot& at) {
 
     analyzer_.resume(materials_, sim_->config(), builder_.staging(), at);
     clumps_ = at.clumps;
+    contacts_.clear();
     outcome_ = at.outcome;
     analyzedAt_ = at.time;
     ++membershipVersion_;
@@ -1532,6 +1602,10 @@ void Engine::updateCamera(double dt) {
             }
         }
         newScene_ = false;
+        if (std::exchange(newBody_, false) && !autoFrame_ && scene_.mixed && size_t(bench_.chosen) < builder_.staging().bodies.size()) {
+            const SceneBody* b = scene_.find(builder_.staging().bodies[size_t(bench_.chosen)].id);
+            if (b && !inPicture(*b)) frameScene(1.0, 0);  // only as far as it takes to see all, from the same side
+        }
         if (!cameraReady_) {
             camera_.jumpTo(camera_.goal());
             cameraReady_ = true;
@@ -1771,6 +1845,12 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) 
     p.aiming = aiming_;
     p.sling = sling_;
     p.pulling = grabbing_ && dragged_ && aimTool_ == AimTool::Pull;
+    if (building()) {
+        p.building = true;
+        p.chosen = bench_.chosen;
+        p.arrow = bench_.arrow(m, pxPerDp_, params_);
+        p.pulling = bench_.pulls();
+    }
     p.history = mode_ == RunMode::Staged ? nullptr : &recorder_;
     p.trackId = trackId_;
     p.escapeRadius = escapeRadius();
@@ -1832,55 +1912,126 @@ double tornWithin(const Staging& s, const BodyState& hole) {
     return m.a >= 0 && (&s.bodies[size_t(m.a)] == &hole || &s.bodies[size_t(m.b)] == &hole) ? s.contactDistance : 0;
 }
 
+namespace {
+
 // How near the first body that comes by a black hole gets to it.
 double closestTo(const Staging& s, uint32_t hole) {
     const Meeting& m = s.forecast.first;
     return m.a >= 0 && (s.bodies[size_t(m.a)].id == hole || s.bodies[size_t(m.b)].id == hole) ? m.distance : 0;
 }
 
-// All of a scene before its start, with the ways that its bodies will take. Then its matter, and a black hole as soon as
-// that comes near it: both of them are in the picture when they are closest.
+// What a picture of a scene takes in.
+struct Shot {
+    Vec3d center;
+    double radius = 0;
+};
+
+// A scene before its start, with the ways that its bodies will take.
+struct Outlook {
+    const Staging& s;
+    std::optional<Vec3f> tip;  // of the arrow of the chosen body
+    // Tells of every place that has to be in the picture, and of how much there is around it.
+    template <class Take>
+    void each(const Take& take) const {
+        for (const BodyState& b : s.bodies) take(b.pos, b.type == BodyType::Hole ? std::max(3.0 * kShadow * b.radius, tornWithin(s, b)) : b.radius);
+        if (tip) take(toDouble(*tip), 0);
+        if (s.forecast.first.a >= 0)
+            for (const std::vector<Vec3f>& path : s.forecast.paths)
+                for (size_t i = 0; i < path.size() && double(i) * s.forecast.duration <= s.forecast.first.time * double(path.size()); ++i) take(toDouble(path[i]), 0);
+    }
+};
+
+Shot tightly(const Outlook& before, double least) {
+    Vec3d lo = before.s.bodies.front().pos, hi = lo;
+    before.each([&](const Vec3d& p, double r) {
+        lo = {std::min(lo.x, p.x - r), std::min(lo.y, p.y - r), std::min(lo.z, p.z - r)};
+        hi = {std::max(hi.x, p.x + r), std::max(hi.y, p.y + r), std::max(hi.z, p.z + r)};
+    });
+    return {(lo + hi) * 0.5, std::max(0.55 * length(hi - lo), 1.6 * least)};
+}
+
+// Below, `ago` is how long before the shown moment, if everything had gone straight since then.
+template <class Thing>
+Vec3d placeOf(const Thing& x, double ago) { return toDouble(x.pos) - toDouble(x.vel) * ago; }
+
+// The matter of a scene, and a black hole or a planet beside stars as soon as that comes near: both are in the picture when
+// they are closest.
+Shot closely(const Scene& scene, const Staging& s, bool stars, double least, double ago) {
+    Shot shot{toDouble(scene.middle) - toDouble(scene.drift) * ago, std::max(kRoom * double(scene.extent), 1.6 * least)};
+    const auto take = [&](const Vec3d& at, double own, double room) {
+        const Vec3d to = at - shot.center;
+        const double d = length(to), close = shot.radius + room, share = 1 - smoothstep(close, kComing * close, d);
+        if (share <= 0 || d + own <= shot.radius) return;
+        // As many times as wide in every moment, so that it does not start with a jolt. The matter stays at the edge.
+        const double wide = shot.radius * std::pow(std::max(own, 0.5 * (d + shot.radius + own)) / shot.radius, share);
+        shot.center += to * std::min((wide - shot.radius) / std::max(d, 1e-9), 1.0);
+        shot.radius = wide;
+    };
+    for (const SceneHole& h : scene.holes)
+        take(placeOf(h, ago), 3.0 * kShadow * h.horizon, std::max({kClose * least, 12.0 * h.horizon, 1.1 * closestTo(s, h.id)}));
+    if (stars)  // its planets are none of its matter
+        for (const SceneBody& b : scene.bodies)
+            if (b.kind == ClumpKind::Planet) take(placeOf(b, ago), least, kClose * least);
+    return shot;
+}
+
+// All bodies, around their center of mass, so that it stands still while they circle each other. One that gets far away from
+// the main one is left alone.
+Shot fromAfar(const Scene& scene, const Staging& s, double least, double ago) {
+    double size = 0;  // of the scene at its start
+    for (const BodyState& b : s.bodies) size = std::max(size, length(b.pos) + b.radius);
+    const Vec3d main = placeOf(scene.earth(), ago), middle = toDouble(scene.middle) - toDouble(scene.drift) * ago;
+    const auto stays = [&](const Vec3d& p) { return 1 - smoothstep(kStays * size, 2 * kStays * size, length(p - main)); };
+    Shot shot;
+    double mass = 0, together = 1;
+    for (const SceneBody& b : scene.bodies) {
+        if (b.kind == ClumpKind::Clump) continue;
+        const Vec3d p = placeOf(b, ago);
+        const double share = stays(p), m = b.massLunar * share;
+        shot.center += p * m;
+        mass += m;
+        if (b.kind != ClumpKind::Hole) together = std::min(together, share);
+    }
+    shot.center = mass > 0 ? shot.center / mass : middle;
+    const auto take = [&](const Vec3d& p, double own, double share) { shot.radius = std::max(shot.radius, share * (length(p - shot.center) + own)); };
+    double known = 1e-9;  // as far as its whole bodies reach from the middle of its matter
+    for (const SceneBody& b : scene.bodies)
+        if (b.kind == ClumpKind::Star || b.kind == ClumpKind::Planet) {
+            const Vec3d p = placeOf(b, ago);
+            take(p, b.radius, stays(p));
+            known = std::max(known, stays(p) * (length(p - middle) + b.radius));
+        }
+    for (const SceneHole& h : scene.holes) take(placeOf(h, ago), 3.0 * kShadow * h.horizon, stays(placeOf(h, ago)));
+    take(middle, kRoom * scene.extent, together * smoothstep(1.0, 1.25, scene.extent / known));  // what is torn and lies further out
+    shot.radius = std::max(kMargin * shot.radius, std::max(1.6 * least, kNever * size));
+    return shot;
+}
+
+}  // namespace
+
+// All of a scene before its start. Two bodies that meet are then looked at closely, in all other scenes the picture shows
+// what is around them as well.
 void Engine::frameScene(double k, double passed) {
     const Staging& s = builder_.staging();
     double least = 0;  // the radius of its widest star or planet
     for (const BodyState* b : s.solid()) least = std::max(least, b->radius);
-    struct Sight { Vec3d center; double radius; };
-    const auto waiting = [&]() -> Sight {
-        Vec3d lo = toDouble(scene_.middle), hi = lo;
-        const auto take = [&](const Vec3d& p, double r) {
-            lo = {std::min(lo.x, p.x - r), std::min(lo.y, p.y - r), std::min(lo.z, p.z - r)};
-            hi = {std::max(hi.x, p.x + r), std::max(hi.y, p.y + r), std::max(hi.z, p.z + r)};
-        };
-        for (const BodyState& b : s.bodies) take(b.pos, b.type == BodyType::Hole ? std::max(3.0 * kShadow * b.radius, tornWithin(s, b)) : b.radius);
-        if (s.forecast.first.a >= 0)
-            for (const std::vector<Vec3f>& path : s.forecast.paths)
-                for (size_t i = 0; i < path.size() && double(i) * s.forecast.duration <= s.forecast.first.time * double(path.size()); ++i) take(toDouble(path[i]), 0);
-        return {(lo + hi) * 0.5, std::max(0.55 * length(hi - lo), 1.6 * least)};
+    const bool two = s.bodies.size() == 2 && s.forecast.first.a >= 0;
+    const auto shot = [&](double ago) {
+        return two ? closely(scene_, s, sim_->settings().stars, least, ago) : fromAfar(scene_, s, least, ago);
     };
-    // `ago`: how long before the shown moment, if everything had gone straight since then.
-    const auto going = [&](double ago) -> Sight {
-        Vec3d center = toDouble(scene_.middle) - toDouble(scene_.drift) * ago;
-        double radius = std::max(kRoom * double(scene_.extent), 1.6 * least);
-        for (const SceneHole& h : scene_.holes) {
-            const Vec3d to = toDouble(h.pos) - toDouble(h.vel) * ago - center;
-            const double d = length(to), own = 3.0 * kShadow * h.horizon;
-            const double close = radius + std::max({kClose * least, 12.0 * h.horizon, 1.1 * closestTo(s, h.id)});
-            const double share = 1 - smoothstep(close, kComing * close, d);
-            if (share <= 0 || d + own <= radius) continue;
-            // As many times as wide in every moment, so that it does not start with a jolt. The matter stays at the edge.
-            const double wide = radius * std::pow(std::max(own, 0.5 * (d + radius + own)) / radius, share);
-            center += to * std::min((wide - radius) / std::max(d, 1e-9), 1.0);
-            radius = wide;
-        }
-        return {center, radius};
-    };
-    const Sight now = mode_ == RunMode::Staged ? waiting() : going(0);
+    Shot now = shot(0);
+    if (mode_ == RunMode::Staged) {
+        const std::optional<Bench::Arrow> a = building() ? bench_.arrow(camera_.matrices(), pxPerDp_, params_) : std::nullopt;
+        const Outlook before{s, a ? std::optional(a->tip) : std::nullopt};
+        if (two) now = tightly(before, least);
+        else before.each([&](const Vec3d& p, double r) { now.radius = std::max(now.radius, kMargin * (length(p - now.center) + r)); });
+    }
     if (std::abs(passed) >= kJump) {
         k = 1;  // another moment
     } else if (mode_ != RunMode::Staged) {
         // It goes along with what everything does by itself, so nothing is too fast for it. Only news it takes up gently. A
         // picture that is wider than it has to be waits until what grows needs the room, and a narrow one for what shrinks.
-        const Sight before = going(passed);
+        const Shot before = shot(passed);
         const double grown = std::log(now.radius / before.radius), over = std::log(autoRadius_ / before.radius);
         const double farther = std::exp(grown * (grown * over > 0 ? 1 - smoothstep(0.0, kWaits, std::abs(over)) : 1.0));
         autoCenter_ += now.center - before.center;
@@ -1928,6 +2079,14 @@ bool Engine::planetInSight() const {
         if (x > -reach && x < m.width + reach && y > -reach && y < m.height + reach) return true;
     }
     return false;
+}
+
+// Whether the middle of a body lies in the part that no panel covers.
+bool Engine::inPicture(const SceneBody& b) const {
+    const CameraMatrices m = camera_.matrices();
+    float x, y, depth;
+    return m.project(b.pos, x, y, depth) && x > m.freeL && x < m.freeR && y > m.freeT && y < m.freeB && (x > m.cornerX || y > m.cornerY) &&
+           (x < m.namesX || y > m.namesY);
 }
 
 void Engine::snap(CameraSnap s) {
@@ -2041,12 +2200,76 @@ bool Engine::aimPoint(float x, float y, Vec3f& out) const {
     return true;
 }
 
+void Engine::setBuilding(bool on) {
+    bench_.open = on;
+    if (on) return;
+    bench_.letGo();
+    bench_.chosen = -1;
+}
+
+void Engine::choose(int body) {
+    bench_.letGo();
+    bench_.chosen = body >= 0 && size_t(body) < params_.bodies.size() ? body : -1;
+    lastPublish_ = kNever;
+}
+
+void Engine::edited(const Vec3d& shift) {
+    camera_.carry(shift);
+    autoCenter_ += shift;
+    stageDirty_ = true;
+    lastEdit_ = now_;
+    lastPublish_ = kNever;
+}
+
+void Engine::addBody(BodyType type) {
+    if (mode_ != RunMode::Staged || launchPending_) return;
+    const bool stars = params_.stars();
+    if (!theia::addBody(params_, type)) return;
+    edited({});
+    choose(int(params_.bodies.size()) - 1);
+    newBody_ = true;
+    if (stars != params_.stars()) otherUnit();
+}
+
+void Engine::removeBody() {
+    if (!building() || bench_.chosen < 0) return;
+    const bool stars = params_.stars();
+    if (!theia::removeBody(params_, size_t(bench_.chosen))) return;
+    edited({});
+    choose(-1);
+    if (stars != params_.stars()) otherUnit();
+}
+
+// All bodies have found new places. What was left and right does not count any more, nor how far off the camera was.
+void Engine::otherUnit() {
+    snap(CameraSnap::Auto);
+    cameraReady_ = false;
+}
+
+void Engine::weighBody(float mass) {
+    if (building() && bench_.chosen >= 0) edited(theia::weighBody(params_, size_t(bench_.chosen), mass));
+}
+
+void Engine::setWay(Way way) {
+    if (!building() || bench_.chosen < 0) return;
+    theia::setWay(params_, size_t(bench_.chosen), way);
+    edited({});
+}
+
 void Engine::touchDown(float x, float y) {
     touchX_ = x;
     touchY_ = y;
     camera_.stop();
     grabbing_ = dragged_ = false;
-    if (!cameraReady_ || !aiming_ || scene_.mixed || mode_ != RunMode::Staged || launchPending_) return;
+    if (!cameraReady_) return;
+    if (building()) {
+        grabbing_ = bench_.down(camera_.matrices(), pxPerDp_, params_, x, y);
+        downX_ = x;
+        downY_ = y;
+        downAt_ = now_;
+        return;
+    }
+    if (!aiming_ || scene_.mixed || mode_ != RunMode::Staged || launchPending_) return;
     const Vec3f impactor = toFloat(builder_.staging().impactor.pos);
     const CameraMatrices m = camera_.matrices();
     float px, py, depth;
@@ -2059,6 +2282,16 @@ void Engine::touchDown(float x, float y) {
 }
 
 void Engine::touchMove(float x, float y) {
+    if (building()) {
+        dragged_ |= std::hypot(x - downX_, y - downY_) > 6.0f * pxPerDp_;
+        if (grabbing_) {
+            if (!dragged_) return;
+            if (const std::optional<Vec3d> shift = bench_.move(camera_.matrices(), pxPerDp_, params_, x, y)) edited(*shift);
+            return;
+        }
+    } else if (scene_.mixed && grabbing_) {
+        return;  // it has started meanwhile
+    }
     if (!grabbing_) {
         if (cameraReady_) {
             if (snap_ != CameraSnap::Track && snap_ != CameraSnap::Ground) takeOver();
@@ -2089,13 +2322,21 @@ void Engine::touchMove(float x, float y) {
     lastEdit_ = now_;
 }
 
-void Engine::touchUp(float vx, float vy) {
+void Engine::touchUp(float vx, float vy, bool tapped) {
     if (!grabbing_ && cameraReady_) camera_.fling(vx, vy);
+    if (building()) {
+        // A finger that leaves soon and was no tap has been joined by a second one: that is a pinch.
+        bench_.up(!dragged_ && (tapped || now_ - downAt_ > kPressTime), tapped);
+        lastPublish_ = kNever;
+    }
     grabbing_ = dragged_ = false;
 }
 
 // --- Telemetry ------------------------------------------------------------------------------------
 
+// The latest moment of a run at which all sums are complete. Within a cycle the black holes have swallowed more already than
+// the matter is short of in them.
+const gpu::SimState& Engine::lastBooks() const { return recorder_.empty() ? live_ : recorder_.back().state; }
 double Engine::energyDrift(const gpu::SimState& s) const { return (totalEnergy(s) - baseEnergy_) / energyScale_ * 100.0; }
 double Engine::angularDrift(const gpu::SimState& s) const {
     return length(angularMomentum(s) - baseAngular_) / angularScale_ * 100.0;
@@ -2184,7 +2425,7 @@ void Engine::logPace() {
                    units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
                    double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
                    beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_,
-                   100 * std::min(bestSortNs_ / passNs_[size_t(GpuSim::Pass::Sort)], 1.0), drawing.c_str(), thermalStatus_, energyDrift(live_), angularDrift(live_),
+                   100 * std::min(bestSortNs_ / passNs_[size_t(GpuSim::Pass::Sort)], 1.0), drawing.c_str(), thermalStatus_, energyDrift(lastBooks()), angularDrift(lastBooks()),
                    left, passes.c_str());
     }
     logAt_ = now_;
@@ -2210,6 +2451,12 @@ void Engine::publish() {
     p.angularMomentum = s.angularMomentum * unit.spin() / units::kEarthMoonAngMom;
     p.speedAtInfinityKms = units::kms(s.velocityAtInfinity * unit.length);
     p.topSpeedKms = s.params.scene() ? units::kms(topSpeed() * unit.length) : 0;
+    if (s.params.scene()) {
+        const std::vector<Motion> motions = motionsOf(moversOf(s.params));
+        for (size_t i = 0; i < motions.size(); ++i) p.parts.push_back({s.bodies[i].ordinal, motions[i].host, motions[i].way});
+    }
+    p.chosen = bench_.chosen;
+    p.taps = bench_.taps;
     p.trackedId = trackId_;
     p.camera = snap_;
     p.bookmarks = bookmarks_;
@@ -2250,8 +2497,9 @@ void Engine::publish() {
     } else {
         const gpu::SimState& st = shownState();
         const double mass = sim_->config().particleMass * double(sim_->particles());
-        t.energyDriftPct = energyDrift(st);
-        t.angularMomentumDriftPct = angularDrift(st);
+        const gpu::SimState& books = mode_ == RunMode::Replay ? st : lastBooks();
+        t.energyDriftPct = energyDrift(books);
+        t.angularMomentumDriftPct = angularDrift(books);
         t.angularMomentum = length(angularMomentum(st)) * unit.spin() / units::kEarthMoonAngMom;
         t.maxSpeedKms = units::kms(st.maxSpeed * unit.length);
         t.vaporPct = 100.0 * st.vaporMass / mass;
@@ -2272,8 +2520,8 @@ void Engine::publish() {
         for (const Clump& c : *bodies) p.bodies.push_back(inEarths(c, unit));
         p.ordinals = bodyOrdinals(*bodies, s);
         p.result.hours = t.endHours;  // the solver may be ahead of that, but only what is recorded can be saved
-        p.result.energyDriftPct = energyDrift(live_);
-        p.result.angularMomentumDriftPct = angularDrift(live_);
+        p.result.energyDriftPct = energyDrift(lastBooks());
+        p.result.angularMomentumDriftPct = angularDrift(lastBooks());
         p.result.outcome = inEarths(outcome_, unit);
         for (size_t i = 0; i < recorder_.size(); ++i)
             p.result.peakTempK = std::max(p.result.peakTempK, recorder_[i].outcome.peakTempK);

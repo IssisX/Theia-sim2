@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
@@ -39,12 +40,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Covered
+import com.issisx.theia.model.Kind
 import com.issisx.theia.model.LabCell
 import com.issisx.theia.model.Posture
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimActions
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ViewMode
+import com.issisx.theia.model.kind
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -238,7 +241,14 @@ internal fun SimulatorContent(
                 FatalMessage(fatal, actions, upper.padding(safeArea))
             } else {
                 // One call site in every posture, so folding does not recreate the 3D surface.
-                viewport(upper) { memory.tapPicture() }
+                val placing = staged && state.kind == Kind.SANDBOX
+                viewport(upper) { if (!placing) memory.tapPicture() }
+                // There a tap may be for a body. The engine knows, and counts those beside all of them.
+                var taps by remember { mutableIntStateOf(state.taps) }
+                LaunchedEffect(state.taps) {
+                    if (taps != state.taps) memory.tapPicture()
+                    taps = state.taps
+                }
                 val screen = Screen(state, actions, safeArea, playhead, legend, memory, low = posture !is Posture.Unfolded)
                 when (posture) {
                     is Posture.Cover -> CoverLayout(screen)

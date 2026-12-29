@@ -4,12 +4,18 @@ package com.issisx.theia.model
 data class SimUiState(
     val telemetry: Telemetry = Telemetry(),
     val params: ImpactParams = ImpactParams(),
-    /** The last settings that are none of the ready-made crashes, to go back to. */
-    val own: ImpactParams? = null,
-    /** The same of the scenes with stars and black holes. */
-    val ownScene: ImpactParams? = null,
-    /** What was set up last of the other kind: two planets, or a scene. */
-    val other: ImpactParams? = null,
+    /** The last settings of each kind that are none of the ready-made ones, to go back to. */
+    val own: Map<Kind, ImpactParams> = emptyMap(),
+    /** What was set up last of each kind. */
+    val last: Map<Kind, ImpactParams> = emptyMap(),
+    /** The scene is open in the sandbox, whatever is in it: see [kind]. */
+    val sandbox: Boolean = false,
+    /** Of each body of the scene. While the engine has not worked it out they are none, or those of the scene before. */
+    val parts: List<Part> = emptyList(),
+    /** The body of the scene that is chosen in the sandbox, -1 = none. */
+    val chosen: Int = -1,
+    /** How often a finger there has tapped the picture beside all bodies. */
+    val taps: Int = 0,
     /** What the box "Real rock" was set to by hand. A ready-made crash that needs real rock ticks it for itself only. */
     val ownRock: Boolean = false,
     val preview: ApproachPreview = ApproachPreview(),
@@ -73,6 +79,15 @@ data class SimUiState(
 interface SimActions {
     /** Before launch: updates the staged bodies and the approach at once. */
     fun setParams(params: ImpactParams)
+    /** The same, and from now on in the sandbox or not. There a finger on the picture chooses the bodies, moves and throws them. */
+    fun setUp(params: ImpactParams, sandbox: Boolean)
+    /** Chooses a body of the scene in the sandbox, or none with -1. The next four are about that one, or make another the chosen one. */
+    fun choose(body: Int)
+    fun addBody(type: BodyType)
+    fun removeBody()
+    /** In Earths for a planet, else in Suns. */
+    fun setBodyMass(mass: Float)
+    fun setBodyWay(way: Way)
     fun start()
     fun pause()
     fun resume()

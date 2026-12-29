@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cbrt
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -12,6 +13,16 @@ import kotlin.math.sqrt
 
 /** What can stand in a scene. Enum order is part of the native contract. */
 enum class BodyType { PLANET, STAR, HOLE }
+
+/** So many bodies a scene can have, and so many black holes among them, as in scenario.h. */
+const val MOST_BODIES = 8
+const val MOST_HOLES = 4
+
+/** What a body does at the start about the one it goes by: motion.h, in the same order. */
+enum class Way { BY_HAND, FALLS, CIRCLES, PASSES, RESTS }
+
+/** What the engine says of a body of a scene: which of its type it is, as in the picture, and what it does about which other one, -1 = none. */
+data class Part(val ordinal: Int, val host: Int, val way: Way)
 
 /**
  * A body of a scene as it is placed. The mass of a planet counts in Earths, that of a star or a black hole in Suns. Places are
@@ -69,7 +80,7 @@ private fun radius(type: BodyType, mass: Float) = if (type == BodyType.STAR) sta
 private fun weight(type: BodyType, mass: Float, stars: Boolean) =
     if (type == BodyType.PLANET) mass.toDouble() else mass * if (stars) SUN else SUN_IN_EARTHS
 
-private class Way(a: PlacedBody, b: PlacedBody) {
+private class Between(a: PlacedBody, b: PlacedBody) {
     private val x = (b.x - a.x).toDouble()
     private val y = (b.y - a.y).toDouble()
     private val z = (b.z - a.z).toDouble()
@@ -166,7 +177,7 @@ data class Pass(
         fun of(bodies: List<PlacedBody>): Pass? {
             val hole = bodies.singleOrNull { it.type == BodyType.HOLE } ?: return null
             val other = bodies.singleOrNull { it !== hole } ?: return null
-            val way = Way(hole, other)
+            val way = Between(hole, other)
             return Pass(hole.mass, other.type, other.mass, 1f, 1f).run {
                 val edge = max(NEAR * horizon, 1e-3 * way.distance)
                 if (way.distance <= edge) return copy(closest = (way.distance / torn).toFloat(), speed = 0f)
@@ -223,7 +234,7 @@ data class Encounter(
         /** Null when [bodies] are something else than two of a kind that have a surface. */
         fun of(bodies: List<PlacedBody>): Encounter? {
             val (a, b) = bodies.takeIf { it.size == 2 && it[0].type == it[1].type && it[0].type != BodyType.HOLE } ?: return null
-            val way = Way(a, b)
+            val way = Between(a, b)
             return Encounter(a.type, a.mass, b.mass, 0f, 1f).run {
                 val v = sqrt(max(0.0, way.speed * way.speed + 2 * all * (1 / contact - 1 / max(way.distance, contact))))
                 val slant = if (v > 0) way.swing / (contact * v) else 0.0
@@ -263,3 +274,69 @@ fun List<PlacedBody>.sameAs(other: List<PlacedBody>): Boolean {
             near(a.vx, b.vx, fast) && near(a.vy, b.vy, fast) && near(a.vz, b.vz, fast)
     }
 }
+
+/** A black hole and something else, or two of a kind that have a surface: what [Pass] and [Encounter] tell. */
+val List<PlacedBody>.areTwoThatMeet: Boolean get() = size == 2 && (this[0].type == this[1].type) != any { it.type == BodyType.HOLE }
+
+/** The black hole in the middle of our galaxy, in Suns. */
+private const val OUR_GIANT = 4_300_000f
+
+/** Scenes to start from in the sandbox: each shows something else that can meet. What is said of them was tested like [SCENES]. */
+val SANDBOXES = listOf(
+    scene(
+        "Two giants", Leaves.GIANTS, "Two stars eaten, one flung out", 4,
+        hole(OUR_GIANT, -190f, vy = -40.82f), hole(OUR_GIANT, 190f, vy = 40.82f),
+        star(10f, -430f, -330f, 30f, 33f, 33f), star(14f, 60f, 620f, 20f, 14f, -62f), star(0.6f, 324f, -600f, 54f, 11.4f, 57.2f),
+    ),
+    scene(
+        "Ring of fire", Leaves.ARCS, "Six stars, drawn out into arcs", 3,
+        hole(OUR_GIANT),
+        *Array(6) { k ->
+            val a = 0.3f + k * PI.toFloat() / 3
+            star(if (k % 2 == 0) 14f else 5f, 330f * cos(a), 330f * sin(a), vx = -43.3f * sin(a), vy = 43.3f * cos(a))
+        },
+    ),
+    scene(
+        "Wrong way", Leaves.HEAD_ON, "Head-on, then down the hole", 3,
+        hole(OUR_GIANT), star(10f, 380f, 270f, vx = 29.8f, vy = -41.95f), star(10f, 380f, -270f, vx = 29.8f, vy = 41.95f),
+    ),
+    scene(
+        "Rogue hole", Leaves.ROGUE, "Tears a sun from its planets", 4,
+        hole(10f, -0.636f, -0.273f, -0.036f, 0.078f, 0.0015f, 0.0038f), star(1f, 6.364f, 2.727f, 0.364f, -0.78f, -0.0149f, -0.038f),
+        planet(1f, 8.464f, 2.727f, 0.364f, -0.78f, 0.334f, -0.038f), planet(3f, 4.964f, 5.127f, 0.364f, -1.042f, -0.168f, -0.038f),
+        planet(8f, 6.964f, -0.873f, 0.364f, -0.0787f, -0.628f),
+    ),
+    scene(
+        "Galaxy's heart", Leaves.HEART, "Three circle on, one is torn", 4,
+        hole(OUR_GIANT), star(6f, 400f, vy = 56.08f), star(3f, -420f, 120f, 60f, 14.58f, 51.04f),
+        star(10f, 100f, -560f, -40f, 45.32f, 8.094f), star(14f, -560f, -240f, 0f, 60.67f, -9.7f),
+    ),
+    scene(
+        "Seven Suns", Leaves.SEVEN, "They all fall into one", 6,
+        star(1.6f, 0.4f, 0.08f, -0.1f), star(1f, 5.1f, 0.88f, 0.5f, vy = 0.12f), star(0.7f, -1.4f, 5.08f, -0.6f, -0.12f),
+        star(1.2f, -5.1f, -0.92f, 0.2f, vy = -0.12f), star(0.5f, 2.7f, -4.72f, -0.9f, 0.12f, 0f, 0.05f),
+        star(0.8f, -3.5f, -5.52f, 0.6f, 0.1f, -0.1f), star(0.6f, 4.7f, 5.48f, -0.3f, -0.1f, 0.1f),
+    ),
+    scene(
+        "Six worlds", Leaves.GATHERED, "One glowing world is left", 4,
+        planet(1f, -0.9f, -0.19f, -0.1f), planet(0.7f, 3.6f, 0.81f, 0.3f), planet(0.5f, -4.4f, 3.61f, -0.1f),
+        planet(0.6f, -3.5f, -4.79f, 0.2f), planet(0.3f, 2.1f, -5.69f, -0.5f), planet(0.4f, 5.1f, 6.01f, -0.1f),
+    ),
+    scene(
+        "Bombardment", Leaves.HAIL, "Earth takes seven hits", 3,
+        planet(1f, 0.101f, -0.516f, -0.071f, -0.0063f, 0.0778f, 0.0166f),
+        planet(0.06f, 2.601f, 0.284f, 0.529f, -0.8715f, 0.1505f, -0.1667f), planet(0.1f, -3.099f, -2.116f, 0.829f, 0.6999f, 0.174f, -0.1608f),
+        planet(0.05f, 1.301f, -4.916f, -1.071f, -0.3863f, 0.6703f, 0.1571f), planet(0.12f, -3.299f, 3.384f, -0.871f, 0.257f, -0.5279f, 0.1066f),
+        planet(0.08f, 6.101f, -2.716f, 1.429f, -0.6018f, 0.119f, -0.1263f), planet(0.15f, 2.301f, 6.284f, 0.429f, -0.0658f, -0.5961f, -0.0374f),
+        planet(0.06f, -7.499f, -2.916f, -1.071f, 0.5849f, 0.0916f, 0.077f),
+    ),
+)
+
+private fun scene(name: String, leaves: Leaves, outcome: String, hour: Int, vararg bodies: PlacedBody) =
+    Preset(name, leaves, outcome, hour, ImpactParams(bodies = bodies.toList()))
+private fun hole(suns: Float, x: Float = 0f, y: Float = 0f, z: Float = 0f, vx: Float = 0f, vy: Float = 0f, vz: Float = 0f) =
+    PlacedBody(BodyType.HOLE, suns, x, y, z, vx, vy, vz)
+private fun star(suns: Float, x: Float = 0f, y: Float = 0f, z: Float = 0f, vx: Float = 0f, vy: Float = 0f, vz: Float = 0f) =
+    PlacedBody(BodyType.STAR, suns, x, y, z, vx, vy, vz)
+private fun planet(earths: Float, x: Float = 0f, y: Float = 0f, z: Float = 0f, vx: Float = 0f, vy: Float = 0f, vz: Float = 0f) =
+    PlacedBody(BodyType.PLANET, earths, x, y, z, vx, vy, vz)

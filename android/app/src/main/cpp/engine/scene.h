@@ -7,6 +7,7 @@
 #include "core/recorder.h"
 #include "core/scenario.h"
 #include "core/units.h"
+#include "engine/bench.h"
 #include "engine/draw_list.h"
 
 namespace theia {
@@ -79,6 +80,9 @@ struct ScenePaint {
     const Scene& scene;
     uint32_t overlays = 0;             // OVERLAY_*
     const Staging* staging = nullptr;  // before launch: approach arc, impact parameter, speed
+    bool building = false;             // a finger can move the bodies of the scene, and throw the chosen one
+    int chosen = -1;
+    std::optional<Bench::Arrow> arrow;
     bool aiming = false;               // slingshot active
     Vec3f sling{};                     // where the finger has pulled the sling to
     bool pulling = false;

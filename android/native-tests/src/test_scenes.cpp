@@ -189,6 +189,46 @@ TEST("scenes/a giant black hole takes a star whole, keeps the books, and gives i
     v.done();
 }
 
+TEST("scenes/two black holes that meet are one from then on, and the books stay closed") {
+    // One after the other: head-on, around each other, and a small one that a giant takes. A star looks on from far away.
+    struct { PlacedBody a, b; double far, end; } tries[] = {
+        {hole(4.3e6f, {-250, 0, 0}, {30, 0, 0}), hole(4.3e6f, {250, 0, 0}, {-30, 0, 0}), 900, 1.2},
+        {hole(4.3e6f, {-150, 0, 0}, {0, -30, 0}), hole(4.3e6f, {150, 0, 0}, {0, 30, 0}), 900, 1.4},
+        {hole(4.3e6f), hole(1e3f, {200, 0, 0}, {-60, 25, 0}), 700, 0.7},
+    };
+    for (const auto& t : tries) {
+        Unseen v({t.a, t.b, star(1, {0, float(t.far), 0}, {40, 0, 0})});
+        if (!v.ok) return;
+        v.begin();
+        const double both = double(v.engine.liveState().hole[0].mass) + v.engine.liveState().hole[1].mass;
+        CHECK(v.runTo(t.end));
+        v.tell("one");
+        const gpu::SimState s = v.engine.liveState();
+        const gpu::Hole &one = s.hole[0].mass > 0 ? s.hole[0] : s.hole[1], &gone = s.hole[0].mass > 0 ? s.hole[1] : s.hole[0];
+        CHECK(one.mass > 0 && gone.mass == 0 && gone.horizon == 0);
+        CHECK_NEAR((double(one.mass) + one.swallowed) / both, 1.0, 1e-6);
+        CHECK_NEAR(double(one.horizon) / horizonOf(both, units::Unit{units::kStarLength}), 1.0, 1e-5);
+        CHECK_LT(std::hypot(one.vx, one.vy, one.vz), 0.05);  // all in all nothing moves
+        const Published p = v.engine.published();
+        CHECK_LT(std::abs(p.telemetry.energyDriftPct), 1.0);
+        CHECK_LT(std::abs(p.telemetry.angularMomentumDriftPct), 0.1);
+        CHECK(p.bodies.size() == 2 && p.bodies[0].kind == ClumpKind::Hole && p.bodies[1].kind == ClumpKind::Star);
+        // It is the one thing that happens, and it is marked where and when it does.
+        const std::vector<ImpactEvent>& marks = v.engine.bookmarks();
+        CHECK(marks.size() == 1 && marks[0].type == ImpactEvent::Type::PeakImpact);
+        if (!marks.empty()) std::printf("    after %.3f h, at %.1f Sun radii from the middle\n", units::hours(marks[0].time), length(marks[0].position));
+        v.done();
+    }
+    // They are never in one place to begin with.
+    ImpactParams p;
+    p.particleCount = kParticles;
+    p.bodies = {hole(4.3e6f), hole(1e3f), hole(20), star(1, {500, 0, 0})};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    for (size_t i = 0; i < 3; ++i)
+        for (size_t k = 0; k < i; ++k) CHECK(length(s.bodies[i].pos - s.bodies[k].pos) > 3 * (s.bodies[i].radius + s.bodies[k].radius));
+}
+
 TEST("scenes/a star is torn inside the ring and stays whole outside of it, when and where the forecast says") {
     struct { float vx, vy, x; bool torn; double end; } tries[] = {
         // Around a hole of 100,000 Suns, which tears the Sun within 46.4 of its radii: past it at a third of that, and at 1.6 times that.
@@ -344,6 +384,158 @@ TEST("scenes/a run goes on from a branch and out of a file as the one that never
     other.done();
 }
 
+TEST("scenes/a planet beside a star goes its way as a heavy point, until a black hole has it") {
+    // One around the Sun at twice its radius, in 7.9 hours, and one that falls right into a small black hole far out.
+    const double away = 2, turn = 2 * kPi * std::sqrt(away * away * away / kSun);
+    const std::vector<PlacedBody> bodies = {star(1), planet(1, {float(away), 0, 0}, {0, float(std::sqrt(kSun / away)), 0}),
+                                            planet(5, {-60, 3, 0}, {0, 0, 0}), hole(3, {-60, 0, 0})};
+    Unseen v(bodies);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    CHECK(v.begin().bodies.size() == 4);
+    const auto find = [&](const std::string& name) -> const Clump* {
+        const std::vector<Clump>& all = e.recorder().back().clumps;
+        const std::vector<uint32_t> ordinals = bodyOrdinals(all, e.staging());
+        for (size_t i = 0; i < all.size(); ++i)
+            if (bodyName(all[i].kind, ordinals[i]) == name) return &all[i];
+        return nullptr;
+    };
+    CHECK(find("EARTH") && find("PLANET") && find("STAR") && find("BLACK HOLE"));
+    const double weighed = double(e.liveState().hole[2].mass);
+    double off = 0;
+    for (double t = 0.05; t < 0.36; t += 0.05) {
+        CHECK(v.runTo(units::hours(t * turn)));
+        const Clump *earth = find("EARTH"), *sun = find("STAR");
+        CHECK(earth && sun);
+        if (!earth || !sun) return;
+        const double turned = 2 * kPi * e.recorder().endTime() / turn;
+        off = std::max(off, length(earth->pos - sun->pos - Vec3d{std::cos(turned), std::sin(turned), 0} * away) / away);
+    }
+    v.tell("after a third of a turn");
+    std::printf("    at most %.3f %% beside the way that Kepler told\n", 100 * off);
+    CHECK_LT(off, 0.01);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.5);
+
+    // The other one was torn first, then swallowed, and what it weighed is with the hole. Nothing of the star is.
+    CHECK(!find("PLANET") && !find("CLUMP-1") && e.published().bodies.size() == 3);
+    size_t torn = 0;
+    for (size_t i = 0; i < e.recorder().size(); ++i)
+        for (const Clump& c : e.recorder()[i].clumps) torn += c.kind == ClumpKind::Clump;
+    CHECK(torn > 0 && e.bookmarks().size() == 1 && e.bookmarks()[0].type == ImpactEvent::Type::Flyby);
+    const gpu::SimState s = e.liveState();
+    CHECK_NEAR((double(s.hole[2].mass) / weighed - 1) * 3 * units::kSunEarths, 5, 0.3);
+    CHECK(s.hole[1].mass == 0 && s.living == kParticles && v.telemetry().outcome.swallowedPercent == 0);
+    v.done();
+}
+
+TEST("scenes/a planet that falls into a star is gone for good, also for the solver, and comes back when time runs back") {
+    const std::vector<PlacedBody> bodies = {star(1), planet(8, {5, 0.2f, 0}, {-3, 0, 0})};
+    Unseen v(bodies);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    CHECK(v.begin().bodies.size() == 2);
+    const auto there = [&] { return e.liveState().hole[0].mass > 0; };
+    CHECK(there());
+    CHECK(v.runTo(0.15) && there() && e.published().bodies.size() == 2);
+    // Without anything in its way it would be on the other side by now.
+    CHECK(v.runTo(0.9));
+    v.tell("fallen in");
+    CHECK(!there() && e.published().bodies.size() == 1);
+    CHECK(e.bookmarks().size() == 1 && e.bookmarks()[0].type == ImpactEvent::Type::Recollision);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.5);
+    // From a moment that was recorded before that.
+    e.post([](Engine& g) { g.scrubTo(0.1); g.branchHere(); });
+    v.step();
+    CHECK(there());
+    CHECK(v.runTo(0.15) && there() && e.published().bodies.size() == 2);
+    CHECK(v.runTo(0.9) && !there() && e.published().bodies.size() == 1);
+    v.done();
+}
+
+TEST("scenes/a planet does not race through a star between two moments") {
+    ImpactParams p;
+    p.particleCount = 3000;
+    p.bodies = {star(1), planet(1, {5, 0, 0})};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    std::vector<ParticleInit> laid;
+    builder.particles(laid);
+    std::vector<uint32_t> material;
+    ParticleFrame f;
+    f.resize(laid.size());
+    for (size_t i = 0; i < laid.size(); ++i) {
+        material.push_back(laid[i].material);
+        f.pos[i] = laid[i].pos - toFloat(s.bodies[0].pos);
+        f.vel[i] = {};
+        f.rho[i] = laid[i].foundRho;
+        f.u[i] = laid[i].u;
+    }
+    // Seen at each of these places, which way it takes in between is up to the watcher.
+    const auto seen = [&](std::initializer_list<Vec3f> places) {
+        SceneWatch watch;
+        watch.reset(s, material, float(s.mass / double(laid.size())));
+        double time = 0;
+        std::vector<size_t> bodies;
+        for (const Vec3f& at : places) {
+            const gpu::Hole planet{at.x, at.y, at.z, float(s.bodies[1].mass)};
+            Analysis a;
+            ImpactEvent event;
+            watch.analyze(f, {&planet, 1}, a);
+            watch.feed(time += 0.5, 0, {}, a, event);
+            bodies.push_back(a.clumps.size());
+        }
+        return bodies;
+    };
+    using Bodies = std::vector<size_t>;
+    CHECK(seen({{3, 0.1f, 0}, {-3, 0.1f, 0}, {-9, 0.1f, 0}}) == Bodies({2, 1, 1}));  // right through
+    CHECK(seen({{3, 1.5f, 0}, {-3, 1.5f, 0}, {-9, 1.5f, 0}}) == Bodies({2, 2, 2}));  // past it
+    CHECK(seen({{0, 3, 0}, {0, 0.1f, 0}, {0, -3, 0}}) == Bodies({2, 1, 1}));         // found inside
+    CHECK(seen({{-3, 0, 0}, {-9, 0, 0}, {-3, 0, 0}}) == Bodies({2, 2, 2}));          // back and forth on one side
+}
+
+TEST("scenes/a crash is seen coming in time while another one is going on") {
+    // Two pairs of small worlds. One touches slowly, and a moment later the other one ten times as fast. Before each pair was told
+    // for itself, that one was seen only once it had happened, and with steps as for the slow one its energy was off by 8 %.
+    const auto pair = [](float y, float from, float fast) {
+        return std::array{planet(0.3f, {-from, y, 0}, {fast, 0, 0}), planet(0.3f, {from, y, 0}, {-fast, 0, 0})};
+    };
+    const auto slow = pair(-20, 3, 2), quick = pair(20, 23.4f, 20);
+    Unseen v({slow[0], slow[1], quick[0], quick[1]});
+    if (!v.ok) return;
+    const Engine& e = v.engine;
+    v.begin();
+    struct Step { double time, dt; };
+    std::vector<Step> steps;
+    gpu::Touch second{};  // as it was told last before it began
+    bool both = false;
+    v.engine.post([](Engine& g) { g.resume(); g.setSpeed(0.02f); });
+    for (int i = 0; i < 20000 && double(e.liveState().timeHi) < 1.6; ++i) {
+        v.step();
+        const gpu::SimState s = e.liveState();
+        steps.push_back({s.timeHi, s.dt});
+        bool first = false, told = false;
+        for (const gpu::Touch& t : s.touch) {
+            const bool ahead = t.at > s.timeHi, isQuick = t.step < 0.004f;
+            if (t.end <= 0) continue;
+            if (ahead && isQuick) second = t, told = true;
+            first |= !ahead && !isQuick && t.end > s.timeHi;
+        }
+        both |= first && told;
+    }
+    CHECK(both && second.step > 0);
+    size_t in = 0;
+    double longest = 0;
+    for (const Step& s : steps)
+        if (s.time > second.at && s.time < second.end) longest = std::max(longest, s.dt), ++in;
+    std::printf("    from %.4f to %.4f steps of %.5f, seen %zu times: %.5f at most\n", second.at, second.end, second.step, in, longest);
+    CHECK(in > 3);
+    CHECK_LT(longest, 1.7 * second.step);  // a cycle keeps the steps that it began with, up to that
+    CHECK(v.runTo(0.4));
+    v.tell("after both");
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 0.5);
+    v.done();
+}
+
 TEST("scenes/what cannot be is put right before it is calculated") {
     const auto put = [](std::vector<PlacedBody> bodies) {
         ImpactParams p;
@@ -352,7 +544,7 @@ TEST("scenes/what cannot be is put right before it is calculated") {
     };
     const float nan = std::nanf("");
     CHECK(put({hole(1e5f)}).empty() && put({}).empty());  // there must be something that is made of matter
-    CHECK(put({star(1), planet(1), hole(10)}).size() == 2);  // next to stars a planet would weigh less than a particle
+    CHECK(put({star(1), planet(1), hole(10)}).size() == 3);
     CHECK(put({planet(1), hole(1e5f)})[1].mass == kHeaviestNearPlanets && put({star(1), hole(1e5f)})[1].mass == 1e5f);
     CHECK(put({star(500), star(1e-4f)})[0].mass == kHeaviestStar && put({star(500), star(1e-4f)})[1].mass == kLightestStar);
     CHECK(put(std::vector<PlacedBody>(20, star(1))).size() == kMostBodies);
@@ -427,6 +619,51 @@ TEST("scenes/a small star that sinks through a large one leaves the large one wh
         const Analysis both = look({x, 0, 0}, {-1.6f, 0, 0}, 4);
         CHECK(both.clumps.size() == 1 && both.clumps.front().mass > 10.9 * kSun);
     }
+}
+
+TEST("scenes/who circles a black hole does not come by it again and again, and no crash goes unseen") {
+    // Moments as the recording has them, ten minutes apart. Two stars circle a giant hole, a third falls past it.
+    ImpactParams p;
+    p.particleCount = 3000;
+    p.bodies = {hole(4.3e6f), star(6, {400, 0, 0}), star(3, {-440, 0, 0}), star(10, {0, 900, 0})};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    const auto told = [&](const auto& at) {
+        SceneWatch watch;
+        watch.reset(s, {}, 1);
+        std::vector<ImpactEvent> events;
+        for (int k = 0; k < 60; ++k) {
+            Analysis a;
+            for (const BodyState& b : s.bodies)
+                if (const std::optional<std::pair<Vec3d, Vec3d>> m = at(size_t(&b - s.bodies.data()), 0.2 * k))
+                    a.clumps.push_back({b.id, b.type == BodyType::Hole ? ClumpKind::Hole : ClumpKind::Star, 1000, b.mass, b.radius, 0, 0, 0, m->first, m->second});
+            // The heat of a crash after six moments, in a few of them.
+            ImpactEvent e;
+            if (watch.feed(0.2 * k, k < 6 ? 0 : k < 9 ? k - 5 : 4, {}, a, e)) events.push_back(e);
+        }
+        for (const ImpactEvent& e : events) std::printf("    %d at %.2f\n", int(e.type), e.time);
+        return events;
+    };
+    const auto circle = [](double r, double turn, double t) {
+        const double w = turn * 0.13, far = r * (1 + 2e-3 * std::sin(9 * t));  // no circle is perfect
+        return std::pair{Vec3d{far * std::cos(w * t), far * std::sin(w * t), 0}, Vec3d{-r * w * std::sin(w * t) + 0.02 * r * std::cos(9 * t) * std::cos(w * t), r * w * std::cos(w * t), 0}};
+    };
+    using Seen = std::optional<std::pair<Vec3d, Vec3d>>;
+    const std::vector<ImpactEvent> past = told([&](size_t body, double t) -> Seen {
+        if (s.bodies[body].type == BodyType::Hole) return std::pair{Vec3d{}, Vec3d{}};
+        if (body == 3) return std::pair{Vec3d{120, 900 - 200 * t, 0}, Vec3d{0, -200, 0}};
+        return circle(400, body == 1 ? 1 : -1, t);
+    });
+    CHECK(past.size() == 1 && past[0].type == ImpactEvent::Type::Flyby && std::abs(past[0].time - 4.5) < 0.1);
+    // Two that race into each other are fifty radii apart in one moment and gone in the next.
+    const std::vector<ImpactEvent> crash = told([&](size_t body, double t) -> Seen {
+        if (s.bodies[body].type == BodyType::Hole) return std::pair{Vec3d{}, Vec3d{}};
+        if (body == 3) return std::pair{Vec3d{0, 900, 0}, Vec3d{}};
+        const double x = 145 * (body == 1 ? 1.1 - t : t - 1.1);
+        if (t > 1.1) return {};
+        return std::pair{Vec3d{400 + x, 0, 0}, Vec3d{body == 1 ? -145.0 : 145.0, 0, 0}};
+    });
+    CHECK(crash.size() == 1 && crash[0].type == ImpactEvent::Type::PeakImpact);
 }
 
 TEST("scenes/the picture widens with the cloud that a star throws off, not with the first particle") {

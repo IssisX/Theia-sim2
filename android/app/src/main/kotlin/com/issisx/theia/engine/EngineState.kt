@@ -10,10 +10,13 @@ import com.issisx.theia.model.EventKind
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Meeting
 import com.issisx.theia.model.OutcomeMetrics
+import com.issisx.theia.model.Part
 import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.ShockShare
 import com.issisx.theia.model.Telemetry
+import com.issisx.theia.model.Way
+import com.issisx.theia.model.bodyName
 
 /** One reading of the native engine. */
 internal data class EngineState(
@@ -25,6 +28,9 @@ internal data class EngineState(
     /** Particle count measured for this device, 0 until then. */
     val autoParticles: Int,
     val preview: ApproachPreview,
+    val parts: List<Part>,
+    val chosen: Int,
+    val taps: Int,
     val trackedId: Int,
     val camera: CameraSnap,
     val bodies: List<Body>,
@@ -145,6 +151,9 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         meeting = flag().let { any -> Meeting(flag(), next(), next(), next(), next()).takeIf { any } },
         topSpeedKms = float(),
     )
+    val parts = List(int()) { Part(int(), int(), Way.entries[int()]) }
+    val chosen = int()
+    val taps = int()
     val trackedId = int()
     val camera = CameraSnap.entries[int()]
 
@@ -172,24 +181,6 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
     val curve = List(int()) { float() }
     check(at == count) { "The engine sent $count values, $at were read" }
     return EngineState(
-        telemetry, runHours, runOutcome, params, autoParticles, preview, trackedId, camera, bodies, bookmarks, curve,
+        telemetry, runHours, runOutcome, params, autoParticles, preview, parts, chosen, taps, trackedId, camera, bodies, bookmarks, curve,
     )
 }
-
-/** The same names as the labels in the picture (bodyName() in scene.cpp). */
-internal fun bodyName(kind: BodyKind, ordinal: Int, small: Boolean = false): String = when (kind) {
-    BodyKind.EARTH -> if (small) "BIG WORLD" else "EARTH"
-    BodyKind.IMPACTOR -> if (small) "LITTLE WORLD" else "THEIA"
-    BodyKind.CLUMP -> if (ordinal == 0) "DEBRIS" else "CLUMP-$ordinal"
-    BodyKind.MOON_SEED -> if (ordinal > 1) "MOON-SEED-$ordinal" else "MOON-SEED"
-    BodyKind.ESCAPING -> "EJECTA-$ordinal"
-    BodyKind.PLANET -> if (ordinal == IS_EARTH) "EARTH" else counted("PLANET", ordinal)
-    BodyKind.STAR -> counted("STAR", ordinal)
-    BodyKind.HOLE -> counted("BLACK HOLE", ordinal)
-}
-
-/** Bodies of a scene: 0 is the only one of its kind. */
-private fun counted(name: String, ordinal: Int) = if (ordinal == 0) name else "$name $ordinal"
-
-/** kIsEarth in scenario.h: the only planet of a scene that weighs one Earth. */
-private const val IS_EARTH = 99

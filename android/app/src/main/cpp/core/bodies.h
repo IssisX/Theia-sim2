@@ -31,10 +31,10 @@ private:
         uint32_t id = 0;
         ClumpKind kind = ClumpKind::Star;
         double mass = 0, radius = 0, most = 0;
-        int hole = -1;      // which one
+        int hole = -1;      // which of the heavy points: black holes, and planets beside stars
         uint32_t bits = 0;  // which of the particles, in their materials
         Vec3f at{};         // where its middle was last
-        bool gone = false;
+        bool gone = false, torn = false;
     };
     // How deep the matter of a body sits in its own pull, as if that were round. Kept by squares of the radius, in steps
     // that the bits of a float give for nothing: four to every doubling.
@@ -50,6 +50,7 @@ private:
     };
     struct Live {
         size_t member = 0;
+        Vec3f was;  // where the middle of its matter lay when it was looked at before
         Vec3f pos, vel;
         uint32_t count = 0;
         Well well;
@@ -61,6 +62,7 @@ private:
     void renameEaten();
     bool alike(size_t a, size_t b) const;  // members that began with about the same mass
     const Member& member(uint32_t id) const;
+    void look(Member& planet, const Vec3f& was, std::span<const gpu::Hole> holes) const;
 
     std::vector<Member> members_;
     std::vector<uint32_t> material_;
@@ -72,10 +74,11 @@ private:
 
     // Two bodies on their way past each other.
     struct Pair {
-        uint32_t a, b;                  // ids
-        double apart = 0, closing = 0;  // the latter: way times speed, below 0 while they come closer
+        uint32_t a, b;         // ids
+        Vec3d way{}, speed{};  // from one to the other, when both were seen last
+        double farthest = 0;   // since they were closest
         bool touching = false, lost = false;
-        Vec3f at{};                     // beside a black hole: where the other one was last
+        Vec3f at{};            // beside a black hole: where the other one was last
     };
     void track(double time, const Analysis& a, const Vec3f& shockCenter, bool quietly);
     std::vector<Pair> pairs_;

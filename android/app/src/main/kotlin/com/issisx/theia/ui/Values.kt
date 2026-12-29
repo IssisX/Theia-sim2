@@ -142,24 +142,27 @@ internal val LineHeight = 30.dp
 internal class Opening(val item: Item, val label: String, val value: String, val more: @Composable () -> Unit)
 
 /** Lines in one column, or in two where there is more width than height. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun Lines(screen: Screen, lines: List<Opening>) {
     val memory = screen.memory
     ItemGrid(
         lines, if (screen.low) columnsForWords(2) else 1, lines.firstOrNull { it.item == memory.item }, fill = true,
         cell = { line, modifier -> Line(line.label, line.value, modifier, open = memory.item == line.item) { memory.toggle(line.item) } },
-        more = { line ->
-            // What opens at the lower end, or grows there later, would be out of sight.
-            val sight = remember { BringIntoViewRequester() }
-            var shown by remember { mutableStateOf(IntSize.Zero) }
-            val under = with(LocalDensity.current) { FadeHeight.toPx() }
-            LaunchedEffect(shown) {
-                if (shown != IntSize.Zero) sight.bringIntoView(Rect(0f, 0f, shown.width.toFloat(), shown.height + under))
-            }
-            Box(Modifier.padding(bottom = 6.dp).onSizeChanged { shown = it }.bringIntoViewRequester(sight)) { line.more() }
-        },
+        more = { line -> InSight(Modifier.padding(bottom = 6.dp)) { line.more() } },
     )
+}
+
+/** Something that has just opened. At the lower end of the page it, or what it grows by later, would be out of sight. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun InSight(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val sight = remember { BringIntoViewRequester() }
+    var shown by remember { mutableStateOf(IntSize.Zero) }
+    val under = with(LocalDensity.current) { FadeHeight.toPx() }
+    LaunchedEffect(shown) {
+        if (shown != IntSize.Zero) sight.bringIntoView(Rect(0f, 0f, shown.width.toFloat(), shown.height + under))
+    }
+    Box(modifier.onSizeChanged { shown = it }.bringIntoViewRequester(sight)) { content() }
 }
 
 /** Values that are only there to be read, laid out like [Lines]. */

@@ -90,6 +90,9 @@ void write(Writer& w, const Published& p) {
       << p.impactParameter << p.angularMomentum << p.speedAtInfinityKms;
     const Published::Encounter& m = p.encounter;
     w << (m.a != 0) << m.touch << m.hours << m.distance << m.torn << m.speedKms << p.topSpeedKms;
+    w << double(p.parts.size());
+    for (const Published::Part& part : p.parts) w << part.ordinal << part.host << double(part.way);
+    w << p.chosen << p.taps;
     w << p.trackedId << double(p.camera);
 
     w << double(p.bodies.size());
@@ -122,7 +125,7 @@ jint fill(JNIEnv* env, const Published& p, jdoubleArray out) {
 enum class Command : int {
     Start, Pause, Resume, Reset, Scrub, Replay, StopReplay, GoLive, Branch, Speed, ViewMode, Overlays, Snap, Track, Aiming,
     AimTool, AimPlane, Softness, Background, LiquidSkin, CutOpen, Share, ShockInside, DebrisRain, RealPlanets, Sunlight,
-    VaporCloud, MagmaOcean
+    VaporCloud, MagmaOcean, Sandbox, Choose, AddBody, RemoveBody, BodyMass, BodyWay
 };
 
 void execute(Engine& e, Command c, double v) {
@@ -155,6 +158,12 @@ void execute(Engine& e, Command c, double v) {
         case Command::Sunlight: e.setSunlight(v != 0); break;
         case Command::VaporCloud: e.setVapor(v != 0); break;
         case Command::MagmaOcean: e.setSea(v != 0); break;
+        case Command::Sandbox: e.setBuilding(v != 0); break;
+        case Command::Choose: e.choose(int(v)); break;
+        case Command::AddBody: e.addBody(BodyType(int(v))); break;
+        case Command::RemoveBody: e.removeBody(); break;
+        case Command::BodyMass: e.weighBody(float(v)); break;
+        case Command::BodyWay: e.setWay(Way(int(v))); break;
     }
 }
 
@@ -289,8 +298,8 @@ NATIVE(void, touchMove)(JNIEnv*, jobject, jlong handle, jfloat x, jfloat y) {
     host(handle).engine().post([=](Engine& e) { e.touchMove(x, y); });
 }
 
-NATIVE(void, touchUp)(JNIEnv*, jobject, jlong handle, jfloat vx, jfloat vy) {
-    host(handle).engine().post([=](Engine& e) { e.touchUp(vx, vy); });
+NATIVE(void, touchUp)(JNIEnv*, jobject, jlong handle, jfloat vx, jfloat vy, jboolean tapped) {
+    host(handle).engine().post([=](Engine& e) { e.touchUp(vx, vy, tapped); });
 }
 
 NATIVE(void, pinch)(JNIEnv*, jobject, jlong handle, jfloat scale, jfloat dx, jfloat dy) {

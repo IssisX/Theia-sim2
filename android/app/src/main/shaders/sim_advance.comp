@@ -27,6 +27,8 @@ void nextStep(bool lastOfCycle) {
     st.holesAhead = 0.0;
     float next = clamp(uintBitsToFloat(st.dtCandidate), cfg.dtMin, cfg.dtMax);
     if (st.timeHi < st.approachEnd) next = min(next, st.approachStep);
+    for (uint k = 0u; k < MAX_TOUCHES; ++k)
+        if (st.timeHi < st.touch[k].end) next = min(next, max(st.touch[k].step, APPROACH_SHARE * (st.touch[k].at - st.timeHi)));
     if (!lastOfCycle) next = next < 0.6 * st.dt ? next : st.dt;
     else if (st.dt > 0.0) next = min(next, 1.3 * st.dt);
     st.dtPrev = st.dt;

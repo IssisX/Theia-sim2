@@ -34,8 +34,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Filing
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Kind
 import com.issisx.theia.model.RunMode
 import com.issisx.theia.model.SimUiState
+import com.issisx.theia.model.kind
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
@@ -157,7 +159,11 @@ internal fun HomeLines(screen: Screen) {
         AimPage(screen)
     } else {
         val params = state.params
-        if (params.scene) Meet(screen) else Hit(screen)
+        when (state.kind) {
+            Kind.PLANETS -> Hit(screen)
+            Kind.STARS -> Meet(screen)
+            Kind.SANDBOX -> Bodies(screen)
+        }
         if (!params.small && !params.scene) Rock(screen)
         Lines(screen, setupLines(screen) + particleLine(screen) + Opening(Item.PACE, "Sim speed", paceText(state.telemetry.speed)) { LivePace(screen, Modifier) })
         val forecast = if (params.scene) forecastText(state.preview) else if (meets(state.preview)) meetingText(state.preview, params.small) else null

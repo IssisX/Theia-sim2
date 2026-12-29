@@ -149,9 +149,11 @@ TEST("runs/a file gives back every value and every particle, even after it was d
         CHECK(std::memcmp(&kept, &t.outcome, sizeof kept) == 0 && same(s.watch, t.watch));
         CHECK(s.clumps.size() == t.clumps.size());
         for (size_t c = 0; c < t.clumps.size(); ++c) CHECK(same(s.clumps[c], t.clumps[c]));
-        // Not kept: how far the solver was inside a cycle, and its work on snapshots.
+        // Not kept: how far the solver was inside a cycle, its work on snapshots, and which bodies of a scene are about to meet,
+        // which every picture finds out anew.
         gpu::SimState u = s.state;
         u.dtCandidate = 0;
+        std::fill(std::begin(u.touch), std::end(u.touch), gpu::Touch{});
         u.openKick = u.velocityKeep = u.snapNext = u.snapInterval = u.cycleTime = 0;
         u.snapCount = u.snapAck = u.dispatchX = u.dispatchY = u.dispatchZ = u.snapSlot = 0;
         CHECK(std::memcmp(&u, &t.state, sizeof u) == 0);
@@ -336,11 +338,19 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
-    drop(a.params.impactorSpin, -3, 1 + 9 * a.params.bodies.size());  // the scene, and what each moment says about it
-    drop(a.boiled, 0, 1);
-    for (const Snapshot& s : a.moments) {
-        drop(s.state.living, 0, 3 + 18 * MAX_HOLES);
-        drop(s.outcome.wholePercent, 0, 5);
+    for (const Snapshot& s : a.moments) {  // room for four holes, before planets came to stand beside stars
+        const auto it = std::find(values.begin(), values.end(), double(s.state.living));
+        CHECK(values.end() - it > 3 + 18 * MAX_POINTS && it[2] == MAX_POINTS);
+        it[2] = MAX_HOLES;
+        values.erase(it + 3 + 18 * MAX_HOLES, it + 3 + 18 * MAX_POINTS);
+    }
+    if (version < 8) {
+        drop(a.params.impactorSpin, -3, 1 + 9 * a.params.bodies.size());  // the scene, and what each moment says about it
+        drop(a.boiled, 0, 1);
+        for (const Snapshot& s : a.moments) {
+            drop(s.state.living, 0, 3 + 18 * MAX_HOLES);
+            drop(s.outcome.wholePercent, 0, 5);
+        }
     }
     if (version < 7) drop(a.params.impactorSpin, -2, 1);  // the measured rock
     if (version < 6) {
@@ -384,18 +394,26 @@ TEST("runs/files of every older version still open") {
     CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
     std::ifstream in(folder.file(), std::ios::binary);
     const std::string file((std::istreambuf_iterator<char>(in)), {});
-    for (const uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
+    for (const uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
         std::ofstream(folder.file("old"), std::ios::binary) << olderFile(file, version, a);
         SavedRun b;
         CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
+        if (b.moments.size() != 3) continue;
         // 1: from before planets could turn.
         CHECK(b.params.targetSpin == (version < 2 ? 0 : a.params.targetSpin));
         CHECK(b.params.impactorSpin == (version < 2 ? 0 : a.params.impactorSpin));
         CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
-        CHECK(b.params.bodies.empty() && b.moments[2].state.living == kParticles && b.moments[2].state.hole[0].mass == 0 && b.boiled == 0);  // 7: from before scenes
-        CHECK(b.params.measuredRock == (version == 7));  // 6: from before there was any
+        const gpu::SimState &is = b.moments[2].state, &was = a.moments[2].state;
+        if (version == 8) {  // 8: as the first build with scenes wrote it
+            CHECK(b.params.bodies.size() == 3 && is.living == was.living && b.boiled == a.boiled);
+            for (uint32_t k = 0; k < MAX_POINTS; ++k)
+                CHECK(is.hole[k].mass == (k < MAX_HOLES ? was.hole[k].mass : 0) && is.hole[k].feeding == (k < MAX_HOLES ? was.hole[k].feeding : 0));
+        } else {  // 7: from before scenes
+            CHECK(b.params.bodies.empty() && is.living == kParticles && is.hole[0].mass == 0 && b.boiled == 0);
+        }
+        CHECK(b.params.measuredRock == (version >= 7));  // 6: from before there was any
         CHECK(b.params.shockEngine == (version >= 6) && b.moments[2].state.engines == (version < 6 ? ENGINE_USUAL : a.moments[2].state.engines));  // 5: from before there was another
         CHECK(b.turned[0] == (version < 5 ? 0 : a.turned[0]) && b.turned[1] == (version < 5 ? 0 : a.turned[1]));  // 4: from before the crust came along
         if (version >= 4) {

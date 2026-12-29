@@ -56,32 +56,53 @@ void Camera::setInsets(float l, float t, float r, float b, float cornerX, float 
     findFrame();
 }
 
+void Camera::setNames(float left, float bottom) {
+    namesX_ = left;
+    namesY_ = bottom;
+    findFrame();
+}
+
 // Fits the largest circle between the panels, as close to the middle of the free part as it can be.
 void Camera::findFrame() {
     const float left = insetL_, right = std::max(width_ - insetR_, left + 1);
     const float top = insetT_, bottom = std::max(height_ - insetB_, top + 1);
-    auto clear = [&](float x, float y, float radius) {
-        return std::hypot(std::max(x - cornerX_, 0.0f), std::max(y - cornerY_, 0.0f)) >= radius;
+    // How far to the left and to the right it can move at some height, between the two that hang down from the corners.
+    const auto range = [&](float y, float radius) {
+        const auto beside = [&](float low) {
+            const float below = std::max(y - low, 0.0f);
+            return below < radius ? std::sqrt(radius * radius - below * below) : -1e9f;
+        };
+        return std::pair{std::max(left + radius, cornerX_ + beside(cornerY_)),
+                         namesY_ > 0 ? std::min(right - radius, namesX_ - beside(namesY_)) : right - radius};
     };
+    constexpr float kHair = 0.02f;  // pixels
+    const auto fits = [&](float y, float radius) {
+        const auto [from, to] = range(y, radius);
+        return from <= to + kHair;
+    };
+    // The lower, the more room.
     float radius = std::min(right - left, bottom - top) / 2;
-    if (!clear(right - radius, bottom - radius, radius)) {
+    if (!fits(bottom - radius, radius)) {
         float low = 0;
         for (int i = 0; i < 20; ++i) {
             const float middle = (low + radius) / 2;
-            (clear(right - middle, bottom - middle, middle) ? low : radius) = middle;
+            (fits(bottom - middle, middle) ? low : radius) = middle;
         }
         radius = std::max(low, 1.0f);
     }
-    float x = (left + right) / 2, y = (top + bottom) / 2;
-    if (!clear(x, y, radius)) {
-        // Slide out from under the corner panel, down or to the right.
-        const float dx = std::max(x - cornerX_, 0.0f), dy = std::max(y - cornerY_, 0.0f);
-        const float down = cornerY_ + std::sqrt(radius * radius - dx * dx), across = cornerX_ + std::sqrt(radius * radius - dy * dy);
-        const bool canDown = down <= bottom - radius, canAcross = across <= right - radius;
-        if (canDown && (!canAcross || down - y <= across - x)) y = down;
-        else if (canAcross) x = across;
-        else x = right - radius, y = bottom - radius;
-    }
+    const float middleX = (left + right) / 2, middleY = (top + bottom) / 2;
+    float x = right - radius, y = bottom - radius, off = 1e30f;
+    const auto look = [&](float at) {
+        at = std::clamp(at, top + radius, std::max(bottom - radius, top + radius));
+        if (!fits(at, radius)) return;
+        const auto [from, to] = range(at, radius);
+        const float near = std::clamp(middleX, std::min(from, to), std::max(from, to)), way = std::hypot(near - middleX, at - middleY);
+        if (way < off) off = way, x = near, y = at;
+    };
+    look(middleY);
+    for (const auto& [corner, low] : {std::pair{cornerX_ - middleX, cornerY_}, std::pair{middleX - namesX_, namesY_}})  // right under one
+        look(low + std::sqrt(std::max(radius * radius - std::pow(std::min(corner, 0.0f), 2.0f), 0.0f)) + kHair);
+    for (int i = 0; i <= 64; ++i) look(std::lerp(top + radius, bottom - radius, float(i) / 64));
     frame_ = {x / width_ * 2 - 1, y / height_ * 2 - 1, radius * 2 / height_};
     if (shown_.size <= 0) shown_.size = frame_.size;
 }
