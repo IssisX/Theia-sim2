@@ -115,12 +115,14 @@ double horizonOf(double mass, const units::Unit& unit) { return 2.0 * mass / (un
 ImpactParams sanitized(ImpactParams p) {
     auto fix = [](float v, float lo, float hi, float def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
     const bool stars = p.stars();
+    const size_t given = p.bodies.size();
     uint32_t holes = 0;
     std::erase_if(p.bodies, [&](const PlacedBody& b) { return b.type == BodyType::Hole && ++holes > MAX_HOLES; });
     if (p.bodies.size() > kMostBodies) p.bodies.resize(kMostBodies);
     // Alone, black holes have nothing that could be seen.
     if (std::all_of(p.bodies.begin(), p.bodies.end(), [](const PlacedBody& b) { return b.type == BodyType::Hole; })) p.bodies.clear();
     for (PlacedBody& b : p.bodies) {
+        if (p.bodies.size() != given) b.told = 0;  // about bodies that have other numbers now
         b.mass = b.type == BodyType::Planet ? fix(b.mass, kLightestPlanet, kHeaviestPlanet, 1.0f)
                : b.type == BodyType::Star   ? fix(b.mass, kLightestStar, kHeaviestStar, 1.0f)
                                             : fix(b.mass, kLightestHole, stars ? kHeaviestHole : kHeaviestNearPlanets, 1.0f);

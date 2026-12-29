@@ -34,7 +34,7 @@ std::optional<Bench::Root> Bench::rootOf(const CameraMatrices& m, float pxPerDp,
 std::optional<Bench::Arrow> Bench::arrow(const CameraMatrices& m, float pxPerDp, const ImpactParams& p) const {
     if (!open || chosen < 0 || size_t(chosen) >= p.bodies.size()) return {};
     const std::vector<Mover> bodies = moversOf(p);
-    const std::vector<Motion> now = motions(p);
+    const std::vector<Motion> now = motionsOf(p);
     const Course c = courseOf(bodies, now, size_t(chosen));
     if (c.host < 0) return {};
     const std::optional<Root> root = rootOf(m, pxPerDp, bodies[size_t(chosen)], c.distance);
@@ -83,13 +83,13 @@ std::optional<Vec3d> Bench::move(const CameraMatrices& m, float pxPerDp, ImpactP
     const size_t body = size_t(under_);
     const std::vector<Mover> bodies = moversOf(p);
     if (held_ == Held::Body) {
-        if (!std::exchange(moved_, true) || p.bodies != told_.bodies) begin(p), place_ = bodies[body].pos;
+        if (!std::exchange(moved_, true) || p.bodies != left_) begin(p), place_ = bodies[body].pos;
         // On the level where the finger has found it, whatever it had to get out of the way for since then.
         const std::optional<Vec3d> at = under(m, x, y, place_ + shift_);
         if (!at) return {};
-        return again(p, [&](std::vector<Motion>& now) { return putBody(p, body, *at + offset_ - shift_, now); });
+        return again(p, [&] { return putBody(p, body, *at + offset_ - shift_); });
     }
-    const Course c = courseOf(bodies, motions(p), body);
+    const Course c = courseOf(bodies, motionsOf(p), body);
     const std::optional<Root> root = rootOf(m, pxPerDp, bodies[body], c.distance);
     const std::optional<Vec3d> at = root ? under(m, x, y, {root->pos.x, root->pos.y, level_}) : std::nullopt;
     if (!at) return {};
@@ -99,31 +99,14 @@ std::optional<Vec3d> Bench::move(const CameraMatrices& m, float pxPerDp, ImpactP
     const Vec3d circle{0, share.y < 0 ? -1.0 : 1.0, 0};
     if (fast < kSnaps) share = {};
     else if (length(share - circle) < kSnaps) share = circle;
-    return edit(p, motions(p), [&](std::vector<Motion>& now) {
-        throwBody(p, body, share, now);
-        return Vec3d{};
-    });
-}
-
-bool Bench::add(ImpactParams& p, BodyType type) {
-    return edit(p, motions(p), [&](std::vector<Motion>& now) { return addBody(p, type, now); });
-}
-
-bool Bench::remove(ImpactParams& p) {
-    return edit(p, motions(p), [&](std::vector<Motion>& now) { return removeBody(p, size_t(chosen), now); });
+    throwBody(p, body, share);
+    return Vec3d{};
 }
 
 Vec3d Bench::weigh(ImpactParams& p, float mass) {
-    if (weighed_ != chosen || p.bodies != told_.bodies) begin(p);
+    if (weighed_ != chosen || p.bodies != left_) begin(p);
     weighed_ = chosen;
-    return again(p, [&](std::vector<Motion>& now) { return weighBody(p, size_t(chosen), mass, now); });
-}
-
-void Bench::setWay(ImpactParams& p, Way way) {
-    edit(p, motions(p), [&](std::vector<Motion>& now) {
-        theia::setWay(p, size_t(chosen), way, now);
-        return true;
-    });
+    return again(p, [&] { return weighBody(p, size_t(chosen), mass); });
 }
 
 void Bench::up(bool pressed, bool tapped) {

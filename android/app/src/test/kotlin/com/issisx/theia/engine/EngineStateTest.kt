@@ -22,7 +22,7 @@ import org.junit.Test
 class EngineStateTest {
     private val shown = listOf(0.98, 1.09, 2.91, 1.5, 4.0, 0.25, 1.01, 21_000.0, 96.5, 2.5)
     private val whole = listOf(0.97, 1.08, 2.90, 1.6, 5.0, 0.30, 1.02, 19_000.0, 95.5, 3.5)
-    private val scene = listOf(PlacedBody(BodyType.HOLE, 100_000f), PlacedBody(BodyType.STAR, 1f, 92.5f, 0.5f, -1f, -1.5f, 7.5f, 0.25f, 0.125f))
+    private val scene = listOf(PlacedBody(BodyType.HOLE, 100_000f), PlacedBody(BodyType.STAR, 1f, 92.5f, 0.5f, -1f, -1.5f, 7.5f, 0.25f, 0.125f, 83))
 
     private fun state(custom: Boolean = false, camera: Int = 0, small: Boolean = false, bodies: List<PlacedBody> = emptyList()) = buildList<Double> {
         addAll(listOf(3.0, 1.5, 12.0, 1.0, 0.0, 1.0, -0.02, 0.11, 1.2, 14.5, 3.0, 40.0))

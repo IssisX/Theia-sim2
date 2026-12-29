@@ -85,7 +85,7 @@ void write(Writer& w, const Published& p) {
       << q.custom << q.customPos.x << q.customPos.y << q.customPos.z << q.customVel.x << q.customVel.y << q.customVel.z
       << q.targetSpin << q.impactorSpin << q.shockEngine << q.measuredRock << q.small() << double(q.bodies.size());
     for (const PlacedBody& b : q.bodies)
-        w << double(b.type) << b.mass << b.coreFraction << b.pos.x << b.pos.y << b.pos.z << b.vel.x << b.vel.y << b.vel.z;
+        w << double(b.type) << b.mass << b.coreFraction << b.pos.x << b.pos.y << b.pos.z << b.vel.x << b.vel.y << b.vel.z << b.told;
     w << p.autoParticles << p.hits << p.impactAngleDeg << p.impactSpeedKms << p.impactSpeedRatio << p.missDistance
       << p.impactParameter << p.angularMomentum << p.speedAtInfinityKms;
     const Published::Encounter& m = p.encounter;
@@ -232,11 +232,11 @@ NATIVE(void, setParams)(JNIEnv* env, jobject, jlong handle, jfloat angle, jfloat
     p.measuredRock = realRock;
     if (small) p.totalMass = kSmallMass;
     // As PlacedBody in Scenes.kt gives them.
-    constexpr size_t kNumbers = 9;
+    constexpr size_t kNumbers = 10;
     std::vector<float> v(size_t(env->GetArrayLength(bodies)));
     env->GetFloatArrayRegion(bodies, 0, jsize(v.size()), v.data());
     for (size_t i = 0; i + kNumbers <= v.size(); i += kNumbers)
-        p.bodies.push_back({BodyType(int(v[i])), v[i + 1], v[i + 2], {v[i + 3], v[i + 4], v[i + 5]}, {v[i + 6], v[i + 7], v[i + 8]}});
+        p.bodies.push_back({BodyType(int(v[i])), v[i + 1], v[i + 2], {v[i + 3], v[i + 4], v[i + 5]}, {v[i + 6], v[i + 7], v[i + 8]}, uint32_t(std::max(v[i + 9], 0.0f))});
     host(handle).engine().post([p](Engine& e) { e.setParams(p); });
 }
 

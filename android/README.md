@@ -188,8 +188,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   you drag it or change what it goes by, and whatever circles it comes along. Dragged beside another one it does the same about
   that one. What the others do about each other stays as it is, whatever is added, dragged, taken away or made heavier or
   lighter: two stars that are about to crash still crash when a black hole is put beside them, and two that dance around each
-  other still dance. What gets heavier pushes away what it could tear or touch,
-  and the slider brings all back the way it went. What you have just added comes nearer when you make it lighter, so a small
+  other still dance. A scene that you come back to still knows all that, after a look at another one, after the app was closed
+  or out of a saved run. What gets heavier pushes away what it could tear or touch, and the slider brings all back the way it
+  went. What you have just added comes nearer when you make it lighter, so a small
   black hole is there within hours too, not days. Its arrow throws a body. Dashed lines show the ways until the first two meet,
   at which speed that is, and the ring in which a hole tears. Who only circles is shown once around. Of two that meet far later
   the last time around is shown too.
@@ -352,6 +353,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | An Earth that falls into such a hole from one side, 4,000 particles | the hole goes on with the planet's momentum, 0.0004 % of it is missing; before 0.6 % |
 | A star thrown at a hole of 1,000 Suns at more than half the speed of light, 4,096 particles | 94 % of it is swallowed, energy off by 0.005 %; before, it flew through the hole, and energy was off by 4 %. A hole that is lost in the width of one particle still goes right through |
 | 24,856 random edits of the 17 ready-made scenes, 8 in a row: add, remove, weigh, drag, choose what it does | nobody else changes who it goes with or what it does; of the arrows thrown by hand that have nothing to do with an edit 2.0 % change, all where something so heavy pushes others apart, at most 1.6-fold. When every edit read that from places and speeds, one in eight changed who goes with whom. After such rows 48 of 12,743 bodies go over to another one when they are dragged by 2 % of their distance, most of them as they were told to circle where nothing can; before 2,001 |
+| 13,600 such edits, and after each one the scene opened again from the numbers of its bodies, as when one comes back to it | all 51,472 bodies go by whom they did and do what they did; from places and speeds alone one scene in four told something else |
 | 14,268 drags after such rows of edits, with 954 bodies thrown by hand that stay behind when the one they went by is dragged away | nine in ten are as fast about their neighbors as before, to within half; the others still go by the dragged one, or now by one that is faster itself |
 | 112 bodies of the ready-made scenes or put beside them, their mass slid up to the most, down to the least and back in 8,000 steps | all is where it was and as fast, and nothing jumps: a mass 1.3 % bigger moves nothing by more than 0.8 % of its distance. Before, a slide up and back left others up to 14 times as far away |
 | 48 random scenes of the Sandbox, 3,000 particles, 1 to 9 simulated hours | energy off by 0.8 % at most, 0.1 % on average |

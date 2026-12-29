@@ -396,9 +396,38 @@ std::vector<Motion> motionsOf(const std::vector<Mover>& bodies, const Tree& t) {
     return out;
 }
 
-// Writes places and speeds back, around the center of mass and at rest as a whole, and tells what each does now. Returns how far
+// PlacedBody::told, one number for each body: who it goes by, what it does about that one, when its turn is, and whether it is
+// loose. Shares and speeds are not in it, for as soon as it is known who goes by whom, places and speeds tell them.
+constexpr uint32_t kHosts = kMostBodies + 1, kWays = 5, kTurns = 2 * kMostBodies;
+
+uint32_t noted(const Motion& m) { return 1 + uint32_t(m.host + 1) + kHosts * (uint32_t(m.way) + kWays * (uint32_t(m.order) + kTurns * uint32_t(m.loose))); }
+
+// Empty if it is not noted, or cannot be: from each body the way must lead to the one that goes by none.
+std::vector<Motion> notedOf(const std::vector<PlacedBody>& bodies) {
+    std::vector<Motion> out;
+    for (const PlacedBody& b : bodies) {
+        const uint32_t n = b.told - 1, turn = n / kHosts / kWays;
+        if (!b.told || n % kHosts > bodies.size() || turn >= 2 * kTurns) return {};
+        Motion m;
+        m.host = int(n % kHosts) - 1;
+        m.way = Way(n / kHosts % kWays);
+        m.order = int(turn % kTurns);
+        m.loose = turn >= kTurns;
+        out.push_back(m);
+    }
+    int first = 0;
+    for (const Motion& m : out) {
+        first += m.host < 0;
+        int at = m.host;
+        for (size_t k = 0; at >= 0 && k < out.size(); ++k) at = out[size_t(at)].host;
+        if (at >= 0) return {};
+    }
+    return first == 1 ? out : std::vector<Motion>{};
+}
+
+// Writes places and speeds back, around the center of mass and at rest as a whole, and notes what each does now. Returns how far
 // all went with that.
-Vec3d settle(ImpactParams& p, std::vector<Mover>& bodies, const Tree& t, std::vector<Motion>& motions) {
+Vec3d settle(ImpactParams& p, std::vector<Mover>& bodies, const Tree& t, const std::vector<Motion>& motions) {
     follow(bodies, t, motions);
     const std::vector<Motion> meant = motionsOf(bodies, t);
     double mass = 0;
@@ -410,8 +439,12 @@ Vec3d settle(ImpactParams& p, std::vector<Mover>& bodies, const Tree& t, std::ve
     }
     p.bodies = sanitized(p).bodies;  // nothing is faster than light
     const std::vector<Mover> now = moversOf(p);
-    const std::vector<Motion> before = std::exchange(motions, motionsOf(now, treeOf(now, meant)));
-    for (size_t i = 0; i < motions.size(); ++i) motions[i].way = meant[i].way, motions[i].loose = before[i].loose;
+    std::vector<Motion> left = motionsOf(now, treeOf(now, meant));
+    for (size_t i = 0; i < left.size(); ++i) {
+        left[i].way = meant[i].way;
+        left[i].loose = motions[i].loose;
+        p.bodies[i].told = noted(left[i]);
+    }
     return center / -mass;
 }
 
@@ -422,6 +455,15 @@ void arranged(std::vector<Motion>& motions) {
 }  // namespace
 
 std::vector<Motion> motionsOf(const std::vector<Mover>& bodies) { return motionsOf(bodies, treeOf(bodies)); }
+
+std::vector<Motion> motionsOf(const ImpactParams& p) {
+    const std::vector<Mover> bodies = moversOf(p);
+    const std::vector<Motion> told = notedOf(p.bodies);
+    if (told.empty()) return motionsOf(bodies);
+    std::vector<Motion> out = motionsOf(bodies, treeOf(bodies, told));
+    for (size_t i = 0; i < out.size(); ++i) out[i].way = told[i].way, out[i].loose = told[i].loose;
+    return out;
+}
 
 Course courseOf(const std::vector<Mover>& bodies, const std::vector<Motion>& motions, size_t body) {
     const Tree t = treeOf(bodies, motions);
@@ -448,8 +490,9 @@ std::vector<Mover> moversOf(const ImpactParams& p) {
     return out;
 }
 
-Vec3d putBody(ImpactParams& p, size_t body, const Vec3d& to, std::vector<Motion>& motions) {
+Vec3d putBody(ImpactParams& p, size_t body, const Vec3d& to) {
     std::vector<Mover> bodies = moversOf(p);
+    std::vector<Motion> motions = motionsOf(p);
     const std::vector<char> along = withCompany(motions, body);
     const double far = length(to), most = 0.6 * double(kSceneReach);
     moveAll(bodies, along, (far > most ? to * (most / far) : to) - bodies[body].pos);
@@ -468,7 +511,8 @@ Vec3d putBody(ImpactParams& p, size_t body, const Vec3d& to, std::vector<Motion>
     return settle(p, bodies, treeOf(bodies, motions), motions);
 }
 
-void throwBody(ImpactParams& p, size_t body, const Vec3d& share, std::vector<Motion>& motions) {
+void throwBody(ImpactParams& p, size_t body, const Vec3d& share) {
+    std::vector<Motion> motions = motionsOf(p);
     if (motions[body].host < 0) return;
     motions[body].way = Way::ByHand;
     motions[body].share = share;
@@ -478,7 +522,8 @@ void throwBody(ImpactParams& p, size_t body, const Vec3d& share, std::vector<Mot
     settle(p, bodies, treeOf(bodies, motions), motions);
 }
 
-void setWay(ImpactParams& p, size_t body, Way way, std::vector<Motion>& motions) {
+void setWay(ImpactParams& p, size_t body, Way way) {
+    std::vector<Motion> motions = motionsOf(p);
     motions[body].way = way;
     std::vector<Mover> bodies = moversOf(p);
     takeTurn(bodies, motions, body);
@@ -486,8 +531,9 @@ void setWay(ImpactParams& p, size_t body, Way way, std::vector<Motion>& motions)
     settle(p, bodies, treeOf(bodies, motions), motions);
 }
 
-Vec3d weighBody(ImpactParams& p, size_t body, float mass, std::vector<Motion>& motions) {
+Vec3d weighBody(ImpactParams& p, size_t body, float mass) {
     const std::vector<Mover> old = moversOf(p);
+    const std::vector<Motion> motions = motionsOf(p);
     p.bodies[body].mass = mass;
     p.bodies = sanitized(p).bodies;
     std::vector<Mover> bodies = moversOf(p);
@@ -519,10 +565,11 @@ Vec3d weighBody(ImpactParams& p, size_t body, float mass, std::vector<Motion>& m
     return settle(p, bodies, treeOf(bodies, motions), motions);
 }
 
-bool addBody(ImpactParams& p, BodyType type, std::vector<Motion>& motions) {
+bool addBody(ImpactParams& p, BodyType type) {
     const auto many = [&](BodyType t) { return size_t(std::count_if(p.bodies.begin(), p.bodies.end(), [t](const PlacedBody& b) { return b.type == t; })); };
     if (p.bodies.size() >= kMostBodies || (type == BodyType::Hole && many(type) >= MAX_HOLES)) return false;
     const bool stars = p.stars();
+    std::vector<Motion> motions = motionsOf(p);
     PlacedBody b{type};
     if (type == BodyType::Hole) b.mass = stars ? 1e5f : float(318 / units::kSunEarths);  // as heavy as Jupiter
     if (type == BodyType::Planet && std::any_of(p.bodies.begin(), p.bodies.end(), [](const PlacedBody& o) { return o.type == BodyType::Planet && o.mass == 1; })) b.mass = 0.5f;
@@ -552,13 +599,14 @@ bool addBody(ImpactParams& p, BodyType type, std::vector<Motion>& motions) {
     return true;
 }
 
-bool removeBody(ImpactParams& p, size_t body, std::vector<Motion>& motions) {
+bool removeBody(ImpactParams& p, size_t body) {
     ImpactParams left = p;
     left.bodies.erase(left.bodies.begin() + ptrdiff_t(body));
     left.bodies = sanitized(left).bodies;
     if (!left.scene()) return false;
     // What went by it goes by the one that it went by itself, or else by the heaviest of them.
     const std::vector<Mover> old = moversOf(p);
+    std::vector<Motion> motions = motionsOf(p);
     int heir = motions[body].host;
     if (heir < 0)
         for (int i = 0; i < int(old.size()); ++i)
