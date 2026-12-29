@@ -17,52 +17,10 @@ struct Case {
 };
 
 std::vector<Vec4f> ask(const std::vector<Case>& cases, const Vec4f& rain) {
-    vk::Device& device = test::gpu().device;
-    constexpr auto CS = VK_SHADER_STAGE_COMPUTE_BIT;
-    constexpr auto UNIFORM = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorSetLayoutBinding layoutOf[] = {{0, UNIFORM, 1, CS, nullptr}, {1, STORAGE, 1, CS, nullptr}, {2, STORAGE, 1, CS, nullptr}};
-    const VkDescriptorSetLayout setLayout = device.createSetLayout(layoutOf);
-    const VkPipelineLayout layout = device.createPipelineLayout({&setLayout, 1}, 0, CS);
-    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    mi.codeSize = sizeof kRainSpv;
-    mi.pCode = kRainSpv;
-    VkShaderModule module;
-    vkCreateShaderModule(device.handle(), &mi, nullptr, &module);
-    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-    ci.stage.stage = CS;
-    ci.stage.module = module;
-    ci.stage.pName = "main";
-    ci.layout = layout;
-    VkPipeline pipeline;
-    vkCreateComputePipelines(device.handle(), VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline);
-    vkDestroyShaderModule(device.handle(), module, nullptr);
-
-    const size_t n = cases.size();
-    vk::Buffer frame = device.createBuffer(sizeof(gpu::FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, vk::Memory::Upload);
-    vk::Buffer in = device.createBuffer(n * sizeof(Case), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
-    vk::Buffer out = device.createBuffer(n * sizeof(Vec4f), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Readback);
-    auto& u = *frame.as<gpu::FrameUniforms>() = {};
+    gpu::FrameUniforms u{};
     u.planet = {0, 0, 0, 1};
     u.rain = {rain.x, rain.y, rain.z, rain.w};
-    std::memcpy(in.map, cases.data(), n * sizeof(Case));
-    const VkDescriptorPool pool = device.createPool(1, 2, 1, 0);
-    const VkDescriptorSet set = device.allocateSet(pool, setLayout);
-    const vk::Binding bound[] = {{0, UNIFORM, &frame}, {1, STORAGE, &in}, {2, STORAGE, &out}};
-    device.write(set, bound);
-    device.immediate([&](VkCommandBuffer cmd) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
-        vkCmdDispatch(cmd, uint32_t(n), 1, 1);
-    });
-    device.invalidate(out);
-    std::vector<Vec4f> result(out.as<Vec4f>(), out.as<Vec4f>() + n);
-    for (vk::Buffer* b : {&frame, &in, &out}) device.destroy(*b);
-    vkDestroyPipeline(device.handle(), pipeline, nullptr);
-    vkDestroyDescriptorPool(device.handle(), pool, nullptr);
-    vkDestroyPipelineLayout(device.handle(), layout, nullptr);
-    vkDestroyDescriptorSetLayout(device.handle(), setLayout, nullptr);
-    return result;
+    return test::ask(kRainSpv, u, cases);
 }
 
 }  // namespace

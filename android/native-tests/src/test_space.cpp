@@ -14,12 +14,16 @@
 #include "core/scenario.h"
 #include "core/units.h"
 #include "engine/engine.h"
+#include "gpu.h"
 
 using namespace theia;
 
 namespace {
 
 constexpr uint32_t kWide = 640, kHigh = 480, kTile = 80;
+constexpr uint32_t kLensSpv[] = {
+#include "test_lens.comp.inc"
+};
 
 class View {
 public:
@@ -586,6 +590,105 @@ TEST("space/a planet by a black hole is seen where its name says, and as a ring 
     }
     std::printf("    right behind it: %d of 72 parts of a ring of %.0f dots around the hole are lit\n", lit, ring);
     CHECK(lit > 68);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// By how much light has turned that comes to an eye resting `here` horizons away from a hole, at `angle` from the middle of it:
+// u = 1 / distance follows u'' = 3/2 u^2 - u over the angle that it has gone around the hole. 0 for light from the hole itself.
+double turnedBy(double here, double angle) {
+    double u = 1 / here, v = u * std::sqrt(1 - u) / std::tan(angle), gone = 0;
+    const double h = 2e-3;
+    const auto pull = [](double w) { return 1.5 * w * w - w; };
+    for (; gone < 40; gone += h) {
+        const double k1 = pull(u), l1 = v, k2 = pull(u + h / 2 * l1), l2 = v + h / 2 * k1, k3 = pull(u + h / 2 * l2), l3 = v + h / 2 * k2, k4 = pull(u + h * l3), l4 = v + h * k3;
+        const double next = u + h / 6 * (l1 + 2 * l2 + 2 * l3 + l4);
+        v += h / 6 * (k1 + 2 * k2 + 2 * k3 + k4);
+        if (next >= 1) return 0;
+        if (next <= 0) return gone + h * u / (u - next) - (kPi - angle);
+        u = next;
+    }
+    return 0;
+}
+
+TEST("space/the sky around a black hole is bent as the exact way of light says, for an eye right beside it too") {
+    struct Look {
+        double here, angle;
+    };
+    std::vector<Look> looks;
+    std::vector<Vec4f> cases;
+    const auto take = [&](double here, double degrees) {
+        const double a = degrees * kPi / 180;
+        looks.push_back({here, degrees});
+        cases.push_back({float(here), float(std::cos(a)), float(std::sin(a)), 0});
+    };
+    for (double here : {2.5, 3.3, 5.4, 8.0, 18.0, 60.0, 400.0}) {
+        const double shadow = std::acos((1 - 1.5 / here) * std::sqrt(1 + 3 / here)) * 180 / kPi;
+        for (double wider : {1.02, 1.1, 1.3, 2.0}) take(here, shadow * wider);
+        for (double degrees : {45, 60, 75, 85, 95, 105, 120, 135, 150, 165, 178})
+            if (degrees > 1.02 * shadow) take(here, degrees);
+    }
+    const size_t exact = looks.size();
+    for (double here : {1.7, 2.0, 2.2, 2.5, 3.3, 5.4, 18.0}) take(here, 89.99), take(here, 90.01);
+    const size_t deep = looks.size();
+    for (double here : {0.0, 0.7, 1.0, 1.01, 1.2, 1.5}) take(here, 170), take(here, 179.9);  // nearer than that the sky is a small round
+    const std::vector<Vec4f> turned = test::ask(kLensSpv, gpu::FrameUniforms{}, cases);
+    double worst[2] = {};
+    for (size_t i = 0; i < exact; ++i) {
+        const double want = turnedBy(looks[i].here, looks[i].angle * kPi / 180), off = std::abs(turned[i].x - want);
+        double& most = worst[looks[i].here > 5];
+        most = std::max(most, (off - 1e-4) / want);
+        if (off > (looks[i].here > 5 ? 0.015 : 0.03) * want + 1e-4)
+            std::printf("    from %.1f horizons away at %.1f degrees: %.3f degrees, should be %.3f\n", looks[i].here, looks[i].angle, turned[i].x * 180 / kPi, want * 180 / kPi);
+    }
+    double edge = 0;
+    for (size_t i = exact; i < deep; i += 2) edge = std::max(edge, std::abs(double(turned[i].x) - turned[i + 1].x) * 180 / kPi);
+    std::printf("    %.1f percent off from 2.5 to 5 horizons away, %.1f from there on. Right beside the hole a step of %.3f degrees\n", 100 * worst[0], 100 * worst[1], edge);
+    CHECK(exact > 80);
+    CHECK_LT(worst[0], 0.03);
+    CHECK_LT(worst[1], 0.015);
+    CHECK_LT(edge, 0.1);  // no crease in the sky
+    for (size_t i = deep; i < looks.size(); ++i) CHECK(turned[i].x > 0 && turned[i].x < (looks[i].angle < 175 ? 2.5 : 0.03));
+    CHECK_VALIDATION();
+}
+
+// Whoever follows a planet or a star that a giant hole has caught is that close to the hole, and sees all of this around the eye.
+TEST("space/right beside a black hole its haze and its disc go on all around the eye") {
+    // The star falls in at once, from a side, so that the disc is tilted by 45 degrees.
+    View v(2048, {{BodyType::Hole, 4.3e6f}, {BodyType::Star, 1.0f, 0.3f, {80.0f, 0, 0}, {-150.0f, 40.0f, 40.0f}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(20);
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); g.start(); });
+    for (int i = 0; i < 400 && (e.mode() == RunMode::Staged || e.scene().holes.empty()); ++i) v.frames(1);
+    CHECK(!e.scene().holes.empty());
+    if (e.scene().holes.empty()) return;
+    // How much brighter, of red, the picture is on one side of the line where the hole is right beside the eye. Up and down through
+    // the middle, seen from so many horizons beside the hole.
+    const auto step = [&](float away, const Vec3f& way, double& light) {
+        const SceneHole& h = e.scene().holes[0];
+        const Vec3f eye = h.pos + Vec3f{0, -away * h.horizon, 0};
+        lookAt(e, eye + way * 2.0f, 2, eye);
+        v.frames(3);
+        const std::vector<uint8_t> px = e.readPixels();
+        double sides[2] = {};
+        for (uint32_t y = 0; y < kHigh; ++y)
+            for (uint32_t k = 2; k < 6; ++k) sides[0] += px[4 * (size_t(y) * kWide + kWide / 2 - 1 - k)], sides[1] += px[4 * (size_t(y) * kWide + kWide / 2 + k)];
+        light = (sides[0] + sides[1]) / (8.0 * kHigh);
+        return std::abs(sides[0] - sides[1]) / (4.0 * kHigh);
+    };
+    double light = 0;
+    const double haze = step(2.7f, {-1, 0, 0}, light);
+    std::printf("    before it glows: light of %.1f beside the eye, %.2f more on one side\n", light, haze);
+    CHECK(light > 15);
+    CHECK_LT(haze, 0.1 * light);
+    for (int i = 0; i < 1200 && e.scene().holes[0].disc.end < 13; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(10);
+    const Disc glowing = e.scene().holes[0].disc;
+    const double disc = step(6.0f, {0.5f, 0, -0.866f}, light);
+    std::printf("    its disc glows with %.2f and reaches out to %.1f: light of %.1f beside the eye, %.2f more on one side\n", glowing.glow, glowing.end, light, disc);
+    CHECK(light > 30);
+    CHECK_LT(disc, 0.4 * light);
     CHECK(e.device().validationErrors() == 0);
 }
 

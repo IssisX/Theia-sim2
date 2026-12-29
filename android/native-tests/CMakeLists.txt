@@ -11,17 +11,17 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_subdirectory(../app/src/main/cpp engine)
 enable_testing()
 
-# Test-only shaders: one moves data in and out of GPU-only storage buffers, one asks the rain's functions directly.
+# Test-only shaders: one moves data in and out of GPU-only storage buffers, the others ask functions of the app's shaders directly.
 find_program(GLSLC glslc REQUIRED)
 set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main")
 set(TEST_SPIRV)
-foreach(s copy rain)
+foreach(s copy rain lens)
     set(inc "${CMAKE_CURRENT_BINARY_DIR}/test_${s}.comp.inc")
     add_custom_command(OUTPUT "${inc}"
         COMMAND ${GLSLC} --target-env=vulkan1.3 -O -Werror -mfmt=num "-I${APP}/shaders" "-I${APP}/cpp/shared" -o "${inc}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_${s}.comp"
         DEPENDS shaders/test_${s}.comp "${APP}/shaders/particle.glsl" "${APP}/shaders/render_common.glsl"
-                "${APP}/shaders/front.glsl" "${APP}/shaders/rain.glsl" "${APP}/cpp/shared/render_types.h" VERBATIM)
+                "${APP}/shaders/front.glsl" "${APP}/shaders/rain.glsl" "${APP}/shaders/lens.glsl" "${APP}/cpp/shared/render_types.h" VERBATIM)
     list(APPEND TEST_SPIRV "${inc}")
 endforeach()
 
