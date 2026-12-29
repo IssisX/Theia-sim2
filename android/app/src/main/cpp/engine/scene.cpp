@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <optional>
 
+#include "core/star.h"
 #include "core/units.h"
 
 namespace theia {
@@ -106,8 +107,8 @@ public:
     // The way a box has to move to lie in it.
     Vec3f inward(const Box& b) const {
         const CameraMatrices& c = d_.camera();
-        const float m = d_.dp(4);
-        return {std::max(c.freeL + m - b.x0, std::min(0.0f, c.freeR - m - b.x1)),
+        const float m = d_.dp(4), right = b.y0 < c.namesY ? std::min(c.freeR, c.namesX) : c.freeR;
+        return {std::max(c.freeL + m - b.x0, std::min(0.0f, right - m - b.x1)),
                 std::max(c.freeT + m - b.y0, std::min(0.0f, c.freeB - m - b.y1)), 0};
     }
     bool fits(const Box& b) const {
@@ -155,8 +156,8 @@ public:
         }
         return false;
     }
-    // Centers the text on the first wish that is free, otherwise on the first one, pushed inside. `offBodies`: first it looks for
-    // one that covers no body either.
+    // Centers the text on the first wish that is free, or free once it is pushed inside, otherwise on the first one. `offBodies`:
+    // first it looks for one that covers no body either.
     void put(const std::vector<Vec3f>& wishes, const std::string& s, float size, const Color& c, bool offBodies = false) {
         auto box = [&](const Vec3f& p) { return boxOf(p, s, size); };
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
@@ -164,6 +165,7 @@ public:
         if (!sees(at.x, at.y, w, h)) return;
         auto free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return offBodies ? clear(box(p)) : fits(box(p)); });
         if (offBodies && free == wishes.end()) free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p)); });
+        if (free == wishes.end()) free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p + inward(box(p)))); });
         if (free != wishes.end()) at = *free;
         at = at + inward(box(at));
         takeText(box(at));
@@ -202,6 +204,14 @@ private:
     std::vector<Vec3f> bodies_;  // center and radius in pixels
 };
 
+// Where the surface of a body in a scene can be at most. What a black hole has drawn out into a ribbon has none left.
+double limbOf(const SceneBody& b, const units::Unit& u) {
+    constexpr double kPuffed = 1.6;  // times as wide as one that has cooled down
+    const double mass = b.massLunar * units::kLunarMass;
+    const double whole = b.kind == ClumpKind::Star ? starRadius(mass) : b.kind == ClumpKind::Planet ? planetRadius(mass * u.mass()) / u.length : 1e30;
+    return std::min(double(b.radius), kPuffed * whole);
+}
+
 // Name tag tied to the body's limb by a short leader. It stays where it was in the previous frame
 // for as long as it covers nothing there, so tags do not hop around while bodies pass each other. Where there is no room
 // at all a small body goes without.
@@ -220,7 +230,7 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
     const float outward = x >= awayFrom ? 1.0f : -1.0f;
 
     // The leader starts on the limb, or outside the corner brackets of a tracked body.
-    const float limb = tracked ? r + d.dp(9) : r * 0.7071f;
+    const float limb = tracked ? r + d.dp(9) : 0.7071f * std::min(r, float(limbOf(b, s.unit)) / cam.pixelSize(depth));
     struct Place { float side, ax, ay, ex, ey; };
     auto place = [&](int k) {
         const float side = k & 1 ? -outward : outward, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(float(12 + 18 * (k >> 2)));

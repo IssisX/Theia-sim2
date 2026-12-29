@@ -1956,10 +1956,14 @@ Shot fromAfar(const Scene& scene, const Staging& s, double least) {
     shot.center = mass > 0 ? shot.center / mass : toDouble(scene.middle);
     shot.vel = mass > 0 ? shot.vel / mass : Vec3d{};
     const auto take = [&](const Vec3f& p, double own, double share) { shot.radius = std::max(shot.radius, share * (length(toDouble(p) - shot.center) + own)); };
+    double known = 1e-9;  // as far as its whole bodies reach from the middle of its matter
     for (const SceneBody& b : scene.bodies)
-        if (b.kind == ClumpKind::Star || b.kind == ClumpKind::Planet) take(b.pos, b.radius, stays(b.pos));
+        if (b.kind == ClumpKind::Star || b.kind == ClumpKind::Planet) {
+            take(b.pos, b.radius, stays(b.pos));
+            known = std::max(known, stays(b.pos) * (double(length(b.pos - scene.middle)) + b.radius));
+        }
     for (const SceneHole& h : scene.holes) take(h.pos, 3.0 * kShadow * h.horizon, stays(h.pos));
-    take(scene.middle, kRoom * scene.extent, together);  // what is torn
+    take(scene.middle, kRoom * scene.extent, together * smoothstep(1.0, 1.25, scene.extent / known));  // what is torn and lies further out
     shot.radius = std::max(kMargin * shot.radius, std::max(1.6 * least, kNever * size));
     return shot;
 }
@@ -2033,7 +2037,8 @@ bool Engine::planetInSight() const {
 bool Engine::inPicture(const SceneBody& b) const {
     const CameraMatrices m = camera_.matrices();
     float x, y, depth;
-    return m.project(b.pos, x, y, depth) && x > m.freeL && x < m.freeR && y > m.freeT && y < m.freeB && (x > m.cornerX || y > m.cornerY);
+    return m.project(b.pos, x, y, depth) && x > m.freeL && x < m.freeR && y > m.freeT && y < m.freeB && (x > m.cornerX || y > m.cornerY) &&
+           (x < m.namesX || y > m.namesY);
 }
 
 void Engine::snap(CameraSnap s) {

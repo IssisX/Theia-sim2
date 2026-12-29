@@ -145,9 +145,10 @@ internal fun Choice(name: String, outcome: String, picked: Boolean, modifier: Mo
 private fun Field(height: Dp, words: String, picked: Boolean, modifier: Modifier, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val high = height.forWords
     Row(
         modifier
-            .height(height)
+            .height(high)
             .clip(Corner)
             .background(if (picked) Ink.picked else Ink.field(pressed))
             .semantics(mergeDescendants = true) {
@@ -158,7 +159,7 @@ private fun Field(height: Dp, words: String, picked: Boolean, modifier: Modifier
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(3.dp, height).background(if (picked) Ink.amber else Color.Transparent))
+        Box(Modifier.size(3.dp, high).background(if (picked) Ink.amber else Color.Transparent))
         content()
     }
 }

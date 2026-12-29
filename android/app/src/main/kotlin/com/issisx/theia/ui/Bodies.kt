@@ -34,7 +34,7 @@ internal fun Bodies(screen: Screen) {
     val bodies = state.params.bodies
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Title("Change it", Modifier.padding(top = if (screen.low) 0.dp else 4.dp))
-        Txt("Drag a body to move it, its arrow to throw it.", size = 11.sp, color = Ink.soft, shadow = true)
+        Txt("Drag a body, or its arrow to throw it.", size = 11.sp, color = Ink.soft, shadow = true)
         FitGrid(3, Modifier.fillMaxWidth()) {
             for (type in listOf(BodyType.PLANET, BodyType.STAR, BodyType.HOLE)) {
                 val room = bodies.size < MOST_BODIES && (type != BodyType.HOLE || bodies.count { it.type == type } < MOST_HOLES)
