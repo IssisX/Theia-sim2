@@ -73,10 +73,11 @@ private:
 
     // Two bodies on their way past each other.
     struct Pair {
-        uint32_t a, b;                  // ids
-        double apart = 0, closing = 0;  // the latter: way times speed, below 0 while they come closer
+        uint32_t a, b;         // ids
+        Vec3d way{}, speed{};  // from one to the other, when both were seen last
+        double farthest = 0;   // since they were closest
         bool touching = false, lost = false;
-        Vec3f at{};                     // beside a black hole: where the other one was last
+        Vec3f at{};            // beside a black hole: where the other one was last
     };
     void track(double time, const Analysis& a, const Vec3f& shockCenter, bool quietly);
     std::vector<Pair> pairs_;

@@ -473,6 +473,51 @@ TEST("scenes/a small star that sinks through a large one leaves the large one wh
     }
 }
 
+TEST("scenes/who circles a black hole does not come by it again and again, and no crash goes unseen") {
+    // Moments as the recording has them, ten minutes apart. Two stars circle a giant hole, a third falls past it.
+    ImpactParams p;
+    p.particleCount = 3000;
+    p.bodies = {hole(4.3e6f), star(6, {400, 0, 0}), star(3, {-440, 0, 0}), star(10, {0, 900, 0})};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    const auto told = [&](const auto& at) {
+        SceneWatch watch;
+        watch.reset(s, {}, 1);
+        std::vector<ImpactEvent> events;
+        for (int k = 0; k < 60; ++k) {
+            Analysis a;
+            for (const BodyState& b : s.bodies)
+                if (const std::optional<std::pair<Vec3d, Vec3d>> m = at(size_t(&b - s.bodies.data()), 0.2 * k))
+                    a.clumps.push_back({b.id, b.type == BodyType::Hole ? ClumpKind::Hole : ClumpKind::Star, 1000, b.mass, b.radius, 0, 0, 0, m->first, m->second});
+            // The heat of a crash after six moments, in a few of them.
+            ImpactEvent e;
+            if (watch.feed(0.2 * k, k < 6 ? 0 : k < 9 ? k - 5 : 4, {}, a, e)) events.push_back(e);
+        }
+        for (const ImpactEvent& e : events) std::printf("    %d at %.2f\n", int(e.type), e.time);
+        return events;
+    };
+    const auto circle = [](double r, double turn, double t) {
+        const double w = turn * 0.13, far = r * (1 + 2e-3 * std::sin(9 * t));  // no circle is perfect
+        return std::pair{Vec3d{far * std::cos(w * t), far * std::sin(w * t), 0}, Vec3d{-r * w * std::sin(w * t) + 0.02 * r * std::cos(9 * t) * std::cos(w * t), r * w * std::cos(w * t), 0}};
+    };
+    using Seen = std::optional<std::pair<Vec3d, Vec3d>>;
+    const std::vector<ImpactEvent> past = told([&](size_t body, double t) -> Seen {
+        if (s.bodies[body].type == BodyType::Hole) return std::pair{Vec3d{}, Vec3d{}};
+        if (body == 3) return std::pair{Vec3d{120, 900 - 200 * t, 0}, Vec3d{0, -200, 0}};
+        return circle(400, body == 1 ? 1 : -1, t);
+    });
+    CHECK(past.size() == 1 && past[0].type == ImpactEvent::Type::Flyby && std::abs(past[0].time - 4.5) < 0.1);
+    // Two that race into each other are fifty radii apart in one moment and gone in the next.
+    const std::vector<ImpactEvent> crash = told([&](size_t body, double t) -> Seen {
+        if (s.bodies[body].type == BodyType::Hole) return std::pair{Vec3d{}, Vec3d{}};
+        if (body == 3) return std::pair{Vec3d{0, 900, 0}, Vec3d{}};
+        const double x = 145 * (body == 1 ? 1.1 - t : t - 1.1);
+        if (t > 1.1) return {};
+        return std::pair{Vec3d{400 + x, 0, 0}, Vec3d{body == 1 ? -145.0 : 145.0, 0, 0}};
+    });
+    CHECK(crash.size() == 1 && crash[0].type == ImpactEvent::Type::PeakImpact);
+}
+
 TEST("scenes/matter that gets away from a giant hole is told by its true pull") {
     // Four particles far apart around a hole of one, so light that they are none of its concern. Two of them just as fast
     // as matter that falls in from far away and comes out again, a little more and a little less.

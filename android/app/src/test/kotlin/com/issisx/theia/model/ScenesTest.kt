@@ -28,19 +28,21 @@ class ScenesTest {
                 BodyType.STAR -> 0.1..60.0
                 BodyType.HOLE -> if (stars) 1e-6..2e7 else 1e-6..10.0
             }
-            assertTrue("$what: $b", b.mass.toDouble() in most && !(stars && b.type == BodyType.PLANET))
+            assertTrue("$what: $b", b.mass.toDouble() in most)
             assertTrue("$what: $b", listOf(b.x, b.y, b.z).all { abs(it) <= 1500f } && listOf(b.vx, b.vy, b.vz).all { abs(it) <= 300f })
         }
     }
 
     @Test fun `every ready-made scene is one that the engine takes as it is`() {
-        for (scene in SCENES) assertStaged(scene.name, scene.params.bodies)
-        assertEquals(SCENES.size, SCENES.map { it.name }.distinct().size)
-        assertEquals(SCENES.size, SCENES.map { it.leaves }.distinct().size)
+        val all = SCENES + SANDBOXES
+        for (scene in all) assertStaged(scene.name, scene.params.bodies)
+        assertEquals(all.size, all.map { it.name }.distinct().size)
+        assertEquals(all.size, all.map { it.leaves }.distinct().size)
     }
 
     @Test fun `a ready-made scene stays one with another seed, particle count, engine and kind of rock`() {
-        for (scene in SCENES) assertEquals(listOf(scene), (PRESETS + SCENES).filter { it.fits(scene.params.copy(seed = 7, particles = 250_000, shockEngine = true, realRock = true)) })
+        val all = PRESETS + SCENES + SANDBOXES
+        for (scene in SCENES + SANDBOXES) assertEquals(listOf(scene), all.filter { it.fits(scene.params.copy(seed = 7, particles = 250_000, shockEngine = true, realRock = true)) })
     }
 
     @Test fun `the sliders show what a ready-made scene is made of, and moving one back finds it again`() {

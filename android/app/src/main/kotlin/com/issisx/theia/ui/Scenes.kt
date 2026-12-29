@@ -232,6 +232,62 @@ internal fun DrawScope.sceneLeaves(leaves: Leaves) {
             drawCircle(GAS, r * 0.7f, at + Offset(r * 2.05f, -r * 1.05f))
         }
         Leaves.BLOWN -> for (k in 0..7) away(middle, 45f * k + 12f, r * 0.7f, r * (if (k % 2 == 0) 2.3f else 1.7f), if (k % 2 == 0) SUN else GAS, line)
+        // Two holes, and a star on its way out.
+        Leaves.GIANTS -> {
+            val flung = Offset(size.width * 0.9f, size.height * 0.16f)
+            away(flung, 212f, 0f, r * 2.4f, GAS, line)
+            drawCircle(SUN, r * 0.42f, flung)
+            hole(Offset(size.width * 0.24f, size.height * 0.62f), r * 0.95f)
+            hole(Offset(size.width * 0.64f, size.height * 0.7f), r * 0.95f)
+        }
+        Leaves.ARCS -> {
+            hole(middle, r * 0.85f)
+            for (k in 0..5) ring(if (k % 2 == 0) SUN else GAS, 2.3f, 2.15f, 2.dp.toPx(), 60f * k + 6f, 36f)
+        }
+        // Two stars on one circle, each the wrong way for the other.
+        Leaves.HEAD_ON -> {
+            val at = Offset(size.width * 0.24f, size.height * 0.5f)
+            hole(at, r * 0.95f)
+            ring(GAS, 2.6f, 2.1f, line, -62f, 124f, at)
+            for (up in listOf(-1, 1)) drawCircle(SUN, r * 0.62f, at + Offset(r * 1.95f, up * r * 1.35f))
+            for (k in -1..1) away(at + Offset(r * 2.6f, 0f), 28f * k, r * 0.5f, r * 1.25f, SUN, line)
+        }
+        // The hole draws the star out, and its planets are left behind.
+        Leaves.ROGUE -> {
+            val at = Offset(size.width * 0.18f, size.height * 0.3f)
+            val star = Offset(size.width * 0.58f, size.height * 0.62f)
+            drawLine(GAS, at, star, 2.2.dp.toPx(), StrokeCap.Round)
+            drawCircle(SUN, r * 0.85f, star)
+            hole(at, r * 0.6f)
+            for ((x, y) in listOf(0.92f to 0.3f, 0.94f to 0.84f, 0.3f to 0.92f)) drawCircle(PLANET, 1.6.dp.toPx(), Offset(size.width * x, size.height * y))
+        }
+        Leaves.HEART -> {
+            hole(middle, r * 0.75f)
+            ring(GAS, 1.55f, 1.4f, 1.dp.toPx(), 20f, 250f)
+            ring(GAS, 2.5f, 2.2f, 1.dp.toPx(), 215f, 250f)
+            drawCircle(SUN, r * 0.42f, middle + Offset(r * 1.45f, r * 0.48f))
+            drawCircle(SUN, r * 0.55f, middle + Offset(-r * 2.05f, -r * 1.26f))
+        }
+        Leaves.SEVEN -> {
+            drawCircle(GAS.copy(alpha = 0.45f), r * 1.3f, middle)
+            drawCircle(SUN, r * 0.8f, middle)
+            for (k in 0..5) (60f * k + 15).let { away(middle, it, r * 1.95f, r * 1.96f, SUN, r * (if (k % 2 == 0) 0.85f else 0.6f)) }
+        }
+        Leaves.GATHERED -> {
+            drawCircle(GAS, r * 1.15f, middle)
+            for (k in 0..4) (72f * k + 40).let {
+                away(middle, it, r * 1.55f, r * 2.2f, PLANET.copy(alpha = 0.6f), line)
+                away(middle, it, r * 1.55f, r * 1.56f, PLANET, r * (if (k % 2 == 0) 0.8f else 0.55f))
+            }
+        }
+        Leaves.HAIL -> {
+            val earth = Offset(size.width * 0.36f, size.height * 0.62f)
+            drawCircle(PLANET, r * 1.35f, earth)
+            for ((angle, near) in listOf(4f to 2.3f, 32f to 1.7f, 62f to 2.5f, 95f to 1.8f)) {
+                away(earth, angle, r * near, r * (near + 0.9f), Ink.amber, line)
+                away(earth, angle, r * near, r * near + 1f, GAS, r * 0.55f)
+            }
+        }
         else -> {}
     }
 }
