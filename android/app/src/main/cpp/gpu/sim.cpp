@@ -1,6 +1,7 @@
 #include "gpu/sim.h"
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 
@@ -31,7 +32,7 @@ Vec4f spinOf(const BodySpin& s) { return {s.center.x, s.center.y, s.center.z, s.
 }  // namespace
 
 const char* GpuSim::passName(Pass p) {
-    static constexpr std::array names{"sort", "drift", "tree", "search", "density", "hydro", "reach", "groups", "leaves", "lists", "gravity", "kick", "clock", "finish"};
+    static constexpr std::array names{"sort", "drift", "tree", "search", "density", "hydro", "reach", "groups", "leaves", "lists", "fit", "gravity", "kick", "clock", "finish"};
     return names[size_t(p)];
 }
 
@@ -40,7 +41,7 @@ bool GpuSim::divisible(Pass p) { return portion(p) > 0; }
 uint32_t GpuSim::portion(Pass p) {
     switch (p) {
         case Pass::Search: case Pass::Density: case Pass::Hydro: case Pass::Gravity: return kGrain;
-        case Pass::Lists: return 4 * kGrain;    // their walks differ most in length
+        case Pass::Lists: case Pass::Fit: return 4 * kGrain;  // their walks differ most in length
         case Pass::Leaves: return 8 * kGrain;   // one walker for 8 particles
         case Pass::Groups: return 16 * kGrain;  // one for 64
         default: return 0;
@@ -49,7 +50,7 @@ uint32_t GpuSim::portion(Pass p) {
 
 double GpuSim::stepCost(const std::array<double, kPassCount>& pass) {
     auto of = [&](Pass p) { return pass[size_t(p)]; };
-    const double perCycle = of(Pass::Tree) + of(Pass::Reach) + of(Pass::Groups) + of(Pass::Leaves) + of(Pass::Lists) + of(Pass::Gravity) + of(Pass::Finish) +
+    const double perCycle = of(Pass::Tree) + of(Pass::Reach) + of(Pass::Groups) + of(Pass::Leaves) + of(Pass::Lists) + of(Pass::Fit) + of(Pass::Gravity) + of(Pass::Finish) +
                             of(Pass::Sort) / kSortEvery + of(Pass::Clock) * (kCycle - 1);
     return of(Pass::Drift) + of(Pass::Density) + of(Pass::Hydro) + of(Pass::Kick) + perCycle / kCycle;
 }
@@ -216,8 +217,8 @@ void GpuSim::configure(const SimSettings& s) {
         scratch_ = particleBuffer(16 * kGatherArrays);
         nodes_ = device_.createBuffer(VkDeviceSize(c.nodeCount + 1) * 32, kStorage | kCopy, vk::Memory::Device);
         boxes_ = device_.createBuffer(VkDeviceSize(c.nodeCount) * 32, kStorage, vk::Memory::Device);
-        list_ = device_.createBuffer(VkDeviceSize((n + 63) / 64) * 64 * LIST_ROWS * 16, kStorage, vk::Memory::Device);
-        listHead_ = device_.createBuffer(VkDeviceSize(n + c.walkerRoom + 1) * 8, kStorage | kCopy, vk::Memory::Device);
+        list_ = device_.createBuffer(VkDeviceSize((n + 63) / 64) * 64 * LIST_ROWS * 16, kStorage | kCopy, vk::Memory::Device);
+        listHead_ = device_.createBuffer(VkDeviceSize(2 * n + c.walkerRoom + 2) * 8, kStorage | kCopy, vk::Memory::Device);  // see queueSlot() in sim_common.glsl
         group_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * GROUP_ROWS * 16, kStorage | kCopy,
                                       vk::Memory::Device);
         leafLists_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * TREE_ARITY * LEAF_ROWS * 16, kStorage | kCopy,
@@ -592,6 +593,7 @@ void GpuSim::planCycle() {
             add(Pass::Groups, sorts);
             add(Pass::Leaves, sorts);
             add(Pass::Lists);
+            add(Pass::Fit);
             add(Pass::Gravity);
         }
         if (!first) add(Pass::Density, closes);
@@ -677,17 +679,26 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             if (s.first == 0) {  // nobody queues yet
                 vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-                vkCmdFillBuffer(cmd, listHead_.handle, VkDeviceSize(n + cfg_.walkerRoom) * 8, 8, 0);
+                vkCmdFillBuffer(cmd, listHead_.handle, VkDeviceSize(2 * n + cfg_.walkerRoom) * 8, 16, 0);
                 vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
             }
             dispatch(cmd, lists_, s.count, push);
-            if (last) {
-                vk::computeBarrier(cmd);
-                dispatch(cmd, fit_, cfg_.walkerRoom);
-                vk::computeBarrier(cmd);
-            }
+            if (last) vk::computeBarrier(cmd);
             break;
+        case Pass::Fit: {  // over places in the queue, not over particles: see waits() in sim_common.glsl
+            const uint32_t groups = (n + 63) / 64, all = std::bit_ceil(std::max(groups, 2u));
+            auto place = [&](uint32_t i) { return uint32_t(uint64_t((i + 63) / 64) * all / groups) * 64; };
+            push.first = place(s.first);
+            push.count = place(s.first + s.count) - push.first;
+            push.b = 32 - std::countr_zero(all);
+            dispatch(cmd, fit_, push.count, push);
+            vk::computeBarrier(cmd);
+            push.a = 1;
+            dispatch(cmd, lists_, push.count, push);
+            if (last) vk::computeBarrier(cmd);
+            break;
+        }
         case Pass::Search:
         case Pass::Density:
             push.a = s.pass == Pass::Search;

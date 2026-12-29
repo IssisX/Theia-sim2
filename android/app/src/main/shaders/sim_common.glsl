@@ -59,7 +59,7 @@ layout(std430, set = 0, binding = 15) restrict SCRATCH_ACCESS buffer ScratchBloc
 #endif
 layout(std430, set = 0, binding = 16) restrict readonly buffer OrderBlock { uint order[]; };
 layout(std430, set = 0, binding = 17) restrict LIST_ACCESS buffer ListBlock { uvec4 list[]; };
-layout(std430, set = 0, binding = 18) restrict LIST_ACCESS buffer ListHeadBlock { uvec2 listHead[]; };  // entries, longest h they serve; then see walkerSlot
+layout(std430, set = 0, binding = 18) restrict LIST_ACCESS buffer ListHeadBlock { uvec2 listHead[]; };  // entries, longest h they serve; then see queueSlot
 layout(std430, set = 0, binding = 19) restrict MATE_ACCESS buffer MateBlock { uvec4 mate[]; };  // what neighbors ask about, see sim_mates.glsl
 layout(std430, set = 0, binding = 20) restrict GROUP_ACCESS buffer GroupBlock { uvec4 group[]; };  // see GROUP_ROWS
 layout(std430, set = 0, binding = 21) restrict LEAF_ACCESS buffer LeafBlock { uvec4 leaves[]; };  // see LEAF_ROWS
@@ -123,9 +123,23 @@ float coldEnergy(uint m, float rho) {
 // Where row `r` of particle i's neighbor list is. The rows of a workgroup's 64 particles sit side by side.
 uint listRow(uint i, uint r) { return ((i >> 6) * LIST_ROWS + r) * 64u + (i & 63u); }
 
-// The particles that wait to search the tree follow the list heads; how many came is behind them.
-uint walkerSlot(uint k) { return cfg.n + k; }
-uint walkerCount() { return cfg.n + cfg.walkerRoom; }
+// Behind the list heads is a queue of those whose list ran over. It is filled from the front, and from the back by those
+// whose leaf does not know which leaves are near by. Then come the walkers, who have to search the tree in every pass.
+// How many are at both ends, and how many walkers there are, is behind them.
+uint queueSlot(uint k) { return cfg.n + k; }
+uint walkerSlot(uint k) { return 2u * cfg.n + k; }
+uint queueCount() { return 2u * cfg.n + cfg.walkerRoom; }
+uint walkerCount() { return queueCount() + 1u; }
+
+// Who waits at a place of the queue. False: nobody. Places are workgroups of it with the bits of their number turned around,
+// which spreads both ends evenly over them. So all portions of the pass take the same time, and frames keep theirs.
+bool waits(uint place, out uint i) {
+    uint k = bitfieldReverse(place >> 6) >> pc.b << 6 | (place & 63u);
+    uvec2 count = listHead[queueCount()];
+    if (k >= count.x && (k >= cfg.n || k + count.y < cfg.n)) return false;
+    i = listHead[queueSlot(k)].x;
+    return true;
+}
 
 // The particle an invocation works on in the passes that read neighbor lists, and whether it has to
 // search the tree. pc.a = 1: all of them do, because there are no lists yet. False: nothing to do.
