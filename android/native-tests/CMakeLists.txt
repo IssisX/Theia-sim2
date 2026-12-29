@@ -25,7 +25,7 @@ foreach(s copy rain)
     list(APPEND TEST_SPIRV "${inc}")
 endforeach()
 
-set(GROUPS log eos rock planet crust orbit device sort solver small cooling snapshot analysis recorder runs blasts governor pacer camera rain engine)
+set(GROUPS log eos rock planet crust orbit device sort solver small cooling snapshot analysis recorder runs blasts governor budget pacer camera rain engine)
 set(SOURCES src/main.cpp ${TEST_SPIRV})
 foreach(g ${GROUPS})
     list(APPEND SOURCES src/test_${g}.cpp)

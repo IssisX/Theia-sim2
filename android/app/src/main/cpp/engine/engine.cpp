@@ -21,7 +21,6 @@ constexpr double kPublishEvery = 0.1;
 // Physics in the background is handed over in portions this long. Phones let apps take turns on the GPU
 // between portions, so a long one would make whatever is on the screen stutter.
 constexpr double kBackgroundMs = 10;
-constexpr double kMostOwed = 50e6;  // nanoseconds: an estimate that was far off must not stop physics for long
 constexpr size_t kReplayAhead = 4;         // recorded moments
 constexpr double kTooHotRest = 1.0;        // seconds between looks at the temperature
 constexpr double kClockNews = 5.0;         // per second, how fast the shown time takes in measured cycle lengths
@@ -598,6 +597,8 @@ void Engine::collect(Slot& s) {
         for (size_t p = 0; p < passNs_.size(); ++p)
             if (count[p] > 0) passNs_[p] += (time[p] / count[p] - passNs_[p]) * (passMeasured_ ? 0.25 : 1.0);
         passMeasured_ |= marks > 0;
+        // Sorting is the same work whatever the particles do: when it takes longer, the GPU runs slower.
+        if (const size_t sort = size_t(GpuSim::Pass::Sort); count[sort] > 0) bestSortNs_ = std::min(bestSortNs_, time[sort] / count[sort]);
         constexpr uint32_t kPictureEnd = kStamps - 1;
         const double solve = ns(t[0], t[marks + 1]) * 1e-6, draw = s.drawn ? ns(t[kPictureStamp], t[kPictureEnd]) * 1e-6 : 0;
         if (s.drawn && s.still) {
@@ -610,6 +611,7 @@ void Engine::collect(Slot& s) {
         } else {
             hiddenMs_ += (solve - hiddenMs_) * 0.25;
         }
+        if (s.expectedMs > 0) budget_.correct((solve + draw - s.expectedMs) * 1e6);
         const uint64_t end = t[s.drawnLast ? kPictureEnd : marks + 1];
         if (gpuEnd_) idleMs_ += (std::clamp(ns(gpuEnd_, end) * 1e-6 - solve - draw, 0.0, 100.0) - idleMs_) * 0.15;
         gpuEnd_ = end;
@@ -868,6 +870,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     auto stamp = [&] { vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, query++); };
     s.marks.clear();
     s.launched = false;
+    s.expectedMs = 0;
     auto finish = [&] {
         stamp();
         copyState(cmd, s.state);
@@ -877,6 +880,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         s.running = mode_ != RunMode::Staged;
     };
     if (held()) {  // what is due stays due
+        budget_.ranDry();
         stamp();
         finish();
         return;
@@ -921,29 +925,30 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     work_ = Work::None;
 
     stamp();
-    double spent = 0;  // nanoseconds
     const bool governed = options_.solverMs <= 0 && !background_;
-    double budget = (options_.solverMs > 0 ? options_.solverMs : background_ ? kBackgroundMs : governor_.plan().solverMs) * 1e6;
-    // The smallest piece of a pass may take longer than a frame's share: the next ones do less for it.
-    if (!governed) owed_ = 0;
-    const double paid = std::min(owed_, budget);
-    owed_ -= paid;
-    budget -= paid;
+    if (!governed) {
+        budget_.once((options_.solverMs > 0 ? options_.solverMs : kBackgroundMs) * 1e6);
+    } else {
+        // By now the GPU has this frame's picture. Where it is to have no pauses, nothing but that is ahead of it if the frame
+        // before is done, however long that one took.
+        Slot& before = slots_[(frame_ + 1) % kFrameSlots];
+        if (governor_.plan().full && (!before.pending || vkGetFenceStatus(device_.handle(), before.fence) == VK_SUCCESS)) {
+            budget_.ranDry();
+            before.expectedMs = 0;
+        }
+        budget_.begin(governor_.plan().solverMs * 1e6);
+    }
     const GpuSim::Mark mark = [&](const GpuSim::Slice& slice) {
         s.marks.push_back(slice);
-        spent += passNs_[size_t(slice.pass)] * slice.count;
+        budget_.spend(passNs_[size_t(slice.pass)] * slice.count);
         stamp();
     };
     const GpuSim::Admit admit = [&](const GpuSim::Slice& slice) -> uint32_t {
-        if (s.marks.size() >= kMaxMarks || budget <= 0) return 0;
+        if (s.marks.size() >= kMaxMarks) return 0;
         const uint32_t least = GpuSim::divisible(slice.pass) ? std::min(GpuSim::portion(slice.pass), slice.count) : slice.count;
-        const double fits = (budget - spent) / std::max(passNs_[size_t(slice.pass)], 1e-3);
-        if (fits >= slice.count) return slice.count;
-        // Every frame gets something done, also when it has less time than the smallest piece takes.
-        const uint32_t pieces = std::max(uint32_t(std::max(fits, 0.0) / least), spent <= 0 ? 1u : 0u);
-        return std::min(pieces * least, slice.count);
+        return budget_.admit(slice.count, least, passNs_[size_t(slice.pass)]);
     };
-    auto room = [&] { return passMeasured_ && spent < budget && s.marks.size() + 2 < kMaxMarks; };
+    auto room = [&] { return passMeasured_ && budget_.left() && s.marks.size() + 2 < kMaxMarks; };
 
     if (full) {
         sim_->recordCycle(cmd, nullptr, mark);
@@ -983,14 +988,15 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
             ++cyclesDone_;
             totalSteps_ += GpuSim::kCycle;
         }
-        pacer_.end(sim_->progress(passNs_), phase() - from, budget > 0 ? spent / budget : 0.0, limited);
+        pacer_.end(sim_->progress(passNs_), phase() - from, budget_.load(), limited);
         // How long the latest cycles were is only known once their results are back. The clock moves
         // on evenly and takes such news in over several frames.
         const double next = liveShown_ + (pacer_.shown() + handed - shown) * h, exact = liveTime_ - (2.0 - pacer_.shown()) * h;
         liveShown_ = std::max(liveShown_, next + (exact - next) * ease(kClockNews, dt));
     }
 
-    if (governed) owed_ = std::min(owed_ + std::max(spent - budget, 0.0), kMostOwed);
+    if (governed) budget_.end();
+    s.expectedMs = governed ? budget_.spent() * 1e-6 + (s.drawn ? drawMs_ : 0) : 0;
     finish();
 }
 
@@ -1886,11 +1892,12 @@ void Engine::logPace() {
             std::snprintf(beat, sizeof beat, " with %.1f %% off the beat of a display at %.0f Hz", 100.0 * b.off / b.pictures,
                           swapchain_->refreshHz());
         }
-        THEIA_LOGI("%.0fk at %.2f h: %.3f h/s of %.3f, %.0f steps/s, %.0f %s/s%s, GPU %.1f ms and %.1f idle%s, heat %d, energy off by "
+        THEIA_LOGI("%.0fk at %.2f h: %.3f h/s of %.3f, %.0f steps/s, %.0f %s/s%s, GPU %.1f ms and %.1f idle at %.0f %% of its speed%s, heat %d, energy off by "
                    "%.3f %%, spin by %.3f %%, disk %.2f and moon seed %.2f lunar masses, passes%s", n / 1000,
                    units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
                    double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
-                   beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_, drawing.c_str(), thermalStatus_, energyDrift(live_), angularDrift(live_),
+                   beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_,
+                   100 * std::min(bestSortNs_ / passNs_[size_t(GpuSim::Pass::Sort)], 1.0), drawing.c_str(), thermalStatus_, energyDrift(live_), angularDrift(live_),
                    outcome_.diskMassLunar * scene_.unit.mass(), outcome_.moonSeedMassLunar * scene_.unit.mass(), passes.c_str());
     }
     logAt_ = now_;

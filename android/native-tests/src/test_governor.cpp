@@ -116,11 +116,13 @@ TEST("governor/physics that lags behind gets the time of pictures nobody would m
             in.behind = true;
             in.stir = stir;
             const Governor::Plan p = run(g, in, 60);
-            const double all = 1000 * 0.95 * phone.share * phone.duty, used = (17.0 + p.solverMs) * p.targetFps;
+            const bool full = phone.share * phone.duty == 1;  // nothing speaks against using all of the GPU
+            CHECK(p.full == full && !turned.full);
+            const double all = 1000 * (full ? 1 : 0.95 * phone.share * phone.duty), used = (17.0 + p.solverMs) * p.targetFps;
             std::printf("    %s, %s: %.0f pictures and %.0f ms of physics in a second, %.0f of %.0f ms in all\n", phone.name, stir < 100 ? "calm" : "moving",
                         p.targetFps, p.solverMs * p.targetFps, used, all);
             CHECK(used <= all * 1.001);
-            CHECK(p.solverMs * p.targetFps > (stir < 100 ? 0.49 : 0.24) * all);
+            CHECK(p.solverMs * p.targetFps > (stir < 100 ? 0.49 : 0.32) * all);
             in.hand = true;  // at once
             CHECK(g.update(in).targetFps == turned.targetFps);
             in.hand = false;
