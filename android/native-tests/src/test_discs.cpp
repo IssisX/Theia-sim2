@@ -171,3 +171,68 @@ TEST("discs/a planet beside stars has none, and the hole that swallows it glows 
     CHECK_NEAR(after[1].glow, 0, 0);
     CHECK(after[0].glow < 0.2);
 }
+
+// Between two moments nobody has recorded who took in whom, nor when. A scene shows the one that is gone until halfway.
+TEST("discs/a hole that is taken in keeps its disc as long as it is seen, and then its light goes on in the other one") {
+    constexpr double kGiant = 4.3e6;
+    const auto state = [](double t) {
+        if (t < 9.95) return at(t, {hole(kGiant, 0, eaten(t, 0.02)), hole(kGiant, 120, eaten(t, 5, 3, 3.4))});
+        gpu::Hole one = hole(2 * kGiant, 0, 5.02);
+        one.spinX = 1e6f;  // of their way around each other
+        return at(t, {one, gpu::Hole{}});
+    };
+    Run run;
+    for (int i = 0; i <= 150; ++i) run.add(state(i * kStep));
+    const auto until = Discs().at(run.moments, nullptr, 9.9);
+    CHECK(until[1].glow > until[0].glow + 0.1f);
+    Discs one;
+    for (const double t : {9.901, 9.91, 9.949, 9.951, 9.99, 10.0, 9.98, 9.951, 9.949, 9.91}) {  // and back again
+        const auto d = one.at(run.moments, nullptr, t), again = Discs().at(run.moments, nullptr, t);
+        CHECK_NEAR(d[0].glow, again[0].glow, 0);
+        CHECK_NEAR(d[1].glow, again[1].glow, 0);
+        const bool two = t < 9.95;
+        CHECK_NEAR(d[0].glow, until[two ? 0 : 1].glow, 0.01);
+        CHECK_NEAR(d[1].glow, two ? until[1].glow : 0.0f, 0.01);
+        CHECK((d[1].end > 0) == two);
+        if (two) CHECK_NEAR(d[0].axis.x, 0, 0);
+    }
+    CHECK_NEAR(one.at(run.moments, nullptr, 10.0)[0].axis.x, 1, 1e-3);
+}
+
+TEST("discs/two pairs of holes that unite between the same two moments do not mix up their light") {
+    constexpr float kFar = 4000;
+    for (const bool swap : {false, true}) {
+        // Four that weigh the same. Of each pair only the second has a disc, and one of these has had far more to eat.
+        const double little = swap ? 2 : 1e-4, much = swap ? 1e-4 : 2;
+        const auto state = [&](double t) {
+            if (t < 5.95) return at(t, {hole(1e5, 0, 0), hole(1e5, 2, eaten(t, little)), hole(1e5, kFar, 0), hole(1e5, kFar + 2, eaten(t, much))});
+            return at(t, {hole(2e5, 1, little), gpu::Hole{}, hole(2e5, kFar + 1, much), gpu::Hole{}});
+        };
+        Run run;
+        for (int i = 0; i <= 80; ++i) run.add(state(i * kStep));
+        Discs discs;
+        const auto before = discs.at(run.moments, nullptr, 5.9), after = discs.at(run.moments, nullptr, 6.0);
+        std::printf("    glow %.3f and %.3f, then %.3f and %.3f\n", before[1].glow, before[3].glow, after[0].glow, after[2].glow);
+        CHECK(std::abs(before[1].glow - before[3].glow) > 0.3f);
+        CHECK_NEAR(after[0].glow, before[1].glow, 0.03);
+        CHECK_NEAR(after[2].glow, before[3].glow, 0.03);
+        CHECK_NEAR(after[1].glow + after[3].glow, 0, 0);
+    }
+}
+
+TEST("discs/a small hole that takes in a planet glows for it") {
+    const auto state = [](double t) {
+        gpu::Hole planet = hole(3e-5, 5, 0), small = hole(0.01, 0, 0);  // ten Earths, ten Jupiters
+        planet.horizon = 0;
+        if (t < 2) return at(t, {planet, small});
+        return at(t, {gpu::Hole{}, hole(0.01 + 3e-5, 0, 0)});
+    };
+    Run run;
+    for (int i = 0; i <= 60; ++i) run.add(state(i * kStep));
+    Discs discs;
+    CHECK_NEAR(discs.at(run.moments, nullptr, 1.94)[1].glow, 0, 0);
+    const Disc after = discs.at(run.moments, nullptr, 3)[1];
+    std::printf("    glow %.3f\n", after.glow);
+    CHECK(after.glow > 0.03);
+    CHECK_NEAR(discs.at(run.moments, nullptr, 3)[0].glow, 0, 0);
+}
