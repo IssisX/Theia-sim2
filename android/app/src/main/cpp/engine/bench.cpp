@@ -35,11 +35,12 @@ std::optional<Bench::Root> Bench::rootOf(const CameraMatrices& m, float pxPerDp,
 std::optional<Bench::Arrow> Bench::arrow(const CameraMatrices& m, float pxPerDp, const ImpactParams& p) const {
     if (!open || chosen < 0 || size_t(chosen) >= p.bodies.size()) return {};
     const std::vector<Mover> bodies = moversOf(p);
-    const Course c = courseOf(bodies, size_t(chosen));
+    const std::vector<Motion> now = motions(p);
+    const Course c = courseOf(bodies, now, size_t(chosen));
     if (c.host < 0) return {};
     const std::optional<Root> root = rootOf(m, pxPerDp, bodies[size_t(chosen)], c.distance);
     if (!root) return {};
-    const Motion motion = motionsOf(bodies)[size_t(chosen)];
+    const Motion& motion = now[size_t(chosen)];
     const double fast = length(motion.share);
     const Vec3d way = fast > 1e-3 ? c.real(motion.share) / fast : c.real({0, 1, 0});
     return Arrow{toFloat(root->pos + way * root->gap), toFloat(root->pos + way * (root->gap + root->each * std::min(fast, kFastest))), fast * c.circle, motion.way};
@@ -72,7 +73,7 @@ bool Bench::down(const CameraMatrices& m, float pxPerDp, const ImpactParams& p, 
     const std::optional<Vec3d> at = under(m, x, y, pos);
     if (!at) return false;
     offset_ = pos - *at;
-    motions_ = motionsOf(bodies);
+    before_ = motions(p);
     held_ = Held::Body;
     return true;
 }
@@ -84,10 +85,10 @@ std::optional<Vec3d> Bench::move(const CameraMatrices& m, float pxPerDp, ImpactP
     const std::vector<Mover> bodies = moversOf(p);
     if (held_ == Held::Body) {
         const std::optional<Vec3d> at = under(m, x, y, bodies[body].pos);
-        if (!at || motions_.size() != bodies.size()) return {};
-        return putBody(p, body, *at + offset_, motions_);
+        if (!at || before_.size() != bodies.size()) return {};
+        return edit(p, before_, [&](std::vector<Motion>& now) { return putBody(p, body, *at + offset_, now); });
     }
-    const Course c = courseOf(bodies, body);
+    const Course c = courseOf(bodies, motions(p), body);
     const std::optional<Root> root = rootOf(m, pxPerDp, bodies[body], c.distance);
     const std::optional<Vec3d> at = root ? under(m, x, y, {root->pos.x, root->pos.y, level_}) : std::nullopt;
     if (!at) return {};
@@ -97,8 +98,29 @@ std::optional<Vec3d> Bench::move(const CameraMatrices& m, float pxPerDp, ImpactP
     const Vec3d circle{0, share.y < 0 ? -1.0 : 1.0, 0};
     if (fast < kSnaps) share = {};
     else if (length(share - circle) < kSnaps) share = circle;
-    throwBody(p, body, share);
-    return Vec3d{};
+    return edit(p, motions(p), [&](std::vector<Motion>& now) {
+        throwBody(p, body, share, now);
+        return Vec3d{};
+    });
+}
+
+bool Bench::add(ImpactParams& p, BodyType type) {
+    return edit(p, motions(p), [&](std::vector<Motion>& now) { return addBody(p, type, now); });
+}
+
+bool Bench::remove(ImpactParams& p) {
+    return edit(p, motions(p), [&](std::vector<Motion>& now) { return removeBody(p, size_t(chosen), now); });
+}
+
+Vec3d Bench::weigh(ImpactParams& p, float mass) {
+    return edit(p, motions(p), [&](std::vector<Motion>& now) { return weighBody(p, size_t(chosen), mass, now); });
+}
+
+void Bench::setWay(ImpactParams& p, Way way) {
+    edit(p, motions(p), [&](std::vector<Motion>& now) {
+        theia::setWay(p, size_t(chosen), way, now);
+        return true;
+    });
 }
 
 void Bench::up(bool pressed, bool tapped) {

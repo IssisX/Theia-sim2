@@ -25,6 +25,28 @@ const char* nameOf(Way w) {
 }
 
 std::vector<Motion> motionsOf(const ImpactParams& p) { return theia::motionsOf(moversOf(p)); }
+
+// Edits of bodies that nobody has told anything yet: they do what places and speeds tell.
+bool addBody(ImpactParams& p, BodyType type) {
+    std::vector<Motion> m = motionsOf(p);
+    return addBody(p, type, m);
+}
+bool removeBody(ImpactParams& p, size_t body) {
+    std::vector<Motion> m = motionsOf(p);
+    return removeBody(p, body, m);
+}
+void weighBody(ImpactParams& p, size_t body, float mass) {
+    std::vector<Motion> m = motionsOf(p);
+    weighBody(p, body, mass, m);
+}
+void throwBody(ImpactParams& p, size_t body, const Vec3d& share) {
+    std::vector<Motion> m = motionsOf(p);
+    throwBody(p, body, share, m);
+}
+void setWay(ImpactParams& p, size_t body, Way way) {
+    std::vector<Motion> m = motionsOf(p);
+    setWay(p, body, way, m);
+}
 double apart(const ImpactParams& p, size_t a, size_t b) { return length(toDouble(p.bodies[a].pos) - toDouble(p.bodies[b].pos)); }
 
 constexpr BodyType kPlanet = BodyType::Planet, kStar = BodyType::Star, kHole = BodyType::Hole;
@@ -205,6 +227,89 @@ TEST("motion/a black hole that comes along, gets heavier or is dragged nearer le
     CHECK_LT(length(between() - around), 1e-4 * length(around));
 }
 
+TEST("motion/two stars keep doing what they do about each other while a black hole comes along, is dragged and weighed, and goes") {
+    // Two that are about to crash, far faster than they would fall, and two that dance around each other.
+    const std::vector<PlacedBody> pairs[] = {{{kStar, 1, 0.3f, {-3, 0, 0}, {1.7f, 0.1f, 0}}, {kStar, 1, 0.3f, {3, 0, 0}, {-1.7f, -0.1f, 0}}},
+                                             {{kStar, 1.2f, 0.3f, {-1.5f, 0, 0}, {0, -0.13f, 0.02f}}, {kStar, 0.9f, 0.3f, {2, 0, 0}, {0, 0.17f, 0}}}};
+    for (const std::vector<PlacedBody>& pair : pairs) {
+        ImpactParams p = sceneOf(pair);
+        std::vector<Motion> m = motionsOf(p);
+        const Way way = m[1].way;
+        const auto off = [&](const char* what) {
+            const Vec3d speed = toDouble(pair[1].vel) - toDouble(pair[0].vel), now = toDouble(p.bodies[1].vel) - toDouble(p.bodies[0].vel);
+            const Vec3d place = toDouble(pair[1].pos) - toDouble(pair[0].pos), here = toDouble(p.bodies[1].pos) - toDouble(p.bodies[0].pos);
+            std::printf("    %s: %.5f of their speed and %.5f of their distance off\n", what, length(now - speed) / length(speed), length(here - place) / length(place));
+            CHECK_LT(length(now - speed), 1e-4 * length(speed));
+            CHECK_LT(length(here - place), 1e-4 * length(place));
+            CHECK(m[1].host == 0 && m[1].way == way);
+        };
+        CHECK(addBody(p, kHole, m));
+        off("a hole of 100,000 Suns came along");
+        // Both fall by it as one.
+        const Vec3d to = (moversOf(p)[0].pos * double(pair[0].mass) + moversOf(p)[1].pos * double(pair[1].mass)) / double(pair[0].mass + pair[1].mass) - moversOf(p)[2].pos;
+        CHECK(m[0].host == 2 && m[0].way == Way::Falls);
+        CHECK(length(to) > 80 && length(to) < 110);
+        // Each of them is held harder by the hole than by the other one. Yet a nudge takes none away, only a drag to far off does.
+        const auto dragged = [&](double far) {
+            ImpactParams q = p;
+            std::vector<Motion> n = m;
+            const std::vector<Mover> at = moversOf(p);
+            putBody(q, 1, at[0].pos + (at[1].pos - at[0].pos) * far, n);
+            return n[1].host;
+        };
+        CHECK(m[1].rival > 1);
+        CHECK(dragged(1.01) == 0 && dragged(0.9) == 0 && dragged(1.7) == 0 && dragged(4) == 2);
+        for (float mass = 1e5f; mass > 12; mass *= 0.8f) weighBody(p, 2, mass, m);
+        off("it got as light as 12 Suns, bit by bit");
+        const std::vector<Motion> before = m;
+        for (int k = 0; k < 20; ++k) m = before, putBody(p, 2, moversOf(p)[2].pos * 0.9, m);
+        off("it was dragged near them");
+        weighBody(p, 2, 1e6f, m);
+        off("it got as heavy as a million Suns at once");
+        CHECK(removeBody(p, 2, m));
+        off("it is gone");
+    }
+
+    // A star on its way around one hole keeps to that one when a second one like it comes along.
+    ImpactParams p = sceneOf({{kHole, 1e5f}, {kStar, 1, 0.3f, {92, 0, 0}, {-1.4f, 7.6f, 0}}});
+    const auto around = [&] { return toDouble(p.bodies[1].vel) - toDouble(p.bodies[0].vel); };
+    const Vec3d was = around();
+    CHECK(addBody(p, kHole));
+    CHECK_LT(length(around() - was), 1e-4 * length(was));
+}
+
+TEST("motion/what went by a body that is taken away goes by whoever that went by, and no faster than it was") {
+    // A giant hole, two stars that circle it, and by the first of them a planet that circles it and one that flies by it fast.
+    ImpactParams p = sceneOf({{kHole, 1e6f}, {kStar, 1, 0.3f, {400, 0, 0}}, {kPlanet, 1, 0.3f, {402, 0, 0}}, {kPlanet, 1, 0.3f, {400, 3, 0}}, {kStar, 1, 0.3f, {-500, 0, 0}}});
+    setWay(p, 1, Way::Circles);
+    setWay(p, 4, Way::Circles);
+    std::vector<Motion> m = motionsOf(p);
+    setWay(p, 2, Way::Circles, m);
+    throwBody(p, 3, {4, 0, 0}, m);
+    CHECK(m[1].host == 0 && m[4].host == 0);
+    CHECK(m[2].host == 1 && m[2].way == Way::Circles && m[3].host == 1 && m[3].way == Way::ByHand);
+    const auto between = [&](size_t a, size_t b) { return toDouble(p.bodies[a].vel) - toDouble(p.bodies[b].vel); };
+    const double fast = length(between(3, 1));
+    const Vec3d other = between(4, 0);
+    CHECK(removeBody(p, 1, m));
+    CHECK(m[1].host == 0 && m[1].way == Way::Circles && m[2].host == 0 && m[2].way == Way::ByHand && m[3].host == 0 && m[3].way == Way::Circles);
+    CHECK_NEAR(length(between(2, 0)), fast, 0.01 * fast);
+    CHECK_LT(length(between(3, 0) - other), 1e-4 * length(other));
+
+    // Without the hole in the middle a ring of stars goes by its heaviest one, and does not fly apart.
+    p = sceneOf({{kHole, 1e6f}});
+    for (int k = 0; k < 5; ++k) {
+        const float turn = 1.2566f * float(k);
+        p.bodies.push_back({kStar, k == 3 ? 2.0f : 1.0f, 0.3f, {500 * std::cos(turn), 500 * std::sin(turn), 0}, {-16 * std::sin(turn), 16 * std::cos(turn), 0}});
+    }
+    m = motionsOf(p);
+    CHECK(removeBody(p, 0, m));
+    for (size_t k = 0; k < 5; ++k) {
+        CHECK(m[k].host == (k == 3 ? -1 : 3));
+        CHECK_LT(length(toDouble(p.bodies[k].vel)), 0.1);
+    }
+}
+
 TEST("motion/scenes grow and shrink without two bodies in one place") {
     Prng random(7);
     int most = 0;
@@ -232,7 +337,7 @@ TEST("motion/scenes grow and shrink without two bodies in one place") {
             else if (what < 0.8) setWay(p, which, kWays[int(random.uniform() * 3.999)]);
             else if (what < 0.9) throwBody(p, which, {random.uniform() * 4 - 2, random.uniform() * 4 - 2, random.uniform() - 0.5});
             else {
-                const std::vector<Motion> m = motionsOf(p);
+                std::vector<Motion> m = motionsOf(p);
                 putBody(p, which, {random.uniform() * 400 - 200, random.uniform() * 400 - 200, 0}, m);
             }
             look();

@@ -31,6 +31,13 @@ Point seen(const CameraMatrices& m, const Vec3f& at) {
 
 float between(const Point& a, const Point& b) { return std::hypot(a.x - b.x, a.y - b.y); }
 
+// Nobody has told the bodies anything yet: they do what places and speeds tell.
+void setWay(ImpactParams& p, size_t body, Way way) {
+    std::vector<Motion> m = motionsOf(moversOf(p));
+    theia::setWay(p, body, way, m);
+}
+Course courseOf(const ImpactParams& p, size_t body) { return courseOf(moversOf(p), motionsOf(moversOf(p)), body); }
+
 // A planet with a moon, and another planet that falls toward them.
 ImpactParams threeWorlds() {
     ImpactParams p;
@@ -117,7 +124,7 @@ TEST("bench/the arrow throws a body where it points, and holds on to a circle an
     const Vec3d at = toDouble(p.bodies[2].pos), place = at - toDouble(p.bodies[0].pos);
 
     // Straight away from the others, as far as it will go. It stays where it is.
-    const Course c = courseOf(moversOf(p), 2);
+    const Course c = courseOf(p, 2);
     hand.drag(seen(m, before->tip), seen(m, toFloat(at + c.out * 50.0)));
     CHECK(bench.chosen == 2);
     CHECK_NEAR(motionOf(p, 2).share.x, 3.0, 0.02);
@@ -134,7 +141,7 @@ TEST("bench/the arrow throws a body where it points, and holds on to a circle an
         }();
         const Vec3d root = toDouble(p.bodies[2].pos), full = toDouble(circle->tip - circle->from);
         const double gap = length(toDouble(circle->from) - root);
-        const Vec3d share = courseOf(moversOf(p), 2).along * along + courseOf(moversOf(p), 2).out * out;
+        const Vec3d share = courseOf(p, 2).along * along + courseOf(p, 2).out * out;
         hand.drag(seen(m, a->tip), seen(m, toFloat(root + share * length(full) + normalize(share) * gap)));
         return motionOf(p, 2);
     };
@@ -195,4 +202,40 @@ TEST("bench/a tap chooses the body that is meant, or tells that it was beside al
     CHECK(!bench.down(close, kDp, p, at.x, at.y));
     bench.up(true, true);
     CHECK(bench.chosen == 1);
+}
+
+TEST("bench/what the bodies were told is remembered from one edit to the next, though places and speeds do not tell it any more") {
+    // Two stars that dance around each other, and by them a black hole that would tear them apart.
+    ImpactParams p;
+    p.bodies = {{kStar, 1}, {kStar, 1, 0.3f, {3.386f, 0, 0}, {-0.0553f, 0.2744f, 0}}};
+    const Vec3d dance = toDouble(p.bodies[1].vel);
+    const auto dances = [&] { return length(toDouble(p.bodies[1].vel) - toDouble(p.bodies[0].vel) - dance) < 1e-4 * length(dance); };
+    Bench bench;
+    bench.open = true;
+    CHECK(bench.add(p, kHole));
+    CHECK(motionOf(p, 1).host == 2);  // that is how it looks
+    CHECK(bench.motions(p)[1].host == 0 && bench.motions(p)[0].host == 2 && dances());
+    bench.chosen = 2;
+    for (float mass = 5e4f; mass > 5; mass *= 0.5f) bench.weigh(p, mass);
+    CHECK(bench.motions(p)[1].host == 0 && dances());
+
+    const CameraMatrices m = look(400, 0.9);
+    Hand hand{bench, p, m};
+    const Point at = seen(m, p.bodies[2].pos), stars = seen(m, p.bodies[0].pos);
+    hand.drag(at, {0.5f * (at.x + stars.x), 0.5f * (at.y + stars.y)});
+    CHECK(bench.chosen == 2 && bench.motions(p)[1].host == 0 && dances());
+    bench.chosen = 1;
+    const std::optional<Bench::Arrow> arrow = bench.arrow(m, kDp, p);
+    CHECK(arrow && arrow->way == Way::ByHand);
+    CHECK_NEAR(arrow->speed, length(dance), 1e-3 * length(dance));
+    bench.setWay(p, Way::Circles);
+    CHECK(bench.motions(p)[1].host == 0 && bench.motions(p)[1].way == Way::Circles && !dances());
+
+    // A scene that comes from somewhere else tells itself what its bodies do.
+    p.bodies[1].pos.x += 40;
+    CHECK(bench.motions(p)[1].host == motionOf(p, 1).host && bench.motions(p)[1].way == motionOf(p, 1).way);
+    bench.chosen = 2;
+    CHECK(bench.remove(p) && p.bodies.size() == 2 && bench.motions(p)[1].host == 0);
+    bench.chosen = 1;
+    CHECK(bench.remove(p) && !bench.remove(p) && p.bodies.size() == 1);
 }

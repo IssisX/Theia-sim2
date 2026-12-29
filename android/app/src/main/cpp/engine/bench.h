@@ -34,7 +34,23 @@ public:
 
     std::optional<Arrow> arrow(const CameraMatrices& m, float pxPerDp, const ImpactParams& p) const;
 
+    // The edits of a scene, see core/motion.h. All but the first are about the chosen body.
+    bool add(ImpactParams& p, BodyType type);
+    bool remove(ImpactParams& p);
+    Vec3d weigh(ImpactParams& p, float mass);
+    void setWay(ImpactParams& p, Way way);
+    // What each body does, as the last edit left it. Where something else has changed the scene: as places and speeds tell.
+    std::vector<Motion> motions(const ImpactParams& p) const { return p.bodies == told_.bodies ? told_.motions : motionsOf(moversOf(p)); }
+
 private:
+    // An edit, `how`, is given what each body did and changes that. It is kept, for places and speeds alone do not tell all of it.
+    template <class How>
+    auto edit(ImpactParams& p, std::vector<Motion> now, How&& how) {
+        auto out = how(now);
+        told_ = {p.bodies, std::move(now)};
+        return out;
+    }
+
     enum class Held : uint8_t { Nothing, Body, Arrow };
     // Between the rim of a body and the root of its arrow lies some air. A body too small to be seen gets a rim as well.
     struct Root { Vec3d pos; double gap = 0, each = 0; };  // `each`: length for the speed of a circle
@@ -43,8 +59,9 @@ private:
     Held held_ = Held::Nothing;
     int under_ = -1;  // the body where the finger came down
     Vec3d offset_;    // from the finger to what it holds
-    double level_ = 0;                // height of the plane that it moves in, and
-    std::vector<Motion> motions_;     // what the bodies did before
+    double level_ = 0;             // height of the plane that it moves in, and
+    std::vector<Motion> before_;   // what the bodies did before
+    struct { std::vector<PlacedBody> bodies; std::vector<Motion> motions; } told_;
 };
 
 }  // namespace theia
