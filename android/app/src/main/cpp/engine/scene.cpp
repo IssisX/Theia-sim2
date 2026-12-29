@@ -152,6 +152,7 @@ bool cuts(const Leader& l, const Box& b) {
 // text, close to its body, some room around it.
 constexpr int kOnText = 4096, kMissing = 3072, kOnBody = 2048, kLineThrough = 1024, kLinesCross = 512, kMoves = 160;
 constexpr int kFromOther = 48, kOnWay = 40, kFarther = 16, kNear = 8;
+constexpr int kTidier = 48;  // how much better all places have to be together for names to go there once nothing moves any more
 
 // One of the places where a text can stand, the line to its body, and what is in its way there even without the other texts.
 struct Spot {
@@ -164,6 +165,16 @@ int clash(const Spot& a, const Spot& b, float room) {
     if (overlap(a.box, b.box)) return kOnText;
     return kLineThrough * (cuts(a.line, b.box) + cuts(b.line, a.box)) + kLinesCross * cross(a.line, b.line) +
            kNear * overlap(wider(a.box, room), b.box);
+}
+
+// How bad all of it is, with every text at one of its places, `at`. `between`: two texts and the places where they are.
+template <class Between> int whole(const std::vector<std::vector<Spot>>& spots, const std::vector<size_t>& at, const Between& between) {
+    int sum = 0;
+    for (size_t i = 0; i < at.size(); ++i) {
+        sum += spots[i][at[i]].cost;
+        for (size_t j = 0; j < i; ++j) sum += between(i, at[i], j, at[j]);
+    }
+    return sum;
 }
 
 // Every text stands at one of its places, `at`. Where that is not good enough, one looks for a better place. If something is
@@ -188,16 +199,8 @@ void settle(const std::vector<std::vector<Spot>>& spots, std::vector<size_t>& at
         for (size_t k = 0; least > goodEnough && k < spots[i].size(); ++k)
             if (const int sum = cost(to, i, k); sum < least) least = sum, to[i] = k;
     };
-    const auto whole = [&](const std::vector<size_t>& to) {
-        int sum = 0;
-        for (size_t i = 0; i < to.size(); ++i) {
-            sum += spots[i][to[i]].cost;
-            for (size_t j = 0; j < i; ++j) sum += between(i, to[i], j, to[j]);
-        }
-        return sum;
-    };
     for (size_t i = 0; i < at.size(); ++i) look(at, i);
-    int least = whole(at);
+    int least = whole(spots, at, between);
     bool better = true;
     for (int round = 0; better && round < 8; ++round) {
         better = false;
@@ -215,7 +218,7 @@ void settle(const std::vector<std::vector<Spot>>& spots, std::vector<size_t>& at
                 to[i] = k;
                 for (size_t j = 0; j < to.size(); ++j)
                     if (j != i) look(to, j);
-                if (const int sum = whole(to); sum < least) least = sum, at = std::move(to), better = true;
+                if (const int sum = whole(spots, to, between); sum < least) least = sum, at = std::move(to), better = true;
             }
         }
     }
@@ -1190,22 +1193,33 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
         // The names and the text about what is going to happen make room for each other.
         std::vector<std::vector<Spot>> spots;
         std::vector<size_t> at;
-        bool known = true;
-        for (size_t i = 0; i < all.size(); ++i) {
-            spots.push_back(all[i].spots(tags, memory(slot[i])));
-            at.push_back(all[i].pick < 0 ? Label::kPlaces : size_t(all[i].pick));
-            known &= all[i].pick >= 0;
-        }
         uint8_t* const kept = memory(slots + 2);
-        if (tags.loose) {
-            spots.push_back(tags.loose->spots);
-            at.push_back(tags.loose->pick);
-            if (kept && *kept && *kept <= spots.back().size()) {
-                at.back() = *kept - 1u;
-                for (size_t k = 0; k < spots.back().size(); ++k) spots.back()[k].cost += k == at.back() ? 0 : 2 * kMoves;
+        const auto place = [&](bool anew) {
+            bool known = !anew;
+            spots.clear();
+            at.clear();
+            for (size_t i = 0; i < all.size(); ++i) {
+                spots.push_back(all[i].spots(tags, anew ? nullptr : memory(slot[i])));
+                at.push_back(all[i].pick < 0 ? Label::kPlaces : size_t(all[i].pick));
+                known &= all[i].pick >= 0;
             }
+            if (tags.loose) {
+                spots.push_back(tags.loose->spots);
+                at.push_back(tags.loose->pick);
+                if (!anew && kept && *kept && *kept <= spots.back().size()) {
+                    at.back() = *kept - 1u;
+                    for (size_t k = 0; k < spots.back().size(); ++k) spots.back()[k].cost += k == at.back() ? 0 : 2 * kMoves;
+                }
+            }
+            settle(spots, at, tags.room(), known ? kMoves : 0);
+        };
+        place(false);
+        if (p.tidy) {
+            const std::vector<size_t> before = at;
+            place(true);
+            const auto between = [&](size_t i, size_t k, size_t j, size_t l) { return clash(spots[i][k], spots[j][l], tags.room()); };
+            if (whole(spots, before, between) < whole(spots, at, between) + kTidier) at = before;
         }
-        settle(spots, at, tags.room(), known ? kMoves : 0);
         for (size_t i = 0; i < all.size(); ++i) all[i].pick = at[i] < Label::kPlaces ? int(at[i]) : -1;
         if (tags.loose) tags.loose->pick = at.back();
         if (kept) *kept = uint8_t(tags.loose ? at.back() + 1 : 0);

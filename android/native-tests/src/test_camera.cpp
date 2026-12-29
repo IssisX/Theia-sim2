@@ -485,28 +485,32 @@ TEST("camera/the texts of a scene cover no star, no line and not each other") {
     }
 }
 
-// Five to eight bodies, how they are going to move, who meets whom, and the page of the scene builder beside them: there is not
-// much room left. Once around, on the large screen and on the cover.
+// Scenes of five to eight bodies.
+namespace {
+using enum BodyType;
+const std::vector<PlacedBody> kCrowded[] = {
+    {{Hole, 4.3e6f, 0.3f, {-190, 0, 0}, {0, -40.82f, 0}}, {Hole, 4.3e6f, 0.3f, {190, 0, 0}, {0, 40.82f, 0}},
+     {Star, 10, 0.3f, {-430, -330, 30}, {33, 33, 0}}, {Star, 14, 0.3f, {60, 620, 20}, {14, -62, 0}}, {Star, 0.6f, 0.3f, {324, -600, 54}, {11.4f, 57.2f, 0}}},
+    {{Hole, 4.3e6f}, {Star, 14, 0.3f, {315.3f, 97.5f, 0}, {-12.8f, 41.4f, 0}}, {Star, 5, 0.3f, {73.2f, 321.8f, 0}, {-42.2f, 9.6f, 0}},
+     {Star, 14, 0.3f, {-242.1f, 224.3f, 0}, {-29.4f, -31.8f, 0}}, {Star, 5, 0.3f, {-315.3f, -97.5f, 0}, {12.8f, -41.4f, 0}},
+     {Star, 14, 0.3f, {-73.2f, -321.8f, 0}, {42.2f, -9.6f, 0}}, {Star, 5, 0.3f, {242.1f, -224.3f, 0}, {29.4f, 31.8f, 0}}},
+    {{Star, 1.6f, 0.3f, {0.4f, 0.08f, -0.1f}}, {Star, 1, 0.3f, {5.1f, 0.88f, 0.5f}, {0, 0.12f, 0}}, {Star, 0.7f, 0.3f, {-1.4f, 5.08f, -0.6f}, {-0.12f, 0, 0}},
+     {Star, 1.2f, 0.3f, {-5.1f, -0.92f, 0.2f}, {0, -0.12f, 0}}, {Star, 0.5f, 0.3f, {2.7f, -4.72f, -0.9f}, {0.12f, 0, 0.05f}},
+     {Star, 0.8f, 0.3f, {-3.5f, -5.52f, 0.6f}, {0.1f, -0.1f, 0}}, {Star, 0.6f, 0.3f, {4.7f, 5.48f, -0.3f}, {-0.1f, 0.1f, 0}}},
+    {{Planet, 1, 0.3f, {0.1f, -0.52f, -0.07f}}, {Planet, 0.06f, 0.3f, {2.6f, 0.28f, 0.53f}, {-0.87f, 0.15f, -0.17f}},
+     {Planet, 0.1f, 0.3f, {-3.1f, -2.12f, 0.83f}, {0.7f, 0.17f, -0.16f}}, {Planet, 0.05f, 0.3f, {1.3f, -4.92f, -1.07f}, {-0.39f, 0.67f, 0.16f}},
+     {Planet, 0.12f, 0.3f, {-3.3f, 3.38f, -0.87f}, {0.26f, -0.53f, 0.11f}}, {Planet, 0.08f, 0.3f, {6.1f, -2.72f, 1.43f}, {-0.6f, 0.12f, -0.13f}},
+     {Planet, 0.15f, 0.3f, {2.3f, 6.28f, 0.43f}, {-0.07f, -0.6f, -0.04f}}, {Planet, 0.06f, 0.3f, {-7.5f, -2.92f, -1.07f}, {0.58f, 0.09f, 0.08f}}}};
+}  // namespace
+
+// Many bodies, how they are going to move, who meets whom, and the page of the scene builder beside them: there is not much room
+// left. Once around, on the large screen and on the cover.
 TEST("camera/names that have little room make room for each other, and stay where they are") {
-    using enum BodyType;
-    const std::vector<PlacedBody> scenes[] = {
-        {{Hole, 4.3e6f, 0.3f, {-190, 0, 0}, {0, -40.82f, 0}}, {Hole, 4.3e6f, 0.3f, {190, 0, 0}, {0, 40.82f, 0}},
-         {Star, 10, 0.3f, {-430, -330, 30}, {33, 33, 0}}, {Star, 14, 0.3f, {60, 620, 20}, {14, -62, 0}}, {Star, 0.6f, 0.3f, {324, -600, 54}, {11.4f, 57.2f, 0}}},
-        {{Hole, 4.3e6f}, {Star, 14, 0.3f, {315.3f, 97.5f, 0}, {-12.8f, 41.4f, 0}}, {Star, 5, 0.3f, {73.2f, 321.8f, 0}, {-42.2f, 9.6f, 0}},
-         {Star, 14, 0.3f, {-242.1f, 224.3f, 0}, {-29.4f, -31.8f, 0}}, {Star, 5, 0.3f, {-315.3f, -97.5f, 0}, {12.8f, -41.4f, 0}},
-         {Star, 14, 0.3f, {-73.2f, -321.8f, 0}, {42.2f, -9.6f, 0}}, {Star, 5, 0.3f, {242.1f, -224.3f, 0}, {29.4f, 31.8f, 0}}},
-        {{Star, 1.6f, 0.3f, {0.4f, 0.08f, -0.1f}}, {Star, 1, 0.3f, {5.1f, 0.88f, 0.5f}, {0, 0.12f, 0}}, {Star, 0.7f, 0.3f, {-1.4f, 5.08f, -0.6f}, {-0.12f, 0, 0}},
-         {Star, 1.2f, 0.3f, {-5.1f, -0.92f, 0.2f}, {0, -0.12f, 0}}, {Star, 0.5f, 0.3f, {2.7f, -4.72f, -0.9f}, {0.12f, 0, 0.05f}},
-         {Star, 0.8f, 0.3f, {-3.5f, -5.52f, 0.6f}, {0.1f, -0.1f, 0}}, {Star, 0.6f, 0.3f, {4.7f, 5.48f, -0.3f}, {-0.1f, 0.1f, 0}}},
-        {{Planet, 1, 0.3f, {0.1f, -0.52f, -0.07f}}, {Planet, 0.06f, 0.3f, {2.6f, 0.28f, 0.53f}, {-0.87f, 0.15f, -0.17f}},
-         {Planet, 0.1f, 0.3f, {-3.1f, -2.12f, 0.83f}, {0.7f, 0.17f, -0.16f}}, {Planet, 0.05f, 0.3f, {1.3f, -4.92f, -1.07f}, {-0.39f, 0.67f, 0.16f}},
-         {Planet, 0.12f, 0.3f, {-3.3f, 3.38f, -0.87f}, {0.26f, -0.53f, 0.11f}}, {Planet, 0.08f, 0.3f, {6.1f, -2.72f, 1.43f}, {-0.6f, 0.12f, -0.13f}},
-         {Planet, 0.15f, 0.3f, {2.3f, 6.28f, 0.43f}, {-0.07f, -0.6f, -0.04f}}, {Planet, 0.06f, 0.3f, {-7.5f, -2.92f, -1.07f}, {0.58f, 0.09f, 0.08f}}}};
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
     std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
     constexpr int kTurn = 720, kLook = 15;
     int pictures = 0, through = 0, crossing = 0, covered = 0, missing = 0, moves = 0, back = 0;
-    for (const std::vector<PlacedBody>& bodies : scenes) {
+    for (const std::vector<PlacedBody>& bodies : kCrowded) {
         ImpactParams params;
         params.particleCount = 4000;
         params.bodies = bodies;
@@ -589,6 +593,63 @@ TEST("camera/names that have little room make room for each other, and stay wher
     CHECK(missing == 0);
     CHECK(moves < 14 * 2 * (5 + 7 + 7 + 8));
     CHECK(back < 10);
+}
+
+// While the view turns a name stays for as long as that is good enough, and its line gets long. Strokes of a finger, a rest after each.
+TEST("camera/names of a scene go where they fit best once the view rests, and stay there") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr int kStrokes = 9, kPictures = 40;
+    double turned = 0, rested = 0, best = 0;  // how long all lines from the names to the bodies are
+    int again = 0;
+    for (const std::vector<PlacedBody>& bodies : kCrowded) {
+        ImpactParams params;
+        params.particleCount = 4000;
+        params.bodies = bodies;
+        ScenarioBuilder builder;
+        const Staging& staging = builder.stage(params);
+        const Scene scene = mixedFromStaging(staging, 0);
+        float far = 0;
+        for (const SceneBody& b : scene.bodies) far = std::max(far, length(b.pos) + b.radius);
+        for (const Panels& p : {kLayouts[10], kLayouts[11]}) {
+            const auto draw = [&](int picture, std::array<uint8_t, 64>& memory, bool tidy) {
+                Camera camera = cameraFor(p, 1.0);
+                camera.setMost(1e5);
+                camera.jumpTo({{}, camera.framingDistance(far, 1.0), 2 * kPi * picture / (kStrokes * kPictures), 0.45});
+                DrawList d;
+                d.begin(lines.data(), glyphs.data(), camera.matrices(), 3.1f);
+                ScenePaint paint{scene};
+                paint.overlays = OVERLAY_LABELS;
+                paint.staging = &staging;
+                paint.building = true;
+                paint.labelMemory = &memory;
+                paint.tidy = tidy;
+                paintScene(d, paint);
+                double sum = 0;
+                for (uint32_t i = 0; i < d.lineCount(); ++i)
+                    if (lines[i].extra.x == 1) sum += std::hypot(lines[i].b.x - lines[i].a.x, lines[i].b.y - lines[i].a.y);
+                return sum;
+            };
+            std::array<uint8_t, 64> memory{};
+            for (int stroke = 1; stroke <= kStrokes; ++stroke) {
+                const int end = stroke * kPictures;
+                for (int k = end - kPictures; k < end; ++k) draw(k, memory, false);
+                turned += draw(end, memory, false);
+                rested += draw(end, memory, true);
+                std::array<uint8_t, 64> none{};
+                best += draw(end, none, false);
+                const std::array<uint8_t, 64> there = memory;
+                draw(end, memory, false);
+                draw(end, memory, true);
+                again += there != memory;
+            }
+        }
+    }
+    std::printf("    lines from names to bodies: %.0f %% of the best when a turn ends, %.0f %% at rest, %d times they move again\n", 100 * turned / best,
+                100 * rested / best, again);
+    CHECK(turned > 1.12 * best);
+    CHECK(rested < 1.08 * best);
+    CHECK(again == 0);
 }
 
 // It does not run across the face of its body, and a way without any length would still be drawn, as a speck as wide as its line.

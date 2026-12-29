@@ -100,6 +100,7 @@ struct ScenePaint {
     std::array<uint8_t, 64>* labelMemory = nullptr;  // where each tag sat in the previous frame
     std::array<TagGlide, 64>* labelGlide = nullptr;
     float seconds = 0;                 // since then
+    bool tidy = false;                 // nothing moves any more: names of a scene go where they fit best, however they came to be here
 };
 void paintScene(DrawList& d, const ScenePaint& p);
 
