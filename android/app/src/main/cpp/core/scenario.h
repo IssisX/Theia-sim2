@@ -117,6 +117,8 @@ public:
     std::vector<uint32_t> homes(double targetTurned = 0, double impactorTurned = 0) const;
     // Where the disc of each star is seen to end, in its radii. `hides`: optical depth times area of a particle.
     std::vector<float> rims(double eta, double hides) const;
+    // How far from its center the outermost particles of the first body are, that is Earth.
+    double top() const { return parts_.empty() || parts_[0].particles.empty() ? 1.0 : length(toDouble(parts_[0].particles.back().pos)); }
     // The temperature in rock and iron of Earth, then of Theia, without the odd values next to where rock and iron meet:
     // a + b r^2 + c r^4 in Kelvin, r = 1 at the edge of the layer.
     std::array<Vec4f, 4> homeHeat() const;

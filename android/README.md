@@ -188,8 +188,11 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Ground:** a camera button that puts you on Earth, near the place Theia hits, looking up. One finger looks around, two
   fingers walk, a pinch narrows the view. The rock under you is the simulated one and carries you along: it turns with a
   spinning Earth, forward and backward, and is torn away with it. The sun stands still in space there, planets throw
-  shadows, and hot rock lights what is around it. Balls of a body lie flat in its surface, so that the ground looks like
-  ground. The view turns by itself with what there is to see: Theia, the impact, later the largest piece.
+  shadows, and hot rock lights what is around it. With "Real planets" you stand among the mountains of the crust, with
+  finer rock near your feet, and with "Sunlight" under a blue sky that dies with the crust. Where rock comes over your
+  head you see it glow until you are on top again. With "Real planets" off the balls of a body lie flat in its surface,
+  so that the ground looks like ground. The view turns by itself with what there is to see: Theia, the impact, later the
+  largest piece.
 - **Nothing hidden:** glow only brightens what is there, apart from flash and vapor of an impact, see "Shock waves". Loose debris that is too thin to act as a fluid is drawn as
   the ball of rock or iron each particle stands for.
 - **Replay:** the GPU writes 24 bytes per particle at regular simulated times, 32 in small worlds. The recording is a nameless file in the
@@ -241,7 +244,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 163 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their gas, light and sky, engine | pass |
+| 164 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their gas, light and sky, engine | pass |
 | 137 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -310,7 +313,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Android 16 emulator: after that, after Android ended the app out of sight, after a crash while the run stood paused, and after a restart of the phone in the middle of a run | at the next start the run that was never saved is there again, paused where it was |
 | Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
 | Night lab in the app's own logic with the real engine: next crash with the screen off, charger pulled in the middle of a crash and while its planets settle, and back, box ticked, battery low, Stop, taking a crash over, 33 fixed steps and four robots | all as described above |
-| View from the ground on a computer's processor, 30,000 particles, 1160 by 1080 | a picture takes about as long as from orbit; about five times as long while Theia fills the sky |
+| View from the ground on a computer's processor, 30,000 particles, 1160 by 1080 | balls: a picture takes about as long as from orbit, about five times as long while Theia fills the sky; mountains and sky: about four times as long as from orbit |
 | A star like the Sun left alone, at rest and in flight, 4,096 particles, 1.6 simulated hours | keeps its radius within 1 %, 10 million K in its middle; energy drift at most 0.12 % |
 | A star that passes a hole of 100,000 Suns, 4,096 particles, against what the setup page foretells | nearest at 14.1 radii of the Sun after 0.705 hours, foretold 14.0 and 0.706: torn, a quarter still holds together, 39 % leaves for good. At 74.8, outside of the ring, it stays whole |
 | A star that a hole of 10 million Suns swallows, 4,096 particles | all of its mass and all but 0.03 % of its momentum are the hole's, energy off by 0.12 %; a branch from before brings it back |

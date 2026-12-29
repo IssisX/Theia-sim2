@@ -322,6 +322,7 @@ private:
     Net net_;
     std::array<Vec4f, FITS> homeHeat_{};
     std::vector<float> rims_;  // where the disc of each star ends, in its radii
+    double top_ = 1;  // how far from its center Earth's particles reached when it was built
     uint64_t crustVersion_ = 1, crustPlacement_ = 0;  // of both. The latter: the builder's it is for, 0 = none of them
     double turned_[2] = {};                  // how far each planet has turned on the setup page, in radians
     double boiled_ = 0;                      // for how long stars have boiled there, in code time. The run on screen begins with it

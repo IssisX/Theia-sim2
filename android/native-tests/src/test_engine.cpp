@@ -1089,6 +1089,53 @@ TEST("engine/standing on Earth shows Theia over the horizon, rides with the rock
     r.done();
 }
 
+TEST("engine/from the ground there is land under a blue sky, whoever is under rock sees embers, and nothing stays behind") {
+    Rig r;
+    Engine& e = r.engine;
+    ImpactParams p = angled(5);
+    e.post([p](Engine& g) { g.setParams(p); g.setOverlays(0); g.setSoftness(0); g.setLiquidSkin(false); g.setSea(false); g.snap(CameraSnap::Ground); });
+    auto shows = [&](bool worlds, bool sun) {
+        e.post([=](Engine& g) { g.setWorlds(worlds); g.setSunlight(sun); });
+        r.frames(120);  // the last thousandths of the eye's way move sharp mountains
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    struct Color { double red = 0, blue = 0; };
+    auto rows = [](const std::vector<uint8_t>& px, int from, int to) {
+        Color c;
+        for (size_t i = size_t(from) * 320 * 4; i < size_t(to) * 320 * 4; i += 4) { c.red += px[i]; c.blue += px[i + 2]; }
+        const double n = double(to - from) * 320;
+        return Color{c.red / n, c.blue / n};
+    };
+    const auto balls = shows(false, true), day = shows(true, true), night = shows(true, false), again = shows(true, true);
+    const Color sky = rows(day, 160, 190), land = rows(day, 230, 240), black = rows(night, 160, 190);
+    std::printf("    red and blue over the horizon %.0f %.0f, without sunlight %.0f %.0f, of the land %.0f %.0f\n", sky.red, sky.blue, black.red, black.blue, land.red, land.blue);
+    CHECK(sky.blue > 2 * sky.red && sky.blue > 30);
+    CHECK(black.blue < 0.3 * sky.blue);
+    CHECK(land.red > 40);
+    CHECK(samePicture(day, again, 1));
+    CHECK(!samePicture(day, balls, 1));
+
+    // Theia comes down on it. Under her, or under what she throws up, there is glowing rock, not the hollow inside.
+    e.post([](Engine& g) { g.setSpeed(4); });  // so fast that the eye does not get up in time
+    r.launch();
+    int buried = 0;
+    double most = 0, least = 255;
+    CHECK(r.until([&] {
+        if (e.camera().ground().buried() > 0.02) {
+            const Color c = rows(e.readPixels(), 0, 240);
+            least = std::min(least, c.red);
+            most = std::max(most, c.blue / std::max(c.red, 1.0));
+            ++buried;
+        }
+        return e.frameClock().hours > 1.5;
+    }));
+    std::printf("    %d pictures from under rock, %.0f of red or more, at most %.2f times as blue\n", buried, least, most);
+    CHECK(buried > 0 && least > 20);
+    CHECK_LT(most, 0.6);
+    r.done();
+}
+
 // A cycle of physics at 250,000 particles takes a phone several pictures, and whoever moves a slider looks at it meanwhile.
 TEST("engine/changed planets are in the next picture, and the solver waits until nobody changes them") {
     Rig r;
