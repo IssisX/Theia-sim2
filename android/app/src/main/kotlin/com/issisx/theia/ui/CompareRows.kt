@@ -66,7 +66,7 @@ private fun sceneRows(p: ImpactParams, q: ImpactParams): List<CompareRow> {
     if (x != null && y != null) return listOf(
         row("Black hole", weightText(x.hole * SUN_IN_EARTHS), weightText(y.hole * SUN_IN_EARTHS)),
         row("The other", weightText(p.bodies.first { it.type != BodyType.HOLE }), weightText(q.bodies.first { it.type != BodyType.HOLE })),
-        row("Closest", "${long(x.miles)} mi", "${long(y.miles)} mi"),
+        row("Closest", "${short(x.miles)} mi", "${short(y.miles)} mi"),
         row("Start speed", "${fixed(x.speed, 2)}×", "${fixed(y.speed, 2)}×"),
     )
     val (u, v) = Encounter.of(p.bodies) to Encounter.of(q.bodies)

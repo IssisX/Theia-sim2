@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -143,24 +142,14 @@ private fun MoonMark(params: ImpactParams, zone: MoonZone?, inside: Boolean) {
 /** A value beside its name, and its slider under them, or beside them where height is short. */
 @Composable
 internal fun Dial(screen: Screen, label: String, value: String, unit: String, color: Color = Ink.text, control: @Composable (Modifier) -> Unit) {
-    val words: @Composable (Modifier) -> Unit = { modifier ->
-        Row(modifier, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    val words = @Composable {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(label, Modifier.weight(1f).padding(bottom = 3.dp), size = 13.sp, color = Ink.soft, maxLines = 1, shadow = true)
             Txt(value, size = if (screen.low) 20.sp else 22.sp, color = color, weight = FontWeight.SemiBold, maxLines = 1, shadow = true)
             if (unit.isNotEmpty()) Txt(unit, Modifier.padding(bottom = 3.dp), size = 12.sp, color = Ink.soft, maxLines = 1, shadow = true)
         }
     }
-    if (screen.low) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            words(Modifier.width(152.dp.forWords))
-            control(Modifier.weight(1f))
-        }
-    } else {
-        Column {
-            words(Modifier.fillMaxWidth())
-            control(Modifier.fillMaxWidth())
-        }
-    }
+    Controlled(screen, 152.dp, gap = 10.dp, words = words) { control(Modifier.fillMaxWidth()) }
 }
 
 /** What both planets are made of, if they are as big as Earth and Theia. It cannot change under way, so it is here and not with the looks. */

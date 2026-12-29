@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -160,16 +160,16 @@ private fun BodyRow(body: Body, mass: String, tracked: Boolean, onClick: () -> U
     val pressed by interaction.collectIsPressedAsState()
     Row(
         Modifier
-            .height(LineHeight)
+            .heightIn(min = LineHeight)
             .clip(Corner)
             .background(if (tracked) Ink.picked else Ink.field(pressed))
             .semantics { selected = tracked }
             .press(interaction, onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Canvas(Modifier.size(8.dp)) { drawCircle(kindColor(body.kind)) }
-        Txt(body.name, Modifier.weight(1f).padding(horizontal = 6.dp), color = if (tracked) Ink.amber else Ink.text, maxLines = 1, shadow = true)
+        Txt(body.name, Modifier.weight(1f).padding(horizontal = 6.dp), color = if (tracked) Ink.amber else Ink.text, shadow = true)
         Txt(mass, size = 13.sp, color = if (tracked) Ink.amber else Ink.text, weight = FontWeight.Medium, maxLines = 1, shadow = true)
     }
 }
