@@ -1583,13 +1583,14 @@ void Engine::updateCamera(double dt) {
         updateGround();
         const double t = shownTime(), passed = t - std::exchange(followTime_, t);
         const SceneBody& earth = scene_.earth();
-        // What it follows in a scene is gone: swallowed, or part of another one. It goes on with that one, as there is nothing left
-        // to see where it is.
-        if (scene_.mixed && snap_ == CameraSnap::Track && !scene_.find(followId_)) {
+        // What it follows in a scene is gone: swallowed, part of another one, or blown apart, which leaves one of no size. It goes on
+        // with the one that has it, as there is nothing left to see where it is.
+        const SceneBody* const led = scene_.find(followId_);
+        if (scene_.mixed && snap_ == CameraSnap::Track && !(led && led->radius > 0)) {
             const SceneBody* with = nullptr;
             float nearest = 3;
             for (const SceneBody& b : scene_.bodies)
-                if (const float far = length(b.pos - followPos_) / b.radius; far < nearest) nearest = far, with = &b;
+                if (const float far = length(b.pos - followPos_); far < nearest * b.radius) nearest = far / b.radius, with = &b;
             if (with) track(with->id);
             else snap(CameraSnap::Auto);
         }

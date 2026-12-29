@@ -1110,6 +1110,14 @@ TEST("space/what is blown apart is told and framed live as the player does it") 
         CHECK(played.bodies.size() == live.bodies.size() && played.bodies[0].kind == live.bodies[0].kind);
         CHECK_NEAR(played.bodies[0].massLunar, live.bodies[0].massLunar, 1e-6 * live.bodies[0].massLunar);
     }
+    // Whoever follows one of the two sees all of it from then on, there is no star left to look at.
+    e.post([](Engine& g) { g.scrubTo(0.2), g.track(1); });
+    v.frames(20);
+    CHECK(e.published().camera == CameraSnap::Track && e.scene().find(1)->radius > 0);
+    e.post([](Engine& g) { g.scrubTo(0.75); });
+    v.rested();
+    std::printf("    followed until it is blown apart, then seen from %.2f\n", e.camera().pose().distance);
+    CHECK(e.published().camera == CameraSnap::Auto && e.camera().pose().distance > 25);
     CHECK(e.device().validationErrors() == 0);
 }
 
