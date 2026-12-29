@@ -19,7 +19,7 @@ Look unpackLook(RenderParticle p) {
     l.rho = lowerHalf(p.attr.y);
     l.shock = p.attr.y >> 16;
     l.surface = float((p.attr.z >> 16) & 255u) / 255.0;
-    l.material = p.attr.z & 3u;
+    l.material = p.attr.z & 15u;
     l.clump = (p.attr.z >> 8) & 31u;
     l.crust = (float(p.attr.z >> 24) - 128.0) / 127.0;
     l.iron = (p.attr.z & 1u) != 0u;

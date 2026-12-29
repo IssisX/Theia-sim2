@@ -8,8 +8,7 @@ namespace {
 constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr VkPipelineStageFlags2 CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, COPY = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                 SEEN = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-constexpr uint32_t kCells = SEA_BODIES * 6 * SEA_CELLS * SEA_CELLS, kKnots = SEA_BODIES * SEA_KNOTS,
-                   kRegions = SEA_BODIES * 6 * SEA_REGIONS * SEA_REGIONS, kCorners = 36 * SEA_CELLS * SEA_CELLS;
+constexpr uint32_t kCells = 6 * SEA_CELLS * SEA_CELLS, kRegions = 6 * SEA_REGIONS * SEA_REGIONS, kCorners = 36 * SEA_CELLS * SEA_CELLS;  // of a body
 
 }  // namespace
 
@@ -39,10 +38,10 @@ Sea::Sea(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSetLay
     drawGlowing_ = device.createGraphics(draw);
 
     constexpr VkBufferUsageFlags KEPT = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    sums_ = device.createBuffer(4ull * SEA_WORDS * kCells, KEPT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Device);
+    sums_ = device.createBuffer(4ull * SEA_WORDS * kCells * SEA_BODIES, KEPT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Device);
     rafts_ = device.createBuffer(16 * (SEA_BODIES + 1) + sizeof(gpu::SeaRaft) * SEA_RAFTS, KEPT, vk::Memory::Device);
-    knots_ = device.createBuffer(sizeof(gpu::SeaKnot) * kKnots, KEPT, vk::Memory::Device);
-    near_ = device.createBuffer(4ull * SEA_NEAR * kRegions, KEPT, vk::Memory::Device);
+    knots_ = device.createBuffer(sizeof(gpu::SeaKnot) * SEA_KNOTS * SEA_BODIES, KEPT, vk::Memory::Device);
+    near_ = device.createBuffer(4ull * SEA_NEAR * kRegions * SEA_BODIES, KEPT, vk::Memory::Device);
     corners_ = device.createBuffer(4ull * kCorners, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
     uint32_t* c = corners_.as<uint32_t>();
     constexpr uint32_t kRow = SEA_CELLS + 1;
@@ -70,10 +69,10 @@ Sea::~Sea() {
     for (VkDescriptorSetLayout l : {workLayout_, seenLayout_}) vkDestroyDescriptorSetLayout(d, l, nullptr);
 }
 
-void Sea::lay(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buffer& counts) const {
+void Sea::lay(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buffer& counts, uint32_t bodies) const {
     // The picture before may still be looking at the last one.
     vk::barrier(cmd, CS | SEEN, VK_ACCESS_2_SHADER_WRITE_BIT, COPY | CS, VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-    vkCmdFillBuffer(cmd, sums_.handle, 0, VK_WHOLE_SIZE, 0);
+    vkCmdFillBuffer(cmd, sums_.handle, 0, 4ull * SEA_WORDS * kCells * bodies, 0);
     vk::barrier(cmd, CS | COPY, VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT, CS | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
                 VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
     const VkDescriptorSet sets[] = {particles, work_};
@@ -84,33 +83,36 @@ void Sea::lay(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buffer& 
     };
     const auto listed = [&] { vkCmdDispatchIndirect(cmd, counts.handle, 4 * SEA_ARGS); };
     bind(middle_);
-    vkCmdDispatch(cmd, SEA_BODIES, 1, 1);
+    vkCmdDispatch(cmd, bodies, 1, 1);
+    vk::computeBarrier(cmd);
+    bind(middle_, 1);
+    vkCmdDispatch(cmd, 1, 1, 1);
     vk::computeBarrier(cmd);
     bind(high_);
     listed();
     vk::computeBarrier(cmd);
     bind(high_, 1);
-    vkCmdDispatch(cmd, (kCells + 63) / 64, 1, 1);
+    vkCmdDispatch(cmd, (kCells * bodies + 63) / 64, 1, 1);
     vk::computeBarrier(cmd);
     bind(sum_);
     listed();
     vk::computeBarrier(cmd);
     bind(knotted_);
-    vkCmdDispatch(cmd, (kKnots + 63) / 64, 1, 1);
+    vkCmdDispatch(cmd, (SEA_KNOTS * bodies + 63) / 64, 1, 1);
     vk::computeBarrier(cmd);
     bind(listed_);
-    vkCmdDispatch(cmd, (kRegions + 63) / 64, 1, 1);
+    vkCmdDispatch(cmd, (kRegions * bodies + 63) / 64, 1, 1);
     bind(cover_);
     listed();
     vk::computeBarrier(cmd);
 }
 
-void Sea::draw(VkCommandBuffer cmd, VkDescriptorSet frame, VkDescriptorSet maps, VkDescriptorSet core, bool glowing) const {
+void Sea::draw(VkCommandBuffer cmd, VkDescriptorSet frame, VkDescriptorSet maps, VkDescriptorSet core, uint32_t bodies, bool glowing) const {
     const VkDescriptorSet sets[] = {frame, maps, core, seen_};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, glowing ? drawGlowing_ : draw_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, drawPL_, 0, 4, sets, 0, nullptr);
     vkCmdBindIndexBuffer(cmd, corners_.handle, 0, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(cmd, kCorners, SEA_BODIES, 0, 0, 0);
+    vkCmdDrawIndexed(cmd, kCorners, bodies, 0, 0, 0);
 }
 
 }  // namespace theia

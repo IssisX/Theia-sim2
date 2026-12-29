@@ -126,9 +126,9 @@ public:
     std::vector<float> rims(double eta, double hides) const;
     // How far from its center the outermost particles of the first body are, that is Earth.
     double top() const { return parts_.empty() || parts_[0].particles.empty() ? 1.0 : length(toDouble(parts_[0].particles.back().pos)); }
-    // The temperature in rock and iron of Earth, then of Theia, without the odd values next to where rock and iron meet:
+    // The temperature in rock and iron of each planet, without the odd values next to where rock and iron meet:
     // a + b r^2 + c r^4 in Kelvin, r = 1 at the edge of the layer.
-    std::array<Vec4f, 4> homeHeat() const;
+    std::array<Vec4f, FITS> homeHeat() const;
     // The nets over them, for planets that have turned so far.
     Net net(double targetTurned = 0, double impactorTurned = 0) const;
     // Another number for every other set of particles, whatever else changes about the planets.

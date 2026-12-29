@@ -19,8 +19,8 @@ float missingHeat(uint material, uvec2 w, float deep, out float usual) {  // `de
     return usual - homeHeat(w);
 }
 
-// Which of the maps: rock and iron of Earth, then of Theia.
-uint fitOf(uint material) { return ((material >> 1) * 2u + (material & 1u)) * FIT_VECS; }
+// Which of the maps: rock and iron of Earth, then of Theia or the next planet of a scene.
+uint fitOf(uint material) { return material * FIT_VECS; }
 float wholeShare(uint f) { return fit[f].w; }  // of the matter that the map is for
 vec3 turnedBy(uint f, vec3 v) { return vec3(dot(fit[f + 1u].xyz, v), dot(fit[f + 2u].xyz, v), dot(fit[f + 3u].xyz, v)); }
 vec3 turnedBack(uint f, vec3 v) { return vec3(dot(fit[f + 4u].xyz, v), dot(fit[f + 5u].xyz, v), dot(fit[f + 6u].xyz, v)); }

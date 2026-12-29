@@ -94,6 +94,8 @@ Palette build() {
         p.ramps[size_t(RAMP_GAS * RAMP_SAMPLES + i)] = sample(gas, x);
     }
     p.material = {hex(0xB5562C), hex(0x35BDE6), hex(0xE2B93B), hex(0xEAF4F7)};
+    constexpr uint32_t kRocks[] = {0x6E9E4F, 0xC98A7C, 0x3E837C, 0xA9A39A, 0x7E5230, 0xD9D08A};
+    for (size_t k = 0; k < std::size(kRocks); ++k) p.others[2 * k] = hex(kRocks[k]), p.others[2 * k + 1] = p.material[2 * (k % 2) + 1];
     p.phase = {hex(0x5F7382), hex(0xE2581F), hex(0xF2B632), hex(0xDDEFF5), hex(0x4FC3D9)};
     return p;
 }

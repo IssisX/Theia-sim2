@@ -19,7 +19,7 @@ layout(location = 1) out vec4 outGlow;
 void main() {
     uint kind = uint(vForm.z + 0.5), who = kind >> 1, f = fitOf(kind);
     iron = (kind & 1u) != 0u;
-    theia = who == 1u;
+    standOn(who);
     edge = vEye.w;
     middle = vAxis.xyz * vForm.x;
     amp = iron ? 0.0 : edge;
@@ -43,7 +43,7 @@ void main() {
     // The crust is thin: deeper down it is the rock that the crust came from.
     float below = smoothstep(0.35, 1.25, (edge - length(q)) / fr.world[who].z - 0.05 * edge / fr.world[who].z);
     vec4 map = paintAt(q, lod), around = paintAt(q, lod + 3.0), slope = slopesAt(q, lod);
-    vec3 plain = normalize(r), lean = iron ? vec3(0.0) : slope.xyz * 2.0 - 1.0;
+    vec3 plain = normalize(r), lean = iron ? vec3(0.0) : slope.xyz;
     vec3 n = normalize(squareTo(f, normalize(plain + lean))), flat_ = normalize(squareTo(f, plain));
     float open_ = dot(flat_, fr.sun.xyz) > -0.08 && amp > 0.0 ? openTo(normalize(turnedBack(f, fr.sun.xyz)), r, outer, lod) : 1.0;
     outColor = vec4(groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, vOwn, below, vShock, vLamps), 1.0);

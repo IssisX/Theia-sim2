@@ -52,6 +52,7 @@ namespace theia::gpu {
 #define GRAIN_TURNS 8            // how many there are until the first one comes again
 
 #define MAX_SHELLS 5
+#define WORLDS 8                // planets of a scene, at most
 
 // Standing on Earth: matter in a narrow column under the eye is counted by height, for the CPU to find the ground.
 #define GROUND_BINS 128u
@@ -93,7 +94,7 @@ namespace theia::gpu {
 
 // What is left of Earth and Theia after they have hit is drawn as one closed sea of lava each: a net around the middle of
 // its iron, as high as the matter reaches there, see sea.glsl.
-#define SEA_BODIES 2u
+#define SEA_BODIES WORLDS
 #define SEA_CELLS 64u            // of that net, along a side of the box
 #define SEA_KNOTS ((SEA_CELLS + 1u) * (SEA_CELLS + 1u) * 6u)
 #define SEA_WORDS 11u            // for a cell: how much lies open there, sums over the uppermost: how much, height, Kelvin,
@@ -114,7 +115,7 @@ namespace theia::gpu {
 // Where a particle was when its planet was built, from the planet's center: 16 bits for each way, and 16 for how hot it
 // was there.
 #define HOME_REACH 2.0f          // Earth radii
-#define FITS 4                   // rock and iron of Earth, then of Theia
+#define FITS (2 * WORLDS)        // rock and iron of the first planet, then of the next one
 #define FIT_VECS 8u              // center and how much of it is whole, the way from home to here, the way back, -
 #define FIT_SAMPLES 2048u
 
@@ -124,6 +125,8 @@ namespace theia::gpu {
 #define NET_WORDS 16u            // for a knot: the way to its home (3), -, its neighbors (4), the particles, their say above
                                  // bit 24
 #define NET_CELLS 48u            // at most, along a side of the box
+#define NET_KNOTS (4u * (6u * NET_CELLS * NET_CELLS + 2u))  // at most, of all nets together: the more planets, the fewer
+#define NET_CORNERS (4u * 36u * NET_CELLS * NET_CELLS)      // particles each has for its own
 
 struct FrameUniforms {
     MAT4 viewProj;
@@ -161,16 +164,17 @@ struct FrameUniforms {
     VEC4 shell[MAX_SHELLS];       // center, radius
     VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused). Negative: a blast, strength and axis instead of rgb
     VEC4 flash[2];                // of each blast
-    VEC4 materialColor[4];
+    VEC4 materialColor[FITS];     // rock and iron of each body
     VEC4 phaseColor[5];
-    VEC4 turned[2];               // before the start: where each planet's axis stands, sine and cosine of its turn
+    VEC4 turned[WORLDS];               // before the start: where each planet's axis stands, sine and cosine of its turn
     VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, w: 1 = lava
                                   // lights up the canyons it runs in
-    VEC4 world[2];                // Earth and Theia as they were built: radius, that of the core, spacing of the particles,
-                                  // how far they have turned since the run began
-    UVEC4 fitFrom[2];             // particles near the surface: first of the core, how many, first of the rock, how many
-    UVEC4 net[4];                 // over rock and iron of Earth, then of Theia: first knot, how many, first corner, cells
-    VEC4 homeHeat[4];             // Kelvin in the same four as they were built: a + b r^2 + c r^4, r from 0 to 1
+    UVEC4 worlds;                 // x: how many planets there are, Earth first, then Theia or the others of a scene
+    VEC4 world[WORLDS];           // each as it was built: radius, that of the core, spacing of the particles, how far it has
+                                  // turned since the run began
+    UVEC4 fitFrom[WORLDS];             // particles near the surface: first of the core, how many, first of the rock, how many
+    UVEC4 net[FITS];              // over rock and iron of each: first knot, how many, first corner, cells
+    VEC4 homeHeat[FITS];          // Kelvin in the same as they were built: a + b r^2 + c r^4, r from 0 to 1
     VEC4 vapor;                   // x: 1 = hot and thin matter is drawn as a cloud, y: how opaque that is, z: and the dust in
                                   // what is cooler, w: -
     VEC4 swirl[2];                // two sets of swirls in the cloud: how long the gas has been drawing them out, how much

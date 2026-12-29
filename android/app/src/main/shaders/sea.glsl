@@ -10,7 +10,7 @@
 #endif
 layout(std430, set = SEA_SET, binding = 0) SEA_ACCESS buffer SeaSumBlock { int sum[]; };
 layout(std430, set = SEA_SET, binding = 1) SEA_ACCESS buffer SeaRaftBlock {
-    vec4 body[SEA_BODIES];  // middle of its iron, and how much of that is still together
+    vec4 body[SEA_BODIES];  // middle of its iron, and how much of that is still together, 0 once it is part of a larger one
     uint rafts, seaPad[3];
     SeaRaft raft[];
 };
@@ -22,15 +22,18 @@ const float SUM_UNIT = 8000.0, HIGH_WEIGHT = 4.0, HEAT_MOST = 60.0, PAINT_MOST =
 
 float seaSize(uint k) { return max(fr.world[k].x, 0.05); }
 float seaReach(uint k) { return 2.4 * seaSize(k); }  // how far out matter can belong to it
-// Theia is a body of its own until her core has reached Earth's.
-bool seaThere(uint k) { return body[k].w > 0.0 && (k == 0u || distance(body[0].xyz, body[1].xyz) > fr.world[0].y + fr.world[1].y); }
+bool seaThere(uint k) { return body[k].w > 0.0; }
 // Which body a point belongs to, and where it is from the middle of that.
 uint seaOf(vec3 p, out vec3 d) {
+    uint best = 0u;
     d = p - body[0].xyz;
-    vec3 other = p - body[1].xyz;
-    if (!seaThere(1u) || length(d) * seaSize(1u) <= length(other) * seaSize(0u)) return 0u;
-    d = other;
-    return 1u;
+    for (uint k = 1u; k < fr.worlds.x; ++k) {
+        vec3 other = p - body[k].xyz;
+        if (!seaThere(k) || (seaThere(best) && length(d) * seaSize(k) <= length(other) * seaSize(best))) continue;
+        d = other;
+        best = k;
+    }
+    return best;
 }
 // How far apart particles are.
 float seaGrain() { return fr.world[0].z; }

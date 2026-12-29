@@ -419,10 +419,11 @@ std::vector<float> ScenarioBuilder::rims(double eta, double hides) const {
     return out;
 }
 
-std::array<Vec4f, 4> ScenarioBuilder::homeHeat() const {
-    std::array<Vec4f, 4> out{};
-    for (size_t k = 0; k < std::min<size_t>(4, 2 * parts_.size()); ++k) {
-        const BodyState& b = k / 2 ? staging_.impactor : staging_.target;
+std::array<Vec4f, FITS> ScenarioBuilder::homeHeat() const {
+    std::array<Vec4f, FITS> out{};
+    const std::vector<const BodyState*> bodies = staging_.solid();
+    for (size_t k = 0; k < std::min(out.size(), 2 * parts_.size()); ++k) {
+        const BodyState& b = *bodies[k / 2];
         const std::vector<ParticleInit>& particles = parts_[k / 2].particles;
         const bool iron = k % 2;
         const double edge = iron ? b.coreRadius : b.radius, from = iron ? 0 : b.coreRadius;
@@ -455,10 +456,12 @@ Net ScenarioBuilder::net(double targetTurned, double impactorTurned) const {
     Net out;
     if (staging_.params.stars()) return out;
     uint32_t first = 0;
-    for (int who = 0; who < std::min(2, int(parts_.size())); ++who) {
-        const std::vector<ParticleInit>& particles = parts_[size_t(who)].particles;
-        const uint32_t iron = who ? staging_.impactor.coreParticles : staging_.target.coreParticles, all = uint32_t(particles.size());
-        const float c = float(std::cos(who ? impactorTurned : targetTurned)), s = float(std::sin(who ? impactorTurned : targetTurned));
+    const std::vector<const BodyState*> bodies = staging_.solid();
+    for (size_t who = 0; who < std::min(parts_.size(), size_t(WORLDS)); ++who) {
+        const std::vector<ParticleInit>& particles = parts_[who].particles;
+        const uint32_t iron = bodies[who]->coreParticles, all = uint32_t(particles.size());
+        const double turned = who == 0 ? targetTurned : who == 1 ? impactorTurned : 0;
+        const float c = float(std::cos(turned)), s = float(std::sin(turned));
         for (int layer = 0; layer < 2; ++layer) {
             const uint32_t begin = layer ? 0 : iron, end = layer ? iron : all;
             uint32_t from = end;  // the last shell of particles
@@ -469,7 +472,7 @@ Net ScenarioBuilder::net(double targetTurned, double impactorTurned) const {
                 const Vec3f& p = particles[i].pos;
                 outer.push_back({c * p.x + s * p.y, c * p.y - s * p.x, p.z});
             }
-            spanNet(out, 2 * who + layer, outer, first + from);
+            spanNet(out, 2 * int(who) + layer, outer, first + from);
         }
         first += all;
     }
@@ -487,8 +490,9 @@ std::vector<uint8_t> ScenarioBuilder::crust(double targetTurned, double impactor
             out.push_back(crustAt({c * q.pos.x + s * q.pos.y, c * q.pos.y - s * q.pos.x, q.pos.z}, q.material & 1, planet));
     };
     const uint32_t seed = uint32_t(staging_.params.seed);
-    for (size_t k = 0; k < std::min<size_t>(2, parts_.size()); ++k)
-        append(parts_[k].particles, k ? staging_.impactor : staging_.target, k ? impactorTurned : targetTurned, seed + 77 * uint32_t(k));
+    const std::vector<const BodyState*> bodies = staging_.solid();
+    for (size_t k = 0; k < parts_.size(); ++k)
+        append(parts_[k].particles, *bodies[k], k == 0 ? targetTurned : k == 1 ? impactorTurned : 0, seed + 77 * uint32_t(k));
     return out;
 }
 
