@@ -120,9 +120,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     private val hits = Hits()
     private var reads = 0
 
-    /** Settings the engine has not reported back yet; until then its older ones are ignored. */
-    private var unconfirmed: ImpactParams? = null
-    private var confirmBy = 0L
+    /** The number of the last settings that the engine was given. Until it has them, what it says about them is older. */
+    private var given = 0L
 
     /** While true the engine is read on every frame. */
     private val moving = MutableStateFlow(false)
@@ -416,9 +415,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         if (reads++ % 10 == 0 && ui.value.fatalError == null) NativeEngine.failure(engine)?.let(::giveUp)
         val s = decodeState(values, NativeEngine.read(engine, values))
         latest = s
-        if (unconfirmed == s.params || SystemClock.uptimeMillis() > confirmBy) unconfirmed = null
         ui.update {
-            val aimed = unconfirmed == null && s.params != it.params  // changed by the slingshot
+            val aimed = s.heard >= given && s.params != it.params  // changed by the slingshot
             (if (!aimed) it else if (lab != null) it.copy(params = s.params) else it.withCrash(s.params)).copy(
                 telemetry = s.telemetry,
                 currentExperimentId = if (aimed) null else it.currentExperimentId,
@@ -488,10 +486,8 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
 
     private fun push(p: ImpactParams) {
         if (engine == 0L) return
-        unconfirmed = p
-        confirmBy = SystemClock.uptimeMillis() + 500
         val c = p.custom
-        NativeEngine.setParams(
+        given = NativeEngine.setParams(
             engine, p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.coolingBoost, p.seed, p.particles,
             c != null, c?.x ?: 0f, c?.y ?: 0f, c?.z ?: 0f, c?.vx ?: 0f, c?.vy ?: 0f, c?.vz ?: 0f,
             p.earthSpin, p.theiaSpin, p.shockEngine, p.realRock, p.small,
@@ -798,7 +794,6 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         expect(false)
         val result = RunFile.entries[io { NativeEngine.openRun(engine, file.path) }]
         if (result == RunFile.OK) {
-            unconfirmed = null  // the settings are those of the opened run now
             particlesBefore = null
             if (!byItself) ui.update { it.copy(sandbox = false) }  // its own kind of page tells best what it is
             read()

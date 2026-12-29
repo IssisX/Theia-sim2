@@ -249,12 +249,15 @@ Engine::~Engine() {
     }
 }
 
-void Engine::post(std::function<void(Engine&)> command) {
+uint64_t Engine::post(std::function<void(Engine&)> command) {
+    uint64_t number;
     {
         std::lock_guard lock(commandMutex_);
         commands_.push_back(std::move(command));
+        number = ++posted_;
     }
     if (wake_) wake_();
+    return number;
 }
 
 void Engine::runCommands() {
@@ -263,7 +266,10 @@ void Engine::runCommands() {
         std::lock_guard lock(commandMutex_);
         batch.swap(commands_);
     }
-    for (auto& c : batch) c(*this);
+    for (auto& c : batch) {
+        c(*this);
+        ++heard_;
+    }
     if (!batch.empty()) touch();
 }
 
@@ -2513,6 +2519,7 @@ void Engine::publish() {
     Published p;
     const Staging& s = builder_.staging();
     const units::Unit unit = s.params.unit();
+    p.heard = heard_;
     p.params = params_;
     p.autoParticles = autoMeasured_ ? autoParticles_ : 0;
     p.hits = s.approach.hits;

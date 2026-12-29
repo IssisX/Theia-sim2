@@ -81,7 +81,7 @@ void write(Writer& w, const Published& p) {
     write(w, p.result.outcome);
 
     const ImpactParams& q = p.params;
-    w << q.angleDeg << q.velocity << q.massRatio << q.coreFraction << q.coolingBoost << double(q.seed) << q.particleCount
+    w << double(p.heard) << q.angleDeg << q.velocity << q.massRatio << q.coreFraction << q.coolingBoost << double(q.seed) << q.particleCount
       << q.custom << q.customPos.x << q.customPos.y << q.customPos.z << q.customVel.x << q.customVel.y << q.customVel.z
       << q.targetSpin << q.impactorSpin << q.shockEngine << q.measuredRock << q.small() << double(q.bodies.size());
     for (const PlacedBody& b : q.bodies)
@@ -211,10 +211,10 @@ NATIVE(void, readClock)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
     env->SetDoubleArrayRegion(out, 0, std::size(values), values);
 }
 
-NATIVE(void, setParams)(JNIEnv* env, jobject, jlong handle, jfloat angle, jfloat velocity, jfloat massRatio, jfloat coreFraction,
-                        jfloat cooling, jlong seed, jint particles, jboolean custom, jfloat x, jfloat y, jfloat z, jfloat vx,
-                        jfloat vy, jfloat vz, jfloat targetSpin, jfloat impactorSpin, jboolean shockEngine, jboolean realRock, jboolean small,
-                        jfloatArray bodies) {
+NATIVE(jlong, setParams)(JNIEnv* env, jobject, jlong handle, jfloat angle, jfloat velocity, jfloat massRatio, jfloat coreFraction,
+                         jfloat cooling, jlong seed, jint particles, jboolean custom, jfloat x, jfloat y, jfloat z, jfloat vx,
+                         jfloat vy, jfloat vz, jfloat targetSpin, jfloat impactorSpin, jboolean shockEngine, jboolean realRock, jboolean small,
+                         jfloatArray bodies) {
     ImpactParams p;
     p.angleDeg = angle;
     p.velocity = velocity;
@@ -237,7 +237,7 @@ NATIVE(void, setParams)(JNIEnv* env, jobject, jlong handle, jfloat angle, jfloat
     env->GetFloatArrayRegion(bodies, 0, jsize(v.size()), v.data());
     for (size_t i = 0; i + kNumbers <= v.size(); i += kNumbers)
         p.bodies.push_back({BodyType(int(v[i])), v[i + 1], v[i + 2], {v[i + 3], v[i + 4], v[i + 5]}, {v[i + 6], v[i + 7], v[i + 8]}, uint32_t(std::max(v[i + 9], 0.0f))});
-    host(handle).engine().post([p](Engine& e) { e.setParams(p); });
+    return jlong(host(handle).engine().post([p](Engine& e) { e.setParams(p); }));
 }
 
 NATIVE(void, command)(JNIEnv*, jobject, jlong handle, jint code, jdouble value) {

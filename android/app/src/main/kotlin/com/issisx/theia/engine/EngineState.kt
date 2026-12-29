@@ -24,6 +24,8 @@ internal data class EngineState(
     /** The whole run so far, whatever moment is on screen. */
     val runHours: Double,
     val runOutcome: OutcomeMetrics,
+    /** The number of the last command that the engine had done by then. */
+    val heard: Long,
     val params: ImpactParams,
     /** Particle count measured for this device, 0 until then. */
     val autoParticles: Int,
@@ -123,6 +125,7 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
         swallowedPct = run.swallowedPct,
     )
 
+    val heard = next().toLong()
     val angle = float()
     val velocity = float()
     val massRatio = float()
@@ -181,6 +184,6 @@ internal fun decodeState(values: DoubleArray, count: Int): EngineState {
     val curve = List(int()) { float() }
     check(at == count) { "The engine sent $count values, $at were read" }
     return EngineState(
-        telemetry, runHours, runOutcome, params, autoParticles, preview, parts, chosen, taps, trackedId, camera, bodies, bookmarks, curve,
+        telemetry, runHours, runOutcome, heard, params, autoParticles, preview, parts, chosen, taps, trackedId, camera, bodies, bookmarks, curve,
     )
 }
