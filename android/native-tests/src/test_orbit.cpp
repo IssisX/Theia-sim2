@@ -188,12 +188,20 @@ TEST("orbit/what is moved on past a black hole is not thrown anywhere, and what 
         return std::vector<Mover>{{{}, drift, heavy, 0, horizon}, {from, fast + drift, sun, 1}};
     };
     const auto apart = [](const std::vector<Mover>& b) { return length(b[1].pos - b[0].pos); };
-    for (const double beside : {0.0, 0.1, -0.1}) {
-        std::vector<Mover> b = pair({5, beside, 0}, {-250, 0, 0});
-        moveOn(b, 0.11);
-        CHECK(apart(b) == 0 && length(b[1].vel - b[0].vel) == 0);
-        CHECK_LT(length(b[0].pos - drift * 0.11), 0.01);
-    }
+    for (const double beside : {0.0, 0.1, -0.1})
+        for (const double time : {0.02, 0.11, 0.8, 1.0, 5.0}) {  // the longer, the coarser the steps, until one goes right through
+            std::vector<Mover> b = pair({5, beside, 0}, {-250, 0, 0});
+            moveOn(b, time);
+            CHECK(apart(b) == 0 && length(b[1].vel - b[0].vel) == 0);
+            CHECK_LT(length(b[0].pos - drift * time), 0.01);
+        }
+    // Into a hole that a larger one takes in a little later.
+    std::vector<Mover> three = pair({152, 0, 0}, {-180, 0, 0});
+    three.push_back({{150, 0, 0}, Vec3d{-180, 0, 0} + drift, 0.1 * heavy, 0, 0.1 * horizon});
+    moveOn(three, 0.2);
+    CHECK(length(three[1].pos - three[2].pos) == 0 && apart(three) > 50);
+    moveOn(three, 1);
+    CHECK(apart(three) == 0 && length(three[2].pos - three[0].pos) == 0);
     const auto energy = [&](const std::vector<Mover>& b) { return 0.5 * dot(b[1].vel - b[0].vel, b[1].vel - b[0].vel) - heavy / apart(b); };
     for (const double beside : {5.0, 8.0, 20.0}) {
         std::vector<Mover> b = pair({15, beside, 0}, {-250, 0, 0});
