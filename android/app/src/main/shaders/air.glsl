@@ -16,6 +16,9 @@ float airAlong(float up) {
     float across = sqrt(max(1.0 - up * up, 0.0));
     return 2.0 * AIR_LEVEL * exp(min((1.0 - across) / AIR_HEIGHT, 20.0)) * sqrt(across) - a;
 }
+// All the air above a place that far from the center, along a way that leaves it at that angle. `deep`: how many times
+// AIR_HEIGHT below the round shape it still gets denser.
+float airAbove(float r, float up, float deep) { return exp(min((1.0 - r) / AIR_HEIGHT, deep)) * airAlong(abs(up)); }
 float airOf(uint who) { return fr.light.z * smoothstep(0.35, 0.85, wholeShare(who * 2u * FIT_VECS)); }
 // What the air leaves of sunlight that comes in at this angle.
 vec3 sunThrough(uint who, float up) { return exp(-(airDepth(who) + airDark(who)) * airOf(who) * airAlong(up)); }

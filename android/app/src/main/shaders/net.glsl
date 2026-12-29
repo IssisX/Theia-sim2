@@ -54,3 +54,44 @@ bool underSkin(uint i, RenderParticle p, out float sound) {
     sound *= 1.0 - smoothstep(1.4, 3.5, off / (1.0 + 0.4 * (edge - deep) / apart));
     return sound > 0.98 && closed > 0.72;
 }
+
+// Where a place near the skin belongs on the planet as it was built.
+vec3 homeAt(uint kind, vec3 p) {
+    uint f = fitOf(kind);
+    vec3 h = turnedBack(f, p - fit[f].xyz);
+    for (int k = 0; k < 3; ++k) {
+        float closed;
+        vec3 off = strayed(kind, p, h, closed);
+        h += turnedBack(f, off) * smoothstep(0.2, 0.6, closed);
+    }
+    return h;
+}
+
+// Whether the eye has come down to Earth that far, in radii above the round planet. `eye`: where it is on that one.
+bool downTo(float height, out vec3 eye) {
+    eye = homeAt(0u, fr.camPos.xyz);
+    return grounded() && length(eye) < fr.world[0].x * (1.0 + height);
+}
+
+vec3 homeWay(uint k) { uint o = k * NET_WORDS; return uintBitsToFloat(uvec3(net[o], net[o + 1u], net[o + 2u])); }
+
+// How the skin lies around a knot: turns slopes at home into slopes here. `n`: straight out, `whole`: how much of it is.
+mat3 lieOf(uint kind, uint k, out vec3 n, out float whole) {
+    float edge = (kind & 1u) != 0u ? fr.world[kind >> 1].y : fr.world[kind >> 1].x;
+    uint o = k * NET_WORDS;
+    uvec4 around = fr.net[kind].x + uvec4(net[o + 4u], net[o + 5u], net[o + 6u], net[o + 7u]);
+    vec3 way = homeWay(k), out_ = normalize(squareTo(fitOf(kind), way));
+    // Two ways along the net, at home and here, and the one straight out.
+    vec3 h1 = (homeWay(around.x) - homeWay(around.z)) * edge, h2 = (homeWay(around.y) - homeWay(around.w)) * edge;
+    vec3 t1 = knot[around.x].at.xyz - knot[around.z].at.xyz, t2 = knot[around.y].at.xyz - knot[around.w].at.xyz;
+    n = cross(t1, t2);
+    float area = length(n), was = length(cross(h1, h2));
+    n = area > 0.05 * was ? n / area : out_;
+    whole = knot[k].at.w * smoothstep(0.1, 0.3, area / was) * smoothstep(0.0, 0.3, dot(n, out_));
+    float size = dot(t1, cross(t2, n));
+    if (abs(size) < 1e-9) {
+        whole = 0.0;
+        return mat3(0.0);
+    }
+    return outerProduct(cross(t2, n) / size, h1) + outerProduct(cross(n, t1) / size, h2) + outerProduct(cross(t1, t2) / size, way);
+}

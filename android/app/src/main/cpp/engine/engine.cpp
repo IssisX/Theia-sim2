@@ -281,7 +281,7 @@ bool Engine::prepareTargets() {
     const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : still_ ? 1.0f : plan.glowScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
-    const bool worlds = worlds_ && renderer_->surfaces().good() && camera_.flight() <= 0;
+    const bool worlds = worlds_ && renderer_->surfaces().good();
     if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_) return true;
     drain();
     if (device_.lost()) return false;
@@ -799,6 +799,7 @@ void Engine::markPlanets(double targetTurned, double impactorTurned, uint64_t pl
     homes_.resize(2 * size_t(sim_->particles()));
     net_ = builder_.net(targetTurned, impactorTurned);
     homeHeat_ = builder_.homeHeat();
+    top_ = builder_.top();
     crustPlacement_ = placement;
     ++crustVersion_;
 }
@@ -1343,10 +1344,7 @@ void Engine::readGround(uint32_t index) {
             v += Vec3d{double(b[2]), double(b[3]), double(b[4])} / double(GROUND_SPEED);
             count += b[0];
         }
-    GroundView& g = camera_.ground();
-    g.setGround(double(top) / double(GROUND_HEIGHT), v / count);
-    const double ball = 1.4 * std::cbrt(double(sim_->config().particleMass) / (4.189 * 0.152));
-    g.setEyeHeight(ball + std::max(0.02, 0.6 * ball));
+    camera_.ground().setGround(double(top) / double(GROUND_HEIGHT), v / count);
 }
 
 void Engine::updateGround() {
@@ -1355,6 +1353,10 @@ void Engine::updateGround() {
     const double t = shownTime(), passed = t - std::exchange(groundTime_, t);
     if (std::abs(passed) < 0.25) camera_.ground().ride(passed);  // further is a jump to another moment
     GroundView& g = camera_.ground();
+    const double ball = 1.4 * std::cbrt(double(sim_->config().particleMass) / (4.189 * 0.152));
+    // Over the balls, or among the mountains: halfway up from the round planet to its highest peak, see land.frag.
+    const double land = builder_.staging().target.radius;
+    g.setEyeHeight(tiled_ ? std::max(1.024 * land - top_, ball + 0.008) : ball + std::max(0.02, 0.6 * ball));
     const Vec3d to = overhead();
     if (dot(to, g.place()) > 0.6 * g.height()) g.watch(to);  // it may have set, or never come up
     else g.watchNothing();
@@ -1415,11 +1417,12 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.output_ = {float(width_), float(height_), pxPerDp_, kBloom};
     const float ground = float(camera_.flight());
     const float near = std::lerp(kNear, kNearOnGround, ground);
-    if (ground > 0) u.groundLook = {float(groundBin()), ground, std::lerp(1.0f, 0.25f, ground), 0.3f};
+    if (ground > 0) u.groundLook = {float(groundBin()), ground, std::lerp(1.0f, 0.25f, ground), 0.0f};
     if (camera_.grounded()) {
         const Vec3f up = toFloat(camera_.ground().place());
         u.ground = {up.x, up.y, up.z, float(std::max(1.5 * std::cbrt(4.19 / double(sim_->particles())), 0.035))};
         u.groundLook.x = float(groundBin());
+        u.groundLook.w = float(camera_.ground().buried());
     }
     u.surface = {0.050f, 0.030f, 0.024f, 1.3f};
     if (scene_.hasEarth()) {

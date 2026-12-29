@@ -76,6 +76,8 @@ public:
     // Where each particle was when its planet was built, and how hot, for planets that have turned so far. Packed as
     // shaders/world.glsl reads it, two words for each. A planet's core comes first, and both from the inside out.
     std::vector<uint32_t> homes(double targetTurned = 0, double impactorTurned = 0) const;
+    // How far from Earth's center its outermost particles are.
+    double top() const { return targetParticles_.empty() ? 1.0 : length(toDouble(targetParticles_.back().pos)); }
     // The temperature in rock and iron of Earth, then of Theia, without the odd values next to where rock and iron meet:
     // a + b r^2 + c r^4 in Kelvin, r = 1 at the edge of the layer.
     std::array<Vec4f, 4> homeHeat() const;

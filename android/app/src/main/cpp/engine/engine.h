@@ -312,6 +312,7 @@ private:
     std::vector<uint32_t> homes_;            // see ScenarioBuilder
     Net net_;
     std::array<Vec4f, FITS> homeHeat_{};
+    double top_ = 1;  // how far from its center Earth's particles reached when it was built
     uint64_t crustVersion_ = 1, crustPlacement_ = 0;  // of both. The latter: the builder's it is for, 0 = none of them
     double turned_[2] = {};                  // how far each planet has turned on the setup page, in radians
     double launched_[2] = {};                // and how far when the run on screen began

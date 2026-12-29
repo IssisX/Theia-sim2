@@ -11,7 +11,9 @@ layout(set = 1, binding = 2) uniform samplerCube theiaPaint;
 layout(set = 1, binding = 3) uniform samplerCube theiaSlopes;
 layout(set = 2, binding = 0) uniform sampler2D coreTex;       // the iron core, drawn before the rock
 layout(set = 2, binding = 1) uniform sampler2D coreDepthTex;
+#ifndef LAND_BEFORE_FRAME
 layout(depth_less) out float gl_FragDepth;                    // the ground is never nearer than the frame that is drawn
+#endif
 
 bool theia, iron;
 float edge;    // radius of the layer
@@ -125,5 +127,11 @@ vec3 groundLight(uint who, vec3 here, vec3 ray, vec3 n, vec3 flat_, vec4 map, ve
     glow += shine;
     glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));
     if (iron) glow *= 0.10 + 1.25 * pow(max(-dot(n, ray), 0.0), 2.6);
-    return overCore(glow + rock * (fr.light.y * sky + sun + lamps), map, melted, gl_FragDepth);
+    vec3 over = vec3(fr.light.y * sky);
+    if (who == 0u && grounded()) {  // for somebody who stands there the sky is bright, and gets into canyons too
+        over += airColor(0u) * (0.30 * fr.groundLook.y * airOf(0u) * smoothstep(-0.12, 0.30, up) / (1.0 + 16.0 * sunk));
+        rock *= mix(vec3(1.0), vec3(0.72, 0.66, 0.60), fr.groundLook.y);
+        glow *= 1.0 + 0.8 * fr.groundLook.y;
+    }
+    return overCore(glow + rock * (over + sun + lamps), map, melted, gl_FragDepth);
 }
