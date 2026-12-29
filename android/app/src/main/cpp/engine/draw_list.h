@@ -51,7 +51,8 @@ public:
     uint32_t glyphCount() const { return glyphCount_; }
 
 private:
-    void segment(const Vec3f& from, const Vec3f& to, const Color& ca, const Color& cb, const LineStyle& style, float phase,
+    // `phase`: how far into its dashes it begins, and then how far the next one does.
+    void segment(const Vec3f& from, const Vec3f& to, const Color& ca, const Color& cb, const LineStyle& style, float& phase,
                  bool goesOn);
 
     gpu::LineSegment* lines_ = nullptr;
@@ -60,6 +61,7 @@ private:
     float pxPerDp_ = 1;
     uint32_t lineCount_ = 0, glyphCount_ = 0;
     bool wentOn_ = false;  // whether the last line did
+    struct Seen { Vec3f at; bool swallowed; } end_{};  // and how its end is seen, see CameraMatrices::seenAt()
 };
 
 // The atlas slot of the Earth symbol, usable inside label strings.

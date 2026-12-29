@@ -30,9 +30,12 @@ struct CameraMatrices {
     std::array<Vec4f, MAX_HOLES> holes{};
 
     // Display-pixel position and view depth of a world point; false when behind the eye.
-    bool project(const Vec3f& world, float& x, float& y, float& depth) const;
+    bool project(const Vec3f& world, float& x, float& y, float& depth) const { return onDisplay(seenAt(world), x, y, depth); }
     Vec3f rayThrough(float px, float py) const;
-    Vec3f seenAt(Vec3f p) const;
+    // `swallowed`: whether the light from there gets into a black hole instead.
+    Vec3f seenAt(Vec3f p, bool* swallowed = nullptr) const;
+    // The same as project() for a point that is already where it is seen.
+    bool onDisplay(const Vec3f& seen, float& x, float& y, float& depth) const;
     // World size of one display pixel at a view depth.
     float pixelSize(float depth) const { return 2.0f * depth / (projScale * height); }
 };

@@ -94,10 +94,16 @@ vec3 lightAt(vec2 uv, bool sky) {
         float along = dot(to, way);
         vec3 miss = to - way * along;
         float near = length(miss), away = near / horizon, wide = max(fwidth(away), 1e-4);
+        vec3 across = dFdx(miss), below = dFdy(miss);
         miss /= max(near, 1e-9);
+        vec2 spread = vec2(dots);  // the angle between two dots, toward the hole and sideways. One before it has changed that
+        if (k > 0u) {
+            float toward = length(vec2(dot(across, miss), dot(below, miss)));
+            spread = vec2(toward, sqrt(max(dot(across, across) + dot(below, below) - toward * toward, 0.0))) / max(along, 1e-6);
+        }
         if (along > 0.0) {
             if (glows) {
-                if (fr.holeDisc[k].w > 0.0) addDisc(k, from, way, dots, color, left);
+                if (fr.holeDisc[k].w > 0.0) addDisc(k, from, way, spread, dots, color, left);
                 color += left * threadAt(k, away, wide, -miss, way);
             }
             left *= smoothstep(SHADOW - wide, SHADOW + wide, away);
