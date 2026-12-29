@@ -870,6 +870,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     auto stamp = [&] { vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, query++); };
     s.marks.clear();
     s.launched = false;
+    s.expectedMs = 0;
     auto finish = [&] {
         stamp();
         copyState(cmd, s.state);
@@ -879,6 +880,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         s.running = mode_ != RunMode::Staged;
     };
     if (held()) {  // what is due stays due
+        budget_.ranDry();
         stamp();
         finish();
         return;
