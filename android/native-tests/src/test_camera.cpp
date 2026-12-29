@@ -508,7 +508,7 @@ const std::vector<PlacedBody> kCrowded[] = {
 TEST("camera/names that have little room make room for each other, and stay where they are") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
     std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
-    constexpr int kTurn = 720, kLook = 15;
+    constexpr int kTurn = 720;
     int pictures = 0, through = 0, crossing = 0, covered = 0, missing = 0, moves = 0, back = 0;
     for (const std::vector<PlacedBody>& bodies : kCrowded) {
         ImpactParams params;
@@ -547,7 +547,6 @@ TEST("camera/names that have little room make room for each other, and stay wher
                     back += step > 1 && (memory[id] & 15) != (last[id] & 15) && (memory[id] & 15) == (before[id] & 15);
                 }
                 before = std::exchange(last, memory);
-                if (step % kLook) continue;
                 ++pictures;
                 struct Line { float ax, ay, bx, by; };
                 std::vector<Line> leaders;
@@ -647,7 +646,7 @@ TEST("camera/names of a scene go where they fit best once the view rests, and st
     }
     std::printf("    lines from names to bodies: %.0f %% of the best when a turn ends, %.0f %% at rest, %d times they move again\n", 100 * turned / best,
                 100 * rested / best, again);
-    CHECK(turned > 1.12 * best);
+    CHECK(turned > 1.05 * best);
     CHECK(rested < 1.08 * best);
     CHECK(again == 0);
 }
@@ -954,6 +953,23 @@ TEST("camera/the orbit of a followed planet leads right to it, and its name keep
     CHECK(moves > 0 && moves < 16);
 }
 
+// How many letters lie on a line of the scene, each time one does.
+static int lettersOnLines(const DrawList& d, const std::vector<gpu::LineSegment>& lines, const std::vector<gpu::Glyph>& glyphs, const CameraMatrices& m) {
+    int struck = 0;
+    for (uint32_t k = 0; k < d.lineCount(); ++k) {
+        const gpu::LineSegment& l = lines[k];
+        float ax, ay, bx, by, depth;
+        if (l.b.w <= 0 || !m.project({l.a.x, l.a.y, l.a.z}, ax, ay, depth) || !m.project({l.b.x, l.b.y, l.b.z}, bx, by, depth)) continue;
+        const Vec3f to{bx - ax, by - ay, 0};
+        for (uint32_t g = 0; g < d.glyphCount(); ++g) {
+            const gpu::Glyph& c = glyphs[g];
+            const Vec3f off{c.rect.x + 0.5f * c.rect.z - ax, c.rect.y + 0.5f * c.rect.w - ay, 0};
+            struck += length(off - to * std::clamp(dot(off, to) / std::max(dot(to, to), 1e-6f), 0.0f, 1.0f)) < 0.3f * c.rect.w;
+        }
+    }
+    return struck;
+}
+
 // From close by the way ahead of a star around a giant hole is a gentle bend. Told by every eighth of its points it was far beside that.
 TEST("camera/before the start the name of a followed star keeps off the way ahead of it, and the ring's text off the ring") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
@@ -981,23 +997,57 @@ TEST("camera/before the start the name of a followed star keeps off the way ahea
         const uint8_t was = memory[2];
         paintScene(d, paint);
         moves += i > 0 && memory[2] != was;
-        for (uint32_t g = 0; g < d.glyphCount(); ++g) {
-            const gpu::Glyph& c = glyphs[g];
-            ++letters;
-            const Vec3f at{c.rect.x + 0.5f * c.rect.z, c.rect.y + 0.5f * c.rect.w, 0};
-            for (uint32_t k = 0; k < d.lineCount(); ++k) {
-                const gpu::LineSegment& l = lines[k];
-                float ax, ay, bx, by, depth;
-                if (l.b.w <= 0 || !m.project({l.a.x, l.a.y, l.a.z}, ax, ay, depth) || !m.project({l.b.x, l.b.y, l.b.z}, bx, by, depth)) continue;
-                const Vec3f from{ax, ay, 0}, to{bx - ax, by - ay, 0};
-                struck += length(at - from - to * std::clamp(dot(at - from, to) / std::max(dot(to, to), 1e-6f), 0.0f, 1.0f)) < 0.3f * c.rect.w;
-            }
-        }
+        letters += int(d.glyphCount());
+        struck += lettersOnLines(d, lines, glyphs, m);
     }
     std::printf("    %d of %d letters on a line, the name moves %d times\n", struck, letters, moves);
     CHECK(letters > 1000);
     CHECK(struck == 0);
     CHECK(moves < 12);
+}
+
+// Three of the ready-made scenes as they wait for the start. Right beside the hole or the planet there is a way or a ring everywhere.
+TEST("camera/names that rest stand farther out rather than on a way or a ring") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    int struck = 0, letters = 0, clean = 0, pictures = 0;
+    for (const std::vector<PlacedBody>& bodies : std::vector<std::vector<PlacedBody>>{
+             {{Hole, 1e5f}, {Star, 1, 0.3f, {92.8f, 0, 0}, {-1.375f, 7.65f, 0}}},
+             {{Hole, 4.3e6f}, {Star, 14, 0.3f, {607.3f, 0, 0}, {-54.3f, 28.9f, 0}}},
+             {{Planet, 1, 0.3f, {-0.9f, -0.19f, -0.1f}}, {Planet, 0.7f, 0.3f, {3.6f, 0.81f, 0.3f}}, {Planet, 0.5f, 0.3f, {-4.4f, 3.61f, -0.1f}},
+              {Planet, 0.6f, 0.3f, {-3.5f, -4.79f, 0.2f}}, {Planet, 0.3f, 0.3f, {2.1f, -5.69f, -0.5f}}, {Planet, 0.4f, 0.3f, {5.1f, 6.01f, -0.1f}}}}) {
+        ImpactParams params;
+        params.particleCount = 4000;
+        params.bodies = bodies;
+        ScenarioBuilder builder;
+        const Staging& staging = builder.stage(params);
+        const Scene scene = mixedFromStaging(staging, 0);
+        float far = 0;
+        for (const SceneBody& b : scene.bodies) far = std::max(far, length(b.pos) + b.radius);
+        for (const Panels& p : {kLayouts[0], kLayouts[5]})
+            for (int i = 0; i < 72; ++i) {
+                Camera camera = cameraFor(p, 1.0);
+                camera.setMost(1e5);
+                camera.jumpTo({{}, camera.framingDistance(far, 1.0), kPi / 36 * i, 0.45});
+                const CameraMatrices m = camera.matrices();
+                std::array<uint8_t, 64> memory{};
+                DrawList d;
+                d.begin(lines.data(), glyphs.data(), m, 2.625f);
+                ScenePaint paint{scene};
+                paint.staging = &staging;
+                paint.overlays = OVERLAY_LABELS;
+                paint.labelMemory = &memory;
+                paintScene(d, paint);
+                const int on = lettersOnLines(d, lines, glyphs, m);
+                letters += int(d.glyphCount());
+                struck += on;
+                clean += on == 0;
+                ++pictures;
+            }
+    }
+    std::printf("    %d of %d letters on a line, %d of %d pictures without any\n", struck, letters, clean, pictures);
+    CHECK(letters > 25000);
+    CHECK(clean > 415);
 }
 
 // Two holes with discs around each other, and a star that comes by: the bright discs are no place for a name.

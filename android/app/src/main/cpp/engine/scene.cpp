@@ -1,6 +1,8 @@
 #include "engine/scene.h"
 
 #include <cstdio>
+#include <limits>
+#include <numeric>
 #include <optional>
 #include <utility>
 
@@ -169,10 +171,10 @@ bool cuts(const Leader& l, const Box& b) {
 // for one of these. The rest says which of the good places is the best: the line starts free of other bodies, no way under the
 // text, close to its body, some room around it.
 constexpr int kOnText = 4096, kMissing = 3072, kOnBody = 2048, kLineThrough = 1024, kLinesCross = 512, kOnTrail = 320, kMoves = 160;
-constexpr int kFromOther = 48, kOnWay = 40, kFarther = 16, kNear = 8;
-// How much better all places have to be together for names to go there once nothing moves any more: to get off a way it is worth
-// standing a step farther out.
-constexpr int kTidier = kOnWay - kFarther - 4;
+constexpr int kOnWay = 64, kFromOther = 48, kFarther = 12, kNear = 6;
+// How much better all places have to be together for names to go there once nothing moves any more. To get off a way it is worth
+// standing as far out as a name can.
+constexpr int kTidier = kFarther + 4;
 
 // One of the places where a text can stand, the line to its body, and what is in its way there even without the other texts.
 struct Spot {
@@ -197,51 +199,66 @@ template <class Between> int whole(const std::vector<std::vector<Spot>>& spots, 
     return sum;
 }
 
-// Every text stands at one of its places, `at`. Where that is not good enough, one looks for a better place. If something is
-// still in the way, one takes each of its places by force, the others make room for it, and the best of all that is kept.
+// Every text stands at one of its places, `at`. Where that is not good enough, all of them together go where it is the least bad.
 void settle(const std::vector<std::vector<Spot>>& spots, std::vector<size_t>& at, float room, int goodEnough) {
-    std::vector<size_t> first;
-    size_t count = 0;
-    for (const std::vector<Spot>& s : spots) first.push_back(std::exchange(count, count + s.size()));
-    std::vector<int> clashes;  // of every place with every other one, once that is worth it
-    const auto between = [&](size_t i, size_t k, size_t j, size_t l) {
-        return clashes.empty() ? clash(spots[i][k], spots[j][l], room) : clashes[(first[i] + k) * count + first[j] + l];
-    };
-    const auto cost = [&](const std::vector<size_t>& to, size_t i, size_t k) {
+    std::vector<Spot> all;
+    std::vector<size_t> first;  // of the places of each text in there
+    for (const std::vector<Spot>& s : spots) {
+        first.push_back(all.size());
+        all.insert(all.end(), s.begin(), s.end());
+    }
+    first.push_back(all.size());
+    const auto alone = [&](size_t i, size_t k) {  // how bad a place is while the others stay
         int sum = spots[i][k].cost;
-        for (size_t j = 0; j < to.size(); ++j)
-            if (j != i) sum += between(i, k, j, to[j]);
+        for (size_t j = 0; j < at.size(); ++j)
+            if (j != i) sum += clash(spots[i][k], spots[j][at[j]], room);
         return sum;
     };
-    const auto good = [&](const std::vector<size_t>& to, size_t i) { return cost(to, i, to[i]) <= goodEnough; };
-    const auto look = [&](std::vector<size_t>& to, size_t i) {
-        int least = cost(to, i, to[i]);
+    bool good = true;
+    for (size_t i = 0; i < at.size(); ++i) {
+        int least = alone(i, at[i]);
         for (size_t k = 0; least > goodEnough && k < spots[i].size(); ++k)
-            if (const int sum = cost(to, i, k); sum < least) least = sum, to[i] = k;
-    };
-    for (size_t i = 0; i < at.size(); ++i) look(at, i);
-    int least = whole(spots, at, between);
-    bool better = true;
-    for (int round = 0; better && round < 8; ++round) {
-        better = false;
-        for (size_t i = 0; i < at.size(); ++i) {
-            if (good(at, i)) continue;
-            if (clashes.empty()) {
-                std::vector<Spot> all;
-                for (const std::vector<Spot>& s : spots) all.insert(all.end(), s.begin(), s.end());
-                clashes.resize(count * count);
-                for (size_t a = 0; a < count; ++a)
-                    for (size_t b = 0; b < a; ++b) clashes[a * count + b] = clashes[b * count + a] = clash(all[a], all[b], room);
-            }
-            for (size_t k = 0; k < spots[i].size(); ++k) {
-                std::vector<size_t> to = at;
-                to[i] = k;
-                for (size_t j = 0; j < to.size(); ++j)
-                    if (j != i) look(to, j);
-                if (const int sum = whole(spots, to, between); sum < least) least = sum, at = std::move(to), better = true;
-            }
-        }
+            if (const int sum = alone(i, k); sum < least) least = sum, at[i] = k;
+        good &= least <= goodEnough;
     }
+    if (good) return;
+    int least = whole(spots, at, [&](size_t i, size_t k, size_t j, size_t l) { return clash(spots[i][k], spots[j][l], room); });
+    std::vector<int> clashes(all.size() * all.size());  // of every place with every other one
+    for (size_t a = 0; a < all.size(); ++a)
+        for (size_t b = 0; b < a; ++b) clashes[a * all.size() + b] = clashes[b * all.size() + a] = clash(all[a], all[b], room);
+    // The one with the fewest good places chooses first.
+    std::vector<size_t> who(at.size());
+    std::iota(who.begin(), who.end(), size_t(0));
+    const auto choices = [&](size_t i) { return std::count_if(spots[i].begin(), spots[i].end(), [&](const Spot& s) { return s.cost < least; }); };
+    std::stable_sort(who.begin(), who.end(), [&](size_t a, size_t b) { return choices(a) < choices(b); });
+    // Each gets each of its places, the best ones first, and nobody looks further into what cannot be better than the best so far.
+    std::vector<int> costs((at.size() + 1) * all.size());  // of all places, together with the texts that have one already
+    for (size_t p = 0; p < all.size(); ++p) costs[p] = all[p].cost;
+    std::vector<size_t> to(at.size());
+    int looks = 4000;
+    const auto place = [&](const auto& next, size_t n, int sum) -> void {
+        if (n == who.size()) {
+            least = sum, at = to;
+            return;
+        }
+        const int* const now = &costs[n * all.size()];
+        const auto from = [&](size_t i) { return now + first[i]; };
+        int rest = 0;  // what those that come later cost at least
+        for (size_t m = n + 1; m < who.size(); ++m) rest += *std::min_element(from(who[m]), from(who[m] + 1));
+        const size_t i = who[n];
+        std::vector<int> mine(from(i), from(i + 1));
+        while (true) {
+            const auto best = std::min_element(mine.begin(), mine.end());
+            if (*best >= least - sum - rest || --looks < 0) return;
+            to[i] = size_t(best - mine.begin());
+            const int* const with = &clashes[(first[i] + to[i]) * all.size()];
+            int* const then = &costs[(n + 1) * all.size()];
+            for (size_t p = 0; p < all.size(); ++p) then[p] = now[p] + with[p];
+            next(next, n + 1, sum + *best);
+            *best = std::numeric_limits<int>::max();
+        }
+    };
+    place(place, 0, 0);
 }
 
 // Text laid out around what is already there, in the part of the picture no panel covers.
@@ -381,7 +398,7 @@ public:
             const Vec3f push = inward(boxAt(p)), at = p + push;
             Spot spot{boxAt(at), {at.x, at.y, at.x, at.y}, 0};
             spot.cost = trouble(spot) + int(l.at.size()) + int(length(push) / d_.dp(4)) + (sees(p.x, p.y, 0, 0) ? 0 : 2 * kOnText) +
-                        (dot(push, push) > 0 && onWay(spot.box) ? kOnBody : 0);  // rather no text than one pushed onto its own ring
+                        (tooMuch <= kOnBody && dot(push, push) > 0 && onWay(spot.box) ? kOnBody : 0);  // rather none than one pushed onto its ring
             l.at.push_back(at);
             l.spots.push_back(spot);
             if (spot.cost < l.spots[l.pick].cost) l.pick = l.at.size() - 1;
@@ -957,13 +974,17 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
     const BodyState* hole = a.type == BodyType::Hole ? &a : b.type == BodyType::Hole ? &b : nullptr;
     const std::string fast = (!hole ? "meet at " : m.touch ? "falls in at " : "passes at ") + speedText(m.speed, p.scene.unit);
+    // Texts keep off a ring as they do off the ways.
+    const auto ring = [&](const Vec3f& center, const Vec3f& u, const Vec3f& v, float r, const Color& c, float dash) {
+        d.circle(center, u, v, r, c, {1.4f, dash, 0.2f}, 96);
+        std::vector<Vec3f> all;
+        for (int k = 0; k <= 96; ++k) all.push_back(center + (u * std::cos(float(kPi / 48) * float(k)) + v * std::sin(float(kPi / 48) * float(k))) * r);
+        tags.takeWay(all, false);
+    };
     if (hole && s.contactDistance > 0) {
         const Vec3f center = toFloat(hole->pos);
         const float torn = float(s.contactDistance);
-        d.circle(center, {1, 0, 0}, {0, 1, 0}, torn, kRust.withAlpha(0.8f), {1.4f, 6.0f, 0.2f}, 96);
-        std::vector<Vec3f> ring;
-        for (int k = 0; k <= 96; ++k) ring.push_back(center + Vec3f{std::cos(float(kPi / 48) * float(k)), std::sin(float(kPi / 48) * float(k)), 0} * torn);
-        tags.takeWay(ring, false);
+        ring(center, {1, 0, 0}, {0, 1, 0}, torn, kRust.withAlpha(0.8f), 6.0f);
         // Its lowest place in the picture, also when one looks straight down on it, and on its near side when one sees only its edge.
         const Vec3f low = up * -1.0f - d.camera().forward * 0.05f;
         const auto beside = [&](float turn) -> std::optional<Vec3f> {
@@ -981,7 +1002,7 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     float beside = d.dp(16);
     if (!hole) {
         const float reach = float(std::min(a.radius, b.radius));
-        d.circle(toFloat(m.at), right, up, reach, kRust.withAlpha(0.9f), {1.4f, 5.0f, 0.2f});
+        ring(toFloat(m.at), right, up, reach, kRust.withAlpha(0.9f), 5.0f);
         beside = reach / d.camera().pixelSize(depth) + d.dp(11);
     }
     std::vector<Vec3f> wishes;
