@@ -38,6 +38,14 @@ const Governor::Plan& Governor::update(const Input& in) {
     plan_.duty = cooledDuty(plan_.duty, in.thermalStatus, in.dt);
     plan_.halt = in.thermalStatus >= kThermalEmergency;
 
+    // From one of 20 pictures a second to the next boiling gas changes hardly a dot by more than two steps of 255, from one of 10 by
+    // more than three. Half of the time has to do for that: a run is to start on a cool phone. What is to come once things move stays.
+    if (in.boilMs > 0) {
+        const double half = 500.0 * in.share * plan_.duty / in.boilMs;
+        plan_.targetFps = float(std::clamp(half, half > 5 ? 10.0 : 5.0, 20.0));
+        return plan_;
+    }
+
     // Heat comes from pictures and physics alike, so what it leaves of the GPU's time is for both.
     plan_.full = in.simulating && in.behind && !in.hand && !plan_.halt && in.share >= 1 && plan_.duty >= 1;
     const double part = plan_.full ? 1.0 : kGpuUtilization * in.share * plan_.duty;

@@ -236,3 +236,23 @@ TEST("governor/a scene with stars gets softer where its pictures would hardly co
     run(g, frame(3, true), 1);  // planets in between
     CHECK(watch(g, 8, 5, 0.5).renderScale == kFine);
 }
+
+TEST("governor/stars that only boil while they wait for START leave the GPU half of its time") {
+    for (double ms = 1; ms < 60; ms *= 1.5) {  // of a picture while things move
+        Governor g;
+        Governor::Input in = frame(ms, false);
+        in.stars = true;
+        const Governor::Plan moving = run(g, in, 20);
+        Governor::Input rests = in;
+        rests.boilMs = 2 * ms;
+        const Governor::Plan p = run(g, rests, 60);
+        CHECK(p.targetFps <= 20 && p.targetFps >= (rests.boilMs < 95 ? 10 : 5));
+        CHECK(p.targetFps * rests.boilMs < (p.targetFps > 10 ? 501 : 1001));
+        const Governor::Plan again = g.update(in);  // as if there had been no rest
+        CHECK(again.targetFps == moving.targetFps && again.renderScale == moving.renderScale && again.glowScale == moving.glowScale);
+        rests.thermalStatus = kThermalSevere;
+        CHECK(run(g, rests, 60).targetFps * rests.boilMs < (g.plan().targetFps > 10 ? 251 : 601));
+        rests.thermalStatus = kThermalNone;
+        CHECK(run(g, rests, 60).duty == 1);  // it cools down meanwhile
+    }
+}

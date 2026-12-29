@@ -133,7 +133,10 @@ void Host::run(std::promise<void> started) {
         const bool woken = woken_.exchange(false);
         int waitMs = -1;
         if (window_) {
-            if (woken) schedule();
+            if (woken) {
+                if (engine_.dozes()) nextDue_ = 0;  // what somebody has just done is not to wait for its turn
+                schedule();
+            }
         } else if (usable_ && (woken || working_)) {
             // No display to keep up with: the engine paces itself by waiting for the GPU.
             const auto began = Clock::now();

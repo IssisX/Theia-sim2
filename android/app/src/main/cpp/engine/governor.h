@@ -27,6 +27,7 @@ public:
         // How fast things move over the display, in dots per second.
         double stir = std::numeric_limits<double>::infinity();
         bool stars = false;      // a scene with stars: all of it glows, but their rims and the points of light in the sky are fine
+        double boilMs = 0;       // where nothing moves and gas of stars only boils: what a picture takes then, else 0
     };
     struct Plan {
         float targetFps = 60;
