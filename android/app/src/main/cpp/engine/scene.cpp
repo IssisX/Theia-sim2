@@ -791,6 +791,14 @@ void handles(DrawList& d, Tags& tags, const ScenePaint& p) {
     tags.put(wishes, way.empty() || fast.empty() ? way + fast : way + ", " + fast, 10.5f, kAmber);
 }
 
+// Does a way lead so far that it can be seen? Who stays in place has only a speck of one.
+bool leadsAway(const DrawList& d, std::span<const Vec3f> path) {
+    float x, y, depth;
+    if (path.size() < 2 || !d.camera().project(path[0], x, y, depth)) return path.size() > 1;
+    const float speck = d.dp(2) * d.camera().pixelSize(depth);
+    return std::any_of(path.begin(), path.end(), [&](const Vec3f& at) { return length(at - path[0]) > speck; });
+}
+
 // Where the bodies of a scene are going to go until two of them meet, and what happens there.
 void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Staging& s = *p.staging;
@@ -806,6 +814,7 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     for (size_t i = 0; i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
         const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));
+        if (!leadsAway(d, path)) continue;
         d.polyline(path, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
         for (size_t k = 8; k < path.size(); k += 8) tags.takeLine(path[k - 8], path[k]);
     }
