@@ -65,10 +65,9 @@ void main() {
     float serves;  // the longest smoothing length that the list is good for
     if (again) {
         if (!waits(place, i)) return;
-        grow = uintBitsToFloat(listHead[i].x);
+        ri = uintBitsToFloat(listHead[i].x);
         serves = uintBitsToFloat(listHead[i].y);
-        ri = 2.0 * SPARE * serves;
-        looks = grow > 0.0;
+        looks = ri > 0.0;
     } else {
         i = place;
         serves = pred[i].w;
@@ -76,9 +75,8 @@ void main() {
             listHead[i] = uvec2(0u, floatBitsToUint(serves));
             return;
         }
-        grow = 2.0 * cfg.listReach;
         ri = grow * serves;
-        serves *= cfg.listReach / SPARE;
+        serves *= cfg.listReach;
         looks = leafKnows();
     }
     xi = pos[i].xyz;

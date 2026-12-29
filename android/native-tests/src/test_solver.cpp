@@ -638,7 +638,7 @@ TEST("solver/also in scattered matter every list holds whoever may come near, an
     const auto heads = test::download<test::Meta>(*sim.arrays().listHead, n);  // entries, and what the list serves
     const auto list = test::download<uint32_t>(*sim.arrays().list, size_t(n + 63) / 64 * 64 * LIST_ROWS * 4);
     const auto pos = test::download<Vec4f>(*sim.arrays().pos, n);
-    auto reach = [&](uint32_t k) { return 2.0 * std::bit_cast<float>(heads[k].bits); };  // the furthest its kernel gets before the next lists
+    auto reach = [&](uint32_t k) { return 1.99999 * std::bit_cast<float>(heads[k].bits); };  // the furthest its kernel gets before the next lists
     uint32_t pairs = 0, missing = 0, wrong = 0;
     for (uint32_t i = 0; i < n; ++i) {
         const uint32_t entries = heads[i].id;

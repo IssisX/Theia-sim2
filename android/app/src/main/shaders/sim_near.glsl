@@ -5,14 +5,13 @@
 #include "sim_pack.glsl"
 
 const uint ROOM = 4u * LIST_ROWS;
-// How much further a list reaches at least than the kernels it is made for, its own and those of others, for what moves until
-// the next one is made. Until then none may grow by more than cfg.listReach / SPARE. So also a neighbor that has given up its
-// margin for want of room knows whoever may reach it: the push between two is never felt by one of them alone.
-const float SPARE = 1.05;
 
 uint i;
 vec3 xi;
-float grow, ri;  // how far others reach, over their smoothing length, and how far i does
+// How far i reaches, and how far others do, over their smoothing length. A kernel may grow by cfg.listReach until there are new
+// lists, and whoever it may reach by then has to know: a push that only one of two feels is nobody's. So a list without room
+// for all gives up reach of its own particle, never of the others.
+float ri, grow = 2.0 * cfg.listReach;
 
 void visit(uint leaf);  // what is to be done with a leaf in reach
 bool enough();          // and whether there is no need to look any further

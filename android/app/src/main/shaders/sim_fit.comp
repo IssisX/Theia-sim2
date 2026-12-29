@@ -1,8 +1,8 @@
 #version 460
 // Finds a reach that suits the list for each particle whose list ran over, or whose leaf does not know which leaves are
 // near by. sim_lists.comp then goes by that reach.
-// Lists reach further than kernels do, for what comes closer before they are built again. With more neighbors than usual, a
-// list goes without most of that. Where that does not do, the particle itself reaches less far: where matter is thin, particles
+// Lists reach further than kernels do, for what comes closer before they are built again. With more neighbors than usual, the
+// particle's own reach goes without half of that. Where that does not do, it reaches less far: where matter is thin, particles
 // reach far, and the few that reach into a planet or a star from there had up to 35,000 neighbors where 90 are usual, nearly all
 // at the kernel's rim where it is next to zero. The density pass holds the smoothing length to what the list is good for. Only
 // one that too many others reach out to goes on without a list.
@@ -15,8 +15,9 @@
 #include "sim_near.glsl"
 layout(local_size_x = 64) in;
 
-// How far one has to reach for a neighbor, as the number of a ring. The outer rings hold who is only there because lists reach
-// further than kernels. The inner ones lead from the whole kernel of the particle down to half of it.
+// How far the particle has to reach for a neighbor, as the number of a ring. The outer rings hold who is only there because lists
+// reach further than kernels. The inner ones lead from the whole kernel down to half of it.
+const float SPARE = 1.05;  // its list reaches so much further at least than its kernel may grow, for what moves within a cycle
 const int RINGS = 32, INNER = 16;
 int rings = RINGS;  // that still belong to its reach
 uint inRing[RINGS], within = 0u;  // how many are in these rings
@@ -27,8 +28,8 @@ bool enough() { return sure > ROOM; }
 
 // The reach that so many rings make.
 void reachOut() {
-    grow = 2.0 * mix(SPARE, cfg.listReach, max(float(rings - INNER), 0.0) / float(RINGS - INNER));
-    ri = grow * h * min(0.5 + 0.5 * float(rings) / float(INNER), 1.0);
+    float most = mix(SPARE, cfg.listReach, max(float(rings - INNER), 0.0) / float(RINGS - INNER));
+    ri = 2.0 * h * most * min(0.5 + 0.5 * float(rings) / float(INNER), 1.0);
 }
 
 void visit(uint leaf) {
@@ -44,11 +45,11 @@ void visit(uint leaf) {
         vec4 lacks = vec4(row >> 27) / 32.0;
         // How far it is, in kernels of i and of the other. A little less, so that sim_lists.comp finds no more than are counted here.
         vec4 r = 0.49999 * max(sqrt(dx * dx + dy * dy + dz * dz) - rounding, 0.0);
-        vec4 own = r / h, other = r / (size.w * (1.0 - lacks * lacks)), least = min(own, other);
+        vec4 own = r / h, other = r / (size.w * (1.0 - lacks * lacks));
         vec4 inner = float(INNER) * (2.0 * own / SPARE - 1.0);
-        vec4 outer = float(INNER) + float(RINGS - INNER) * (least - SPARE) / (cfg.listReach - SPARE);
-        bvec4 comes = lessThan(other, vec4(SPARE)), nobody = greaterThanEqual(vec4(0.0, 1.0, 2.0, 3.0) + 4.0 * float(part), vec4(there));
-        vec4 ring = mix(mix(inner, outer, greaterThanEqual(least, vec4(SPARE))), vec4(-1.0), comes);
+        vec4 outer = float(INNER) + float(RINGS - INNER) * (own - SPARE) / (cfg.listReach - SPARE);
+        bvec4 comes = lessThan(other, vec4(cfg.listReach)), nobody = greaterThanEqual(vec4(0.0, 1.0, 2.0, 3.0) + 4.0 * float(part), vec4(there));
+        vec4 ring = mix(mix(inner, outer, greaterThanEqual(own, vec4(SPARE))), vec4(-1.0), comes);
         ivec4 at = ivec4(floor(mix(clamp(ring, -1.0, float(RINGS)), vec4(RINGS), nobody)));
         comers += uint(bitCount(bitsOf(comes) & ~bitsOf(nobody)));
         for (int e = 0; e < 4; ++e) {
@@ -71,5 +72,5 @@ void main() {
     reachOut();
     lookAround();
     // Half as far at most, the rest is for the next cycle.
-    listHead[i] = uvec2(sure + within > ROOM ? 0u : floatBitsToUint(grow), floatBitsToUint((comers > ROOM ? cfg.listReach * h : 0.5 * ri) / SPARE));
+    listHead[i] = uvec2(sure + within > ROOM ? 0u : floatBitsToUint(ri), floatBitsToUint(comers > ROOM ? cfg.listReach * h : 0.5 * ri / SPARE));
 }
