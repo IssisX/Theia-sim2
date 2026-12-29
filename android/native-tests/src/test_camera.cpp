@@ -607,3 +607,66 @@ TEST("camera/a line behind a black hole is bent without a gap, and as before whe
     d.line(bent.forward * -1.0f - bent.right * 5.0f, bent.forward * -1.0f + bent.right * 5.0f, bright, bright, {2, 0, 0});
     CHECK(d.lineCount() >= 1 && lines[0].colorA.w == 0.8f);
 }
+
+// While two suns merge, their names have to make room for each other several times a second.
+TEST("camera/in a scene a name glides to another place, and is there a quarter of a second later") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs), still(Renderer::kMaxGlyphs);
+    constexpr float kPx = 2.625f, kPicture = 1 / 60.0f;
+    Scene scene;
+    scene.mixed = true;
+    scene.unit = {units::kStarLength};
+    for (uint32_t id : {1u, 2u}) {
+        SceneBody b;
+        b.id = b.ordinal = id;
+        b.kind = ClumpKind::Star;
+        b.radius = 1;
+        b.massLunar = units::kSunMass / units::kLunarMass;
+        scene.bodies.push_back(b);
+    }
+    Camera camera = cameraFor(kLayouts[0], 1.0);
+    camera.setMost(1e5);
+    camera.jumpTo({{}, camera.framingDistance(4, 1.0), -1.1, 0.45});
+    const CameraMatrices m = camera.matrices();
+    std::array<uint8_t, 64> memory{};
+    std::array<TagGlide, 64> glide{};
+    int hops = 0, gliding = 0;
+    double leap = 0, jump = 0, off = 0;
+    for (int i = 0; i < 1200; ++i) {
+        // They go around each other, nearer and nearer, and stand still now and then.
+        const float t = float(i - std::max(i % 200 - 140, 0)) * kPicture, a = 2.4f * t, far = 2.2f - 0.1f * t;
+        for (int k = 0; k < 2; ++k) scene.bodies[size_t(k)].pos = Vec3f{std::cos(a), std::sin(a), 0} * (k ? far : -far);
+        const auto was = memory;
+        const auto then = glide;
+        const auto paint = [&](std::vector<gpu::Glyph>& to, std::array<TagGlide, 64>* with) {
+            auto kept = was;
+            DrawList d;
+            d.begin(lines.data(), to.data(), m, kPx);
+            ScenePaint paint{scene};
+            paint.overlays = OVERLAY_LABELS;
+            paint.labelMemory = with ? &memory : &kept;
+            paint.labelGlide = with;
+            paint.seconds = kPicture;
+            paintScene(d, paint);
+            return d.glyphCount();
+        };
+        const uint32_t n = paint(glyphs, &glide);
+        CHECK(n == paint(still, nullptr) && n > 0);
+        for (size_t id : {1u, 2u}) {
+            const TagGlide &x = then[id], &y = glide[id];
+            if (!y.drawn || !y.before) continue;
+            const auto way = [&](size_t part) { return double(std::hypot(y.at[part] - x.at[part], y.at[part + 1] - x.at[part + 1])); };
+            leap = std::max({leap, way(0), way(2), way(5)});
+            hops += (was[id] & 15) != (memory[id] & 15);
+            gliding += y.left > 0;
+            if ((was[id] & 15) != (memory[id] & 15)) jump = std::max(jump, double(std::hypot(x.at[5] - (y.at[5] - y.off[5]), x.at[6] - (y.at[6] - y.off[6]))));
+        }
+        if (i % 200 < 190) continue;  // by now everything stands still
+        for (uint32_t k = 0; k < n; ++k) off = std::max({off, double(std::abs(glyphs[k].rect.x - still[k].rect.x)), double(std::abs(glyphs[k].rect.y - still[k].rect.y))});
+    }
+    std::printf("    %d hops of up to %.0f pixels, at most %.0f in a picture\n", hops, jump, leap);
+    CHECK(hops > 5 && jump > 100);
+    CHECK(gliding < 16 * hops + 1);
+    CHECK_NEAR(leap, 0, 0.16 * jump);
+    CHECK_NEAR(off, 0, 0);
+}

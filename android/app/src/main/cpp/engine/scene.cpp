@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <optional>
+#include <utility>
 
 #include "core/star.h"
 #include "core/units.h"
@@ -275,10 +276,27 @@ double limbOf(const SceneBody& b, const units::Unit& u) {
     return std::min(double(b.radius), kPuffed * whole);
 }
 
+// How far from their place the parts of a tag are drawn while it glides there, slower and slower.
+std::array<float, 8> glideTo(TagGlide& t, const std::array<float, 8>& goal, bool elsewhere, float seconds) {
+    constexpr float kTakes = 0.25f;
+    if (!t.before) t.left = 0;
+    else if (elsewhere) t.left = kTakes;
+    const float rest = t.left > seconds ? 1 - seconds / t.left : 0;
+    for (size_t i = 0; i < goal.size(); ++i) {
+        if (elsewhere) t.off[i] = t.at[i] - goal[i];
+        t.off[i] *= rest * rest;
+        t.at[i] = goal[i] + t.off[i];
+    }
+    t.left = std::max(t.left - seconds, 0.0f);
+    t.drawn = true;
+    return t.off;
+}
+
 // Name tag tied to the body's limb by a short leader. It stays where it was in the previous frame
 // for as long as it covers nothing there, so tags do not hop around while bodies pass each other. Where there is no room
 // at all a small body goes without.
-void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory) {
+void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float awayFrom, bool tracked, uint8_t* memory, TagGlide* glide,
+           float seconds) {
     float x, y, depth;
     const CameraMatrices& cam = d.camera();
     if (!cam.project(b.pos, x, y, depth)) return;
@@ -295,15 +313,15 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
     // The leader starts on the limb, or outside the corner brackets of a tracked body.
     const float limb = tracked ? r + d.dp(9) : 0.7071f * std::min(r, float(limbOf(b, s.unit)) / cam.pixelSize(depth));
     const std::optional<Oval> disc = ovalOf(cam, s, b);  // of a black hole: there it starts at the rim of that
-    // In a scene a tag stays on its side when its body has passed the others, and a leader that would run back under its own
-    // name ends at the edge of that.
+    // In a scene a tag stays on its side when its body has passed the others, and it moves out while its body swells. A leader
+    // that would run back under its own name ends at the edge of that.
     struct Place { float side, ax, ay, ex, ey; };
     const float first = s.mixed ? 1.0f : outward;
     auto place = [&](int k) {
         const float side = k & 1 ? -first : first, up = k & 2 ? 1.0f : -1.0f, reach = d.dp(float(12 + 18 * (k >> 2)));
         const float out = disc ? std::max(limb, 0.7071f * disc->rim(0.7071f * side, 0.7071f * up)) : limb;
-        const float ax = x + side * out, ay = y + up * out;
-        return Place{side, ax, ay, ax + side * reach, ay + up * reach};
+        const float ax = x + side * out, ay = y + up * out, on = s.mixed ? std::max(0.7071f * r - out, 0.0f) + reach : reach;
+        return Place{side, ax, ay, ax + side * on, ay + up * on};
     };
     auto boxOf = [&](const Place& p) {
         return Box{p.side > 0 ? p.ex : p.ex - w, p.ey - line, p.side > 0 ? p.ex + w : p.ex, p.ey - line + h};
@@ -322,36 +340,45 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
         const Box b = boxOf(p);
         return Tags::Leader{p.ax, p.ay, std::clamp(p.ax, b.x0 + d.dp(8), b.x1 - d.dp(8)), std::clamp(p.ay, b.y0, b.y1)};
     };
-    auto free = [&](const Place& p) {
+    auto free = [&](const Place& p, float room = 0) {
         const Tags::Leader l = leader(p);
         const Box b = boxOf(p);
-        return tags.clear(b) && !tags.crossesText(l.ax, l.ay, l.bx, l.by) &&
+        return tags.clear({b.x0 - room, b.y0 - room, b.x1 + room, b.y1 + room}) && !tags.crossesText(l.ax, l.ay, l.bx, l.by) &&
                (!s.mixed || (!tags.crossesBody(l.ax, l.ay, l.bx, l.by) && !tags.crossesLeader(l, b)));
     };
     auto cost = [&](int k) {
         const Place at = place(k), in = pushed(k);
         return free(at) ? 0 : free(in) ? 1 : tags.clear(boxOf(at)) || tags.clear(boxOf(in)) ? 2 : tags.fits(boxOf(at)) ? 3 : 4;
     };
-    constexpr uint8_t kChosen = 16;  // in a scene: a place that was free, and not where nobody has looked yet
+    constexpr uint8_t kChosen = 16, kBack = 32;  // in a scene: a place that was free, and not where nobody has looked yet
     int pick = memory ? *memory & 15 : 0, best = s.mixed && !(memory && *memory & kChosen) ? 5 : cost(pick);
     if (best > 1)
         for (int i = 0; i < 16; ++i)
-            if (const int k = s.mixed && outward < 0 ? i ^ 1 : i, c = cost(k); c < best) {
+            if (const int k = s.mixed && outward < 0 ? i ^ 1 : i, c = s.mixed && free(pushed(k), d.dp(12)) ? -1 : cost(k); c < best) {
                 best = c;
                 pick = k;
             }
     // Two names on each other tell less than one.
     if (best > 3 && !tracked && !earth) return;
-    if (memory) *memory = uint8_t(s.mixed ? pick | kChosen : pick);
     const Place p = pushed(pick);
     const Tags::Leader l = leader(p);
+    const uint8_t now = uint8_t(s.mixed ? pick | kChosen | (back(p) ? kBack : 0) : pick);
+    const bool elsewhere = memory && *memory != now;
+    if (memory) *memory = now;
     tags.takeText(boxOf(p));
     tags.takeLeader(l);
-    d.line2d(l.ax, l.ay, l.bx, l.by, c.withAlpha(0.8f), 1.0f);
-    if (!back(p)) d.line2d(p.ex, p.ey, p.ex + p.side * d.dp(5), p.ey, c.withAlpha(0.8f), 1.0f);
-    const Align align = p.side > 0 ? Align::Left : Align::Right;
-    d.text(p.ex + p.side * d.dp(9), p.ey, name, size, c, align);
-    if (!earth) d.text(p.ex + p.side * d.dp(9), p.ey + d.dp(12), detail, small, kMuted, align);
+    // The two ends of the leader, how long its last piece is, and the text: from where it goes to the right, or 1: to the left.
+    const float last = back(p) ? 0 : p.side * d.dp(5), tx = p.ex + p.side * d.dp(9), toLeft = p.side > 0 ? 0.0f : 1.0f;
+    std::array<float, 8> off{};
+    if (glide) off = glideTo(*glide, {l.ax - x, l.ay - y, l.bx - x, l.by - y, last, tx - x, p.ey - y, toLeft}, elsewhere, seconds);
+    const float bx = l.bx + off[2], by = l.by + off[3];
+    d.line2d(l.ax + off[0], l.ay + off[1], bx, by, c.withAlpha(0.8f), 1.0f);
+    if (last + off[4] != 0) d.line2d(bx, by, bx + (last + off[4]), by, c.withAlpha(0.8f), 1.0f);
+    const auto write = [&](const std::string& t, float sizeDp, const Color& color, float below) {
+        d.text(tx + off[5] - (toLeft + off[7]) * d.textWidth(t, sizeDp), p.ey + below + off[6], t, sizeDp, color, Align::Left);
+    };
+    write(name, size, c, 0);
+    if (!earth) write(detail, small, kMuted, d.dp(12));
     if (tracked) {
         const float q = r + d.dp(7), t = std::min(d.dp(9), q * 0.6f);
         for (int k = 0; k < 4; ++k) {  // corner brackets
@@ -965,11 +992,14 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     };
     auto memory = [&](size_t slot) { return p.labelMemory ? &(*p.labelMemory)[slot] : nullptr; };
     const size_t slots = p.labelMemory ? p.labelMemory->size() - 2 : 1;  // the last two are for the rings
+    const auto glide = [&](size_t slot) { return s.mixed && p.labelGlide ? &(*p.labelGlide)[slot] : nullptr; };
+    if (p.labelGlide)
+        for (TagGlide& t : *p.labelGlide) t.before = std::exchange(t.drawn, false);
     size_t shown = 0;
     for (const SceneBody& b : s.bodies)
         if (!hidden(b) && shown++ < 8)
             label(d, tags, s, b, b.kind == ClumpKind::Earth ? earthX + 1.0f : earthX, p.trackId == b.id && b.id > 1,
-                  memory(b.id % slots));
+                  memory(b.id % slots), glide(b.id % slots), p.seconds);
     const Vec3f c = s.earth().pos;
     // Beside the ring at some angle, on the side away from its center.
     float cx, cy;

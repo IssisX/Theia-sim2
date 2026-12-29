@@ -524,7 +524,7 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
     }
     fillUniforms(index, view);
     s.probed = camera_.grounded() ? landing_ : 0;
-    const Renderer::Counts counts = paintOverlays(index, view);
+    const Renderer::Counts counts = paintOverlays(index, view, dt);
     renderer_->recordPrepare(s.draw, index, replaying ? Renderer::Source::Replay : Renderer::Source::Live);
     RenderTargetInfo target;
     target.width = width_;
@@ -1841,7 +1841,7 @@ float Engine::escapeRadius() const {
     return float(2.0 * scene_.planetMass / (speed * speed));
 }
 
-Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) {
+Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m, double dt) {
     const Renderer::SlotInputs in = renderer_->inputs(index);
     DrawList d;
     d.begin(in.lines, in.glyphs, m, pxPerDp_);
@@ -1862,6 +1862,8 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m) 
     p.escapeRadius = escapeRadius();
     p.grounded = camera_.flight() >= 1;
     p.labelMemory = &labelMemory_;
+    p.labelGlide = &labelGlide_;
+    p.seconds = float(dt);
     paintScene(d, p);
     return {d.lineCount(), d.glyphCount(), true};
 }

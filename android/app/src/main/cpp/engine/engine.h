@@ -270,7 +270,7 @@ private:
     double groundBin() const;
     void loadReplayFrame(Slot& s, uint32_t index);
     void fillUniforms(uint32_t index, const CameraMatrices& m);
-    Renderer::Counts paintOverlays(uint32_t index, const CameraMatrices& m);
+    Renderer::Counts paintOverlays(uint32_t index, const CameraMatrices& m, double dt);
     void ensureRenderer(VkFormat format);
     bool prepareTargets();
     float glow() const;
@@ -430,6 +430,7 @@ private:
     double groundTime_ = 0;  // shown when the eye last rode with the ground
     float gridFade_ = 0, rocheFade_ = 0, escapeFade_ = 0;
     std::array<uint8_t, 64> labelMemory_{};
+    std::array<TagGlide, 64> labelGlide_{};
     bool aiming_ = false, grabbing_ = false, dragged_ = false;
     AimTool aimTool_ = AimTool::Pull;
     AimPlane aimPlane_ = AimPlane::Orbital;
