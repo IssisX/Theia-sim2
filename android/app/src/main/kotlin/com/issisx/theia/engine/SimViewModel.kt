@@ -417,10 +417,11 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         latest = s
         ui.update {
             val aimed = s.heard >= given && s.params != it.params  // changed by the slingshot
-            (if (!aimed) it else if (lab != null) it.copy(params = s.params) else it.withCrash(s.params)).copy(
+            val now = if (!aimed) it else if (lab != null) it.copy(params = s.params) else it.withCrash(s.params)
+            now.copy(
                 telemetry = s.telemetry,
                 currentExperimentId = if (aimed) null else it.currentExperimentId,
-                preview = s.preview,
+                preview = if (s.params.scene == now.params.scene) s.preview else now.preview,
                 parts = s.parts,
                 chosen = s.chosen,
                 taps = s.taps,

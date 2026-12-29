@@ -164,6 +164,14 @@ class ScenesTest {
         assertEquals(usual.copy(seed = 5), back.params)
     }
 
+    @Test fun `how fast stars meet is not said of planets, nor the other way around`() {
+        val stars = SimUiState(params = SCENES[0].params, preview = ApproachPreview(impactSpeedKms = 222_932f))
+        val planets = SimUiState(params = PRESETS[0].params, preview = ApproachPreview(impactSpeedKms = 9.5f))
+        assertEquals(ApproachPreview(), stars.withCrash(planets.params).preview)
+        assertEquals(ApproachPreview(), planets.withCrash(stars.params).preview)
+        assertEquals("a slider keeps its number", stars.preview, stars.withCrash(SCENES[1].params).preview)
+    }
+
     @Test fun `a scene set up by hand is there again after trying a ready-made one`() {
         val own = ImpactParams(bodies = Pass(5e5f, BodyType.STAR, 2f, 0.4f, 0.8f).bodies())
         val state = SimUiState().withCrash(own).withCrash(SCENES[3].params).withCrash(PRESETS[1].params)
