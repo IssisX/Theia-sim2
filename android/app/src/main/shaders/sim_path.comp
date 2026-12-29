@@ -11,14 +11,14 @@ void main() {
     if (i >= cfg.n) return;
     uint o = PATH_VEC4S * meta[i].x;
     bool still = pc.a == 1u;
-    vec4 p = vec4(pos[i].xyz, still ? 0.0 : st.lastCycle), v = vec4(vel[i].xyz, 0.0);
+    // With each moment goes the shock front that was noted by then. As a number: as bits it would be one that GPUs round to 0.
+    vec4 p = vec4(pos[i].xyz, still ? 0.0 : st.lastCycle), v = vec4(vel[i].xyz, float(meta[i].y >> 16));
     for (uint k = 0u; k < 2u; ++k) {
         path[o + 2u * k] = still ? p : path[o + 2u * k + 2u];
         path[o + 2u * k + 1u] = still ? v : path[o + 2u * k + 3u];
     }
     path[o + 4u] = p;
     path[o + 5u] = v;
-    // Flags as numbers: as bits they would be numbers that GPUs round to 0.
-    path[o + 6u] = vec4(thermo[i].x, aux[i].y, float(meta[i].y >> 16), pred[i].w);
-    path[o + 7u] = vec4(surf[i].xyz, float(meta[i].y & 0xFFFFu));
+    path[o + 6u] = vec4(thermo[i].x, aux[i].y, 0.0, pred[i].w);
+    path[o + 7u] = vec4(surf[i].xyz, float(meta[i].y & 0xFFFFu));  // flags, as a number too
 }

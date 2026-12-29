@@ -7,6 +7,12 @@
 layout(local_size_x = 64) in;
 layout(std430, set = 1, binding = 1) readonly buffer ClumpBlock { uint clumpOf[]; };  // four 8-bit slots per word
 
+// The front noted by the moment at `o`, `since` that one.
+vec3 frontAt(uint o, float since) {
+    uint f = uint(path[o + 1u].w);
+    return f == 0u ? vec3(-1.0, 0.0, 0.0) : vec3(frontAge(f) + since, frontEnergy(f), 1.0);
+}
+
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= fr.mode.z) return;
@@ -23,10 +29,12 @@ void main() {
     p.xy = turned.xy + turn * (p.xy - turned.xy);
     surface.xy = turn * surface.xy;
     uint clump = (clumpOf[i >> 2] >> ((i & 3u) * 8u)) & 0x1Fu;
-    uint front = uint(now.z);
-    // Time from the shown moment to the latest one.
-    float share = fr.range.w, ahead = max(1.0 - share, 0.0) * path[o + 2u].w + min(2.0 - share, 1.0) * path[o + 4u].w;
-    vec3 shock = front == 0u ? vec3(0.0) : vec3(frontAge(front) - ahead, frontEnergy(front), 1.0);
+    // As in a replay: the later moment knows the front that comes through in between, the earlier one what went before it.
+    bool early = fr.range.w < 1.0;
+    uint a = early ? o : o + 2u;
+    float t = early ? fr.range.w : fr.range.w - 1.0, dt = path[a + 2u].w;
+    vec3 shock = frontAt(a + 2u, (t - 1.0) * dt);
+    if (shock.x < frontLag(shock, p, now.x, length(surface.xyz)) - FRONT_RISE) shock = frontAt(a, t * dt);
     publish(i, p, now.w, v, now.x, now.y, shock, flags & 15u, (flags >> 8) & 7u, clump, surface.xyz, length(surface.xyz),
             fr.replay.x);
 }

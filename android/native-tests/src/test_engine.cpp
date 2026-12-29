@@ -2080,6 +2080,43 @@ TEST("engine/shock waves and the shock inside are drawn each by itself, and noth
     r.done();
 }
 
+// While a front goes through a particle, what is noted of it changes from moment to moment. The picture of a run knows as much
+// of that as the picture of its replay.
+TEST("engine/the flash of a hit is as bright live as played back") {
+    for (const double hours : {0.71, 0.85}) {
+        Rig r;
+        Engine& e = r.engine;
+        e.post([](Engine& g) { g.setOverlays(OVERLAY_SHOCKS); });
+        r.launch();
+        CHECK(r.until([&] { return e.published().telemetry.hours >= hours; }));
+        e.post([](Engine& g) {
+            g.pause();
+            g.snap(CameraSnap::Manual);
+        });
+        r.frames(3);
+        e.waitForAnalysis();
+        const auto resting = [&] {
+            for (int i = 0; i < 2000 && r.step(); ++i) {}
+            return e.readPixels();
+        };
+        const auto live = resting();
+        const double at = r.telemetry().hours;
+        e.post([=](Engine& g) { g.scrubTo(at); });
+        r.frames(20);
+        const auto played = resting();
+        e.post([](Engine& g) { g.setOverlays(0); g.setShockInside(false); });
+        const auto dark = resting();
+        double apart = 0, flash = 0;
+        for (size_t i = 0; i < live.size(); ++i) {
+            apart += std::abs(int(live[i]) - int(played[i]));
+            flash += std::abs(int(played[i]) - int(dark[i]));
+        }
+        std::printf("    at %.3f h live and played back are %.2f of 255 apart, with and without shocks %.2f\n", at, apart / double(live.size()), flash / double(live.size()));
+        CHECK(flash > 0 && apart < 0.1 * flash);
+        r.done();
+    }
+}
+
 TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and nothing stays behind") {
     Rig r;
     Engine& e = r.engine;
