@@ -101,6 +101,7 @@ public:
         double solverMs = 0;          // headless runs: fixed physics budget per frame, 0 = governed
         float renderScale = 0;        // headless runs: fixed resolution, 0 = governed
         float glowScale = 0;          // the same for all that is blurry, 0 = as the rest
+        bool halo = true;             // headless runs: what shines has one. In a coarse picture that of a single dot reaches far
         std::string pipelineFile;     // keeps what the GPU driver has translated for the next start
     };
     explicit Engine(const Options& options);

@@ -22,7 +22,7 @@ public:
     double now = 1, frameTime;
 
     explicit Rig(double solverMs = 1e6, double frameTime_ = 0.05) : Rig(options(solverMs), 320, 240) { frameTime = frameTime_; }
-    Rig(const Engine::Options& o, uint32_t width, uint32_t height) : engine(o), frameTime(0.05) {
+    explicit Rig(const Engine::Options& o, uint32_t width = 320, uint32_t height = 240) : engine(o), frameTime(0.05) {
         ok = engine.init({}, false);
         if (!ok) std::printf("    %s\n", engine.error().c_str());
         CHECK(ok);
@@ -37,6 +37,13 @@ public:
         o.settleCycles = 5;
         o.solverMs = solverMs;
         o.renderScale = 0.28f;
+        return o;
+    }
+    // For two pictures of one moment. Whether a dot shows white-hot vapor or the rock before it can hang on the last digit of the
+    // eye's place, or on the order the GPU lists the rocks in. The halo of that dot alone is then on every eighth dot or not.
+    static Engine::Options withoutHalo() {
+        Engine::Options o = options(1e6);
+        o.halo = false;
         return o;
     }
     bool step() { return engine.frame(now += frameTime); }
@@ -269,9 +276,16 @@ double meanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
 bool samePicture(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int off = 0) {
     if (a.size() != b.size()) return false;
     size_t different = 0;
-    const auto apart = [&](size_t i) { return std::abs(int(a[i]) - int(b[i])) > off; };
-    for (size_t i = 0; i < a.size(); i += 4) different += apart(i) || apart(i + 1) || apart(i + 2) || apart(i + 3);
-    return different < a.size() / 4 / 100;
+    int most = 0;
+    for (size_t i = 0; i < a.size(); i += 4) {
+        int far = 0;
+        for (size_t c = i; c < i + 4; ++c) far = std::max(far, std::abs(int(a[c]) - int(b[c])));
+        different += far > off;
+        most = std::max(most, far);
+    }
+    const bool same = different < a.size() / 4 / 100;
+    if (!same) std::printf("    %zu of %zu dots differ, by %d at most\n", different, a.size() / 4, most);
+    return same;
 }
 
 // Out of the engine, through a file that is gone before the run is used, as if the app had been closed in between.
@@ -1884,7 +1898,7 @@ TEST("engine/without power everything stays where it is, on screen and out of si
 }
 
 TEST("engine/liquid skin and cut open change the picture, in every view and softness, and nothing stays behind") {
-    Rig r;
+    Rig r(Rig::withoutHalo());
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(1.0));
@@ -2199,7 +2213,7 @@ TEST("engine/the smallest Theia with next to no iron has a crust and can be cut 
 }
 
 TEST("engine/shock waves and the shock inside are drawn each by itself, and nothing stays behind") {
-    Rig r;
+    Rig r(Rig::withoutHalo());
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(1.0));
@@ -2305,7 +2319,7 @@ TEST("engine/the flash of a hit is as bright live as played back") {
 }
 
 TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and nothing stays behind") {
-    Rig r;
+    Rig r(Rig::withoutHalo());
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(3.0));
@@ -2357,7 +2371,7 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
 }
 
 TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, and nothing stays behind") {
-    Rig r;
+    Rig r(Rig::withoutHalo());
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(3.0));
@@ -2494,7 +2508,7 @@ TEST("engine/hot rock that flies on beyond the vapor cloud is there as balls aga
 }
 
 TEST("engine/debris rain burns where rock comes down, only when it is on, and nothing stays behind") {
-    Rig r;
+    Rig r(Rig::withoutHalo());
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(3.0));
