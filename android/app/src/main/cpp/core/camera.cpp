@@ -5,6 +5,7 @@ namespace {
 constexpr double kHalfFov = 17.0 * kPi / 180.0;  // half angle across the smaller free dimension
 constexpr double kMaxPitch = 89.5 * kPi / 180.0;
 constexpr double kFlight = 1.3;  // seconds from orbit to the ground
+constexpr float kNear = 0.05f, kNearOnGround = 0.012f;
 constexpr float kShadow = 2.598f;  // horizons, see lens.glsl
 }  // namespace
 
@@ -272,6 +273,7 @@ CameraMatrices Camera::matrices() const {
     m.projScale = float(shown_.size / std::tan(eye.halfFov));
     m.offsetX = shown_.x;
     m.offsetY = shown_.y;
+    m.nearest = std::lerp(std::clamp(0.1f * float(pose_.distance), 0.002f, kNear), kNearOnGround, float(flight()));  // right beside a planet too lines lead up to the eye
 
     Mat4& v = m.view;
     const Vec3f r = m.right, u = m.up, f = m.forward;
