@@ -443,9 +443,9 @@ void GpuSim::moveBodies(VkCommandBuffer cmd, std::span<const Vec3f> ways, bool s
         push.b = k;
         push.v0 = {ways[k].x, ways[k].y, ways[k].z, 0};
         push.v2 = spinOf(k == 0 ? settings_.target : k == 1 ? settings_.impactor : BodySpin{});
-        dispatch(cmd, launch_, cfg_.n, push);  // no two of them touch the same particle
+        dispatch(cmd, launch_, cfg_.n, push);  // each writes its own particles, but asks every one whose it is
+        vk::computeBarrier(cmd);
     }
-    vk::computeBarrier(cmd);
 }
 
 void GpuSim::recordLaunch(VkCommandBuffer cmd, std::span<const Vec3f> velocities, double contactTime, double contactSpeed) {
