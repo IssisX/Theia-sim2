@@ -4,6 +4,7 @@ package com.issisx.theia.model
 enum class Leaves {
     MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM, CLOUD, STUCK, TORN,
     SHREDDED, SHAVED, STREAK, GULP, PULLED, MERGED, DANCE, EATEN, BLOWN,
+    GIANTS, ARCS, HEAD_ON, ROGUE, HEART, SEVEN, GATHERED, HAIL,
 }
 
 /**
@@ -45,33 +46,55 @@ val PRESETS = listOf(
     Preset("Torn off", Leaves.TORN, "Leaves a small solid moon", 8, ImpactParams(angleDeg = 60f, velocity = 1.0f, massRatio = 0.2f, small = true)),
 )
 
+/** What a crash is made of. Each kind has a page of its own, with sliders that fit it. */
+enum class Kind {
+    /** Earth and Theia, or two small worlds. */
+    PLANETS,
+    /** A black hole and what goes by it, or two stars that meet. */
+    STARS,
+    /** Anything, placed by the user. */
+    SANDBOX,
+}
+
+/** The ready-made ones of a kind. */
+val Kind.presets: List<Preset>
+    get() = when (this) {
+        Kind.PLANETS -> PRESETS
+        Kind.STARS -> SCENES
+        Kind.SANDBOX -> SANDBOXES
+    }
+
 /** The ready-made crash or scene that these settings are. */
-val ImpactParams.ready: Preset? get() = (if (scene) SCENES else PRESETS).find { it.fits(this) }
+val ImpactParams.ready: Preset? get() = (if (scene) SCENES + SANDBOXES else PRESETS).find { it.fits(this) }
+
+/** The kind at hand. What the two sliders for [Kind.STARS] cannot tell belongs into the sandbox, and there is anything the user has taken there. */
+val SimUiState.kind: Kind
+    get() = when {
+        !params.scene -> Kind.PLANETS
+        sandbox || !params.bodies.areTwoThatMeet -> Kind.SANDBOX
+        else -> Kind.STARS
+    }
 
 /**
- * The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own, one with planets and one
- * scene, and so does the kind of rock.
+ * The crash is [params] now. What is none of the ready-made ones stays at hand as the user's own, one of each kind, and so
+ * does the kind of rock.
  */
 fun SimUiState.withCrash(params: ImpactParams): SimUiState {
-    val ready = params.ready
-    return copy(
-        params = params,
-        own = if (ready == null && !params.scene) params else own,
-        ownScene = if (ready == null && params.scene) params else ownScene,
-        other = if (params.scene != this.params.scene) this.params else other,
+    val next = copy(params = params)
+    val ready = next.kind.presets.find { it.fits(params) }
+    return next.copy(
+        own = if (ready == null) own + (next.kind to params) else own,
+        last = last + (next.kind to params),
         ownRock = if (ready?.needsRealRock == true) ownRock else params.realRock,
     )
 }
 
-/** What was set up last with planets, or with stars and black holes: where a tap on the name of that kind goes. */
-fun SimUiState.lastOf(scene: Boolean): ImpactParams = when {
-    params.scene == scene -> params
-    other?.scene == scene -> other.calculatedLike(usual)
-    else -> ((if (scene) ownScene else own) ?: (if (scene) SCENES else PRESETS).first().params).calculatedLike(usual)
-}
+/** What was set up last of a kind: where a tap on its name goes. */
+fun SimUiState.lastOf(kind: Kind): ImpactParams =
+    if (kind == this.kind) params else (last[kind] ?: own[kind] ?: kind.presets.first().params).calculatedLike(usual)
 
 /** The planets that the night lab lets crash: those at hand, or the last there were. */
-val SimUiState.labWorld: ImpactParams get() = lastOf(scene = false)
+val SimUiState.labWorld: ImpactParams get() = lastOf(Kind.PLANETS)
 
 /** What the next crash is calculated like: as [SimUiState.params], with the user's own kind of rock. */
 val SimUiState.usual: ImpactParams get() = params.copy(realRock = ownRock)

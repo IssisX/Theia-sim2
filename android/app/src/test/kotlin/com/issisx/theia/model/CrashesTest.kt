@@ -24,11 +24,11 @@ class CrashesTest {
 
     @Test fun `what the sliders were set to is there again after trying a ready-made crash`() {
         val start = SimUiState()
-        assertNull(start.withCrash(PRESETS[1].params).own)
+        assertNull(start.withCrash(PRESETS[1].params).own[Kind.PLANETS])
         val mine = ImpactParams(angleDeg = 5f, velocity = 1.82f)
         val elsewhere = start.withCrash(mine).withCrash(PRESETS[2].params)
         assertEquals(PRESETS[2].params, elsewhere.params)
-        assertEquals(mine, elsewhere.own)
+        assertEquals(mine, elsewhere.own[Kind.PLANETS])
     }
 
     @Test fun `a ready-made crash that leaves no Moon does not lie in the Moon range, and the ones it is made for do`() {

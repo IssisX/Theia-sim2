@@ -64,9 +64,13 @@ constexpr uint32_t kMinParticles = 2048, kMaxParticles = 262144;
 constexpr float kLightestPlanet = 0.01f, kHeaviestPlanet = 8.0f, kLightestStar = 0.1f, kHeaviestStar = 60.0f;
 constexpr float kLightestHole = 1e-6f, kHeaviestHole = 2e7f, kHeaviestNearPlanets = 10.0f;
 constexpr float kSceneReach = 1500.0f;  // nothing starts further out than that
+constexpr double kApart = 1.05;         // distance of two at least, over the sum of their radii
 constexpr uint32_t kIsEarth = 99;      // as an ordinal: the only planet of a scene that weighs one Earth, which has a name
 
 ImpactParams sanitized(ImpactParams p);
+double massOf(const PlacedBody& b, const units::Unit& unit);
+double planetRadius(double earths);  // in R_earth, near enough to place one. The solver's is worked out from the inside
+double horizonOf(double mass, const units::Unit& unit);  // of a black hole
 
 struct BodyState {
     double mass = 0, radius = 0, coreRadius = 0;  // the radius of a black hole is its horizon
@@ -79,8 +83,10 @@ struct BodyState {
     BodyType type = BodyType::Planet;
     uint32_t id = 0;             // in a scene: 1 is the heaviest body, then as they were listed
     uint32_t ordinal = 0;        // which of its type it is, 0 = the only one, or kIsEarth
-    double reach = 0;            // of a black hole: matter that comes this close is swallowed
+    double reach = 0;            // of a black hole: matter that comes this close is swallowed. Half as near its pull fades
     double most = 0;             // of the others: the radius that holds most of the particles
+    bool point = false;          // a planet beside stars: lighter than one of their particles, it goes its way as a heavy point
+    bool solid() const { return type != BodyType::Hole && !point; }  // made of particles
 };
 constexpr double kMostShare = 0.92;
 
@@ -99,8 +105,9 @@ struct Staging {
     Forecast forecast;
     double mass = 0;               // of all particles
     const BodyState* find(uint32_t id) const;
-    // The bodies made of particles, in the order of those.
+    // The bodies made of particles, in the order of those, and the heavy points: black holes, and planets beside stars.
     std::vector<const BodyState*> solid() const;
+    std::vector<const BodyState*> points() const;
 };
 
 class ScenarioBuilder {

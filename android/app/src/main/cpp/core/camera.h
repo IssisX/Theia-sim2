@@ -42,11 +42,10 @@ public:
     static constexpr double kMinDistance = 0.6, kMaxDistance = 320.0;
 
     void setViewport(float width, float height);
-    // Pixels of the viewport under interface panels: along each edge, and how far one in the top
-    // left corner reaches. The scene is framed in the largest circle they leave free.
+    // Pixels of the viewport under interface panels: along each edge, and how far one in the top left corner reaches. The
+    // scene is framed in the largest circle that they and the names of the pages in the top right corner leave free.
     void setInsets(float left, float top, float right, float bottom, float cornerX = 0, float cornerY = 0);
-    // The names of the pages lie over the scene, only tags stay off them.
-    void setNames(float left, float bottom) { namesX_ = left, namesY_ = bottom; }
+    void setNames(float left, float bottom);
 
     void orbit(float dx, float dy);           // display pixels
     void pan(float dx, float dy);
@@ -74,8 +73,12 @@ public:
     void setGoalTarget(const Vec3d& t) { goal_.target = t; }
     void setGoalDistance(double d) { goal_.distance = std::clamp(d, kMinDistance, most_); }
     void setMost(double distance) { most_ = distance; }  // how far it may go
-    // Moves the target together with a body the camera follows.
-    void carry(const Vec3d& delta) { goal_.target += delta; pose_.target += delta; }
+    // Moves the target together with a body the camera follows, and the eye as many times as far from it.
+    void carry(const Vec3d& delta, double farther = 1) {
+        goal_.target += delta;
+        pose_.target += delta;
+        pose_.distance = std::clamp(pose_.distance * farther, kMinDistance, most_);
+    }
 
     void update(double dt);
     bool settled() const;

@@ -10,11 +10,13 @@ const float GROUP_REACH = 0.65, LEAF_REACH = 0.7;
 // is spread thin, r is large and that adds up, so a cell has to stay below this share of the usual pull there.
 const float SERIES_ERROR = 2e-4;
 
-// The largest M / R^5 a receiver takes: around `center`, with particle i, which lay at `before` a cycle ago.
+// The largest M / R^5 a receiver takes: around `center`, with particle i, which lay at `before` a cycle ago. A single
+// particle has no radius and takes them all.
 float heaviest(vec3 center, float radius, uint before) {
     vec3 d = center - nodeA(cfg.nodeCount - 1u).xyz;
     float all = cfg.particleMass * float(cfg.n) / (dot(d, d) + 1.5);
-    return SERIES_ERROR * max(length(grav[before].xyz), all) / (radius * radius * radius);
+    float r = max(radius, 1e-3);
+    return SERIES_ERROR * max(length(grav[before].xyz), all) / (r * r * r);
 }
 
 // Where particle i's data from before this cycle's sort is. pc.a = 1: it was sorted.

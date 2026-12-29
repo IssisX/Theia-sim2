@@ -1,6 +1,8 @@
 #include "core/orbit.h"
 
+#include <algorithm>
 #include <limits>
+#include <numeric>
 #include <utility>
 
 #include "shared/hole.h"
@@ -11,31 +13,37 @@ namespace {
 constexpr double kNearlyTorn = 2.5;  // tearing distances: further out a black hole only bends the way of a body
 constexpr int kMostSteps = 20000;
 constexpr double kStep = 0.01;       // of the shortest time in which anything changes
+constexpr double kStepAhead = 0.1;   // the same for a quick look ahead, and how many steps that takes at most
+constexpr int kMostAhead = 200;
 
-// Pull on each body, and the shortest time in which anything changes.
-double pullAll(const std::vector<Mover>& bodies, std::vector<Vec3d>& pull) {
+// Pull on each body, and the shortest time in which anything changes. Those that are so close together that this would be
+// less than `least` pull each other as if they were inside of each other: that never throws anyone.
+double pullAll(const std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double least = 0) {
     double pace = std::numeric_limits<double>::infinity();
     std::fill(pull.begin(), pull.end(), Vec3d{});
     for (size_t i = 0; i < bodies.size(); ++i)
         for (size_t k = 0; k < i; ++k) {
             const Mover &a = bodies[i], &b = bodies[k];
             const Vec3d way = b.pos - a.pos;
-            // Inside each other they are no points any more.
-            const double d = std::max(length(way), std::max(0.5 * (a.radius + b.radius), 1e-9)), u = 1.0 / (d * d * d);
-            pull[i] += way * (u * b.mass * double(holeGrip(float(std::min(b.horizon / d, 0.9)))));
-            pull[k] -= way * (u * a.mass * double(holeGrip(float(std::min(a.horizon / d, 0.9)))));
-            pace = std::min({pace, std::sqrt(d * d * d / (a.mass + b.mass)), d / std::max(length(b.vel - a.vel), 1e-9)});
+            // Inside each other they are no points any more. Two holes pull like one as wide as both, see holes.glsl.
+            const double mass = a.mass + b.mass, horizon = a.horizon + b.horizon;
+            const double inside = 0.5 * std::max(a.radius + b.radius, kLastOrbit * horizon);
+            const double d = std::max({length(way), inside, std::cbrt(mass * least * least), 1e-9});
+            const double u = double(holeGrip(float(horizon / d))) / (d * d * d);
+            pull[i] += way * (u * b.mass);
+            pull[k] -= way * (u * a.mass);
+            pace = std::min({pace, std::sqrt(d * d * d / mass), d / std::max(length(b.vel - a.vel), 1e-9)});
         }
     return pace;
 }
 
 // `pull`: of where they are, and then of where they get. Returns the pace there.
-double advance(std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double dt) {
+double advance(std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double dt, double least = 0) {
     for (size_t i = 0; i < bodies.size(); ++i) {
         bodies[i].vel += pull[i] * (0.5 * dt);
         bodies[i].pos += bodies[i].vel * dt;
     }
-    const double pace = pullAll(bodies, pull);
+    const double pace = pullAll(bodies, pull, least);
     for (size_t i = 0; i < bodies.size(); ++i) bodies[i].vel += pull[i] * (0.5 * dt);
     return pace;
 }
@@ -123,13 +131,35 @@ TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double conta
 }
 
 void moveOn(std::vector<Mover>& bodies, double time) {
-    constexpr int kMost = 400;  // enough for what is told every few hours
-    std::vector<Vec3d> pull(bodies.size());
-    double pace = pullAll(bodies, pull), left = std::abs(time);
-    for (int k = 0; k < kMost && left > 0; ++k) {
-        const double dt = k + 1 == kMost ? left : std::min(kStep * pace, left);
-        pace = advance(bodies, pull, std::copysign(dt, time));
+    constexpr double kMost = 400;  // steps, enough for what is told every few hours
+    // Close to a black hole there are not enough of the finest steps. Then all are longer, and what would change within a few of
+    // them pulls more softly: one leap would throw a body anywhere.
+    const double step = std::abs(time) / kMost, least = 4 * step;
+    const size_t n = bodies.size();
+    std::vector<Vec3d> pull(n);
+    std::vector<Mover> before;
+    std::vector<size_t> in(n);  // which black hole each of them has got into, or itself
+    std::iota(in.begin(), in.end(), size_t(0));
+    double pace = pullAll(bodies, pull, least), left = std::abs(time);
+    while (left > 0) {
+        const double dt = std::min(std::max(kStep * pace, step), left);
+        before = bodies;
+        pace = advance(bodies, pull, std::copysign(dt, time), least);
         left -= dt;
+        bool caught = false;
+        for (size_t h = 0; h < n; ++h)
+            for (size_t i = 0; i < n; ++i) {
+                if (in[i] != i || in[h] != h || bodies[i].horizon >= bodies[h].horizon) continue;
+                // Anywhere on the way: a long step can end on the other side of the hole.
+                const Vec3d from = before[i].pos - before[h].pos, way = bodies[i].pos - bodies[h].pos - from;
+                const double nearest = std::clamp(-dot(from, way) / std::max(dot(way, way), 1e-30), 0.0, 1.0);
+                if (length(from + way * nearest) >= bodies[h].horizon) continue;
+                std::replace(in.begin(), in.end(), i, h);
+                caught = true;
+            }
+        for (size_t i = 0; i < n; ++i)
+            if (in[i] != i) bodies[i].pos = bodies[in[i]].pos, bodies[i].vel = bodies[in[i]].vel;
+        if (caught) pace = pullAll(bodies, pull, least);  // from where it was, the hole would throw it out again
     }
 }
 
@@ -143,20 +173,23 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     // How far apart each two were, and whether they were coming closer.
     std::vector<double> apart(n * n, 0.0);
     std::vector<bool> closing(n * n, false);
+    Meeting aside;
     const auto look = [&] {
         for (size_t i = 0; i < n; ++i)
             for (size_t k = 0; k < i; ++k) {
                 const Mover &a = bodies[i], &b = bodies[k];
                 const double d = length(a.pos - b.pos), was = std::exchange(apart[i * n + k], d);
                 const bool hole = a.horizon > 0 || b.horizon > 0;
-                const bool touch = d <= (hole ? 3 * (a.horizon + b.horizon) : a.radius + b.radius);
+                const bool touch = d <= (hole ? kLastOrbit * (a.horizon + b.horizon) : a.radius + b.radius);
                 const bool passed = closing[i * n + k] && d > was;
                 closing[i * n + k] = t > 0 ? d < was : dot(a.pos - b.pos, a.vel - b.vel) < 0;
                 // Two black holes have nothing to tear.
                 const double torn = a.horizon > 0 ? b.tornAt(a) : hole ? a.tornAt(b) : 0.0;
-                if (out.first.a < 0 && (touch || (passed && was < kNearlyTorn * torn)))
-                    out.first = {int(k), int(i), touch, t, touch ? d : was, length(a.vel - b.vel), (a.pos + b.pos) * 0.5};
-                if (touch) return true;
+                const bool minor = a.minor || b.minor;
+                Meeting& m = minor ? aside : out.first;
+                if (m.a < 0 && (touch || (passed && was < kNearlyTorn * torn)))
+                    m = {int(k), int(i), touch, t, touch ? d : was, length(a.vel - b.vel), (a.pos + b.pos) * 0.5};
+                if (touch && !minor) return true;
             }
         return false;
     };
@@ -174,7 +207,38 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     }
     for (size_t i = 0; i < n; ++i) out.paths[i].push_back(toFloat(bodies[i].pos));
     out.duration = t;
+    if (out.first.a < 0) out.first = aside;
     return out;
+}
+
+Meeting nextTouch(std::vector<Mover> bodies, double maxTime, double room) {
+    const auto solid = [](const Mover& m) { return m.radius > 0 && m.horizon <= 0 && !m.minor; };
+    std::vector<Vec3d> pull(bodies.size());
+    double pace = pullAll(bodies, pull), t = 0;
+    for (int step = 0; step < kMostAhead && t < maxTime; ++step) {
+        const double dt = std::min(kStepAhead * pace, maxTime - t);
+        Meeting next;
+        next.time = dt;
+        for (size_t i = 0; i < bodies.size(); ++i)
+            for (size_t k = 0; k < i; ++k) {
+                const Mover &a = bodies[k], &b = bodies[i];
+                if (!solid(a) || !solid(b)) continue;
+                // Straight on for so short a time: |way + speed t| = close.
+                const Vec3d way = b.pos - a.pos, speed = b.vel - a.vel;
+                const double close = room * (a.radius + b.radius), far = dot(way, way) - close * close, in = dot(way, speed), fast = dot(speed, speed);
+                const double root = in * in - fast * far;
+                if (far <= 0 || in >= 0 || root < 0) continue;  // together already, or they do not meet
+                const double when = far / (-in + std::sqrt(root));
+                if (when < next.time) next = {int(k), int(i), true, when, close, std::sqrt(fast), (a.pos + b.pos) * 0.5};
+            }
+        if (next.a >= 0) {
+            next.time += t;
+            return next;
+        }
+        pace = advance(bodies, pull, dt);
+        t += dt;
+    }
+    return {};
 }
 
 }  // namespace theia

@@ -55,6 +55,7 @@ struct Outcome {
     double wholePercent = 0;          // of the total mass: still in stars and planets
     double swallowedPercent = 0;      // and gone in black holes
     Vec3d middle;
+    Vec3d drift;                      // and how that moves. Files do not hold it: there the moments around tell it
 };
 
 struct Analysis {

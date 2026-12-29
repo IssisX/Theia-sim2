@@ -40,11 +40,11 @@ import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.AimPlane
 import com.issisx.theia.model.AimTool
 import com.issisx.theia.model.ApproachPreview
-import com.issisx.theia.model.Encounter
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.Kind
 import com.issisx.theia.model.MoonZone
-import com.issisx.theia.model.Pass
 import com.issisx.theia.model.ShockShare
+import com.issisx.theia.model.kind
 import com.issisx.theia.model.moonZone
 import com.issisx.theia.model.noRangeBecause
 import com.issisx.theia.model.ready
@@ -66,7 +66,8 @@ internal class Setting(
 
 internal fun settings(screen: Screen): List<Setting> {
     val params = screen.state.params
-    if (params.scene) return sceneSettings(screen)
+    // In the sandbox each body has its own at its name.
+    if (params.scene) return if (screen.state.kind == Kind.STARS) sceneSettings(screen) else emptyList()
     val preview = screen.state.preview
     val set = screen.actions::setParams
     val custom = params.custom != null
@@ -204,7 +205,7 @@ internal fun RunSetup(screen: Screen) {
             if (params.small) add(Stat("Worlds", worldsText(params)))
             for (s in settings(screen)) if (s.scale !== SPIN_SCALE || s.value != 0f) add(Stat(s.label, s.text))
             if (params.scene) {
-                if (Pass.of(params.bodies) == null && Encounter.of(params.bodies) == null) add(Stat("Bodies", params.bodies.size.toString()))
+                if (state.kind == Kind.SANDBOX) params.bodies.forEachIndexed { i, body -> add(Stat(partName(state, i), weightText(body))) }
                 state.preview.meeting?.let { add(Stat(if (it.touch) "Hits at" else "Passes at", speedText(it.speedKms.toFloat()))) }
             } else if (state.preview.hits) add(Stat("Hits at", speedText(state.preview.impactSpeedKms)))
             add(Stat("Seed", params.seed.toString()))

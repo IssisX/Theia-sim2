@@ -12,7 +12,7 @@ internal object NativeEngine {
     enum class Command {
         START, PAUSE, RESUME, RESET, SCRUB, REPLAY, STOP_REPLAY, GO_LIVE, BRANCH, SPEED, VIEW_MODE, OVERLAYS, SNAP, TRACK,
         AIMING, AIM_TOOL, AIM_PLANE, SOFTNESS, BACKGROUND, LIQUID_SKIN, CUT_OPEN, SHARE, SHOCK_INSIDE, DEBRIS_RAIN,
-        REAL_PLANETS, SUNLIGHT, VAPOR_CLOUD, MAGMA_OCEAN,
+        REAL_PLANETS, SUNLIGHT, VAPOR_CLOUD, MAGMA_OCEAN, SANDBOX, CHOOSE, ADD_BODY, REMOVE_BODY, BODY_MASS, BODY_WAY,
     }
 
     /** What became of the file of a saved run. The order is part of the native contract. */
@@ -88,7 +88,7 @@ internal object NativeEngine {
     external fun touchMove(engine: Long, x: Float, y: Float)
 
     /** Velocity in pixels per second. */
-    external fun touchUp(engine: Long, vx: Float, vy: Float)
+    external fun touchUp(engine: Long, vx: Float, vy: Float, tapped: Boolean)
     external fun pinch(engine: Long, scale: Float, dx: Float, dy: Float)
 
     external fun setConditions(engine: Long, thermalStatus: Int, displayHz: Float)

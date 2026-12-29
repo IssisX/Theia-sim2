@@ -2,6 +2,7 @@
 #include <limits>
 
 #include "check.h"
+#include "core/orbit.h"
 #include "core/scenario.h"
 #include "core/units.h"
 
@@ -40,6 +41,19 @@ TEST("orbit/integrated trajectory closes after one period") {
     CHECK_LT(length(t.contactPos - Vec3d{rp, 0, 0}), 2e-3 * a);
     CHECK_NEAR(t.closestApproach, rp, 1e-3);
     CHECK(t.path.size() <= 256);
+}
+
+TEST("orbit/two black holes in one place are not thrown out of it") {
+    // Two of 4.3 million Suns a hair apart, a star next to them and one far off, for as long as the picture may have to
+    // tell by itself where they are.
+    for (const double off : {0.0, 0.03, 20.0}) {
+        std::vector<Mover> m = {{{0, 0, 0}, {}, 1.1e6, 0, 18.25}, {{off, 0, 0}, {}, 1.1e6, 0, 18.25}, {{25, 0, 0}, {}, 0.26, 1}, {{400, 0, 0}, {0, 74, 0}, 2.6, 3.7}};
+        moveOn(m, 0.4);
+        std::printf("    %g apart: then at %.3f, %.3f, star at %.2f, the other at %.2f\n", off, m[0].pos.x, m[1].pos.x, length(m[2].pos), length(m[3].pos));
+        for (int i : {0, 1}) CHECK(length(m[size_t(i)].pos - Vec3d{0.5 * off, 0, 0}) <= 0.5 * off + 1e-3);
+        CHECK(length(m[2].pos) < 60);
+        CHECK_NEAR(length(m[3].pos), 400, 2);
+    }
 }
 
 TEST("orbit/staged approach reaches the requested angle and speed") {
@@ -164,4 +178,42 @@ TEST("orbit/bad input is clamped, including NaN and infinity") {
         for (const ParticleInit& i : out) broken += !std::isfinite(length(i.pos));
         CHECK(broken == 0);
     }
+}
+
+TEST("orbit/what is moved on past a black hole is not thrown anywhere, and what gets into one stays there") {
+    // A star of one Sun and a hole of 100,000 that drifts. Lengths are Sun radii.
+    const Vec3d drift{3, -2, 1};
+    const double sun = 0.2557, heavy = 1e5 * sun, horizon = 0.4246;
+    const auto pair = [&](const Vec3d& from, const Vec3d& fast) {
+        return std::vector<Mover>{{{}, drift, heavy, 0, horizon}, {from, fast + drift, sun, 1}};
+    };
+    const auto apart = [](const std::vector<Mover>& b) { return length(b[1].pos - b[0].pos); };
+    for (const double beside : {0.0, 0.1, -0.1})
+        for (const double time : {0.02, 0.11, 0.8, 1.0, 5.0}) {  // the longer, the coarser the steps, until one goes right through
+            std::vector<Mover> b = pair({5, beside, 0}, {-250, 0, 0});
+            moveOn(b, time);
+            CHECK(apart(b) == 0 && length(b[1].vel - b[0].vel) == 0);
+            CHECK_LT(length(b[0].pos - drift * time), 0.01);
+        }
+    // Into a hole that a larger one takes in a little later.
+    std::vector<Mover> three = pair({152, 0, 0}, {-180, 0, 0});
+    three.push_back({{150, 0, 0}, Vec3d{-180, 0, 0} + drift, 0.1 * heavy, 0, 0.1 * horizon});
+    moveOn(three, 0.2);
+    CHECK(length(three[1].pos - three[2].pos) == 0 && apart(three) > 50);
+    moveOn(three, 1);
+    CHECK(apart(three) == 0 && length(three[2].pos - three[0].pos) == 0);
+    const auto energy = [&](const std::vector<Mover>& b) { return 0.5 * dot(b[1].vel - b[0].vel, b[1].vel - b[0].vel) - heavy / apart(b); };
+    for (const double beside : {5.0, 8.0, 20.0}) {
+        std::vector<Mover> b = pair({15, beside, 0}, {-250, 0, 0});
+        const double before = energy(b);
+        moveOn(b, 0.4);
+        CHECK_NEAR(energy(b) / before, 1.0, 0.03);
+        moveOn(b, -0.4);
+        CHECK_LT(length(b[1].pos - Vec3d{15, beside, 0}), 0.2);
+    }
+    // Far more turns than there are steps for the finest ones.
+    std::vector<Mover> b = pair({10, 0, 0}, {0, std::sqrt(heavy / 10), 0});
+    moveOn(b, 8);
+    std::printf("    circling 10 radii away: %.3f after 6 turns\n", apart(b));
+    CHECK_NEAR(apart(b) / 10, 1.0, 0.2);
 }

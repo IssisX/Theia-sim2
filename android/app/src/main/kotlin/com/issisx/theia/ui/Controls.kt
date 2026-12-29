@@ -68,7 +68,7 @@ internal val Touch = 44.dp
 /** Height of a control inside a panel, where rows of them have to leave room for the picture. */
 internal val Cell = 34.dp
 
-/** A width that has to hold words, which grow with the text size set in Android. */
+/** A size that has to hold words, which grow with the text size set in Android. */
 internal val Dp.forWords: Dp
     @Composable get() = this * LocalDensity.current.fontScale.coerceAtLeast(1f)
 
