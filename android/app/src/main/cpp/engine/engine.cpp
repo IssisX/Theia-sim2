@@ -1787,7 +1787,7 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
         const SceneBody* is = scene_.find(was.id);  // none once another body has taken it in
         const Vec3f at = is ? is->pos : scene_.bodies.empty() ? Vec3f{} : scene_.bodies.front().pos;
         const uint32_t outside = was.particles - was.particles / 8 * 7;
-        const Vec4f color = gasColor(5800.0 * std::sqrt(was.mass * unit.mass() / units::kSunEarths));
+        const Vec4f color = gasColor(11000.0 * std::sqrt(was.mass * unit.mass() / units::kSunEarths));
         const double bright = is && is->kind == ClumpKind::Star ? std::min(std::cbrt(is->massLunar * units::kLunarMass / was.mass), 1.3) / std::max(is->radius / was.radius, 1.0) : 0.0;
         u.star[stars] = {at.x, at.y, at.z, float(was.radius)};
         u.starLook[stars] = {1.0f, float(place), place < rims_.size() ? rims_[place] : 0.9f, 0};

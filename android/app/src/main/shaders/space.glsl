@@ -68,7 +68,7 @@ vec3 lightAt(vec2 uv, bool sky) {
             float far = starDepth(j);
             if (far <= passed || far > next) continue;
             Air air = airAt(j, look, dots);
-            float seen = z < far - 1.3 * fr.star[j].w ? 1.0 - g.a : 1.0;
+            float seen = z < 0.995 * far - 1.3 * fr.star[j].w ? 1.0 - g.a : 1.0;  // how far away gas is is known to a few in a thousand
             around += seen * air.around;
             over += seen * air.over;
             if (air.calm <= 0.0) continue;
