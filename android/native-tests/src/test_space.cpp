@@ -1183,12 +1183,15 @@ TEST("space/a scene that is picked or opened is seen whole once, wherever the ca
         return kept && same(is, best, 0.01);
     };
     v.frames(60);
-    e.post([](Engine& g) {
-        g.touchDown(100, 100);
-        g.touchMove(130, 90);
-        g.touchUp(0, 0);
-    });
-    v.frames(20);
+    const auto turn = [&] {
+        e.post([](Engine& g) {
+            g.touchDown(100, 100);
+            g.touchMove(130, 90);
+            g.touchUp(0, 0);
+        });
+        v.frames(20);
+    };
+    turn();
     set(wide, true);
     CHECK(whole("Manual, a star far from a black hole", CameraSnap::Manual));
     set(close, true);
@@ -1228,7 +1231,7 @@ TEST("space/a scene that is picked or opened is seen whole once, wherever the ca
         CHECK(whole(view == CameraSnap::Track ? "with Theia" : "from the ground", CameraSnap::Auto));
     }
 
-    // The next start is seen whole as well where fingers went closer during the run, and from as near as the last one was started from.
+    // The next start is seen whole as well where fingers have moved the camera during the run, else from as near as the last one.
     const auto start = [&] {
         e.post([](Engine& g) { g.start(); });
         for (int i = 0; i < 1000 && units::hours(e.recorder().endTime()) < 0.1; ++i) v.frames(1);
@@ -1252,6 +1255,10 @@ TEST("space/a scene that is picked or opened is seen whole once, wherever the ca
     start();
     again();
     CHECK(same(e.camera().pose(), mine, 1e-6));
+    start();
+    turn();
+    again();
+    CHECK(whole("Manual, started from close by and turned since", CameraSnap::Manual));
 
     SavedRun run;
     set(close, true);
