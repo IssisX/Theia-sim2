@@ -638,8 +638,7 @@ void applyMixed(Scene& s, const Staging& staging, const Outcome& o, double time)
 }
 
 SceneHole holeFrom(uint32_t id, const gpu::Hole& h) {
-    const Vec3f spin{h.spinX, h.spinY, h.spinZ};
-    return {id, {h.x, h.y, h.z}, {h.vx, h.vy, h.vz}, h.horizon, h.reach, double(h.mass) + h.swallowed, h.feeding, normalize(spin)};
+    return {id, {h.x, h.y, h.z}, {h.vx, h.vy, h.vz}, h.horizon, h.reach, double(h.mass) + h.swallowed, {}};
 }
 
 // The black holes of a scene that are still there, each at its shown place.
@@ -792,8 +791,6 @@ Scene mixedFromRecording(const Staging& staging, const Recorder& recorder, doubl
         h.horizon = std::lerp(x.horizon, y.horizon, t);
         h.reach = std::lerp(x.reach, y.reach, t);
         h.mass = std::lerp(x.mass, y.mass, k.fraction);
-        const auto deep = [](float f) { return std::log(std::max(f, 1e-9f)); };  // how brightly it shines goes by that
-        h.feeding = std::exp(std::lerp(deep(x.feeding), deep(y.feeding), t));
         return h;
     });
     return s;

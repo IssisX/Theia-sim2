@@ -1,8 +1,12 @@
 #include "engine/draw_list.h"
 
+#include <utility>
+
 namespace theia {
 namespace {
 #include "engine/font_atlas.inc"
+
+Color blend(const Color& a, const Color& b, float f) { return {mix(a.r, b.r, f), mix(a.g, b.g, f), mix(a.b, b.b, f), mix(a.a, b.a, f)}; }
 }  // namespace
 
 const FontAtlas& labelFont() {
@@ -18,43 +22,59 @@ void DrawList::begin(gpu::LineSegment* lines, gpu::Glyph* glyphs, const CameraMa
     lineCount_ = glyphCount_ = 0;
 }
 
-void DrawList::segment(const Vec3f& from, const Vec3f& to, const Color& ca, const Color& cb, const LineStyle& s, float phase,
+void DrawList::segment(const Vec3f& from, const Vec3f& to, const Color& ca, const Color& cb, const LineStyle& s, float& phase,
                        bool goesOn) {
     if (lineCount_ >= Renderer::kMaxLines) return;
-    const Vec3f a = camera_.seenAt(from), b = camera_.seenAt(to);
-    if (goesOn) lines_[lineCount_ - 1].extra.w = wentOn_ ? 3.0f : 2.0f;  // written whole: this memory is slow to read
-    wentOn_ = goesOn;
-    gpu::LineSegment& l = lines_[lineCount_++];
-    l.a = {a.x, a.y, a.z, s.widthDp * pxPerDp_ * 0.5f};
-    l.b = {b.x, b.y, b.z, s.dashDp * pxPerDp_};
-    l.colorA = {ca.r, ca.g, ca.b, ca.a};
-    l.colorB = {cb.r, cb.g, cb.b, cb.a};
-    l.extra = {0, s.occlusion, phase, goesOn ? 1.0f : 0.0f};
+    const auto seen = [&](const Vec3f& p) {
+        Seen s;
+        s.at = camera_.seenAt(p, &s.swallowed);
+        return s;
+    };
+    Seen a = goesOn ? end_ : seen(from);
+    end_ = seen(to);
+    // Behind a black hole a straight way is seen bent, and is drawn in as many pieces as that takes.
+    int pieces = 1;
+    if (camera_.holes[0].w > 0) {
+        const Vec3f middle = camera_.seenAt((from + to) * 0.5f);
+        const float depth = dot(middle - camera_.eye, camera_.forward);
+        const float off = depth > 0 ? length(middle - (a.at + end_.at) * 0.5f) / camera_.pixelSize(depth) : 0;
+        pieces = std::clamp(int(std::ceil(std::sqrt(off * 4))), 1, 32);
+    }
+    float x = 0, y = 0, depth = 0;
+    bool visible = s.dashDp > 0 && camera_.onDisplay(a.at, x, y, depth);
+    for (int k = 1; k <= pieces && lineCount_ < Renderer::kMaxLines; ++k) {
+        const float f0 = float(k - 1) / float(pieces), f1 = float(k) / float(pieces);
+        const Seen b = k == pieces ? end_ : seen(lerp(from, to, f1));
+        if (goesOn) lines_[lineCount_ - 1].extra.w = wentOn_ ? 3.0f : 2.0f;  // written whole: this memory is slow to read
+        wentOn_ = goesOn;
+        const Color c0 = pieces == 1 ? ca : blend(ca, cb, f0), c1 = pieces == 1 ? cb : blend(ca, cb, f1);
+        gpu::LineSegment& l = lines_[lineCount_++];
+        l.a = {a.at.x, a.at.y, a.at.z, s.widthDp * pxPerDp_ * 0.5f};
+        l.b = {b.at.x, b.at.y, b.at.z, s.dashDp * pxPerDp_};
+        l.colorA = {c0.r, c0.g, c0.b, a.swallowed ? 0 : c0.a};
+        l.colorB = {c1.r, c1.g, c1.b, b.swallowed ? 0 : c1.a};
+        l.extra = {0, s.occlusion, phase, goesOn ? 1.0f : 0.0f};
+        goesOn = true;
+        a = b;
+        if (s.dashDp <= 0) continue;
+        const float x0 = x, y0 = y;
+        const bool was = std::exchange(visible, camera_.onDisplay(b.at, x, y, depth));
+        if (was && visible) phase = std::fmod(phase + std::hypot(x - x0, y - y0), s.dashDp * pxPerDp_);
+    }
 }
 
 void DrawList::line(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style, bool goesOn) {
-    segment(a, b, ca, cb, style, 0, goesOn);
+    float phase = 0;
+    segment(a, b, ca, cb, style, phase, goesOn);
 }
 
 void DrawList::polyline(std::span<const Vec3f> p, const Vec3f& offset, const Color& from, const Color& to,
                         const LineStyle& style) {
     if (p.size() < 2) return;
-    // Dashes run continuously along the projected curve.
-    float phase = 0, px = 0, py = 0, depth = 0;
-    bool visible = camera_.project(p[0] + offset, px, py, depth);
+    float phase = 0;  // dashes run continuously along the projected curve
     for (size_t i = 1; i < p.size(); ++i) {
         const float f0 = float(i - 1) / float(p.size() - 1), f1 = float(i) / float(p.size() - 1);
-        auto blend = [&](float f) {
-            return Color{mix(from.r, to.r, f), mix(from.g, to.g, f), mix(from.b, to.b, f), mix(from.a, to.a, f)};
-        };
-        segment(p[i - 1] + offset, p[i] + offset, blend(f0), blend(f1), style, phase, i > 1);
-        if (style.dashDp <= 0) continue;
-        float x, y;
-        const bool next = camera_.project(p[i] + offset, x, y, depth);
-        if (visible && next) phase = std::fmod(phase + std::hypot(x - px, y - py), style.dashDp * pxPerDp_);
-        px = x;
-        py = y;
-        visible = next;
+        segment(p[i - 1] + offset, p[i] + offset, blend(from, to, f0), blend(from, to, f1), style, phase, i > 1);
     }
 }
 

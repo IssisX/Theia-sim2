@@ -7,6 +7,7 @@
 #include "core/recorder.h"
 #include "core/scenario.h"
 #include "core/units.h"
+#include "engine/discs.h"
 #include "engine/draw_list.h"
 
 namespace theia {
@@ -31,8 +32,7 @@ struct SceneHole {
     float horizon = 0;       // its radius
     float reach = 0;         // matter that comes nearer than that is gone
     double mass = 0;
-    float feeding = 0;       // mass that it takes in per time
-    Vec3f axis{};            // about which that went around it, 0 as long as there was none
+    Disc disc;
 };
 constexpr float kShadow = 2.598f;  // horizons: light that passes nearer than that does not get by a black hole
 

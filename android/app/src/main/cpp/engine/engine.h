@@ -384,6 +384,7 @@ private:
 
     // View.
     Scene scene_;
+    Discs discs_;
     Camera camera_;
     CameraSnap snap_ = CameraSnap::Auto;
     std::optional<CameraSnap> firstSnap_;    // asked for before there was anything to look at

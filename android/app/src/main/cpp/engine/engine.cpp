@@ -48,7 +48,6 @@ constexpr double kDazzled = 0.35;         // code time after a blast in which th
 constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
 constexpr double kGasDims = 0.034;        // m^2/kg, of light by the electrons of a star's gas
 constexpr double kGasDense = 3.0;         // optical depth of a particle at the mean density of its star, as it is drawn
-constexpr double kStarving = 1e-5;        // code mass per time that a black hole has to swallow for its disc to glow
 constexpr double kTouching = 1.0;         // code time after two bodies of a scene were close that their crash can last
 constexpr double kBlastLead = 0.15, kBlastTail = 1.0;  // code time around a blast that stays recorded as finely as it was
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
@@ -1385,6 +1384,16 @@ void Engine::updateScene(double dt) {
         scene_ = mode_ == RunMode::Staged ? mixedFromStaging(staging, 0)
                : mode_ == RunMode::Replay ? mixedFromRecording(staging, recorder_, playhead_)
                                           : mixedFromAnalysis(staging, recorder_, clumps_, outcome_, analyzedAt_, live_, liveShown_);
+        if (mode_ != RunMode::Staged) {
+            const std::array<Disc, MAX_HOLES> discs = discs_.at(recorder_, mode_ == RunMode::Replay ? nullptr : &live_, scene_.time);
+            size_t k = 0;
+            for (const BodyState& b : staging.bodies) {
+                if (b.type != BodyType::Hole) continue;
+                for (SceneHole& h : scene_.holes)
+                    if (h.id == b.id) h.disc = discs[k];
+                ++k;
+            }
+        }
     } else if (mode_ == RunMode::Replay) {
         Scene s = sceneFromRecording(recorder_, playhead_);
         if (s.hasEarth()) scene_ = std::move(s);  // the newest snapshots may still be in analysis
@@ -1727,9 +1736,9 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
     std::sort(holes.begin(), holes.end(), [&](const SceneHole& a, const SceneHole& b) { return dot(a.pos - b.pos, ahead) < 0; });
     for (size_t k = 0; k < std::min(holes.size(), size_t(MAX_HOLES)); ++k) {
         const SceneHole& h = holes[k];
-        const Vec3f axis = length(h.axis) > 0 ? h.axis : Vec3f{0, 0, 1};
+        const Vec3f axis = h.disc.axis * std::max(h.disc.end, 1.0f);
         u.hole[k] = {h.pos.x, h.pos.y, h.pos.z, h.horizon};
-        u.holeDisc[k] = {axis.x, axis.y, axis.z, float(std::clamp(std::log10(std::max(double(h.feeding), 1e-12) / kStarving) / 4, 0.0, 1.0))};
+        u.holeDisc[k] = {axis.x, axis.y, axis.z, h.disc.glow};
     }
 }
 
