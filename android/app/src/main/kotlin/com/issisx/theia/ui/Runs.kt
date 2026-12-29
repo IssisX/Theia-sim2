@@ -187,7 +187,7 @@ private fun RunDetails(run: Experiment, picked: Boolean, screen: Screen) {
         Row(horizontalArrangement = Arrangement.spacedBy(Gap)) {
             BasicTextField(
                 value = editing,
-                onValueChange = { draft = it.take(60) },
+                onValueChange = { draft = it.replace(Regex("\\s+"), " ").take(60) },  // what is pasted can have line breaks
                 singleLine = true,
                 textStyle = TextStyle(color = Ink.text, fontSize = 13.sp, fontFamily = LocalFonts.current.sans),
                 cursorBrush = SolidColor(Ink.amber),
@@ -246,18 +246,19 @@ internal fun CompareScreen(
             val runs = listOf("A" to a, "B" to b)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Spacer(Modifier.weight(1f))
-                for ((tag, run) in runs) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Txt("Run $tag", size = 11.sp, color = Ink.soft)
-                        Txt(run.name, size = 13.sp, weight = FontWeight.SemiBold)
-                    }
-                }
-            }
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Spacer(Modifier.weight(1f))
                 for ((tag, run) in runs) LoadButton("Load $tag", run, screen, Modifier.weight(1f))
             }
             Scrolling(rememberScrollState(), Modifier.padding(top = 8.dp, bottom = 12.dp), gap = 0.dp) {
+                // Names can take many lines. They scroll along, so that there is always room for the rest.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.weight(1f))
+                    for ((tag, run) in runs) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Txt("Run $tag", size = 11.sp, color = Ink.soft)
+                            Txt(run.name, size = 13.sp, weight = FontWeight.SemiBold)
+                        }
+                    }
+                }
                 Section("Inputs", inputRows(a, b))
                 Section("Outcomes", outcomeRows(a, b))
             }
