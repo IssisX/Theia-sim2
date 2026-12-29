@@ -22,7 +22,7 @@ public:
     double now = 1, frameTime;
 
     explicit Rig(double solverMs = 1e6, double frameTime_ = 0.05) : Rig(options(solverMs), 320, 240) { frameTime = frameTime_; }
-    explicit Rig(const Engine::Options& o, uint32_t width = 320, uint32_t height = 240) : engine(o), frameTime(0.05) {
+    Rig(const Engine::Options& o, uint32_t width, uint32_t height) : engine(o), frameTime(0.05) {
         ok = engine.init({}, false);
         if (!ok) std::printf("    %s\n", engine.error().c_str());
         CHECK(ok);
@@ -39,16 +39,15 @@ public:
         o.renderScale = 0.28f;
         return o;
     }
-    // For two pictures of one moment. Whether a dot shows white-hot vapor or the rock before it can hang on the last digit of the
-    // eye's place, or on the order the GPU lists the rocks in. The halo of that dot alone is then on every eighth dot or not.
-    static Engine::Options withoutHalo() {
-        Engine::Options o = options(1e6);
-        o.halo = false;
-        return o;
-    }
     bool step() { return engine.frame(now += frameTime); }
     void frames(int n) {
         for (int i = 0; i < n; ++i) step();
+    }
+    // The camera goes to where it wants to be and stands still there. By itself it glides on by a millionth for a long time, and that
+    // is enough for a rock to hide what is behind it in one dot more or less.
+    void arrive() {
+        frames(400);
+        engine.post([](Engine& e) { e.snap(CameraSnap::Manual); });
     }
     template <class Done> bool until(Done done, int limit = 20000) {
         for (int i = 0; i < limit; ++i) {
@@ -270,22 +269,30 @@ double meanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
     return a.size() == b.size() ? sum / double(a.size()) : 255;
 }
 
+// In how many dots two pictures of the same size are more than `off` steps of 255 apart, in any color.
+size_t dotsApart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int off) {
+    size_t n = 0;
+    const auto apart = [&](size_t i) { return std::abs(int(a[i]) - int(b[i])) > off; };
+    for (size_t i = 0; i < a.size(); i += 4) n += apart(i) || apart(i + 1) || apart(i + 2) || apart(i + 3);
+    return n;
+}
+
 // The same moment in the same look, drawn twice. Two balls can lie at exactly the same depth in a dot, and which one
 // shows there is up to the order the GPU lists them in, which is never the same. With its glow that is a hundred dots.
 // `off`: by how many steps in 255 a color may be off and still count as the same.
 bool samePicture(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int off = 0) {
-    if (a.size() != b.size()) return false;
-    size_t different = 0;
-    int most = 0;
-    for (size_t i = 0; i < a.size(); i += 4) {
-        int far = 0;
-        for (size_t c = i; c < i + 4; ++c) far = std::max(far, std::abs(int(a[c]) - int(b[c])));
-        different += far > off;
-        most = std::max(most, far);
-    }
-    const bool same = different < a.size() / 4 / 100;
-    if (!same) std::printf("    %zu of %zu dots differ, by %d at most\n", different, a.size() / 4, most);
-    return same;
+    return a.size() == b.size() && dotsApart(a, b, off) < a.size() / 4 / 100;
+}
+
+// Is all as `before`, now that something else was shown and is off again? What stays behind of it, be it only its glow, is in every
+// look from then on. The other one of two balls at the same depth is not, and where it hides white-hot vapor that alone can change
+// thousands of dots. So the best of a few looks counts, and that one has to fit closely.
+template <class Shows> bool backAgain(const std::vector<uint8_t>& before, Shows shows) {
+    size_t least = before.size();
+    for (int i = 0; i < 8 && least >= before.size() / 4 / 1000; ++i) least = std::min(least, dotsApart(before, shows(), 1));
+    if (least < before.size() / 4 / 1000) return true;
+    std::printf("    %zu of %zu dots are not as before\n", least, before.size() / 4);
+    return false;
 }
 
 // Out of the engine, through a file that is gone before the run is used, as if the app had been closed in between.
@@ -1898,7 +1905,7 @@ TEST("engine/without power everything stays where it is, on screen and out of si
 }
 
 TEST("engine/liquid skin and cut open change the picture, in every view and softness, and nothing stays behind") {
-    Rig r(Rig::withoutHalo());
+    Rig r;
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(1.0));
@@ -1910,7 +1917,7 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
         g.setOverlays(0);
         g.setShockInside(false);
     });
-    r.frames(400);  // the last thousandths of the camera's way there
+    r.arrive();
     auto shows = [&](bool liquid, bool cut) {
         e.post([=](Engine& g) {
             g.setLiquidSkin(liquid);
@@ -1932,7 +1939,7 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
                 g.setSoftness(softness);
             });
             const auto plain = shows(false, false), liquid = shows(true, false), cut = shows(false, true), both = shows(true, true);
-            CHECK(samePicture(shows(false, false), plain));
+            CHECK(backAgain(plain, [&] { return shows(false, false); }));
             CHECK(samePicture(liquid, plain) == (softness == 1.0f));  // where only glow is left, there are no balls to close
             CHECK(samePicture(both, cut) == (softness == 1.0f));
             // The skin closes the gaps between the balls and stays where they are.
@@ -2213,7 +2220,7 @@ TEST("engine/the smallest Theia with next to no iron has a crust and can be cut 
 }
 
 TEST("engine/shock waves and the shock inside are drawn each by itself, and nothing stays behind") {
-    Rig r(Rig::withoutHalo());
+    Rig r;
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(1.0));
@@ -2225,7 +2232,7 @@ TEST("engine/shock waves and the shock inside are drawn each by itself, and noth
         g.setOverlays(0);
         g.setShockInside(false);
     });
-    r.frames(400);
+    r.arrive();
     auto shows = [&](bool waves, bool inside) {
         e.post([=](Engine& g) {
             g.setOverlays(waves ? OVERLAY_SHOCKS : 0u);
@@ -2251,7 +2258,7 @@ TEST("engine/shock waves and the shock inside are drawn each by itself, and noth
             CHECK(brighter(inside, plain) > some);
             CHECK(brighter(both, waves) > some);   // the way through the rock is only there when it is asked for
             CHECK(brighter(both, inside) > some);  // and flash, vapor and lit surfaces only with the waves
-            CHECK(samePicture(shows(false, false), plain));
+            CHECK(backAgain(plain, [&] { return shows(false, false); }));
         }
 
     // Whoever comes from a file may hit Earth in its very center, which has no direction from there.
@@ -2319,7 +2326,7 @@ TEST("engine/the flash of a hit is as bright live as played back") {
 }
 
 TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and nothing stays behind") {
-    Rig r(Rig::withoutHalo());
+    Rig r;
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(3.0));
@@ -2341,12 +2348,16 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
     std::printf("    live at 3 h: %.3f of fire without, %.3f with\n", red(live), red(liveCloud));
     CHECK(red(liveCloud) > 1.2 * red(live));
     for (double hours : {0.3, 1.6, 2.2, 2.9}) {
-        e.post([=](Engine& g) { g.scrubTo(hours); });
-        r.frames(400);
-        const auto balls = shows(false), cloud = shows(true), again = shows(false), cloudAgain = shows(true);
+        e.post([=](Engine& g) {
+            g.setVapor(false);  // the first picture of this moment has not seen the cloud yet
+            g.snap(CameraSnap::Auto);
+            g.scrubTo(hours);
+        });
+        r.arrive();
+        const auto balls = shows(false), cloud = shows(true);
         std::printf("    %.1f h: %.3f of fire without, %.3f with\n", hours, red(balls), red(cloud));
-        CHECK(samePicture(balls, again, 1));  // the last step of a color goes with the rounding
-        CHECK(samePicture(cloud, cloudAgain, 1));
+        CHECK(backAgain(balls, [&] { return shows(false); }));
+        CHECK(backAgain(cloud, [&] { return shows(true); }));
         CHECK(samePicture(balls, cloud) == (hours < 0.5));  // before the impact nothing boils
     }
     // Data colors belong to particles.
@@ -2371,7 +2382,7 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
 }
 
 TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, and nothing stays behind") {
-    Rig r(Rig::withoutHalo());
+    Rig r;
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(3.0));
@@ -2389,13 +2400,17 @@ TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, 
         return e.readPixels();
     };
     for (double hours : {0.3, 2.9}) {
-        e.post([=](Engine& g) { g.scrubTo(hours); });
-        r.frames(400);
+        e.post([=](Engine& g) {
+            g.setSea(false);  // the first picture of this moment has not seen it yet
+            g.snap(CameraSnap::Auto);
+            g.scrubTo(hours);
+        });
+        r.arrive();
         for (uint32_t view : {VIEW_MATERIAL, VIEW_THERMAL}) {
             e.post([=](Engine& g) { g.setViewMode(view); });
-            const auto balls = shows(false), sea = shows(true), again = shows(false), seaAgain = shows(true);
-            CHECK(samePicture(balls, again, 1));
-            CHECK(samePicture(sea, seaAgain, 1));
+            const auto balls = shows(false), sea = shows(true);
+            CHECK(backAgain(balls, [&] { return shows(false); }));
+            CHECK(backAgain(sea, [&] { return shows(true); }));
             CHECK(samePicture(balls, sea) == (hours < 0.5));  // before the impact there is none
         }
     }
@@ -2508,7 +2523,7 @@ TEST("engine/hot rock that flies on beyond the vapor cloud is there as balls aga
 }
 
 TEST("engine/debris rain burns where rock comes down, only when it is on, and nothing stays behind") {
-    Rig r(Rig::withoutHalo());
+    Rig r;
     Engine& e = r.engine;
     r.launch();
     CHECK(r.runTo(3.0));
@@ -2531,12 +2546,16 @@ TEST("engine/debris rain burns where rock comes down, only when it is on, and no
     };
     int falling = 0;
     for (double hours : {0.3, 1.6, 2.2, 2.8}) {
-        e.post([=](Engine& g) { g.scrubTo(hours); });
-        r.frames(400);
-        const auto dry = shows(false), rain = shows(true), again = shows(false), rainAgain = shows(true);
+        e.post([=](Engine& g) {
+            g.setDebrisRain(false);  // the first picture of this moment has not seen it yet
+            g.snap(CameraSnap::Auto);
+            g.scrubTo(hours);
+        });
+        r.arrive();
+        const auto dry = shows(false), rain = shows(true);
         std::printf("    %.1f h: light %.3f without, %.3f with\n", hours, light(dry), light(rain));
-        CHECK(samePicture(dry, again, 1));  // the last step of a color goes with the rounding
-        CHECK(samePicture(rain, rainAgain, 1));
+        CHECK(backAgain(dry, [&] { return shows(false); }));
+        CHECK(backAgain(rain, [&] { return shows(true); }));
         if (hours < 0.5) CHECK(samePicture(dry, rain));  // before the impact nothing falls
         else falling += !samePicture(dry, rain);
     }
