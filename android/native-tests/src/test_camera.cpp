@@ -954,6 +954,52 @@ TEST("camera/the orbit of a followed planet leads right to it, and its name keep
     CHECK(moves > 0 && moves < 16);
 }
 
+// From close by the way ahead of a star around a giant hole is a gentle bend. Told by every eighth of its points it was far beside that.
+TEST("camera/before the start the name of a followed star keeps off the way ahead of it, and the ring's text off the ring") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    ImpactParams params;
+    params.particleCount = 4000;
+    params.bodies = {{BodyType::Hole, 4.3e6f}, {BodyType::Star, 6, 0.3f, {400, 0, 0}, {0, 56.08f, 0}}};
+    ScenarioBuilder builder;
+    const Staging& staging = builder.stage(params);
+    const Scene scene = mixedFromStaging(staging, 0);
+    const SceneBody& star = *scene.find(2);
+    Camera camera = cameraFor(kLayouts[0], 1.0);
+    std::array<uint8_t, 64> memory{};
+    int struck = 0, letters = 0, moves = 0;
+    for (int i = 0; i < 200; ++i) {
+        camera.jumpTo({toDouble(star.pos), 11.0 * star.radius, kPi / 100 * i, 0.4});
+        const CameraMatrices m = camera.matrices();
+        DrawList d;
+        d.begin(lines.data(), glyphs.data(), m, 2.625f);
+        ScenePaint paint{scene};
+        paint.staging = &staging;
+        paint.overlays = OVERLAY_LABELS;
+        paint.trackId = 2;
+        paint.labelMemory = &memory;
+        const uint8_t was = memory[2];
+        paintScene(d, paint);
+        moves += i > 0 && memory[2] != was;
+        for (uint32_t g = 0; g < d.glyphCount(); ++g) {
+            const gpu::Glyph& c = glyphs[g];
+            ++letters;
+            const Vec3f at{c.rect.x + 0.5f * c.rect.z, c.rect.y + 0.5f * c.rect.w, 0};
+            for (uint32_t k = 0; k < d.lineCount(); ++k) {
+                const gpu::LineSegment& l = lines[k];
+                float ax, ay, bx, by, depth;
+                if (l.b.w <= 0 || !m.project({l.a.x, l.a.y, l.a.z}, ax, ay, depth) || !m.project({l.b.x, l.b.y, l.b.z}, bx, by, depth)) continue;
+                const Vec3f from{ax, ay, 0}, to{bx - ax, by - ay, 0};
+                struck += length(at - from - to * std::clamp(dot(at - from, to) / std::max(dot(to, to), 1e-6f), 0.0f, 1.0f)) < 0.3f * c.rect.w;
+            }
+        }
+    }
+    std::printf("    %d of %d letters on a line, the name moves %d times\n", struck, letters, moves);
+    CHECK(letters > 1000);
+    CHECK(struck == 0);
+    CHECK(moves < 12);
+}
+
 // Two holes with discs around each other, and a star that comes by: the bright discs are no place for a name.
 TEST("camera/the names of black holes keep off their glowing discs") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);

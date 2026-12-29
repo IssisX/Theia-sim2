@@ -264,7 +264,7 @@ public:
         return {std::max(c.freeL + m - b.x0, std::min(0.0f, right - m - b.x1)),
                 std::max(c.freeT + m - b.y0, std::min(0.0f, c.freeB - m - b.y1)), 0};
     }
-    bool fits(const Box& b) const { return inFree(b) && !on(ways_, b); }
+    bool fits(const Box& b) const { return inFree(b) && !onWay(b); }
     void take(const Box& b) { taken_.push_back(b); }
     // A drawn line. What is placed after it stays off it.
     void takeLine(const Vec3f& from, const Vec3f& to) {
@@ -278,16 +278,27 @@ public:
         }
     }
 
-    // A piece of the trail or the orbit of the body that one follows. The camera rides along, so they hardly turn, and the name of
-    // that body gets out of their way.
-    void takeTrail(const Vec3f& from, const Vec3f& to) {
-        Leader l;
-        float depth;
-        if (d_.camera().project(from, l.ax, l.ay, depth) && d_.camera().project(to, l.bx, l.by, depth)) trail_.push_back(l);
+    // The same for a way through a scene. The eye can be so near to its body that one piece of it is longer than the display.
+    // `followed`: it is the trail, the orbit or the way ahead of the body that one follows. The camera rides along, so they hardly
+    // turn, and the name of that body gets out of their way.
+    void takeWay(std::span<const Vec3f> way, bool followed) {
+        const CameraMatrices& c = d_.camera();
+        const float least = d_.dp(8);  // shorter pieces make no difference for a text
+        Leader l{};
+        bool goesOn = false;
+        for (size_t i = 0; i < way.size(); ++i) {
+            float x, y, depth;
+            bool swallowed = false;
+            const bool seen = c.onDisplay(c.seenAt(way[i], &swallowed), x, y, depth) && !swallowed;
+            if (seen && goesOn && i + 1 < way.size() && std::hypot(x - l.ax, y - l.ay) < least) continue;
+            l.bx = x, l.by = y;
+            if (seen && goesOn && std::max(l.ax, l.bx) > 0 && std::min(l.ax, l.bx) < c.width && std::max(l.ay, l.by) > 0 && std::min(l.ay, l.by) < c.height)
+                (followed ? trail_ : lines_).push_back(l);
+            goesOn = seen;
+            l.ax = x, l.ay = y;
+        }
     }
-    bool onTrail(const Box& b) const {
-        return std::any_of(trail_.begin(), trail_.end(), [&](const Leader& l) { return cuts(l, wider(b, d_.dp(3))); });
-    }
+    bool onTrail(const Box& b) const { return on(trail_, b); }
 
     // Tags cover neither bodies nor each other as long as there is room elsewhere.
     void addBody(uint32_t id, float x, float y, float r) {
@@ -308,7 +319,7 @@ public:
         bool fromOther = false;
         for (size_t i = 0; i < bodies_.size(); ++i)
             fromOther |= ids_[i] != id && std::hypot(bodies_[i].x - s.line.ax, bodies_[i].y - s.line.ay) < 0.9f * bodies_[i].z;
-        return kOnText * !inFree(s.box) + kOnBody * onBody(s.box) + kOnWay * on(ways_, s.box) + kNear * !clear(wider(s.box, room())) +
+        return kOnText * !inFree(s.box) + kOnBody * onBody(s.box) + kOnWay * onWay(s.box) + kNear * !clear(wider(s.box, room())) +
                kLineThrough * (crossesText(s.line) + crossesBody(s.line)) + kFromOther * fromOther;
     }
     // As much of it around a text is better than less.
@@ -369,7 +380,8 @@ public:
         for (const Vec3f& p : places) {
             const Vec3f push = inward(boxAt(p)), at = p + push;
             Spot spot{boxAt(at), {at.x, at.y, at.x, at.y}, 0};
-            spot.cost = trouble(spot) + int(l.at.size()) + int(length(push) / d_.dp(4)) + (sees(p.x, p.y, 0, 0) ? 0 : 2 * kOnText);
+            spot.cost = trouble(spot) + int(l.at.size()) + int(length(push) / d_.dp(4)) + (sees(p.x, p.y, 0, 0) ? 0 : 2 * kOnText) +
+                        (dot(push, push) > 0 && onWay(spot.box) ? kOnBody : 0);  // rather no text than one pushed onto its own ring
             l.at.push_back(at);
             l.spots.push_back(spot);
             if (spot.cost < l.spots[l.pick].cost) l.pick = l.at.size() - 1;
@@ -411,6 +423,14 @@ private:
     static bool on(const std::vector<Box>& things, const Box& b) {
         return std::any_of(things.begin(), things.end(), [&](const Box& t) { return overlap(b, t); });
     }
+    // Whether one of the lines goes through a text, or right beside it.
+    bool on(const std::vector<Leader>& lines, const Box& text) const {
+        const Box b = wider(text, d_.dp(3));
+        return std::any_of(lines.begin(), lines.end(), [&](const Leader& l) {
+            return std::max(l.ax, l.bx) > b.x0 && std::min(l.ax, l.bx) < b.x1 && std::max(l.ay, l.by) > b.y0 && std::min(l.ay, l.by) < b.y1 && cuts(l, b);
+        });
+    }
+    bool onWay(const Box& b) const { return on(ways_, b) || on(lines_, b) || on(trail_, b); }
     bool inFree(const Box& b) const {
         const Vec3f out = inward(b);  // of a text that was pushed inside, a digit can still be off
         return std::max(std::abs(out.x), std::abs(out.y)) < 0.01f && !on(taken_, b);
@@ -425,7 +445,7 @@ private:
     std::vector<Box> taken_, texts_, ways_;
     std::vector<Vec3f> bodies_;  // center and radius in pixels
     std::vector<uint32_t> ids_;  // and whose it is
-    std::vector<Leader> trail_;
+    std::vector<Leader> lines_, trail_;  // the ways through a scene, and those of the body that one follows
 };
 
 // Where the surface of a body in a scene can be at most. What a black hole has drawn out into a ribbon has none left.
@@ -678,11 +698,13 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
         Vec3f from = path[0].pos;
         float f0 = 0, left0 = left(from);
         bool goesOn = false;
+        const bool followed = mixed && b.id == p.trackId;
+        std::vector<Vec3f> shown;
         const auto go = [&](const Vec3f& to, float f1) {
             const float left1 = left(to);
             const bool inside = length(from - path.back().pos) < hidden;
             const bool seen = f1 > 0 && left0 + left1 > 0 && !(hole && inside);
-            if (seen && mixed && b.id == p.trackId) tags.takeTrail(from0 + from, from0 + to);
+            if (seen && followed) shown.insert(shown.end(), {from0 + from, from0 + to});
             if (seen)
                 d.line(from0 + from, from0 + to, c.withAlpha(0.55f * left0 * f0 * f0), c.withAlpha(0.55f * left1 * f1 * f1),
                        {0.6f + 2.6f * f0, 0.0f, inside || alone ? 1.0f : 0.8f}, goesOn);
@@ -714,6 +736,7 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
                 go(to, f1);
             }
         }
+        tags.takeWay(shown, true);
     }
 }
 
@@ -897,7 +920,7 @@ void orbitAhead(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b) {
     }
     const Color c = bodyColor(b.kind);
     d.polyline(way, {}, c.withAlpha(0.6f), c.withAlpha(0.1f), {1.2f, 7.0f, 0.9f});
-    for (size_t i = 1; i < way.size(); ++i) tags.takeTrail(way[i - 1], way[i]);
+    tags.takeWay(way, true);
 }
 
 // Where the bodies of a scene are going to go until two of them meet, and what happens there.
@@ -927,7 +950,7 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
             }
             const bool last = &way != &ways[0];
             d.polyline(way, {}, c.withAlpha(last ? 0.25f : 0.95f), c.withAlpha(last ? 0.95f : 0.25f), {1.8f, 8.0f, 0.35f});
-            for (size_t k = 8; k < way.size(); k += 8) tags.takeLine(way[k - 8], way[k]);
+            tags.takeWay(way, s.bodies[i].id == p.trackId);
         }
     }
     if (m.a < 0) return;
@@ -938,8 +961,9 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
         const Vec3f center = toFloat(hole->pos);
         const float torn = float(s.contactDistance);
         d.circle(center, {1, 0, 0}, {0, 1, 0}, torn, kRust.withAlpha(0.8f), {1.4f, 6.0f, 0.2f}, 96);
-        const auto onRing = [&](int k) { return center + Vec3f{std::cos(float(kPi / 24) * float(k)), std::sin(float(kPi / 24) * float(k)), 0} * torn; };
-        for (int k = 0; k < 48; ++k) tags.takeLine(onRing(k), onRing(k + 1));
+        std::vector<Vec3f> ring;
+        for (int k = 0; k <= 96; ++k) ring.push_back(center + Vec3f{std::cos(float(kPi / 48) * float(k)), std::sin(float(kPi / 48) * float(k)), 0} * torn);
+        tags.takeWay(ring, false);
         // Its lowest place in the picture, also when one looks straight down on it, and on its near side when one sees only its edge.
         const Vec3f low = up * -1.0f - d.camera().forward * 0.05f;
         const auto beside = [&](float turn) -> std::optional<Vec3f> {
