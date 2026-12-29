@@ -134,12 +134,11 @@ Air airAt(uint k, vec3 ray, float dots) {
         }
     }
     vec3 way = off / max(b, 1e-4);
-    if (fr.starLook[k].y > 0.5) {
-        eye = -eye.zxy;
-        way = -way.zxy;
-        ray = -ray.zxy;
-        air.home = -air.home.zxy;
-    }
+    uint star = uint(fr.starLook[k].y);
+    eye = ownWay(star, eye);
+    way = ownWay(star, way);
+    ray = ownWay(star, ray);
+    air.home = ownWay(star, air.home);
     // Rays: what is along one way from the star has the same pattern.
     float turn = 6.2831853 / (GRAIN_LIFE * float(GRAIN_TURNS)) * fr.space.y, turn_ = size / max(b, 0.5);
     vec3 sway = vec3(cos(turn), sin(turn), 0.0) * (0.05 * (1.0 - fr.space.w));

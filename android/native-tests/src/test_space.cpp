@@ -2,12 +2,14 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <utility>
 
 #include "check.h"
+#include "core/palette.h"
 #include "core/run_file.h"
 #include "core/scenario.h"
 #include "core/units.h"
@@ -258,6 +260,87 @@ TEST("space/two stars that meet, or a planet beside a black hole, look the same 
         CHECK(apart(live, opened) < 4 && apart(played, openedEnd) < 0.5 && apart(first, openedFirst) < 0.5);
         CHECK(e.device().validationErrors() == 0 && other.engine.device().validationErrors() == 0);
     }
+}
+
+TEST("space/each of eight stars has its own color where layers are told apart, live and played back, and a face of its own") {
+    constexpr int kStars = 8;
+    std::vector<PlacedBody> ring;
+    for (int k = 0; k < kStars; ++k) ring.push_back({BodyType::Star, 1.0f, 0.3f, {4.2f * std::cos(k * 0.7853982f), 4.2f * std::sin(k * 0.7853982f), 0}, {}});
+    View v(8192, ring, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Top); });
+    v.frames(120);
+    const std::vector<uint8_t> faces = e.readPixels();
+    using Patch = std::array<double, 3>;
+    // What lies around the middle of each star, `reach` dots to either side. Seen from above, the first one is at the right.
+    const auto spotOf = [&](int k) {
+        float x = 0, y = 0, depth = 0;
+        e.camera().matrices().project({ring[size_t(k)].pos.x, ring[size_t(k)].pos.y, 0}, x, y, depth);
+        return std::array{x, y};
+    };
+    const auto colors = [&](const std::vector<uint8_t>& px) {
+        std::array<Patch, kStars> out{};
+        for (int k = 0; k < kStars; ++k) {
+            const auto [x, y] = spotOf(k);
+            for (int dy = -9; dy < 9; ++dy)
+                for (int dx = -9; dx < 9; ++dx)
+                    for (size_t c = 0; c < 3; ++c) out[size_t(k)][c] += px[4 * (size_t(y + float(dy)) * kWide + size_t(x + float(dx))) + c] / 324.0;
+        }
+        return out;
+    };
+    // The same eight stand in the same places, but in another order, and at last in the first one again. Where two stars look
+    // alike, nothing but the boiling of their gas changes the picture.
+    double boils = 0, differs = 255;
+    for (const int by : {2, 4, 6, 0}) {
+        ImpactParams p = e.staging().params;
+        p.bodies = ring;
+        std::rotate(p.bodies.begin(), p.bodies.begin() + by, p.bodies.end());
+        e.post([=](Engine& g) { g.setParams(p); });
+        v.frames(20);
+        const std::vector<uint8_t> px = e.readPixels();
+        for (int k = 0; k < kStars; ++k) {
+            const auto [x, y] = spotOf(k);
+            double change = 0;
+            for (int dy = -9; dy < 9; ++dy)
+                for (int dx = -9; dx < 9; ++dx)
+                    for (size_t c = 0; c < 3; ++c) {
+                        const size_t i = 4 * (size_t(y + float(dy)) * kWide + size_t(x + float(dx))) + c;
+                        change += std::abs(int(px[i]) - int(faces[i])) / (3 * 324.0);
+                    }
+            if (by) differs = std::min(differs, change);
+            else boils = std::max(boils, change);
+        }
+    }
+    std::printf("    another star in its place looks another way by %.1f of 255 at least, the same one by %.1f at most\n", differs, boils);
+    CHECK(differs > 2 * boils);
+    // The color of the key that comes closest, by its hue.
+    const auto named = [](const Patch& p) {
+        int best = -1;
+        double closest = 0;
+        for (int k = 0; k < kStars; ++k) {
+            const uint32_t key = legendColor(VIEW_MATERIAL, (2 * float(k) + 0.5f) / 4, false);
+            const Patch q{double(key >> 16 & 255), double(key >> 8 & 255), double(key & 255)};
+            const double like = (p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) / std::sqrt((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) * (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]));
+            if (like > closest) closest = like, best = k;
+        }
+        return best;
+    };
+    e.post([](Engine& g) { g.setViewMode(VIEW_MATERIAL); g.start(); });
+    for (int i = 0; i < 4000 && units::hours(e.recorder().endTime()) < 0.05; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(20);
+    const auto live = colors(e.readPixels());
+    e.post([](Engine& g) { g.scrubTo(0.02); });
+    v.frames(20);
+    const auto played = colors(e.readPixels());
+    for (int k = 0; k < kStars; ++k) {
+        const Patch &a = live[size_t(k)], &b = played[size_t(k)];
+        std::printf("    star %d: live %3.0f %3.0f %3.0f, as number %d of the key, played back %3.0f %3.0f %3.0f, as number %d\n", k + 1, a[0], a[1], a[2], named(a) + 1,
+                    b[0], b[1], b[2], named(b) + 1);
+        CHECK(named(a) == k && named(b) == k);
+    }
+    CHECK(e.device().validationErrors() == 0);
 }
 
 TEST("space/played back, matter is there until a black hole has it, and no longer") {

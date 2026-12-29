@@ -11,5 +11,5 @@ void main() {
     vec3 v, p = pathOf(i, v);
     vec4 now = path[PATH_VEC4S * i + 6u], surface = path[PATH_VEC4S * i + 7u];
     uint clump = (clumpOf[i >> 2] >> ((i & 3u) * 8u)) & 0x1Fu;
-    publishGas(i, p, now.w, v, now.x, now.y, uint(surface.w) & 3u, clump, surface.xyz, length(surface.xyz), fr.replay.x);
+    publishGas(i, p, now.w, v, now.x, now.y, uint(surface.w) & 15u, clump, surface.xyz, length(surface.xyz), fr.replay.x);
 }

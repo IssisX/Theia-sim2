@@ -1789,7 +1789,7 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
         const Vec4f color = gasColor(5800.0 * std::sqrt(was.mass * unit.mass() / units::kSunEarths));
         const double bright = is && is->kind == ClumpKind::Star ? std::min(std::cbrt(is->massLunar * units::kLunarMass / was.mass), 1.3) / std::max(is->radius / was.radius, 1.0) : 0.0;
         u.star[stars] = {at.x, at.y, at.z, float(was.radius)};
-        u.starLook[stars] = {1.0f, float(place % 2), place < rims_.size() ? rims_[place] : 0.9f, 0};
+        u.starLook[stars] = {1.0f, float(place), place < rims_.size() ? rims_[place] : 0.9f, 0};
         u.starColor[stars] = {color.x, color.y, color.z, float(bright)};
         u.starFrom[stars++] = {first + was.particles - outside, outside, 0, 0};
     }

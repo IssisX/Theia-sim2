@@ -188,8 +188,8 @@ struct FrameUniforms {
     VEC4 space;                   // x: how bright the sky is (0 = black), y: shown time, for what boils and goes around,
                                   // z: how many stars there are, w: 1 where that goes too fast to be seen
     VEC4 star[MAX_STARS];         // place of what is left of it, and radius when it was whole
-    VEC4 starLook[MAX_STARS];     // x: how whole it can be, 0 to 1, y: 1 if its matter counts its places turned, see
-                                  // gas.vert, z: where its disc ends, in radii, w: -
+    VEC4 starLook[MAX_STARS];     // x: how whole it can be, 0 to 1, y: which one it is, see ownWay(), z: where its
+                                  // disc ends, in radii, w: -
     VEC4 starColor[MAX_STARS];    // of its light, w: how bright a point it is from afar
     UVEC4 starFrom[MAX_STARS];    // the particles that say how its outside lies: the first one and how many
     VEC4 spot[STAR_SPOTS];        // on each star, see markStars() in gpu/space.h

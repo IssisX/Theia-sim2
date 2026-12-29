@@ -33,7 +33,7 @@ void moveOn() {
 }
 
 // The gas near a planet takes its speed over, each particle up to the share `feeding` of the difference in one step. What that
-// loses in motion becomes heat of the gas.
+// loses in motion becomes heat of the gas. Nothing of that in the step without length that a run goes on with.
 void brake(uint k, uint i, vec3 from) {
     float h = pred[i].w, q = length(from) / h, m = pos[i].w;
     if (q >= 2.0) return;
@@ -41,7 +41,8 @@ void brake(uint k, uint i, vec3 from) {
     near *= near * (1.0 + 2.0 * q);
     vec3 past = vel[i].xyz - vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz);
     // The planet slows down meanwhile, by about this share if the gas is as dense all around as here.
-    float share = st.hole[k].feeding * near, slowed = min(st.hole[k].feeding * thermo[i].x * h * h * h / (WENDLAND * holeMass(k)), BRAKE_MOST);
+    float most = st.dt > 0.0 ? st.hole[k].feeding : 0.0;
+    float share = most * near, slowed = min(most * thermo[i].x * h * h * h / (WENDLAND * holeMass(k)), BRAKE_MOST);
     float square = dot(past, past);
     vec3 push = -share * past;
     vel[i] += vec4(push, share * (1.0 - 0.5 * share - 0.5 * slowed) * square);
@@ -135,7 +136,7 @@ void slowDown(uint k, float m, vec3 kick, inout vec3 v) {
         float step = BRAKE_WAY * pow(WENDLAND * near / rho, 1.0 / 3.0) / max(fast, 1e-9);
         st.dtCandidate = min(st.dtCandidate, floatBitsToUint(clamp(step, 1e-7, 1.0)));
     }
-    st.hole[k].feeding = share;
+    if (st.dt > 0.0) st.hole[k].feeding = share;
 }
 
 void takeUp() {

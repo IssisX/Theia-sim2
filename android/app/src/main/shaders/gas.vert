@@ -69,8 +69,6 @@ void main() {
     vShade = shade + off * shadeOf;
     vGlow = vec4(light, tau);
     uvec2 was = uvec2(home[2u * id], home[2u * id + 1u]);
-    vHome = vec4(unpackSnorm2x16(was.x), unpackSnorm2x16(was.y & 0xFFFFu).x, 0.0) * HOME_REACH;
-    if ((p.attr.z & 2u) != 0u) vHome.xyz = -vHome.zxy;  // no two stars that meet look alike
-    vHome.w = z;
+    vHome = vec4(ownWay((p.attr.z >> 1) & 7u, vec3(unpackSnorm2x16(was.x), unpackSnorm2x16(was.y & 0xFFFFu).x) * HOME_REACH), z);
     gl_Position = fr.viewProj * vec4(at + fr.camRight.xyz * off.x + fr.camUp.xyz * off.y, 1.0);
 }
