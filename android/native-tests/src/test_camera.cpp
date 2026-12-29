@@ -1424,8 +1424,62 @@ TEST("camera/the trail of a planet or a star fades away before it, and before wh
                     star ? "star" : "planet", whole, beside, apart, leap);
         CHECK(whole < 0.05);
         CHECK(apart < 0.02);
-        CHECK(beside > 0.35);
+        CHECK(beside > 0.2);
         CHECK(leap < 0.05);
+    }
+}
+
+// As wide as from afar it would be a bar beside a body that fills a good part of the picture.
+TEST("camera/a trail is easily seen from afar, and a fine line beside a planet or a star that is seen large") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    for (const bool star : {false, true}) {
+        const float radius = star ? 1.0f : 0.018f;
+        Recorder history;
+        history.reset(1, {4096, {}, 0}, 0.5);
+        const std::vector<uint32_t> words(SNAPSHOT_WORDS);
+        for (int i = 0; i <= 90; ++i) {
+            history.append(0.5 * i, {}, words.data());
+            Snapshot& s = *history.find(history.back().serial);
+            Clump c;
+            c.id = 3;
+            c.kind = star ? ClumpKind::Star : ClumpKind::Planet;
+            c.radius = double(radius);
+            c.mass = (star ? units::kSunEarths : 8.0) * units::kSunMass / units::kSunEarths;
+            c.pos = {-0.5 * i, 0.025 * i, 0};
+            c.vel = {-1, 0.05, 0};
+            s.clumps = {c};
+            s.analyzed = true;
+        }
+        Camera camera = cameraFor(kLayouts[0], 1.0);
+        camera.setLeast(0.01);
+        camera.setMost(1e5);
+        float before = 0;
+        for (float away = 6; away < 2000; away *= 1.2f) {  // in radii of the body
+            Scene scene = sceneFromRecording(history, 40.2);
+            scene.mixed = true;
+            scene.unit = {units::kStarLength};
+            const SceneBody& b = scene.bodies[0];
+            camera.jumpTo({toDouble(b.pos), double(away * radius), -1.2, 0.4});
+            const CameraMatrices m = camera.matrices();
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), m, 2.625f);
+            ScenePaint paint{scene};
+            paint.overlays = OVERLAY_TRAILS;
+            paint.history = &history;
+            paintScene(d, paint);
+            float x, y, depth, widest = 0, brightest = 0;
+            CHECK(m.project(b.pos, x, y, depth));
+            const float size = radius / m.pixelSize(depth) / 2.625f;  // of the body in the picture, in dp
+            for (uint32_t i = 0; i < d.lineCount(); ++i) widest = std::max(widest, 2 * lines[i].a.w / 2.625f), brightest = std::max(brightest, lines[i].colorB.w);
+            if (size > 8 && size < 100 && std::abs(std::log2(size) - std::round(std::log2(size))) < 0.14f)
+                std::printf("    %s of %.0f dp: a trail of %.1f dp, light %.2f\n", star ? "star" : "planet", size, widest, brightest);
+            if (size < 8) CHECK(widest > 3 && brightest > 0.45f);
+            if (size > 40) CHECK(widest > 1 && widest < 1.4f && brightest > 0.3f);
+            if (before > 0) CHECK(widest >= before - 0.01f && widest < before + 0.8f);  // never by leaps
+            before = widest;
+        }
+        CHECK(before > 3);
     }
 }
 

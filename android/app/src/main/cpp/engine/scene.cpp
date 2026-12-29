@@ -725,6 +725,10 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
         constexpr float kGone = 1.2f, kWhole = 2.2f;  // in radii of the body
         const std::optional<Oval> disc = ovalOf(d.camera(), p.scene, b);
         const float ball = !mixed || hole ? 0 : alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : b.radius;
+        // Beside a star or a planet that is seen large a trail as wide as from afar would be a bar.
+        float x0, y0, away;
+        const bool large = ball > 0 && p.scene.unit.length > 1 && d.camera().project(b.pos, x0, y0, away);
+        const float fine = large ? smoothstep(d.dp(8), d.dp(40), ball / d.camera().pixelSize(away)) : 0, most = std::lerp(0.55f, 0.35f, fine);
         const auto left = [&](const Vec3f& at) {
             float x, y, depth;
             if (ball > 0) return std::clamp((length(at - path.back().pos) / ball - kGone) / (kWhole - kGone), 0.0f, 1.0f);
@@ -743,8 +747,8 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
             const bool seen = f1 > 0 && left0 + left1 > 0 && !(hole && inside);
             if (seen && followed) shown.insert(shown.end(), {from0 + from, from0 + to});
             if (seen)
-                d.line(from0 + from, from0 + to, c.withAlpha(0.55f * left0 * f0 * f0), c.withAlpha(0.55f * left1 * f1 * f1),
-                       {0.6f + 2.6f * f0, 0.0f, inside || alone ? 1.0f : 0.8f}, goesOn);
+                d.line(from0 + from, from0 + to, c.withAlpha(most * left0 * f0 * f0), c.withAlpha(most * left1 * f1 * f1),
+                       {0.6f + 2.6f * f0 * (1 - 0.75f * fine), 0.0f, inside || alone ? 1.0f : 0.8f}, goesOn);
             goesOn = seen;
             left0 = left1;
             from = to;
