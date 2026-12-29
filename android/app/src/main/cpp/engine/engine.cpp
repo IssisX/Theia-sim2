@@ -2315,7 +2315,7 @@ void Engine::otherUnit() {
 }
 
 void Engine::weighBody(float mass) {
-    if (building() && bench_.chosen >= 0) edited(theia::weighBody(params_, size_t(bench_.chosen), mass));
+    if (building() && bench_.chosen >= 0) edited(bench_.weigh(params_, mass));
 }
 
 void Engine::setWay(Way way) {
@@ -2525,7 +2525,7 @@ void Engine::publish() {
     p.speedAtInfinityKms = units::kms(s.velocityAtInfinity * unit.length);
     p.topSpeedKms = s.params.scene() ? units::kms(topSpeed() * unit.length) : 0;
     if (s.params.scene()) {
-        const std::vector<Motion> motions = motionsOf(moversOf(s.params));
+        const std::vector<Motion> motions = motionsOf(s.params);
         for (size_t i = 0; i < motions.size(); ++i) p.parts.push_back({s.bodies[i].ordinal, motions[i].host, motions[i].way});
     }
     p.chosen = bench_.chosen;

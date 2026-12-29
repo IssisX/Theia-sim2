@@ -1,5 +1,7 @@
 // Two-body elements, trajectory prediction and impact staging.
+#include <algorithm>
 #include <limits>
+#include <numeric>
 
 #include "check.h"
 #include "core/orbit.h"
@@ -188,20 +190,53 @@ TEST("orbit/what is moved on past a black hole is not thrown anywhere, and what 
         return std::vector<Mover>{{{}, drift, heavy, 0, horizon}, {from, fast + drift, sun, 1}};
     };
     const auto apart = [](const std::vector<Mover>& b) { return length(b[1].pos - b[0].pos); };
+    // Whatever they do to each other, the middle of all their mass goes straight on. So that is where a hole is that has them all.
+    const auto middle = [](const std::vector<Mover>& b, double time) {
+        Vec3d sum;
+        double mass = 0;
+        for (const Mover& m : b) sum += (m.pos + m.vel * time) * m.mass, mass += m.mass;
+        return sum / mass;
+    };
     for (const double beside : {0.0, 0.1, -0.1})
         for (const double time : {0.02, 0.11, 0.8, 1.0, 5.0}) {  // the longer, the coarser the steps, until one goes right through
             std::vector<Mover> b = pair({5, beside, 0}, {-250, 0, 0});
+            const Vec3d there = middle(b, time);
             moveOn(b, time);
             CHECK(apart(b) == 0 && length(b[1].vel - b[0].vel) == 0);
-            CHECK_LT(length(b[0].pos - drift * time), 0.01);
+            CHECK_LT(length(b[0].pos - there), 1e-6);
         }
     // Into a hole that a larger one takes in a little later.
     std::vector<Mover> three = pair({152, 0, 0}, {-180, 0, 0});
     three.push_back({{150, 0, 0}, Vec3d{-180, 0, 0} + drift, 0.1 * heavy, 0, 0.1 * horizon});
+    const Vec3d there = middle(three, 1.2);
     moveOn(three, 0.2);
     CHECK(length(three[1].pos - three[2].pos) == 0 && apart(three) > 50);
     moveOn(three, 1);
     CHECK(apart(three) == 0 && length(three[2].pos - three[0].pos) == 0);
+    CHECK_LT(length(three[0].pos - there), 1e-4);
+    // Nobody counts for more by standing first in the list. Two that fall into a third one from both sides within one step: it has
+    // both, and stays where it is. One that flies through two within one step: the first one has it. Two that are as heavy unite too.
+    const auto anyOrder = [&](std::vector<Mover> scene, double time, const auto& look) {
+        std::vector<size_t> order(scene.size());
+        std::iota(order.begin(), order.end(), size_t(0));
+        do {
+            std::vector<Mover> b, sorted(scene.size());
+            for (const size_t i : order) b.push_back(scene[i]);
+            const Vec3d middleThen = middle(b, time);
+            moveOn(b, time);
+            CHECK_LT(length(middle(b, 0) - middleThen), 1e-6);
+            for (size_t i = 0; i < order.size(); ++i) sorted[order[i]] = b[i];
+            look(sorted);
+        } while (std::next_permutation(order.begin(), order.end()));
+    };
+    anyOrder({{{}, {}, 60235, 0, 1}, {{-2, 1, 0}, {340, 0, 0}, 30117.5, 0, 0.5}, {{2, -1, 0}, {-340, 0, 0}, 30117.5, 0, 0.5}}, 2, [&](const std::vector<Mover>& b) {
+        CHECK(apart(b) == 0 && length(b[2].pos - b[0].pos) == 0);
+        CHECK_LT(length(b[0].pos), 1e-9);
+    });
+    anyOrder({{{}, {}, 1, 0, 1}, {{10, 0, 0}, {}, 1, 0, 1}, {{-5, 0.2, 0}, {5000, 0, 0}, 1e-6, 0.1}}, 2, [&](const std::vector<Mover>& b) {
+        CHECK(length(b[2].pos - b[0].pos) == 0 && apart(b) > 5);
+    });
+    anyOrder({{{-3, 0.1, 0}, {}, 60235, 0, 1}, {{3, -0.1, 0}, {}, 60235, 0, 1}}, 2, [&](const std::vector<Mover>& b) { CHECK(apart(b) == 0); });
     const auto energy = [&](const std::vector<Mover>& b) { return 0.5 * dot(b[1].vel - b[0].vel, b[1].vel - b[0].vel) - heavy / apart(b); };
     for (const double beside : {5.0, 8.0, 20.0}) {
         std::vector<Mover> b = pair({15, beside, 0}, {-250, 0, 0});

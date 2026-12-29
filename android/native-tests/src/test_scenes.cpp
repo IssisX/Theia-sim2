@@ -799,6 +799,18 @@ TEST("scenes/who circles a black hole does not come by it again and again, and n
         return std::pair{Vec3d{400 + x, 0, 0}, Vec3d{body == 1 ? -145.0 : 145.0, 0, 0}};
     });
     CHECK(crash.size() == 1 && crash[0].type == ImpactEvent::Type::PeakImpact);
+    // A planet between two stars that nearly touch falls into one of them, not into both. The first one has it a little earlier, or
+    // the second one, or both at once.
+    p.bodies = {star(1), star(1, {2.2f, 0, 0}), planet(1, {1.1f, 4, 0})};
+    CHECK(builder.stage(p).bodies.size() == 3);
+    for (const double nearer : {0.0, -0.5, 0.5}) {
+        const std::vector<ImpactEvent> fall = told([&](size_t body, double t) -> Seen {
+            if (s.bodies[body].type == BodyType::Star) return std::pair{Vec3d{body == 0 ? 0 : 2.2, 0, 0}, Vec3d{}};
+            if (t > 1.9) return {};
+            return std::pair{Vec3d{1.1 + nearer, 4 - 2 * t, 0}, Vec3d{0, -2, 0}};
+        });
+        CHECK(fall.size() == 1 && fall[0].type == ImpactEvent::Type::Recollision);
+    }
 }
 
 TEST("scenes/the picture widens with the cloud that a star throws off, not with the first particle") {

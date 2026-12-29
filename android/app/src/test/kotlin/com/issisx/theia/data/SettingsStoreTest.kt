@@ -45,7 +45,7 @@ class SettingsStoreTest {
         ),
         own = mapOf(
             Kind.PLANETS to ImpactParams(angleDeg = 5f, velocity = 1.82f, massRatio = 0.17f, coreFraction = 0.7f, particles = 150_000, theiaSpin = 9f),
-            Kind.STARS to ImpactParams(seed = 12, bodies = listOf(PlacedBody(BodyType.HOLE, 4_300_000f), PlacedBody(BodyType.STAR, 0.7f, 200.5f, 1e-7f, -3f, -20f, 1f / 3, 0f))),
+            Kind.STARS to ImpactParams(seed = 12, bodies = listOf(PlacedBody(BodyType.HOLE, 4_300_000f), PlacedBody(BodyType.STAR, 0.7f, 200.5f, 1e-7f, -3f, -20f, 1f / 3, 0f, told = 20))),
             Kind.SANDBOX to ImpactParams(seed = 13, bodies = List(8) { PlacedBody(BodyType.PLANET, 0.1f * it, x = 9f * it) }),
         ),
         sandbox = true,

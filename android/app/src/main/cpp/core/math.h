@@ -18,6 +18,7 @@ struct Vec3 {
     constexpr Vec3 operator/(T s) const { return {x / s, y / s, z / s}; }
     constexpr Vec3& operator+=(const Vec3& o) { x += o.x; y += o.y; z += o.z; return *this; }
     constexpr Vec3& operator-=(const Vec3& o) { x -= o.x; y -= o.y; z -= o.z; return *this; }
+    bool operator==(const Vec3&) const = default;
 };
 using Vec3f = Vec3<float>;
 using Vec3d = Vec3<double>;

@@ -21,7 +21,11 @@ struct PlacedBody {
     float mass = 1.0f;          // of a planet in M_earth, of a star or a black hole in suns
     float coreFraction = 0.3f;  // iron in a planet
     Vec3f pos{}, vel{};         // in the unit of the scene
+    // What it does about which other one, as edits of the scene have left it, for places and speeds do not always tell that. 0: as
+    // they tell it. Only core/motion knows what the number means.
+    uint32_t told = 0;
     bool sameMatter(const PlacedBody& o) const { return type == o.type && mass == o.mass && coreFraction == o.coreFraction; }
+    bool operator==(const PlacedBody&) const = default;
 };
 
 struct ImpactParams {

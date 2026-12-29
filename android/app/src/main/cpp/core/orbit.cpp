@@ -49,6 +49,13 @@ double advance(std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double dt, 
     return pace;
 }
 
+// When something that starts at `from` and goes `way` first gets nearer than `reach`, as a share of its way. Above 1 if it does not.
+double firstWithin(const Vec3d& from, const Vec3d& way, double reach) {
+    const double far = dot(from, from) - reach * reach, closing = -dot(from, way), left = closing * closing - dot(way, way) * far;
+    if (far < 0) return 0;
+    return closing > 0 && left > 0 ? far / (closing + std::sqrt(left)) : 2;
+}
+
 }  // namespace
 
 OrbitalElements elementsFromState(const Vec3d& r, const Vec3d& v, double mu) {
@@ -139,6 +146,11 @@ void moveOn(std::vector<Mover>& bodies, double time) {
     const size_t n = bodies.size();
     std::vector<Vec3d> pull(n);
     std::vector<Mover> before;
+    struct Catch {
+        double when;
+        size_t hole, body;
+    };
+    std::vector<Catch> caught;
     std::vector<size_t> in(n);  // which black hole each of them has got into, or itself
     std::iota(in.begin(), in.end(), size_t(0));
     double pace = pullAll(bodies, pull, least), left = std::abs(time);
@@ -147,20 +159,29 @@ void moveOn(std::vector<Mover>& bodies, double time) {
         before = bodies;
         pace = advance(bodies, pull, std::copysign(dt, time), least);
         left -= dt;
-        bool caught = false;
+        // Anywhere on the way: a long step can end on the other side of a hole. Whichever it gets to first has it.
+        caught.clear();
         for (size_t h = 0; h < n; ++h)
             for (size_t i = 0; i < n; ++i) {
-                if (in[i] != i || in[h] != h || bodies[i].horizon >= bodies[h].horizon) continue;
-                // Anywhere on the way: a long step can end on the other side of the hole.
-                const Vec3d from = before[i].pos - before[h].pos, way = bodies[i].pos - bodies[h].pos - from;
-                const double nearest = std::clamp(-dot(from, way) / std::max(dot(way, way), 1e-30), 0.0, 1.0);
-                if (length(from + way * nearest) >= bodies[h].horizon) continue;
-                std::replace(in.begin(), in.end(), i, h);
-                caught = true;
+                if (i == h || in[i] != i || in[h] != h || bodies[h].horizon <= 0 || bodies[i].horizon > bodies[h].horizon) continue;
+                const Vec3d from = before[i].pos - before[h].pos;
+                const double when = firstWithin(from, bodies[i].pos - bodies[h].pos - from, bodies[h].horizon);
+                if (when <= 1) caught.push_back({when, h, i});
             }
-        for (size_t i = 0; i < n; ++i)
-            if (in[i] != i) bodies[i].pos = bodies[in[i]].pos, bodies[i].vel = bodies[in[i]].vel;
-        if (caught) pace = pullAll(bodies, pull, least);  // from where it was, the hole would throw it out again
+        std::sort(caught.begin(), caught.end(), [](const Catch& a, const Catch& b) { return a.when < b.when; });
+        for (const Catch& c : caught)
+            if (in[c.body] == c.body && in[c.hole] == c.hole) std::replace(in.begin(), in.end(), c.body, c.hole);
+        // All that are in one hole go on as one. Each brings its speed along: a hole that has taken in a heavy one does not stay
+        // where it was.
+        for (size_t h = 0; h < n; ++h) {
+            if (std::count(in.begin(), in.end(), h) < 2) continue;
+            Mover all{{}, {}, 0};
+            for (size_t i = 0; i < n; ++i)
+                if (in[i] == h) all.mass += bodies[i].mass, all.pos += bodies[i].pos * bodies[i].mass, all.vel += bodies[i].vel * bodies[i].mass;
+            for (size_t i = 0; i < n; ++i)
+                if (in[i] == h) bodies[i].pos = all.pos / all.mass, bodies[i].vel = all.vel / all.mass;
+        }
+        if (!caught.empty()) pace = pullAll(bodies, pull, least);  // from where it was, the hole would throw it out again
     }
 }
 
