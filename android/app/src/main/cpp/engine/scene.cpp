@@ -168,9 +168,11 @@ bool cuts(const Leader& l, const Box& b) {
 // How bad it is when texts, lines and bodies of a scene are in each other's way, and when a name is missing. A name only moves
 // for one of these. The rest says which of the good places is the best: the line starts free of other bodies, no way under the
 // text, close to its body, some room around it.
-constexpr int kOnText = 4096, kMissing = 3072, kOnBody = 2048, kLineThrough = 1024, kLinesCross = 512, kMoves = 160;
+constexpr int kOnText = 4096, kMissing = 3072, kOnBody = 2048, kLineThrough = 1024, kLinesCross = 512, kOnTrail = 320, kMoves = 160;
 constexpr int kFromOther = 48, kOnWay = 40, kFarther = 16, kNear = 8;
-constexpr int kTidier = 48;  // how much better all places have to be together for names to go there once nothing moves any more
+// How much better all places have to be together for names to go there once nothing moves any more: to get off a way it is worth
+// standing a step farther out.
+constexpr int kTidier = kOnWay - kFarther - 4;
 
 // One of the places where a text can stand, the line to its body, and what is in its way there even without the other texts.
 struct Spot {
@@ -274,6 +276,17 @@ public:
             const float x = std::lerp(ax, bx, float(i) / float(n)), y = std::lerp(ay, by, float(i) / float(n));
             ways_.push_back({x - half, y - half, x + half, y + half});
         }
+    }
+
+    // A piece of the trail or the orbit of the body that one follows. The camera rides along, so they hardly turn, and the name of
+    // that body gets out of their way.
+    void takeTrail(const Vec3f& from, const Vec3f& to) {
+        Leader l;
+        float depth;
+        if (d_.camera().project(from, l.ax, l.ay, depth) && d_.camera().project(to, l.bx, l.by, depth)) trail_.push_back(l);
+    }
+    bool onTrail(const Box& b) const {
+        return std::any_of(trail_.begin(), trail_.end(), [&](const Leader& l) { return cuts(l, wider(b, d_.dp(3))); });
     }
 
     // Tags cover neither bodies nor each other as long as there is room elsewhere.
@@ -412,6 +425,7 @@ private:
     std::vector<Box> taken_, texts_, ways_;
     std::vector<Vec3f> bodies_;  // center and radius in pixels
     std::vector<uint32_t> ids_;  // and whose it is
+    std::vector<Leader> trail_;
 };
 
 // Where the surface of a body in a scene can be at most. What a black hole has drawn out into a ribbon has none left.
@@ -529,7 +543,7 @@ struct Label {
             const Place p = pushed(k);
             all.push_back({boxOf(p), leader(p), 0});
             all.back().cost = tags.trouble(all.back(), id) + kFarther * (k >> 2) + ((outward < 0 ? k ^ 1 : k) & 3) +
-                              (pick < 0 || k == pick ? 0 : kMoves);
+                              (tracked && tags.onTrail(all.back().box) ? kOnTrail : 0) + (pick < 0 || k == pick ? 0 : kMoves);
         }
         constexpr float kNowhere = -1e9f;
         all.push_back({{kNowhere, kNowhere, kNowhere, kNowhere}, {kNowhere, kNowhere, kNowhere, kNowhere}, tracked ? 100 * kMissing : kMissing});
@@ -595,6 +609,12 @@ Vec3f between(const Vec3f& p0, const Vec3f& v0, const Vec3f& p1, const Vec3f& v1
     return p0 * (2 * t3 - 3 * t2 + 1) + v0 * ((t3 - 2 * t2 + t) * duration) + p1 * (3 * t2 - 2 * t3) + v1 * ((t3 - t2) * duration);
 }
 
+// How fast it goes along that way there.
+Vec3f speedBetween(const Vec3f& p0, const Vec3f& v0, const Vec3f& p1, const Vec3f& v1, float t, float duration) {
+    if (duration <= 0) return v0;
+    return (p1 - p0) * (6 * t * (1 - t) / duration) + v0 * ((1 - t) * (1 - 3 * t)) + v1 * (t * (3 * t - 2));
+}
+
 // Puts a body where it is between two recorded moments, if both of them know it.
 bool settle(SceneBody& body, const Snapshot& a, const Snapshot& b, const Recorder::Bracket& k) {
     const auto match = [&](const Snapshot& x) -> const Clump* {
@@ -610,7 +630,7 @@ bool settle(SceneBody& body, const Snapshot& a, const Snapshot& b, const Recorde
     return true;
 }
 
-void trails(DrawList& d, const ScenePaint& p) {
+void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
     constexpr size_t kWindow = 72;
     const Recorder& h = *p.history;
     if (h.size() < 2 || !p.scene.hasEarth()) return;
@@ -643,13 +663,14 @@ void trails(DrawList& d, const ScenePaint& p) {
         const bool hole = b.kind == ClumpKind::Hole;
         const float hidden = hole ? b.radius : 2 * b.radius;  // so near the body is in the way for good
         const bool alone = mixed && p.scene.unit.length > 1 && b.planetary();  // without particles: see globe.glsl
-        // The way of a hole is gone by the time it gets to its glowing disc, and that of a planet that comes apart when it gets to
-        // the cloud of that: how much of it is left at a place.
+        // The way of a hole is gone by the time it gets to its glowing disc, and that of a star or a planet when it gets to that,
+        // or from close by it would be a stick in a ball: how much of it is left at a place.
+        constexpr float kGone = 1.2f, kWhole = 2.2f;  // in radii of the body
         const std::optional<Oval> disc = ovalOf(d.camera(), p.scene, b);
-        const float apart = alone ? std::clamp(2 * tidesOn(p.scene, b).done - 2, 0.0f, 1.0f) : 0, cloud = alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : 0;
+        const float ball = !mixed || hole ? 0 : alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : b.radius;
         const auto left = [&](const Vec3f& at) {
             float x, y, depth;
-            if (apart > 0) return 1 - apart * (1 - std::clamp(length(at - path.back().pos) / cloud - 1.2f, 0.0f, 1.0f));
+            if (ball > 0) return std::clamp((length(at - path.back().pos) / ball - kGone) / (kWhole - kGone), 0.0f, 1.0f);
             if (!disc || !d.camera().project(from0 + at, x, y, depth)) return 1.0f;
             return std::clamp((1 / disc->rim(x - disc->x, y - disc->y) - 1) / 0.35f, 0.0f, 1.0f);
         };
@@ -661,6 +682,7 @@ void trails(DrawList& d, const ScenePaint& p) {
             const float left1 = left(to);
             const bool inside = length(from - path.back().pos) < hidden;
             const bool seen = f1 > 0 && left0 + left1 > 0 && !(hole && inside);
+            if (seen && mixed && b.id == p.trackId) tags.takeTrail(from0 + from, from0 + to);
             if (seen)
                 d.line(from0 + from, from0 + to, c.withAlpha(0.55f * left0 * f0 * f0), c.withAlpha(0.55f * left1 * f1 * f1),
                        {0.6f + 2.6f * f0, 0.0f, inside || alone ? 1.0f : 0.8f}, goesOn);
@@ -680,10 +702,10 @@ void trails(DrawList& d, const ScenePaint& p) {
                 const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
                 // Newest end is widest and brightest.
                 const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
-                if (apart > 0) {  // one piece can be far longer than that cloud is wide
+                if (ball > 0) {  // one piece can be far longer than the body is wide
                     const Vec3f start = from;
                     const float f = f0, away = length(start - path.back().pos), nearer = length(to - path.back().pos);
-                    for (const float edge : {2.2f * cloud, 1.2f * cloud}) {
+                    for (const float edge : {kWhole * ball, kGone * ball}) {
                         if (away <= edge || nearer >= edge) continue;
                         const float share = (away - edge) / (away - nearer);
                         go(lerp(start, to, share), std::lerp(f, f1, share));
@@ -697,7 +719,7 @@ void trails(DrawList& d, const ScenePaint& p) {
 
 // Osculating ellipse of the tracked clump, so the listed elements can be seen.
 void orbitEllipse(DrawList& d, const Scene& s, const SceneBody& b) {
-    if (&b == &s.earth() || !b.orbit.bound || b.orbit.apoapsis > (s.mixed ? 500.0 : 120.0)) return;
+    if (&b == &s.earth() || !b.orbit.bound || b.orbit.apoapsis > 120) return;
     const Vec3d r = toDouble(b.pos - s.earth().pos), v = toDouble(b.vel - s.earth().vel);
     const double mu = s.planetMass + b.massLunar * units::kLunarMass;
     const Vec3d h = cross(r, v), ev = cross(v, h) / mu - normalize(r);
@@ -828,20 +850,21 @@ void handles(DrawList& d, Tags& tags, const ScenePaint& p) {
     tags.put(wishes, way.empty() || fast.empty() ? way + fast : way + ", " + fast, 10.5f, kAmber);
 }
 
-// A way ahead from where it leaves its body in the picture, or the mark that shows where a small one is. Nothing is left of one
-// that never does.
-std::vector<Vec3f> leaving(const DrawList& d, std::span<const Vec3f> path, float radius, float mark) {
+// A way ahead from where it leaves its body at `at` in the picture, or the mark that shows where a small one is. Nothing is left of
+// one that never does.
+std::vector<Vec3f> leaving(const DrawList& d, const Vec3f& at, std::span<const Vec3f> path, float radius, float mark) {
     float x, y, depth;
-    if (path.empty() || !d.camera().project(path[0], x, y, depth)) return {path.begin(), path.end()};
-    const Vec3f eye = d.camera().eye, ahead = d.camera().forward, body = path[0] - eye;
+    if (path.empty() || !d.camera().project(at, x, y, depth)) return {path.begin(), path.end()};
+    const Vec3f eye = d.camera().eye, ahead = d.camera().forward, body = at - eye;
     const float size = d.camera().pixelSize(depth), clear = std::max(radius, mark * size) + d.dp(4) * size;
     // From the body to there in the picture, as far away as the body is, and that times how far ahead of the eye there is.
     const auto beside = [&](const Vec3f& there) { return there * depth - body * dot(there, ahead); };
-    const auto next = std::find_if(path.begin(), path.end(), [&](const Vec3f& at) {
-        const float far = dot(at - eye, ahead);
-        return far <= 0 || length(beside(at - eye)) > clear * far;
+    const auto next = std::find_if(path.begin(), path.end(), [&](const Vec3f& there) {
+        const float far = dot(there - eye, ahead);
+        return far <= 0 || length(beside(there - eye)) > clear * far;
     });
     if (next == path.end()) return {};
+    if (next == path.begin()) return {path.begin(), path.end()};
     // On that piece of the way: |from + step * t| = clear * (how far ahead of the eye it is by then).
     const Vec3f last = *(next - 1), piece = *next - last, from = beside(last - eye), step = beside(piece);
     const float far = clear * dot(last - eye, ahead), further = clear * dot(piece, ahead);
@@ -851,24 +874,61 @@ std::vector<Vec3f> leaving(const DrawList& d, std::span<const Vec3f> path, float
     return way;
 }
 
+// The same for the followed body of a scene: from it once around and back to it. The eye can be two of its radii away from it, so
+// the points are the closer the nearer they are to it, and the first one is right in it.
+void orbitAhead(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b) {
+    if (&b == &s.earth() || !b.orbit.bound || b.orbit.apoapsis > 500) return;
+    const Vec3d r = toDouble(b.pos - s.earth().pos), v = toDouble(b.vel - s.earth().vel);
+    const double mu = s.planetMass + b.massLunar * units::kLunarMass, a = 1 / (2 / length(r) - dot(v, v) / mu);
+    const Vec3d h = cross(r, v), ev = cross(v, h) / mu - normalize(r);
+    const double e = length(ev), flat = std::sqrt(std::max(0.0, 1 - e * e));
+    if (!(a > 0 && flat > 0)) return;
+    const Vec3d ph = e > 1e-6 ? ev / e : normalize(r), qh = normalize(cross(h, ph));
+    const double now = std::atan2(dot(r, qh) / (a * flat), dot(r, ph) / a + e);
+    constexpr int kHalf = 72;
+    std::vector<Vec3f> way;
+    for (int i = 0; i <= 2 * kHalf; ++i) {
+        const double t = double(i) / kHalf, E = now + kPi * (t < 1 ? t * t : 4 * t - t * t - 2);
+        way.push_back(s.earth().pos + toFloat(ph * (a * (std::cos(E) - e)) + qh * (a * flat * std::sin(E))));
+    }
+    for (int end = 0; end < 2; ++end) {
+        way = leaving(d, b.pos, way, b.radius, d.dp(5));
+        std::reverse(way.begin(), way.end());
+    }
+    const Color c = bodyColor(b.kind);
+    d.polyline(way, {}, c.withAlpha(0.6f), c.withAlpha(0.1f), {1.2f, 7.0f, 0.9f});
+    for (size_t i = 1; i < way.size(); ++i) tags.takeTrail(way[i - 1], way[i]);
+}
+
 // Where the bodies of a scene are going to go until two of them meet, and what happens there.
 void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Staging& s = *p.staging;
     const Meeting& m = s.forecast.first;
-    // Where a body gets torn, nobody can say how it goes on. A little of the way back shows how it swings around.
-    const auto known = [&](const Forecast& f, size_t points) {
-        const double share = m.a < 0 ? 1.0 : std::min(1.2 * m.time / std::max(f.duration, 1e-9), 1.0);
-        return std::min(points, size_t(std::ceil(share * double(points))));
+    // Where two touch, both ways end. Where a body gets torn, nobody can say how it goes on, but a little of the way back shows how
+    // it swings around. And going around again and again is a scribble: once tells it all, and of two that meet far later also the
+    // last time around before they do.
+    const auto told = [&](size_t i) -> std::vector<std::vector<Vec3f>> {
+        const Forecast& f = s.forecast;
+        const double once = f.around[i], end = m.a < 0 ? f.duration : m.time + (m.touch ? 0 : 0.2 * std::min(m.time, once));
+        if (int(i) != m.a && int(i) != m.b) return {f.way(i, std::min(end, once))};
+        if (m.time <= 2 * once) return {f.way(i, end)};
+        return {f.way(i, once), f.way(i, end, m.time - once)};
     };
     const Vec3f right = d.camera().right, up = d.camera().up;
     float x, y, depth;
     if (p.building) handles(d, tags, p);
     for (size_t i = 0; i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
-        const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));
-        const std::vector<Vec3f> way = leaving(d, path, float(s.bodies[i].radius), d.dp(p.building ? 9.0f : 5.0f));
-        d.polyline(way, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
-        for (size_t k = 8; k < way.size(); k += 8) tags.takeLine(way[k - 8], way[k]);
+        std::vector<std::vector<Vec3f>> ways = told(i);
+        for (std::vector<Vec3f>& way : ways) {
+            for (int end = 0; end < 2; ++end) {  // one that goes around comes back to where it began
+                way = leaving(d, toFloat(s.bodies[i].pos), way, float(s.bodies[i].radius), d.dp(p.building ? 9.0f : 5.0f));
+                std::reverse(way.begin(), way.end());
+            }
+            const bool last = &way != &ways[0];
+            d.polyline(way, {}, c.withAlpha(last ? 0.25f : 0.95f), c.withAlpha(last ? 0.95f : 0.25f), {1.8f, 8.0f, 0.35f});
+            for (size_t k = 8; k < way.size(); k += 8) tags.takeLine(way[k - 8], way[k]);
+        }
     }
     if (m.a < 0) return;
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
@@ -878,8 +938,12 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
         const Vec3f center = toFloat(hole->pos);
         const float torn = float(s.contactDistance);
         d.circle(center, {1, 0, 0}, {0, 1, 0}, torn, kRust.withAlpha(0.8f), {1.4f, 6.0f, 0.2f}, 96);
+        const auto onRing = [&](int k) { return center + Vec3f{std::cos(float(kPi / 24) * float(k)), std::sin(float(kPi / 24) * float(k)), 0} * torn; };
+        for (int k = 0; k < 48; ++k) tags.takeLine(onRing(k), onRing(k + 1));
+        // Its lowest place in the picture, also when one looks straight down on it, and on its near side when one sees only its edge.
+        const Vec3f low = up * -1.0f - d.camera().forward * 0.05f;
         const auto beside = [&](float turn) -> std::optional<Vec3f> {
-            const float facing = std::atan2(d.camera().eye.y - center.y, d.camera().eye.x - center.x) + turn;
+            const float facing = std::atan2(low.y, low.x) + turn;
             if (!d.camera().project(center + Vec3f{std::cos(facing), std::sin(facing), 0} * torn, x, y, depth)) return {};
             return Vec3f{x, y + d.dp(13), 0};
         };
@@ -1030,6 +1094,20 @@ SceneHole holeFrom(uint32_t id, const gpu::Hole& h) {
     return {id, {h.x, h.y, h.z}, {h.vx, h.vy, h.vz}, h.horizon, h.reach, double(h.mass) + h.swallowed, {}};
 }
 
+// The same between two moments, `t` of the way from one to the other, if it is there.
+std::optional<SceneHole> holeBetween(uint32_t id, const gpu::Hole& from, const gpu::Hole& to, float t, float duration) {
+    const SceneHole x = holeFrom(id, from), y = holeFrom(id, to);
+    if (x.mass <= 0) return {};
+    if (y.mass <= 0) return t < 0.5f ? std::optional(x) : std::nullopt;
+    SceneHole h = y;
+    h.pos = between(x.pos, x.vel, y.pos, y.vel, t, duration);
+    h.vel = speedBetween(x.pos, x.vel, y.pos, y.vel, t, duration);
+    h.horizon = std::lerp(x.horizon, y.horizon, t);
+    h.reach = std::lerp(x.reach, y.reach, t);
+    h.mass = std::lerp(x.mass, y.mass, double(t));
+    return h;
+}
+
 // The black holes of a scene that are still there, and the planets beside its stars, each at its shown place.
 template <class Place>
 void addHoles(Scene& s, const Staging& staging, const Place& place) {
@@ -1154,9 +1232,18 @@ Scene mixedFromAnalysis(const Staging& staging, const Recorder& recorder, const 
         const auto same = std::find_if(clumps.begin(), clumps.end(), [&](const Clump& c) { return c.id == b.id; });
         b.slot = same == clumps.end() ? 0 : uint32_t(same - clumps.begin()) + 1;
     }
-    // Where the holes are the solver tells in every frame.
-    const float dt = float(time - (double(live.timeHi) + live.timeLo + live.holesAhead));
+    // Holes and planets are where they are going to be played back: between the recorded moments, and after the last of them on the
+    // way to where the solver is. That is up to two cycles ahead, too far to tell from there alone where they were.
+    const double now = double(live.timeHi) + live.timeLo + live.holesAhead;
+    const float dt = float(time - now);
+    const Recorder::Bracket k = recorder.bracket(time);
+    const bool known = !recorder.empty() && recorder[k.a].time <= time && (k.b != k.a || (dt <= 0 && now > recorder[k.a].time));
     addHoles(s, staging, [&](const BodyState& b, size_t i) -> std::optional<SceneHole> {
+        if (known) {
+            const Snapshot& from = recorder[k.a];
+            if (k.b != k.a) return holeBetween(b.id, from.state.hole[i], recorder[k.b].state.hole[i], float(k.fraction), float(k.duration));
+            return holeBetween(b.id, from.state.hole[i], live.hole[i], float((time - from.time) / (now - from.time)), float(now - from.time));
+        }
         SceneHole h = holeFrom(b.id, live.hole[i]);
         if (h.mass <= 0) return {};
         const Vec3f pull{live.hole[i].ax, live.hole[i].ay, live.hole[i].az};
@@ -1171,21 +1258,11 @@ Scene mixedFromRecording(const Staging& staging, const Recorder& recorder, doubl
     if (recorder.empty()) return mixedFromStaging(staging, time);
     const Recorder::Bracket k = recorder.bracket(time);
     const Snapshot &a = recorder[k.a], &b = recorder[k.b];
-    const float t = float(k.fraction), dt = float(k.duration);
     std::optional<Scene> told = fromMoments(staging, recorder, time);
     Scene s = told ? std::move(*told) : mixedFromStaging(staging, time);
     s.holes.clear();
-    addHoles(s, staging, [&](const BodyState& body, size_t i) -> std::optional<SceneHole> {
-        const SceneHole x = holeFrom(body.id, a.state.hole[i]), y = holeFrom(body.id, b.state.hole[i]);
-        if (x.mass <= 0) return {};
-        if (y.mass <= 0) return k.fraction < 0.5 ? std::optional(x) : std::nullopt;
-        SceneHole h = y;
-        h.pos = between(x.pos, x.vel, y.pos, y.vel, t, dt);
-        h.vel = lerp(x.vel, y.vel, t);
-        h.horizon = std::lerp(x.horizon, y.horizon, t);
-        h.reach = std::lerp(x.reach, y.reach, t);
-        h.mass = std::lerp(x.mass, y.mass, k.fraction);
-        return h;
+    addHoles(s, staging, [&](const BodyState& body, size_t i) {
+        return holeBetween(body.id, a.state.hole[i], b.state.hole[i], float(k.fraction), float(k.duration));
     });
     return s;
 }
@@ -1301,11 +1378,11 @@ void paintScene(DrawList& d, const ScenePaint& p) {
     const Scene& s = p.scene;
     if (p.labelGlide)
         for (TagGlide& t : *p.labelGlide) t.before = std::exchange(t.drawn, false);
-    if ((p.overlays & OVERLAY_TRAILS) && p.history) {
-        trails(d, p);
-        if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
-    }
     Tags tags(d);
+    if ((p.overlays & OVERLAY_TRAILS) && p.history) {
+        trails(d, tags, p);
+        if (const SceneBody* b = s.find(p.trackId)) s.mixed ? orbitAhead(d, tags, s, *b) : orbitEllipse(d, s, *b);
+    }
     float x, y, depth;
     for (const SceneBody& b : s.bodies) {
         if (!d.camera().project(b.pos, x, y, depth)) continue;

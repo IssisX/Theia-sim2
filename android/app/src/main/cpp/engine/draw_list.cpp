@@ -52,15 +52,16 @@ void DrawList::segment(const Vec3f& from, const Vec3f& to, const Color& ca, cons
         if (was && visible) phase = std::fmod(phase + std::hypot(x - x0, y - y0), s.dashDp * pxPerDp_);
     };
     // Behind a black hole a straight way is seen bent: it is cut in halves until each is as straight as the display can show, and
-    // until the place where the hole hides it is found.
+    // until the place where the hole hides it is found. Exactly behind it a tiny piece of the way is seen all around the hole.
     const bool bent = camera_.holes[0].w > 0;
     const auto cut = [&](const auto& again, const Seen& a, const Seen& b, float f0, float f1) -> void {
         const float f = (f0 + f1) / 2;
-        if (!bent || f1 - f0 < 0.02f) return draw(a, b, f0, f1);
+        if (!bent || f1 - f0 < 1e-5f) return draw(a, b, f0, f1);
         const Seen middle = seen(lerp(from, to, f));
-        const float away = dot(middle.at - camera_.eye, camera_.forward);
-        const bool straight = length(middle.at - (a.at + b.at) * 0.5f) < 0.5f * camera_.pixelSize(away);
+        const float away = dot(middle.at - camera_.eye, camera_.forward), pixel = camera_.pixelSize(away);
+        const bool straight = length(middle.at - (a.at + b.at) * 0.5f) < 0.5f * pixel;
         if (away <= 0 || (straight && a.swallowed == b.swallowed && a.swallowed == middle.swallowed)) return draw(a, b, f0, f1);
+        if (f1 - f0 < 0.02f && length(middle.at - a.at) + length(b.at - middle.at) < pixel) return draw(a, b, f0, f1);
         again(again, a, middle, f0, f);
         again(again, middle, b, f, f1);
     };

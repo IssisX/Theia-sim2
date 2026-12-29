@@ -746,6 +746,40 @@ TEST("space/stirred gas shows wisps and no static, however many particles lie ov
     CHECK(e.device().validationErrors() == 0);
 }
 
+// Where matter was at first changes so slowly over gas that is drawn out far that from close by it differs by less from dot to dot
+// than the picture of that can hold. The patterns that are made of it must be larger than a dot all the same.
+TEST("space/gas that is drawn out far shows wisps and no sand from close by") {
+    View v(4096, {{BodyType::Hole, 1e6f}, {BodyType::Star, 1.0f, 0.3f, {40.0f, 0, 0}, {0, 158.0f, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 4000 && e.frameClock().hours < 0.25; ++i) v.frames(1);
+    e.post([](Engine& g) {
+        g.pause();
+        g.pinch(1, 0, 0);  // a camera held by hand
+    });
+    v.frames(3);
+    e.waitForAnalysis();
+    constexpr double kYaw = 0.6, kPitch = 0.9, kAway = 0.2;
+    const Vec3d back{std::cos(kPitch) * std::cos(kYaw), std::cos(kPitch) * std::sin(kYaw), std::sin(kPitch)};
+    int stray = 0, all = 0;  // dots that are brighter or darker than those on both sides of them
+    for (const double out : {0.4, 0.5}) {
+        const_cast<Camera&>(e.camera()).setLeast(0.05);
+        const_cast<Camera&>(e.camera()).jumpTo({toDouble(e.scene().middle) + back * out, kAway, kYaw, kPitch});
+        const std::vector<uint8_t> px = v.rested();
+        for (uint32_t y = kHigh / 4; y < 3 * kHigh / 4; ++y)
+            for (uint32_t x = kWide / 4; x < 3 * kWide / 4; ++x, all += 2) {
+                const int here = 2 * brightness(px, x, y);
+                stray += std::abs(brightness(px, x + 1, y) + brightness(px, x - 1, y) - here) > 20;
+                stray += std::abs(brightness(px, x, y + 1) + brightness(px, x, y - 1) - here) > 20;
+            }
+    }
+    std::printf("    at %.3f h %.3f %% of the dots stand out from the ones beside them\n", e.frameClock().hours, 100.0 * stray / all);
+    CHECK(e.frameClock().hours >= 0.25);
+    CHECK_LT(100.0 * stray / all, 0.3);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("space/played back, matter is there until a black hole has it, and no longer") {
     // Each of them is swallowed whole in between two moments that are kept.
     const std::vector<PlacedBody> star = {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {5.0f, 0, 0}, {-250.0f, 0, 0}}};
@@ -852,6 +886,40 @@ TEST("space/live, time goes evenly where a star is torn, and its matter is where
     CHECK(live.size() > 6);
     CHECK(least > 0.99 * 0.2 / 60 && most < 1.01 * 0.2 / 60);
     CHECK_LT(off, 0.4);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// Who rides along with a planet is so near to it that its own trail bends wherever it is not where the recorded moments have it.
+TEST("space/live, a planet is right where it is played back, also when a black hole pulls it hard") {
+    View v(4096, {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {0, 120.0f, 0}, {-12.0f, 3.0f, 0}},
+                  {BodyType::Planet, 8.0f, 0.3f, {60.0f, 20.0f, 0}, {-45.0f, -28.0f, 0}}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(20);
+    e.post([](Engine& g) { g.start(); });
+    struct Look { double time; Vec3f at; };
+    std::vector<Look> live;
+    float radius = 0;
+    for (int i = 0; i < 2000 && e.frameClock().hours < 0.2; ++i) {
+        e.frame(v.now += 1.0 / 60);
+        const SceneBody* planet = e.scene().find(3);
+        if (!planet || e.scene().time <= 0) continue;
+        radius = planet->radius;
+        live.push_back({e.scene().time, planet->pos});
+    }
+    e.waitForAnalysis();
+    double off = 0;
+    for (const Look& l : live) {
+        e.post([&](Engine& g) { g.scrubTo(l.time * units::hours(1.0)); });
+        v.frames(1);
+        const SceneBody* planet = e.scene().find(3);
+        if (!planet) continue;
+        CHECK_NEAR(e.scene().time, l.time, 1e-6);
+        off = std::max(off, double(length(planet->pos - l.at) / radius));
+    }
+    std::printf("    in %zu pictures it is at most %.3f of its radii from where it is played back\n", live.size(), off);
+    CHECK(live.size() > 40);
+    CHECK_LT(off, 0.2);
     CHECK(e.device().validationErrors() == 0);
 }
 

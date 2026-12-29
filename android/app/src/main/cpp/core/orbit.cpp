@@ -13,6 +13,7 @@ namespace {
 constexpr double kNearlyTorn = 2.5;  // tearing distances: further out a black hole only bends the way of a body
 constexpr int kMostSteps = 20000;
 constexpr double kStep = 0.01;       // of the shortest time in which anything changes
+constexpr double kRound = 0.07;      // radians that a way turns from one of its points to the next: less than anyone sees
 constexpr double kStepAhead = 0.1;   // the same for a quick look ahead, and how many steps that takes at most
 constexpr int kMostAhead = 200;
 
@@ -167,9 +168,21 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     const size_t n = bodies.size();
     Forecast out;
     out.paths.resize(n);
+    out.times.resize(n);
+    out.around.assign(n, std::numeric_limits<double>::infinity());
     std::vector<Vec3d> pull(n);
     const double every = maxTime / std::max(1, maxPoints - 1);
-    double t = 0, nextPoint = 0;
+    double t = 0;
+    // Which way each of them went at its last point, and how far and about what it has turned since the start.
+    std::vector<Vec3d> heading(n), turned(n);
+    const auto point = [&](size_t i) {
+        const double fast = length(bodies[i].vel);
+        const Vec3d was = std::exchange(heading[i], fast > 0 ? bodies[i].vel / fast : Vec3d{});
+        turned[i] += cross(was, heading[i]);
+        if (length(turned[i]) >= 2 * kPi) out.around[i] = std::min(out.around[i], t);
+        out.paths[i].push_back(toFloat(bodies[i].pos));
+        out.times[i].push_back(float(t));
+    };
     // How far apart each two were, and whether they were coming closer.
     std::vector<double> apart(n * n, 0.0);
     std::vector<bool> closing(n * n, false);
@@ -196,18 +209,33 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     double pace = pullAll(bodies, pull);
     bool over = look();
     for (int step = 0; step < kMostSteps && t < maxTime && !over; ++step) {
-        if (t >= nextPoint) {
-            for (size_t i = 0; i < n; ++i) out.paths[i].push_back(toFloat(bodies[i].pos));
-            nextPoint += every;
-        }
+        for (size_t i = 0; i < n; ++i)
+            if (out.times[i].empty() || t >= out.times[i].back() + every || dot(heading[i], bodies[i].vel) < std::cos(kRound) * length(heading[i]) * length(bodies[i].vel))
+                point(i);
         const double dt = std::min(kStep * pace, maxTime - t);
         pace = advance(bodies, pull, dt);
         t += dt;
         over = look();
     }
-    for (size_t i = 0; i < n; ++i) out.paths[i].push_back(toFloat(bodies[i].pos));
+    for (size_t i = 0; i < n; ++i) point(i);
     out.duration = t;
     if (out.first.a < 0) out.first = aside;
+    return out;
+}
+
+std::vector<Vec3f> Forecast::way(size_t body, double until, double from) const {
+    const std::vector<Vec3f>& at = paths[body];
+    const std::vector<float>& when = times[body];
+    std::vector<Vec3f> out;
+    const auto passed = [&](double t) { return size_t(std::upper_bound(when.begin(), when.end(), float(t)) - when.begin()); };
+    const auto cut = [&](size_t next, double t) {  // where it is between two of the points
+        if (next > 0 && next < at.size() && float(t) > when[next - 1])
+            out.push_back(lerp(at[next - 1], at[next], (float(t) - when[next - 1]) / (when[next] - when[next - 1])));
+    };
+    const size_t first = passed(from), end = passed(until);
+    cut(first, from);
+    for (size_t i = first - (first > 0 && out.empty()); i < end; ++i) out.push_back(at[i]);
+    cut(end, until);
     return out;
 }
 

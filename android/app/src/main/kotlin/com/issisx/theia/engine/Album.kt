@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import com.issisx.theia.model.AlbumState
-import com.issisx.theia.model.EventKind
 import com.issisx.theia.model.Filing
 import com.issisx.theia.model.LabState
 import com.issisx.theia.model.RunMode
@@ -56,7 +55,7 @@ internal enum class Page(val most: Int) { BEFORE(1), HIT(2), LATER(2) }
 internal fun pageOf(state: SimUiState): Page? {
     val t = state.telemetry
     if (t.particles == 0 || state.fatalError != null || state.filing is Filing.Loading || state.lab.running != null) return null
-    val hit = state.bookmarks.firstOrNull { it.kind == EventKind.PEAK_IMPACT }
+    val hit = state.bookmarks.firstOrNull()  // bodies meet, or one comes past a black hole
     return when {
         t.mode == RunMode.STAGED || hit == null || t.hours < hit.hours -> Page.BEFORE
         t.hours < hit.hours + 0.6 -> Page.HIT

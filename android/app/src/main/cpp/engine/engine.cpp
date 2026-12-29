@@ -1984,8 +1984,8 @@ struct Outlook {
         for (const BodyState& b : s.bodies) take(b.pos, b.type == BodyType::Hole ? std::max(3.0 * kShadow * b.radius, tornWithin(s, b)) : b.radius);
         if (tip) take(toDouble(*tip), 0);
         if (s.forecast.first.a >= 0)
-            for (const std::vector<Vec3f>& path : s.forecast.paths)
-                for (size_t i = 0; i < path.size() && double(i) * s.forecast.duration <= s.forecast.first.time * double(path.size()); ++i) take(toDouble(path[i]), 0);
+            for (size_t i = 0; i < s.bodies.size(); ++i)
+                for (const Vec3f& at : s.forecast.way(i, s.forecast.first.time)) take(toDouble(at), 0);
     }
 };
 

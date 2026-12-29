@@ -16,9 +16,9 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class AlbumTest {
-    private fun at(hours: Double, mode: RunMode = RunMode.RUNNING, hit: Double? = 0.7) = SimUiState(
+    private fun at(hours: Double, mode: RunMode = RunMode.RUNNING, hit: Double? = 0.7, kind: EventKind = EventKind.PEAK_IMPACT) = SimUiState(
         telemetry = Telemetry(mode = mode, hours = hours, particles = 40_000),
-        bookmarks = listOfNotNull(hit?.let { Bookmark(it, EventKind.PEAK_IMPACT, 1f, 14.9) }),
+        bookmarks = listOfNotNull(hit?.let { Bookmark(it, kind, 1f, 14.9) }),
     )
 
     private fun namesIn(zip: ByteArray): Map<String, ByteArray> = ZipInputStream(zip.inputStream()).use { z ->
@@ -32,6 +32,10 @@ class AlbumTest {
         assertEquals(Page.HIT, pageOf(at(0.7)))
         assertEquals(Page.HIT, pageOf(at(1.2, RunMode.PAUSED)))
         assertEquals(Page.LATER, pageOf(at(9.0)))
+        for (kind in EventKind.entries) {  // a star that a black hole tears collides with nothing
+            assertEquals(Page.HIT, pageOf(at(0.7, kind = kind)))
+            assertEquals(Page.LATER, pageOf(at(9.0, kind = kind)))
+        }
     }
 
     @Test fun `nothing is worth a picture without particles, while a run is loaded and in the night lab`() {
