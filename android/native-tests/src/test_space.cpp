@@ -211,6 +211,25 @@ TEST("space/a phone that is busy draws a smaller picture, and it looks the same"
     CHECK(std::abs(stars[1] / stars[0] - 1) < 0.15);
 }
 
+TEST("space/a star that waits for START boils in every dot and leaves the GPU time, until something moves") {
+    View v(4000, {{BodyType::Star, 1}});
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    const std::vector<uint8_t> before = v.rested();
+    CHECK(e.published().telemetry.renderScale == 1 && e.targetFps() <= 20);
+    v.frames(20);
+    CHECK(apart(before, e.readPixels()) > 0.05);
+    e.post([](Engine& g) {
+        g.touchDown(100, 100);
+        g.touchMove(130, 90);
+    });
+    v.frames(2);
+    CHECK(e.targetFps() >= 60);
+    e.post([](Engine& g) { g.touchUp(0, 0); });
+    v.rested();
+    CHECK(e.published().telemetry.renderScale == 1 && e.targetFps() <= 20);
+}
+
 TEST("space/a star beside the middle of the picture ends where its gas does") {
     View v(4096, {{BodyType::Star, 1.0f}});
     if (!v.ok) return;

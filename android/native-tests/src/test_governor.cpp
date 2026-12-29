@@ -236,3 +236,68 @@ TEST("governor/a scene with stars gets softer where its pictures would hardly co
     run(g, frame(3, true), 1);  // planets in between
     CHECK(watch(g, 8, 5, 0.5).renderScale == kFine);
 }
+
+TEST("governor/stars that only boil while they wait for START leave the GPU half of its time, hot or slow") {
+    for (int status : {kThermalNone, kThermalSevere, kThermalCritical})
+        for (double share : {1.0, 0.5})
+            for (double ms : {2.0, 20.0, 40.0, 80.0, 100.0, 140.0}) {
+                Governor g;
+                Governor::Input in = frame(ms / 3, false, status);
+                in.stars = true;
+                in.share = share;
+                const Governor::Plan moving = run(g, in, 200);
+                Governor::Input rests = in;
+                rests.rests = rests.boils = true;
+                rests.stillMs = ms;
+                const Governor::Plan p = run(g, rests, 1);
+                CHECK(p.still && p.dozes && p.targetFps <= 20);
+                CHECK(p.targetFps * ms < 501 * share * p.duty && (p.targetFps == 20 || p.targetFps * ms > 499 * share * p.duty));
+                const Governor::Plan again = g.update(in);  // as if there had been no rest
+                CHECK(!again.still && !again.dozes && again.targetFps == moving.targetFps && again.renderScale == moving.renderScale && again.glowScale == moving.glowScale);
+            }
+}
+
+TEST("governor/a star at rest keeps every dot on a GPU that slows down when idle, and gives them up once where it is too slow") {
+    // A phone's GPU runs at a quarter to all of its speed, as much as keeps it busy for 60 to 80 % of the time.
+    const auto rest = [](Governor& g, double work, double seconds, double& speed, int& changes) {
+        Governor::Plan p = g.plan();
+        for (double t = 0; t < seconds; t += 1.0 / p.targetFps) {
+            const double ms = (p.still ? 1.0 : 0.5) * work / speed, busy = ms * p.targetFps / 1000;
+            speed = std::clamp(speed * (busy < 0.6 ? 0.9 : busy > 0.8 ? 1.2 : 1.0), 0.25, 1.0);
+            Governor::Input in = frame(0.5 * work / speed, false);
+            in.dt = std::min(1.0 / p.targetFps, 0.1);
+            in.stars = in.rests = in.boils = true;
+            in.stillMs = work / speed;
+            const Governor::Plan next = g.update(in);
+            changes += next.still != p.still;
+            p = next;
+        }
+        return p;
+    };
+    for (double work : {5.0, 15.0, 30.0, 60.0}) {
+        Governor g;
+        double speed = 1;
+        int changes = 0;
+        const Governor::Plan p = rest(g, work, 60, speed, changes);
+        std::printf("    %2.0f ms at full speed: %4.1f pictures/s with every dot, at %3.0f %% of the speed, %2.0f %% of the time\n", work, p.targetFps, 100 * speed,
+                    p.targetFps * work / speed / 10);
+        CHECK(p.still && changes == 1);
+        CHECK(p.targetFps * work / speed < 510);
+    }
+    // One that gets slower and slower and recovers after that.
+    Governor g;
+    double speed = 1;
+    int changes = 0;
+    for (double work : {30.0, 60.0, 90.0, 200.0, 90.0, 60.0, 30.0}) {
+        const Governor::Plan p = rest(g, work, 60, speed, changes);
+        CHECK(p.targetFps * (p.still ? 1.0 : 0.5) * work / speed < 510);
+    }
+    CHECK(!g.plan().still && changes == 2);  // no going back and forth
+    g.update(frame(15, false));  // something moves
+    CHECK(rest(g, 30, 1, speed, changes).still);
+    // The first pictures of all take longer than any after them.
+    Governor fresh;
+    speed = 1;
+    CHECK(!rest(fresh, 400, 1, speed, changes).still);
+    CHECK(rest(fresh, 30, 5, speed, changes).still);
+}

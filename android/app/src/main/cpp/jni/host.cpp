@@ -133,7 +133,10 @@ void Host::run(std::promise<void> started) {
         const bool woken = woken_.exchange(false);
         int waitMs = -1;
         if (window_) {
-            if (woken) schedule();
+            if (woken) {
+                if (engine_.dozes()) nextDue_ = 0;  // what somebody has just done is not to wait for its turn
+                schedule();
+            }
         } else if (usable_ && (woken || working_)) {
             // No display to keep up with: the engine paces itself by waiting for the GPU.
             const auto began = Clock::now();
@@ -161,13 +164,13 @@ void Host::onVsync(const AChoreographerFrameCallbackData* data) {
     if (!window_) return;
     const int64_t t = AChoreographerFrameCallbackData_getFrameTimeNanos(data);
     // On a panel that refreshes faster than we draw, wait for the refresh the next frame is due at.
-    const int64_t period = int64_t(1.0e9 / engine_.targetFps());
     if (t < nextDue_ - 2'000'000) {
         schedule();
         return;
     }
-    nextDue_ = t - nextDue_ > period ? t + period : nextDue_ + period;
-    const bool more = engine_.frame(double(t) * 1.0e-9, momentFor(data, int64_t(double(period) * engine_.patience())));
+    const auto period = [this] { return int64_t(1.0e9 / engine_.targetFps()); };
+    const bool more = engine_.frame(double(t) * 1.0e-9, momentFor(data, int64_t(double(period()) * engine_.patience())));
+    nextDue_ = t - nextDue_ > period() ? t + period() : nextDue_ + period();  // at the rate that this picture has led to
     // Lets the panel slow down with us, but not the menus, which keep its pace.
     if (const float fps = engine_.targetFps(), rate = fps < 40 ? 60.0f : fps; rate != frameRate_) {
         frameRate_ = rate;
