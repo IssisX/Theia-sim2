@@ -37,6 +37,7 @@ public:
     // The edits of a scene, see core/motion.h. All but the first are about the chosen body.
     bool add(ImpactParams& p, BodyType type);
     bool remove(ImpactParams& p);
+    // Whatever masses a slider has been through, only the last one counts: back where it began all is as it was.
     Vec3d weigh(ImpactParams& p, float mass);
     void setWay(ImpactParams& p, Way way);
     // What each body does, as the last edit left it. Where something else has changed the scene: as places and speeds tell.
@@ -48,6 +49,7 @@ private:
     auto edit(ImpactParams& p, std::vector<Motion> now, How&& how) {
         auto out = how(now);
         told_ = {p.bodies, std::move(now)};
+        weighed_.body = -1;
         return out;
     }
 
@@ -61,7 +63,9 @@ private:
     Vec3d offset_;    // from the finger to what it holds
     double level_ = 0;             // height of the plane that it moves in, and
     std::vector<Motion> before_;   // what the bodies did before
-    struct { std::vector<PlacedBody> bodies; std::vector<Motion> motions; } told_;
+    struct Told { std::vector<PlacedBody> bodies; std::vector<Motion> motions; } told_;
+    // The scene before the mass of this body was changed for the first time, for as long as nothing else is.
+    struct { int body = -1; Told before; Vec3d shift; } weighed_;
 };
 
 }  // namespace theia

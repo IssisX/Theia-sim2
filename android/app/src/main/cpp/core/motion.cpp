@@ -1,5 +1,7 @@
 #include "core/motion.h"
 
+#include <utility>
+
 #include "core/star.h"
 #include "core/units.h"
 #include "shared/gpu_types.h"
@@ -340,9 +342,13 @@ Vec3d settle(ImpactParams& p, std::vector<Mover>& bodies, const Tree& t, std::ve
     }
     p.bodies = sanitized(p).bodies;  // nothing is faster than light
     const std::vector<Mover> now = moversOf(p);
-    motions = motionsOf(now, treeOf(now, meant));
-    for (size_t i = 0; i < motions.size(); ++i) motions[i].way = meant[i].way;
+    const std::vector<Motion> before = std::exchange(motions, motionsOf(now, treeOf(now, meant)));
+    for (size_t i = 0; i < motions.size(); ++i) motions[i].way = meant[i].way, motions[i].loose = before[i].loose;
     return center / -mass;
+}
+
+void arranged(std::vector<Motion>& motions) {
+    for (Motion& m : motions) m.loose = false;
 }
 
 }  // namespace
@@ -380,6 +386,7 @@ Vec3d putBody(ImpactParams& p, size_t body, const Vec3d& to, std::vector<Motion>
     const double far = length(to), most = 0.6 * double(kSceneReach);
     moveAll(bodies, along, (far > most ? to * (most / far) : to) - bodies[body].pos);
     makeRoom(bodies, along);
+    arranged(motions);
     // Another one may have held it harder before already. So it stays with its host until it is about twice as far from it, or the
     // other one half as far.
     const bool stays = rivalOf(bodies, motions, body) <= std::max(8 * motions[body].rival, 1.0);
@@ -391,6 +398,7 @@ void throwBody(ImpactParams& p, size_t body, const Vec3d& share, std::vector<Mot
     motions[body].way = Way::ByHand;
     motions[body].share = share;
     motions[body].fresh = true;
+    arranged(motions);
     std::vector<Mover> bodies = moversOf(p);
     settle(p, bodies, treeOf(bodies, motions), motions);
 }
@@ -408,20 +416,27 @@ Vec3d weighBody(ImpactParams& p, size_t body, float mass, std::vector<Motion>& m
     std::vector<Mover> bodies = moversOf(p);
     const Tree t = treeOf(bodies, motions);
     for (const Joint& j : t.joints) {
-        const Group &a = t.groups[j.big], &b = t.groups[j.small];
-        const bool heavier = has(a, int(body));
-        if (!heavier && !has(b, int(body))) continue;
-        // What goes by each other gives way as one.
-        const Vec3d at = bodies[body].pos, out = normalize(bodies[size_t((heavier ? b : a).main)].pos - at);
+        const bool heavier = has(t.groups[j.big], int(body));
+        if (!heavier && !has(t.groups[j.small], int(body))) continue;
+        // What goes by each other gives way as one, and both sides do, so that nothing jumps when the other one gets the heavier.
+        const Group &own = t.groups[heavier ? j.big : j.small], &others = t.groups[heavier ? j.small : j.big];
+        const Vec3d at = bodies[body].pos, main = bodies[size_t(others.main)].pos, out = normalize(main - at);
+        const double from = length(main - at), all = own.mass + others.mass;
         double far = 0;
-        for (const int k : (heavier ? b : a).members) {
+        if (motions[body].loose) {
+            double clear = 0;  // of all of them
+            for (const int k : others.members) clear = std::max(clear, length(bodies[size_t(k)].pos - main) + startOf(bodies[size_t(k)], bodies[body]));
+            far = std::min(std::max(from * std::cbrt(all / (all - bodies[body].mass + old[body].mass)), clear) - from, 0.0);
+        }
+        for (const int k : others.members) {
             const double was = length(old[size_t(k)].pos - old[body].pos) / reachOf(old[size_t(k)], old[body]);
             const double least = std::min(was, kOutOfReach) * reachOf(bodies[size_t(k)], bodies[body]);
             const Vec3d way = bodies[size_t(k)].pos - at;
-            const double ahead = dot(way, out), lacks = least * least - dot(way, way);
-            if (lacks > 0) far = std::max(far, std::sqrt(ahead * ahead + lacks) - ahead);
+            const double ahead = dot(way, out), lacks = least * least - dot(way, way), room = ahead * ahead + lacks;
+            if (ahead > 0 ? room > 0 : lacks > 0) far = std::max(far, std::sqrt(room) - ahead);
         }
-        for (const int k : b.members) bodies[size_t(k)].pos += out * (heavier ? far : -far);
+        for (const int k : others.members) bodies[size_t(k)].pos += out * (far * own.mass / all);
+        for (const int k : own.members) bodies[size_t(k)].pos -= out * (far * others.mass / all);
     }
     makeRoom(bodies, std::vector<char>(bodies.size(), 0));
     return settle(p, bodies, treeOf(bodies, motions), motions);
@@ -436,10 +451,11 @@ bool addBody(ImpactParams& p, BodyType type, std::vector<Motion>& motions) {
     if (type == BodyType::Planet && std::any_of(p.bodies.begin(), p.bodies.end(), [](const PlacedBody& o) { return o.type == BodyType::Planet && o.mass == 1; })) b.mass = 0.5f;
     p.bodies.push_back(b);
     motions.push_back({0, Way::Falls, {-1, 1, 0}});
+    motions.back().loose = true;
     std::vector<Mover> bodies = moversOf(p);
     if (stars != p.stars()) {
         layOut(bodies);
-        for (Motion& m : motions) m = {0, Way::Circles, {0, 1, 0}};
+        for (Motion& m : motions) m = {0, Way::Circles, {0, 1, 0}}, m.loose = true;
         settle(p, bodies, treeOf(bodies), motions);
         return true;
     }
@@ -477,7 +493,7 @@ bool removeBody(ImpactParams& p, size_t body, std::vector<Motion>& motions) {
     const bool anew = left.stars() != p.stars();
     if (anew) {
         layOut(bodies);
-        for (Motion& m : motions) m.circle = 0, m.fresh = true;  // it counts in another unit
+        for (Motion& m : motions) m.circle = 0, m.fresh = m.loose = true;  // it counts in another unit
     }
     settle(left, bodies, anew ? treeOf(bodies) : treeOf(bodies, motions), motions);
     p = left;

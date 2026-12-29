@@ -187,9 +187,11 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   heavy it is and what it does about the one it goes by: falls in, circles, flies past, let go. It keeps doing that, however
   you drag it or change what it goes by, and whatever circles it comes along. What the others do about each other stays as it
   is, whatever is added, dragged or made heavier or lighter: two stars that are about to crash still crash when a black hole is
-  put beside them, and two that dance around each other still dance. Its arrow throws it. Dashed lines show the ways until the
-  first two meet, at which speed that is, and the ring in which a hole tears. Who only circles is shown once around. Of two
-  that meet far later the last time around is shown too.
+  put beside them, and two that dance around each other still dance. What gets heavier pushes away what it could tear or touch,
+  and the slider brings all back the way it went. What you have just added comes nearer when you make it lighter, so a small
+  black hole is there within hours too, not days. Its arrow throws a body. Dashed lines show the ways until the first two meet,
+  at which speed that is, and the ring in which a hole tears. Who only circles is shown once around. Of two that meet far later
+  the last time around is shown too.
   Bodies cannot be put into each other.
   Every planet wears a surface with mountains and cracks, air and, once it is hit, a sea of lava of its own. Each shows another
   side of the two surfaces that are made, in rock of another color.
@@ -269,7 +271,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 259 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 261 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -348,7 +350,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Two Earths that crash into each other right before such a hole and fall in, 4,096 particles | energy off by 0.3 %, before it was 2.7 % |
 | An Earth that falls into such a hole from one side, 4,000 particles | the hole goes on with the planet's momentum, 0.0004 % of it is missing; before 0.6 % |
 | A star thrown at a hole of 1,000 Suns at more than half the speed of light, 4,096 particles | 94 % of it is swallowed, energy off by 0.005 %; before, it flew through the hole, and energy was off by 4 %. A hole that is lost in the width of one particle still goes right through |
-| 24,856 random edits of the 17 ready-made scenes, 8 in a row: add, remove, weigh, drag, choose what it does | nobody else changes who it goes with or what it does; of the arrows thrown by hand that have nothing to do with an edit 1.8 % change, all where something so heavy pushes others apart, at most 1.8-fold. When every edit read that from places and speeds, one in eight changed who goes with whom. After such rows 3 of 12,743 bodies go over to another one when they are dragged by 2 % of their distance, before 2,001 |
+| 24,856 random edits of the 17 ready-made scenes, 8 in a row: add, remove, weigh, drag, choose what it does | nobody else changes who it goes with or what it does; of the arrows thrown by hand that have nothing to do with an edit 2.0 % change, all where something so heavy pushes others apart, at most 1.6-fold. When every edit read that from places and speeds, one in eight changed who goes with whom. After such rows 3 of 12,743 bodies go over to another one when they are dragged by 2 % of their distance, before 2,001 |
+| 112 bodies of the ready-made scenes or put beside them, their mass slid up to the most, down to the least and back in 8,000 steps | all is where it was and as fast, and nothing jumps: a mass 1.3 % bigger moves nothing by more than 0.8 % of its distance. Before, a slide up and back left others up to 14 times as far away |
 | 48 random scenes of the Sandbox, 3,000 particles, 1 to 9 simulated hours | energy off by 0.8 % at most, 0.1 % on average |
 | A scene that goes on from a branch or out of a file, against the run that never stopped | 35 moments, at most 0.0007 radii of the Sun apart |
 | The ready-made scenes with 10,000 particles, one run each | what stands under their names |

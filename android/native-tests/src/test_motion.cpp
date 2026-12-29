@@ -278,6 +278,51 @@ TEST("motion/two stars keep doing what they do about each other while a black ho
     CHECK_LT(length(around() - was), 1e-4 * length(was));
 }
 
+TEST("motion/what has come along comes nearer when it is made lighter, until a finger puts something elsewhere, and nothing jumps") {
+    // A star, two that dance around each other, one that falls by a giant hole, two planets. To each of them comes a black hole.
+    const std::vector<PlacedBody> scenes[] = {{{kStar, 1}},
+                                              {{kStar, 1}, {kStar, 1, 0.3f, {3.386f, 0, 0}, {-0.0553f, 0.2744f, 0}}},
+                                              {{kHole, 1e7f}, {kStar, 1, 0.3f, {430.9f, 0, 0}, {-110.8f, 38.5f, 0}}},
+                                              {{kPlanet, 1}, {kPlanet, 0.5f, 0.3f, {8, 0, 0}, {0, 0.4f, 0}}}};
+    for (const std::vector<PlacedBody>& scene : scenes) {
+        ImpactParams p = sceneOf(scene);
+        std::vector<Motion> m = motionsOf(p);
+        CHECK(addBody(p, kHole, m));
+        const size_t hole = scene.size();
+        const auto weighed = [&](double x) {
+            ImpactParams q = p;
+            std::vector<Motion> n = m;
+            weighBody(q, hole, float(std::exp(x)), n);
+            return q;
+        };
+        const double from = std::log(kLightestHole), to = std::log(p.stars() ? kHeaviestHole : kHeaviestNearPlanets), step = (to - from) / 1000;
+        ImpactParams last = weighed(from);
+        double jump = 0, late = 0;
+        for (double x = from; x < to; x += step) {
+            const ImpactParams q = weighed(x);
+            const bool light = std::exp(x) < p.bodies[hole].mass;
+            for (size_t i = 0; i < hole; ++i)
+                for (size_t k = i + 1; k <= hole; ++k) {
+                    jump = std::max(jump, std::abs(std::log(apart(q, i, k) / apart(last, i, k))));
+                    if (light && k < hole) CHECK_NEAR(apart(q, i, k) / apart(p, i, k), 1, 0.01);
+                }
+            last = q;
+            if (!light) continue;
+            const Forecast then = forecast(moversOf(q), 60, 200);
+            late = std::max(late, then.first.a < 0 ? 1e9 : units::hours(then.first.time));
+        }
+        std::printf("    a mass %.1f %% bigger moves nothing by more than %.1f %%, with a light hole the first two meet after %.1f hours at most\n", 100 * step, 100 * jump, late);
+        CHECK_LT(jump, 1.3 * step);
+        CHECK_LT(late, 6);
+
+        // Once a finger has arranged the scene all stays where it was put.
+        putBody(p, 0, moversOf(p)[0].pos * 1.02, m);
+        const double was = apart(p, 0, hole);
+        weighBody(p, hole, 0.001f * p.bodies[hole].mass, m);
+        CHECK_NEAR(apart(p, 0, hole), was, 1e-4 * was);
+    }
+}
+
 TEST("motion/what went by a body that is taken away goes by whoever that went by, and no faster than it was") {
     // A giant hole, two stars that circle it, and by the first of them a planet that circles it and one that flies by it fast.
     ImpactParams p = sceneOf({{kHole, 1e6f}, {kStar, 1, 0.3f, {400, 0, 0}}, {kPlanet, 1, 0.3f, {402, 0, 0}}, {kPlanet, 1, 0.3f, {400, 3, 0}}, {kStar, 1, 0.3f, {-500, 0, 0}}});

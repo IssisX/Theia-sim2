@@ -1,5 +1,7 @@
 #include "engine/bench.h"
 
+#include <utility>
+
 namespace theia {
 namespace {
 
@@ -113,7 +115,12 @@ bool Bench::remove(ImpactParams& p) {
 }
 
 Vec3d Bench::weigh(ImpactParams& p, float mass) {
-    return edit(p, motions(p), [&](std::vector<Motion>& now) { return weighBody(p, size_t(chosen), mass, now); });
+    if (weighed_.body != chosen || p.bodies != told_.bodies) weighed_ = {chosen, {p.bodies, motions(p)}, {}};
+    told_ = weighed_.before;
+    p.bodies = told_.bodies;
+    const Vec3d shift = weighBody(p, size_t(chosen), mass, told_.motions);
+    told_.bodies = p.bodies;
+    return shift - std::exchange(weighed_.shift, shift);
 }
 
 void Bench::setWay(ImpactParams& p, Way way) {
