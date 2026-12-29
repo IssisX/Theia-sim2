@@ -105,6 +105,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     publishReplayGas_ = device.createCompute("publish_replay_gas.comp", publishReplayPL_);
     lamps_ = device.createCompute("lamps.comp", publishLivePL_);
     worldFit_ = device.createCompute("world_fit.comp", publishLivePL_);
+    starFit_ = device.createCompute("star_fit.comp", publishLivePL_);
     worldNet_ = device.createCompute("world_net.comp", publishLivePL_);
     worldPieces_ = device.createCompute("world_pieces.comp", publishLivePL_);
     worldBake_ = device.createCompute("world_bake.comp", bakePL_);
@@ -183,7 +184,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     knots_ = device.createBuffer(kKnots * sizeof(gpu::NetKnot), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
     for (Slot& s : slots_) {
         // One for every slot, or a new frame would have to wait until the one before it is drawn.
-        s.fits = device.createBuffer(16 * FITS * FIT_VECS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
+        s.fits = device.createBuffer(16 * std::max(FITS * FIT_VECS, MAX_STARS * STAR_VECS), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
         s.knots = device.createBuffer(kKnots * NET_WORDS * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
         s.corners = device.createBuffer(kCorners * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
     }
@@ -239,7 +240,7 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -485,11 +486,11 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
                                                            measuredRock_ ? publishReplayRock_ : publishReplay_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, sets, 0, nullptr);
     vkCmdDispatch(cmd, (particles_ + 63) / 64, 1, 1);
-    if (u->mode.y & LOOK_WORLDS) {
+    if (u->mode.y & (LOOK_WORLDS | LOOK_SPACE)) {
         vk::computeBarrier(cmd);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, worldFit_);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, space ? starFit_ : worldFit_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, publishLivePL_, 0, 1, &s.publish, 0, nullptr);
-        vkCmdDispatch(cmd, FITS, 1, 1);
+        vkCmdDispatch(cmd, space ? uint32_t(u->space.z) : FITS, 1, 1);
     }
     if (probing)
         vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,

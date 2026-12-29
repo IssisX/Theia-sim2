@@ -34,13 +34,19 @@ void main() {
     vec2 seen = unpackHalf2x16(p.attr.x);  // thousand kelvin, speed
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w)), rel = p.posH.xyz - fr.camPos.xyz;
     float facing = clamp(-dot(n, normalize(rel)), 0.0, 1.0), edge = smoothstep(0.10, 0.40, surface);
+    if (onCut(p.posH.xyz, h)) edge = 0.0;  // one looks at it from above, wherever it thins out
     vec3 light;
+    float clear = 1.0;
     if (fr.mode.x == VIEW_MATERIAL) {
         light = fr.materialColor[p.attr.z & 3u].rgb * mix(1.2, 0.35 + 1.1 * facing, edge);
     } else if (fr.mode.x == VIEW_VELOCITY) {
         light = sampleRamp(RAMP_VELOCITY, seen.y / fr.gas.z).rgb * mix(1.0, 0.5 + 0.6 * facing, edge);
     } else {
-        vec4 g = sampleRamp(RAMP_GAS, log(max(seen.x * 1000.0, GAS_DULL) / GAS_DULL) / (GAS_DECADES * 2.302585));
+        // Gas that has cooled down catches its electrons again and lets light through, and glows rose while it does.
+        float hot = seen.x * 1000.0, cold = 1.0 - smoothstep(1500.0, 4600.0, hot);
+        vec4 g = sampleRamp(RAMP_GAS, log(max(hot, 2600.0) / GAS_DULL) / (GAS_DECADES * 2.302585));
+        g = mix(g, vec4(1.0, 0.23, 0.13, 0.50), cold);
+        clear = mix(0.22, 1.0, smoothstep(600.0, 3600.0, hot));
         // Near the rim one looks through less of the gas, into cooler gas that lies higher.
         light = g.rgb * g.w * mix(vec3(1.0), vec3(0.16, 0.07, 0.03) + vec3(0.98, 1.10, 1.17) * pow(vec3(facing), vec3(0.45, 0.75, 1.10)), edge);
     }
@@ -51,7 +57,7 @@ void main() {
     float radius = 2.0 * h, tau = fr.gas.y * fr.replay.z / (h * h);
     // Below a pixel it keeps its light by growing to one and thinning out.
     float pixel = z * 2.0 / (fr.camPos.w * fr.target.y), grown = max(radius, 1.1 * pixel);
-    tau *= (radius * radius) / (grown * grown) / keep;
+    tau *= clear * (radius * radius) / (grown * grown) / keep;
     // The fragment stage drops opacity below SPLAT_CUTOFF; end the quad exactly there.
     vUv = corner * sqrt(max(1.0 - pow(SPLAT_CUTOFF / max(tau, SPLAT_CUTOFF), 1.0 / 6.0), 0.0));
 

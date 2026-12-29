@@ -7,7 +7,7 @@ const float DISC_IN = 3.0, DISC_OUT = 14.0, PI = 3.14159265;
 
 // How much brighter light gets that comes from `at`, `r` horizons out, going `way`: what comes toward the eye is brighter
 // and bluer, and climbing out costs all of it some.
-float shiftOf(vec3 axis, vec3 at, float r, vec3 way) {
+float beamed(vec3 axis, vec3 at, float r, vec3 way) {
     float fast = sqrt(0.5 / (r - 1.0)), toward = dot(cross(axis, at), -way);
     return sqrt((1.0 - fast * fast) * (1.0 - 1.0 / r)) / (1.0 - fast * toward);
 }
@@ -15,37 +15,42 @@ vec3 discGlow(float kelvin) {
     vec4 g = sampleRamp(RAMP_GAS, log(max(kelvin, GAS_DULL) / GAS_DULL) / (GAS_DECADES * 2.302585));
     return g.rgb * g.w;
 }
-float heatOf(float r, float glow) { return mix(8000.0, 30000.0, glow) * pow(DISC_IN / r, 0.95); }
+float heatOf(float r, float glow) { return mix(8000.0, 26000.0, glow) * pow(DISC_IN / r, 0.95); }
 
 // Light of the disc where the path of a ray crosses it, at `r` times the place `at`, going `way`, and how opaque it is there.
 // `wide`: how much of the disc a dot of the picture takes in, in horizons.
 vec4 discLight(vec3 axis, vec3 at, float r, vec3 way, float glow, float wide) {
     if (r < DISC_IN - 0.3 || r > DISC_OUT) return vec4(0.0);
     vec3 x = normalize(cross(axis, vec3(0.137, 0.942, 0.305))), y = cross(axis, x);
-    float turn = atan(dot(at, y), dot(at, x));
-    // Streaks that the inside, being faster, draws out. Before they are too long, others have taken over.
-    const float OFTEN = 0.21;
+    float turn = atan(dot(at, y), dot(at, x)) + 1.6 * log(r);  // what moves outward lags behind
+    // Long arcs and fine threads that the inside, being faster, draws out. Before they are too long, others have taken over.
+    const float OFTEN = 0.20, LIFE = 6.0;
     float speed = 1.7 * pow(DISC_IN / r, 1.5), fine = log2(max(wide, 1e-4) * OFTEN * float(SPACE_GRAIN));
-    vec4 streak = vec4(0.0);
+    vec4 arcs = vec4(0.0), threads = vec4(0.0);
     for (int k = 0; k < 2; ++k) {
-        float age = fract(fr.space.y / 5.0 + 0.5 * float(k)), a = turn - speed * 5.0 * (age - 0.5), share = 1.0 - abs(2.0 * age - 1.0);
-        vec3 p = vec3(cos(a) * 0.40, sin(a) * 0.40, r * OFTEN + 0.37 * float(k));
-        streak += share * (0.6 * textureLod(grainTex, p, fine) + 0.4 * textureLod(grainTex, vec3(2.0 * p.xy, 3.0 * p.z), fine + 1.58));
+        float age = fract(fr.space.y / LIFE + 0.5 * float(k)), a = turn - speed * LIFE * (age - 0.5), share = 1.0 - abs(2.0 * age - 1.0);
+        vec3 p = vec3(cos(a) * 0.13, sin(a) * 0.13, r * OFTEN + 0.37 * float(k));
+        arcs += share * textureLod(grainTex, p, fine);
+        threads += share * textureLod(grainTex, vec3(1.7 * p.xy, 3.7 * p.z), fine + 1.9);
     }
-    float net = clamp((streak.g - 0.45) * 2.6 + 0.5, 0.0, 1.0), soft = clamp((streak.b - 0.5) * 2.4 + 0.5, 0.0, 1.0);
-    float torn = r + 7.0 * (soft - 0.5) + 2.5 * (net - 0.5);  // its edge ends in shreds
-    float there = smoothstep(DISC_IN - 0.2, DISC_IN + 0.5, r) * (1.0 - smoothstep(0.55 * DISC_OUT, 0.95 * DISC_OUT, torn));
-    float shift = shiftOf(axis, at, r, way), bright = 0.12 + 0.75 * net + 1.70 * net * soft + 0.60 * exp(1.6 * (DISC_IN - r));
-    vec3 light = discGlow(heatOf(r, glow) * shift * (0.72 + 0.50 * net)) * (shift * shift * bright);
-    return vec4(light, there * smoothstep(0.0, 0.25, glow) * clamp(0.30 + 0.45 * soft + 0.60 * net, 0.0, 0.97));
+    float rings = textureLod(grainTex, vec3(0.31, 0.013 * fr.space.y, 0.085 * r), 0.0).b;
+    float lit = clamp(0.5 + 1.5 * (rings - 0.5) + 2.0 * (arcs.b - 0.5), 0.0, 1.0);       // where there is more of it
+    float net = clamp(0.5 + 1.3 * (arcs.g - 0.42) + 1.5 * (threads.g - 0.42) + 0.9 * (threads.a - 0.5), 0.0, 1.0);
+    float far = smoothstep(DISC_IN, 0.6 * DISC_OUT, r);  // near the hole all runs together
+    float torn = r + 6.0 * (0.5 - lit) + 2.0 * (0.5 - net);  // its edge ends in shreds
+    float there = smoothstep(DISC_IN - 0.25, DISC_IN + 0.35, r) * (1.0 - smoothstep(0.50 * DISC_OUT, 0.95 * DISC_OUT, torn));
+    float shift = beamed(axis, at, r, way), bright = mix(0.75 + 0.35 * lit + 0.45 * net, (0.10 + 1.5 * lit) * (0.35 + 1.3 * net), 0.35 + 0.65 * far);
+    vec3 light = discGlow(heatOf(r, glow) * shift * (0.84 + 0.22 * lit + 0.10 * net)) * (shift * shift * bright * (1.0 + 0.5 * exp(2.2 * (DISC_IN - r))));
+    light /= 1.0 + 0.22 * max(light.r, light.b);
+    return vec4(light, there * smoothstep(0.0, 0.25, glow) * clamp(mix(0.92, 0.10 + 0.75 * lit + 0.45 * net, far), 0.0, 0.97));
 }
 
 // Adds the disc of a hole, front to back. `left`: what still gets through. Light goes around a hole in a plane, and there
 // u = 1 / distance follows u'' = 3/2 u^2 - u over the angle. It can cross the disc in front of the hole and once more behind
 // it. What has gone farther around is a ring as thin as a thread, see threadAt().
-void addDisc(uint k, vec3 ray, float dots, inout vec3 light, inout float left) {
+void addDisc(uint k, vec3 from, vec3 ray, float dots, inout vec3 light, inout float left) {
     float horizon = fr.hole[k].w, glow = fr.holeDisc[k].w;
-    vec3 o = (fr.camPos.xyz - fr.hole[k].xyz) / horizon, axis = fr.holeDisc[k].xyz;
+    vec3 o = (from - fr.hole[k].xyz) / horizon, axis = fr.holeDisc[k].xyz;
     float far = length(o);
     vec3 out_ = o / far, side = ray - out_ * dot(ray, out_);
     float s = max(length(side), 1e-5);
@@ -70,12 +75,16 @@ void addDisc(uint k, vec3 ray, float dots, inout vec3 light, inout float left) {
     }
 }
 
-// The thread of light around the shadow, `away` horizons from the middle of it. `off`: which way that is, `wide`: how many
-// horizons a dot of the picture takes in.
+// Light around the shadow, `away` horizons from the middle of it: a thread as thin as a hair, of what has gone around the hole
+// at least once, and a haze of hot gas that is always there. So a hole is seen even before anything falls in. `off`: which way
+// that is, `wide`: how many horizons a dot of the picture takes in.
 vec3 threadAt(uint k, float away, float wide, vec3 off, vec3 ray) {
     const float THICK = 0.022;
-    float glow = fr.holeDisc[k].w, x = (away - 1.014 * SHADOW) / max(THICK, 0.8 * wide), round_ = dot(cross(fr.holeDisc[k].xyz, off), -ray);
-    if (abs(x) > 3.0) return vec3(0.0);
-    float shift = 0.72 / (1.0 - 0.42 * round_);
-    return discGlow(heatOf(3.6, glow) * shift * 1.1) * (2.2 * shift * shift * smoothstep(0.0, 0.25, glow) * exp(-x * x) * min(THICK / max(0.8 * wide, 1e-6), 1.0));
+    if (away < 0.97 * SHADOW || away > 4.0 * SHADOW) return vec3(0.0);
+    float feeds = smoothstep(0.0, 0.25, fr.holeDisc[k].w), x = (away - 1.014 * SHADOW) / max(THICK, 0.8 * wide), round_ = dot(cross(fr.holeDisc[k].xyz, off), -ray);
+    float shift = 0.72 / (1.0 - 0.42 * round_), share = min(THICK / max(0.8 * wide, 1e-6), 1.0), near = SHADOW / away;
+    vec3 hair = discGlow(heatOf(3.6, fr.holeDisc[k].w) * shift * 1.1) * (feeds * 2.2) + vec3(1.0, 0.60, 0.30) * ((1.0 - feeds) * 1.1);
+    float haze = (1.0 - 0.7 * feeds) * near * near * near * (1.0 - smoothstep(2.0 * SHADOW, 4.0 * SHADOW, away)) * smoothstep(-1.0, 1.0, x);
+    float clouds = 0.6 + 0.8 * textureLod(grainTex, vec3(0.16 * off.xy + 0.013 * fr.space.y, 0.16 * off.z + 0.05 * near), 0.0).b;
+    return shift * shift * (hair * (share * exp(-x * x)) + vec3(1.0, 0.46, 0.17) * (0.17 * haze * clouds));
 }

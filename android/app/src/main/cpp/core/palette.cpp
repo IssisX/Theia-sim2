@@ -68,11 +68,11 @@ Palette build() {
                                        {0.22f, {1.00f, 0.18f, 0.018f, 0.62f}},   // 4,600 K
                                        {0.27f, {1.00f, 0.31f, 0.040f, 0.80f}},   // 6,500 K
                                        {0.33f, {1.00f, 0.47f, 0.105f, 1.00f}},   // 10,000 K
-                                       {0.39f, {1.00f, 0.76f, 0.44f, 1.25f}},    // 15,000 K
-                                       {0.46f, {0.76f, 0.88f, 1.00f, 1.6f}},     // 24,000 K
-                                       {0.57f, {0.40f, 0.64f, 1.00f, 2.2f}},     // 51,000 K
-                                       {0.75f, {0.24f, 0.44f, 1.00f, 3.1f}},     // 180,000 K
-                                       {1.00f, {0.40f, 0.30f, 1.00f, 4.8f}}}};   // 1,000,000 K
+                                       {0.39f, {1.00f, 0.76f, 0.44f, 1.18f}},    // 15,000 K
+                                       {0.46f, {0.76f, 0.88f, 1.00f, 1.35f}},    // 24,000 K
+                                       {0.57f, {0.40f, 0.64f, 1.00f, 1.7f}},     // 51,000 K
+                                       {0.75f, {0.24f, 0.44f, 1.00f, 2.2f}},     // 180,000 K
+                                       {1.00f, {0.40f, 0.30f, 1.00f, 3.0f}}}};   // 1,000,000 K
     for (int i = 0; i < RAMP_SAMPLES; ++i) {
         const float x = float(i) / (RAMP_SAMPLES - 1);
         const double kelvin = std::max(500.0, double(x) * RAMP_MAX_KELVIN);
@@ -110,6 +110,11 @@ float linearToSrgb(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std
 const Palette& palette() {
     static const Palette p = build();
     return p;
+}
+
+Vec4f gasColor(double kelvin) {
+    const double x = std::log10(std::max(kelvin, double(GAS_DULL)) / GAS_DULL) / GAS_DECADES * (RAMP_SAMPLES - 1);
+    return palette().ramps[size_t(RAMP_GAS * RAMP_SAMPLES) + size_t(std::min(x, double(RAMP_SAMPLES - 1)))];
 }
 
 uint32_t legendColor(uint32_t viewMode, float x, bool iron) {
