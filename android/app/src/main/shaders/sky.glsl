@@ -91,11 +91,11 @@ vec3 starsAt(vec3 d, float cells, float share, float steep, float blur, float fi
     if (one.x > share) return vec3(0.0);
     vec2 spot = (cell + 0.15 + 0.7 / 65535.0 * vec2(bits.xy & 0xFFFFu)) / cells * 2.0 - 1.0;
     vec3 at = axis == 0 ? vec3(d.x / most, spot) : axis == 1 ? vec3(spot.x, d.y / most, spot.y) : vec3(spot, d.z / most);
-    float away = length(d - normalize(at)), size = 0.80 * blur;
+    float x = length(d - normalize(at)) / (0.80 * blur);
+    if (x > 18.0) return vec3(0.0);  // most of the sky is empty
     float bright = 0.06 + 2.6 * pow(one.y, steep);
     // Most look white. A few are plainly red, orange or blue.
     vec3 tint = one.z < 0.16 ? vec3(1.0, 0.56, 0.30) : one.z < 0.42 ? vec3(1.0, 0.82, 0.62) : one.z < 0.72 ? vec3(1.0, 0.97, 0.94) : vec3(0.62, 0.77, 1.0);
-    float x = away / size;
     // The brightest have a faint glow around them.
     float shape = exp(-x * x) + 0.010 * max(bright - 0.5, 0.0) / (0.3 + 0.12 * x * x) * exp(-0.012 * x * x);
     return tint * (bright * (fine * fine) / (blur * blur) * shape);  // however wide it is drawn, its light stays the same
