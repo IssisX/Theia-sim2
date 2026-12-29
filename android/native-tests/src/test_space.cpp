@@ -782,15 +782,16 @@ TEST("space/a planet beside two and more black holes sits in its own ring, and n
     for (int round = 0; round < 48; ++round) {
         CameraMatrices m{};
         gpu::FrameUniforms u{};
-        const Vec3f back = normalize(Vec3f{any(1), any(1), any(0.5f)});
-        m.eye = back * (850 + any(350)), m.forward = back * -1.0f, m.right = normalize(cross(m.forward, {0, 0, 1})), m.up = cross(m.right, m.forward);
+        // The first one is seen from far away, behind both holes, with a planet that is moved by many times the way to its star.
+        m.eye = round == 0 ? Vec3f{44, 0, 5000} : normalize(Vec3f{any(1), any(1), any(0.5f)}) * (850 + any(350));
+        m.forward = normalize(m.eye) * -1.0f, m.right = normalize(cross(m.forward, {0, 0, 1})), m.up = cross(m.right, m.forward);
         for (int k = 0; k < 2 + round % 3; ++k)
             u.hole[k] = m.holes[size_t(k)] = {k == 0 ? -190.0f : k == 1 ? 190.0f : any(250), k < 2 ? 0 : k == 2 ? 260.0f : -260.0f, k < 2 ? 0 : any(60), k < 2 ? 18.25f : 13 + any(5)};
         u.camPos = {m.eye.x, m.eye.y, m.eye.z, 0}, u.camForward = {m.forward.x, m.forward.y, m.forward.z, 0};
         u.camRight = {m.right.x, m.right.y, m.right.z, 0}, u.camUp = {m.up.x, m.up.y, m.up.z, 0};
-        std::vector<Vec4f> bodies;  // planets, then the holes and a star beside the first planet
+        std::vector<Vec4f> bodies;  // planets, then the holes and a star beside each planet, at a hundredth of its ring or far outside of it
         while (bodies.size() < MAX_POINTS) {
-            const Vec3f at{any(600), any(600), any(200)};
+            const Vec3f at = round == 0 && bodies.empty() ? Vec3f{70, 10, -500} : Vec3f{any(600), any(600), any(200)};
             bool gone = false;
             m.seenAt(at, &gone);
             for (const Vec4f& h : m.holes) gone |= length(at - Vec3f{h.x, h.y, h.z}) < 2 * h.w;
@@ -798,9 +799,12 @@ TEST("space/a planet beside two and more black holes sits in its own ring, and n
             u.globe[bodies.size()] = {at.x, at.y, at.z, 1}, u.globeLong[bodies.size()] = {1, 0, 0, 1};
             bodies.push_back({at.x, at.y, at.z, 1});
         }
-        for (const Vec4f& h : m.holes) bodies.push_back({h.x, h.y, h.z, 0});
-        const Vec3f beside = Vec3f{bodies[0].x, bodies[0].y, bodies[0].z} + Vec3f{any(40), any(40), 40};
-        bodies.push_back({beside.x, beside.y, beside.z, 0});
+        for (const Vec4f& h : m.holes)
+            if (h.w > 0) bodies.push_back({h.x, h.y, h.z, 0});
+        for (size_t k = 0; k < MAX_POINTS; ++k) {
+            const Vec3f by = round == 0 && k == 0 ? Vec3f{2, 0, 0} : normalize(Vec3f{any(1), any(1), any(1)}) * (0.05f * std::pow(1500.0f, 0.5f + any(0.5f)));
+            bodies.push_back({bodies[k].x + by.x, bodies[k].y + by.y, bodies[k].z + by.z, 0});
+        }
         const CameraMatrices before = m;
         m.sitOn(bodies);
         for (size_t k = MAX_POINTS; k < bodies.size(); ++k) {
@@ -825,16 +829,22 @@ TEST("space/a planet beside two and more black holes sits in its own ring, and n
             outside += length(moved) > kRing * away;
             sum += off, worst = std::max(worst, off);
             const Vec3f edge = p + m.up * (kRing * away);  // its ring goes along
-            if (k > 0) rim = std::max(rim, double(length(m.seenAt(edge) - before.seenAt(edge) - moved)) / away);
+            rim = std::max(rim, double(length(m.seenAt(edge, nullptr, p) - before.seenAt(edge) - moved)) / away);
         }
     }
     std::printf("    %d places: without that %d planets would be outside of their rings. Now their middles are %.5f off the picture on average, %.5f at most (the ring reaches %.4f), its rim %.5f. %d not found, stars and holes move by %.6f\n",
                 places, outside, sum / (places - lost), worst, double(kRing), rim, lost, star);
     CHECK(outside > places / 5);
     CHECK_LT(worst, 2e-4);
-    CHECK_LT(rim, 0.2 * double(kRing));
+    CHECK_LT(rim, 1e-6);
     CHECK_LT(star, 1e-6);
     CHECK(lost < places / 50);
+    // A star in the very middle of one leaves no room to move it, and no broken number either.
+    CameraMatrices m{};
+    m.eye = {0, 0, 900}, m.right = {1, 0, 0}, m.up = {0, 1, 0}, m.holes[0] = {-190, 0, 0, 18.25f}, m.holes[1] = {190, 0, 0, 18.25f};
+    const Vec3f p{30, 200, -100}, there = m.seenAt(p);
+    m.sitOn(std::vector<Vec4f>{{p.x, p.y, p.z, 1}, {p.x, p.y, p.z, 0}});
+    CHECK_LT(length(m.seenAt(p) - there), 1e-3f);
     CHECK_VALIDATION();
 }
 

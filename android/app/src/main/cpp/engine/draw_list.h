@@ -62,6 +62,7 @@ private:
     uint32_t lineCount_ = 0, glyphCount_ = 0;
     bool wentOn_ = false;  // whether the last line did
     struct Seen { Vec3f at; bool swallowed; } end_{};  // and how its end is seen, see CameraMatrices::seenAt()
+    const Vec3f* middle_ = nullptr;  // of the circle that is being drawn: it goes aside as that does
 };
 
 // The atlas slot of the Earth symbol, usable inside label strings.

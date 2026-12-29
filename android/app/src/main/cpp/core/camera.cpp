@@ -18,7 +18,7 @@ float gently(float x) {
 }  // namespace
 
 // Nothing bends the way to the middle of a hole itself, where its name is.
-Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed) const {
+Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed, const Vec3f& of) const {
     if (swallowed) *swallowed = false;
     Vec3f rel = p - eye;
     const float far = std::max(length(rel), 1e-6f);
@@ -49,8 +49,8 @@ Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed) const {
     if (!bent) return p;
     seen = eye + normalize(seen) * far;
     if (planetCount == 0) return seen;
-    const Planet& near = *std::min_element(planets.begin(), planets.begin() + planetCount, [&](const Planet& a, const Planet& b) { return length(p - a.at) < length(p - b.at); });
-    return seen + near.aside * (1 - gently((length(p - near.at) - near.full) / (near.reach - near.full)));
+    const Planet& near = *std::min_element(planets.begin(), planets.begin() + planetCount, [&](const Planet& a, const Planet& b) { return length(of - a.at) < length(of - b.at); });
+    return seen + near.aside * (1 - gently((length(of - near.at) - near.full) / (near.reach - near.full)));
 }
 
 // These do what those of the same names in lens.glsl do, see there.
@@ -133,12 +133,13 @@ void CameraMatrices::sitOn(std::span<const Vec4f> bodies) {
         }
         Planet& one = found[count++];
         one = {p, look && length(*look - first) * far < 9 * size ? (*look - first) * far : Vec3f{}, 0, 0};
-        // Its ring goes along and its way begins there, but no star and no hole beside it moves: they are where seenAt() has them.
+        // Its way begins there and gets back to its own place soon. No star and no hole beside it moves, however close it is: they are
+        // painted where seenAt() has them.
         one.full = 0.008f * far;
         one.reach = one.full + 4 * length(one.aside);
         for (const Vec4f& other : bodies)
             if (other.w <= 0) one.reach = std::min(one.reach, 0.9f * length(p - Vec3f{other.x, other.y, other.z}));
-        one.reach = std::max(one.reach, 1e-3f * far);
+        if (one.reach < 1e-6f * far) one.aside = {}, one.reach = far;  // right in the middle of one
         one.full = std::min(one.full, 0.9f * one.reach);
     }
     planets = found;
