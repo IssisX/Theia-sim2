@@ -7,6 +7,7 @@
 #include <optional>
 #include <thread>
 
+#include "core/bodies.h"
 #include "core/recorder.h"
 
 namespace theia {
@@ -23,10 +24,10 @@ public:
     Analyzer();
     ~Analyzer();
 
-    // Starts a new run. Queued work and unread results of the old one are dropped.
-    void reset(std::vector<uint32_t> material, float particleMass, bool measuredRock, bool small);
+    // Starts a new run of what is staged. Queued work and unread results of the old one are dropped.
+    void reset(std::vector<uint32_t> material, const gpu::SimConfig& solver, const Staging& staging);
     // Same, but continues the identities found in `from`.
-    void resume(std::vector<uint32_t> material, float particleMass, bool measuredRock, bool small, const Snapshot& from);
+    void resume(std::vector<uint32_t> material, const gpu::SimConfig& solver, const Staging& staging, const Snapshot& from);
 
     void submit(const Snapshot& s);
     bool poll(Result& out);
@@ -36,8 +37,8 @@ public:
 private:
     struct Job {
         uint64_t serial;
-        double time, dissipated;
-        Vec3f shock;
+        double time;
+        gpu::SimState state;
         std::shared_ptr<uint32_t[]> words;
     };
     void clear(std::unique_lock<std::mutex>& lock);
@@ -51,8 +52,11 @@ private:
 
     // Touched by the worker, or by others only while it is idle.
     size_t particles_ = 0;
+    float rhoScale_ = 1;
     ClumpFinder finder_;
     EventDetector detector_;
+    bool scene_ = false;  // then this one does the work of both
+    SceneWatch watch_;
     ParticleFrame frame_;
     std::thread thread_;
 };

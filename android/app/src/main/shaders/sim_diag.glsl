@@ -1,6 +1,7 @@
 // Hierarchical sums (64 values per invocation and level) keep float rounding near 1e-6.
 #include "sim_common.glsl"
 #include "sim_squeeze.glsl"
+#include "holes.glsl"
 layout(local_size_x = 64) in;
 
 void main() {
@@ -12,22 +13,24 @@ void main() {
         for (uint i = begin; i < min(begin + 64u, cfg.n); ++i) {
             vec4 q = pos[i];
             vec4 v = vel[i];
-            float m = q.w;
+            float m = q.w, none = 0.0;
+            if (m == 0.0) continue;
             float heat = m * max(aux[i].w, 0.0), front = m * frontPower(i);
             e += m * vec4(0.5 * dot(v.xyz, v.xyz), v.w, 0.5 * grav[i].w, ledger[i]);
+            if (holesAct()) e.z += m * holesPull(q.xyz, 0.0, none).w;
             l += vec4(m * cross(q.xyz, v.xyz), heat);
             p.xyz += m * v.xyz;
             p.w = max(p.w, aux[i].y);
             s.xyz += heat * q.xyz;
             s.w = max(s.w, thermo[i].x);
             x.x = max(x.x, length(v.xyz));
-#ifdef MEASURED_ROCK
+#if defined(MEASURED_ROCK)
             uint mat = meta[i].y & 1u;
             RockRow row = rockRow(mat, thermo[i].x);
             float vapor = rockState(mat, row, thermo[i].x, v.w).vapor;
             x.y += m * vapor;
             x.z += m * max(rockMelted(row, v.w) - vapor, 0.0);
-#else
+#elif !defined(STAR_GAS)
             uint phase = (meta[i].y >> 8) & 0xFFu;
             x.y += phase >= PHASE_VAPOR && thermo[i].x < cfg.mat[meta[i].y & 1u].rho0 ? m : 0.0;
             x.z += phase == PHASE_MELT || phase == PHASE_MIXED ? m : 0.0;

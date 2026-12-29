@@ -29,15 +29,27 @@ namespace theia::gpu {
 #define FRONTS_NOTED 2u        // see front.glsl
 #define LOOK_WORLDS 4096u      // planets are drawn as closed worlds of rock until something breaks them, see world.glsl
 #define LOOK_SUN 8192u         // one sun that stands still: day, night, shadows and air
+#define LOOK_SPACE 16384u      // a scene with stars: glowing gas, black holes and the sky, see gas.vert and space.frag
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
 #define RAMP_VELOCITY 2
-#define RAMP_TEMPERATURE 3     // unused stops keep the table square
+#define RAMP_GAS 3             // gas of stars by the logarithm of its heat, w = display intensity
 #define RAMP_COUNT 4
 #define RAMP_SAMPLES 64
 #define RAMP_MAX_KELVIN 16000.0f
 #define RAMP_MAX_SPEED 1.6f    // code units, 12.7 km/s
+#define GAS_DULL 1000.0f       // Kelvin where the ramp of gas begins
+#define GAS_DECADES 3.0f       // how many times ten times as hot it goes on
+#define MAX_STARS 8
+#define STAR_SPOTS 14
+#define STAR_ARCS 11
+#define STAR_VECS 7u              // what star_fit.comp finds out about each, see star.glsl
+#define SPACE_SKY 1024           // dots along each side of a box around the eye that holds the light of the Milky Way
+#define SPACE_GRAIN 128          // and of a block of patterns for the gas of stars, see space_grain.comp
+#define SPACE_GRAIN_LEVELS 6     // that and coarser ones
+#define GRAIN_LIFE 1.6f          // how long a pattern of boiling gas lasts, in code time
+#define GRAIN_TURNS 8            // how many there are until the first one comes again
 
 #define MAX_SHELLS 5
 
@@ -163,6 +175,22 @@ struct FrameUniforms {
                                   // what is cooler, w: -
     VEC4 swirl[2];                // two sets of swirls in the cloud: how long the gas has been drawing them out, how much
                                   // of each is seen, how fine they are, which part of the block they come from
+    VEC4 gulp[MAX_HOLES];         // while it is played back: place of a black hole, how near to it matter is gone (0 = there
+                                  // is none)
+    VEC4 hole[MAX_HOLES];         // of a scene with stars: place, horizon (0 = there is none)
+    VEC4 holeDisc[MAX_HOLES];     // the axis that matter goes around it by, how brightly that glows, 0 to 1
+    VEC4 gas;                     // x: how opaque it is to its own light, per density and length, y: how opaque it is drawn,
+                                  // per mass and area, z: speed at the end of the ramp in any scene, 0 = the usual, w: -
+    VEC4 space;                   // x: how bright the sky is (0 = black), y: shown time, for what boils and goes around,
+                                  // z: how many stars there are, w: 1 where that goes too fast to be seen
+    VEC4 star[MAX_STARS];         // place of what is left of it, and radius when it was whole
+    VEC4 starLook[MAX_STARS];     // x: how whole it can be, 0 to 1, y: 1 if its matter counts its places turned, see
+                                  // gas.vert, z: where its disc ends, in radii, w: -
+    VEC4 starColor[MAX_STARS];    // of its light, w: how bright a point it is from afar
+    UVEC4 starFrom[MAX_STARS];    // the particles that say how its outside lies: the first one and how many
+    VEC4 spot[STAR_SPOTS];        // on each star, see markStars() in gpu/space.h
+    VEC4 arc[STAR_ARCS];
+    VEC4 arcWay[STAR_ARCS];
     VEC4 sea;                     // x: 1 = there is a sea of lava, y: share of its particles that carry a raft of crust,
                                   // z: how wide a raft is, w: -
 };

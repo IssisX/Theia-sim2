@@ -147,7 +147,7 @@ internal class Opening(val item: Item, val label: String, val value: String, val
 internal fun Lines(screen: Screen, lines: List<Opening>) {
     val memory = screen.memory
     ItemGrid(
-        lines, if (screen.low) columnsForWords(2) else 1, lines.firstOrNull { it.item == memory.item },
+        lines, if (screen.low) columnsForWords(2) else 1, lines.firstOrNull { it.item == memory.item }, fill = true,
         cell = { line, modifier -> Line(line.label, line.value, modifier, open = memory.item == line.item) { memory.toggle(line.item) } },
         more = { line ->
             // What opens at the lower end, or grows there later, would be out of sight.
@@ -165,8 +165,8 @@ internal fun Lines(screen: Screen, lines: List<Opening>) {
 /** Values that are only there to be read, laid out like [Lines]. */
 @Composable
 internal fun Facts(screen: Screen, stats: List<Stat>) =
-    ItemGrid<Stat>(stats, if (screen.low) columnsForWords(2) else 1, null, { stat, modifier -> Line(stat.label, stat.value, modifier, stat.color) }, {})
+    ItemGrid<Stat>(stats, if (screen.low) columnsForWords(2) else 1, null, cell = { stat, modifier -> Line(stat.label, stat.value, modifier, stat.color) }, more = {})
 
 @Composable
-private fun <T> ItemGrid(items: List<T>, columns: Int, open: T?, cell: @Composable (T, Modifier) -> Unit, more: @Composable (T) -> Unit) =
-    OpeningList(items, columns, open, gap = if (columns > 1) 14.dp else 0.dp, cell = cell, more = more)
+private fun <T> ItemGrid(items: List<T>, columns: Int, open: T?, fill: Boolean = false, cell: @Composable (T, Modifier) -> Unit, more: @Composable (T) -> Unit) =
+    OpeningList(items, columns, open, gap = if (columns > 1) 14.dp else 0.dp, fill = fill, cell = cell, more = more)

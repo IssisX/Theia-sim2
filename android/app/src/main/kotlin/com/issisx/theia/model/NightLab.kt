@@ -34,7 +34,7 @@ object NightLab {
     /** Always with the same engine, so that one map holds all crashes of a world, and always of Earth and Theia. */
     fun params(world: ImpactParams, cell: LabCell, round: Int) = world.copy(
         angleDeg = cell.angleDeg, velocity = cell.velocity, custom = null, particles = PARTICLES, seed = world.seed + round,
-        shockEngine = false, small = false,
+        shockEngine = false, small = false, bodies = emptyList(),
     )
 
     /** The results for planets like those of [world], by cell. */

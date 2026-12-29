@@ -3,6 +3,9 @@
 #include "core/snapshot.h"
 
 namespace theia {
+namespace {
+double dissipated(const gpu::SimState& s) { return double(s.dissipated) + s.dissipatedLo; }
+}  // namespace
 
 Analyzer::Analyzer() : thread_([this] { run(); }) {}
 
@@ -22,33 +25,34 @@ void Analyzer::clear(std::unique_lock<std::mutex>& lock) {
     results_.clear();
 }
 
-void Analyzer::reset(std::vector<uint32_t> material, float particleMass, bool measuredRock, bool small) {
+void Analyzer::reset(std::vector<uint32_t> material, const gpu::SimConfig& solver, const Staging& staging) {
     std::unique_lock lock(mutex_);
     clear(lock);
     particles_ = material.size();
-    finder_.reset(material, particleMass, measuredRock, small);
+    rhoScale_ = solver.rhoScale;
+    scene_ = staging.params.scene();
+    if (scene_) return watch_.reset(staging, material, solver.particleMass);
+    finder_.reset(material, solver.particleMass, staging.params.measured(), staging.params.small());
     detector_.reset();
 }
 
-void Analyzer::resume(std::vector<uint32_t> material, float particleMass, bool measuredRock, bool small, const Snapshot& from) {
-    std::unique_lock lock(mutex_);
-    clear(lock);
-    particles_ = material.size();
-    finder_.reset(material, particleMass, measuredRock, small);
+void Analyzer::resume(std::vector<uint32_t> material, const gpu::SimConfig& solver, const Staging& staging, const Snapshot& from) {
+    reset(std::move(material), solver, staging);
+    std::lock_guard lock(mutex_);  // with nothing to do the worker leaves all of this alone
     std::vector<uint8_t> membership(particles_);
     for (size_t i = 0; i < particles_; ++i) membership[i] = uint8_t(from.words[i * SNAPSHOT_WORDS + 5] >> 24);
-    finder_.restore(membership, from.clumps);
     Analysis a;
     a.clumps = from.clumps;
     a.outcome = from.outcome;
-    detector_.restore(from.time, double(from.state.dissipated) + from.state.dissipatedLo, a);
+    if (scene_) return watch_.restore(from.time, dissipated(from.state), membership, a);
+    finder_.restore(membership, from.clumps);
+    detector_.restore(from.time, dissipated(from.state), a);
 }
 
 void Analyzer::submit(const Snapshot& s) {
     {
         std::lock_guard lock(mutex_);
-        jobs_.push_back({s.serial, s.time, double(s.state.dissipated) + s.state.dissipatedLo,
-                         {s.state.shockX, s.state.shockY, s.state.shockZ}, s.words});
+        jobs_.push_back({s.serial, s.time, s.state, s.words});
     }
     wake_.notify_one();
 }
@@ -84,10 +88,13 @@ void Analyzer::run() {
         Result r;
         r.serial = job.serial;
         r.time = job.time;
-        decodeSnapshot({job.words.get(), particles_ * SNAPSHOT_WORDS}, frame_);
-        finder_.analyze(frame_, r.analysis);
+        decodeSnapshot({job.words.get(), particles_ * SNAPSHOT_WORDS}, frame_, rhoScale_);
+        if (scene_) watch_.analyze(frame_, job.state.hole, r.analysis);
+        else finder_.analyze(frame_, r.analysis);
+        const Vec3f shock{job.state.shockX, job.state.shockY, job.state.shockZ};
         ImpactEvent event;
-        if (detector_.feed(job.time, job.dissipated, job.shock, r.analysis, event)) r.event = event;
+        if (scene_ ? watch_.feed(job.time, dissipated(job.state), shock, r.analysis, event)
+                   : detector_.feed(job.time, dissipated(job.state), shock, r.analysis, event)) r.event = event;
 
         lock.lock();
         results_.push_back(std::move(r));

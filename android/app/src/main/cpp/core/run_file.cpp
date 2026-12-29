@@ -26,8 +26,11 @@ namespace {
 // 6: the shock engine: whether it goes on with it, and at each moment which engines had calculated the run so far.
 //    Before it, there was only the usual one.
 // 7: whether rock and iron are the measured ones. Before it, they never were.
+// 8: scenes: their bodies, how long their stars had boiled on the setup page, and at each moment the black holes, how many
+//    particles are left, how much is whole or swallowed.
+//    Before it, every run was a crash of two planets.
 // Moments of small worlds are longer, see core/snapshot.h. No version had them shorter, and the header says how long.
-constexpr uint32_t kVersion = 7;
+constexpr uint32_t kVersion = 8;
 constexpr char kMagic[8] = {'T', 'H', 'E', 'I', 'A', 'R', 'U', 'N'};
 constexpr double kPeaksLater = 0.06;                 // code time from the first touch, in files that do not tell
 constexpr uint64_t kAlign = 65536;                  // moments begin on a page, however large pages are
@@ -79,6 +82,12 @@ void describe(Values& v, ImpactParams& p) {
     if (v.version >= 6) v(p.shockEngine);
     if (v.version >= 7) v(p.measuredRock);
     p.seed = uint64_t(seed[1]) << 32 | seed[0];
+    if (v.version < 8) return;
+    v.size(p.bodies, kMostBodies);
+    for (PlacedBody& b : p.bodies) {
+        v.each(b.type, b.mass, b.coreFraction, b.pos, b.vel);
+        v.ok &= b.type <= BodyType::Hole;
+    }
 }
 
 void describe(Values& v, gpu::SimState& s) {
@@ -90,11 +99,21 @@ void describe(Values& v, gpu::SimState& s) {
     if (v.version >= 4) v.each(s.frontX, s.frontY, s.frontZ);
     if (v.version >= 6) v(s.engines);
     else s.engines = ENGINE_USUAL;
+    if (v.version < 8) return;
+    uint32_t holes = MAX_HOLES;
+    v.each(s.living, s.holesAhead, holes);
+    v.ok &= holes <= MAX_HOLES;
+    for (uint32_t k = 0; v.ok && k < holes; ++k) {
+        gpu::Hole& h = s.hole[k];
+        v.each(h.x, h.y, h.z, h.mass, h.vx, h.vy, h.vz, h.horizon, h.ax, h.ay, h.az, h.reach);
+        v.each(h.swallowed, h.heat, h.spinX, h.spinY, h.spinZ, h.feeding);
+    }
 }
 
 void describe(Values& v, Outcome& o) {
     v.each(o.planetMass, o.planetRadius, o.rocheLimit, o.diskMassLunar, o.diskIronFraction, o.escapingPercent,
            o.moonSeedMassLunar, o.peakTempK, o.escapeSpeed, o.extent);
+    if (v.version >= 8) v.each(o.wholePercent, o.swallowedPercent, o.middle);
 }
 
 void describe(Values& v, Clump& c) {
@@ -114,6 +133,7 @@ void describe(Values& v, SavedRun& r) {
     describe(v, r.params);
     v.each(r.baseEnergy, r.energyScale, r.angularScale, r.shockScale, r.baseAngular, r.branchedAtHours, r.interval, r.playhead);
     if (v.version >= 5) v.each(r.turned[0], r.turned[1]);
+    if (v.version >= 8) v(r.boiled);
     v.size(r.bookmarks, 65536);
     for (ImpactEvent& e : r.bookmarks) v.each(e.type, e.time, e.power, e.massLunar, e.position);
     if (v.version >= 3) {
@@ -127,6 +147,7 @@ void describe(Values& v, SavedRun& r) {
         if (v.version >= 3) v(s.fronts);
         else s.fronts = Fronts::None;
         describe(v, s.state);
+        if (v.version < 8) s.state.living = r.params.particleCount;
         describe(v, s.outcome);
         v.size(s.clumps, kMaxClumps);
         for (Clump& c : s.clumps) describe(v, c);

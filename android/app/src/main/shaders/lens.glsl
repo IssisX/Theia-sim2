@@ -1,0 +1,54 @@
+// A black hole bends the light that passes it, so what is behind it is seen beside it. Needs render_common.glsl.
+const float SHADOW = 2.598;  // horizons: light that would come from within this around a hole has fallen in
+
+// By how much light turns that would have passed a hole at `away` horizons. Within one percent of the exact way.
+float bending(float away) {
+    float y = min(SHADOW / away, 0.9999);
+    return -log(1.0 - y) - y * (0.2302 + y * (0.0637 + y * (0.0292 + 0.0771 * y)));
+}
+
+// The angle by which something seems to be further away from a hole than it is. Its light passes the hole at the distance `p`,
+// `behind` after it set out and `along` before it is here. Either can be below 0: then it never comes nearest.
+float shiftOf(float p, float along, float behind, float horizon) {
+    float q = p * p, here = inversesqrt(along * along + q), there = inversesqrt(behind * behind + q);
+    float a = along * here, b = behind * there;
+    float both = a * b >= 0.0 ? (a + b) / q : (there * there - here * here) / (a - b);
+    return horizon * p / (along + behind) * (there - here + behind * both);
+}
+
+// Where something at `p` is seen: at the same distance from the eye, but in another direction. What is small and round there
+// is drawn out: `drawn`, in the plane of the picture. `shade`: how far the light passes from the last hole that it went by,
+// in shadows of that hole, right and up; and in `shadeOf` how that changes across the picture there.
+// CameraMatrices::seenAt() does the same for names and lines.
+vec3 seenAt(vec3 p, out mat2 drawn, out vec2 shade, out float shadeOf) {
+    drawn = mat2(1.0);
+    shade = vec2(1e4);
+    shadeOf = 0.0;
+    vec3 eye = fr.camPos.xyz;
+    for (uint k = 0u; k < MAX_HOLES; ++k) {
+        float horizon = fr.hole[k].w;
+        if (horizon <= 0.0) continue;
+        vec3 rel = p - eye, to = fr.hole[k].xyz - eye;
+        float far = max(length(rel), 1e-6), along = dot(to, rel) / far, behind = far - along;
+        vec3 miss = rel * (along / far) - to;  // from the hole to where the straight way is nearest to it
+        // Something right behind a hole is seen as a ring, that wide, squared.
+        float b = max(length(miss), 1e-5 * far), ring = 2.0 * horizon * max(along, 0.0) * max(behind, 0.0) / far;
+        vec3 way = length(miss) > 1e-5 * far ? miss / b : fr.camUp.xyz;
+        float root = sqrt(b * b + 4.0 * ring), passes = 0.5 * (b + root), turn = shiftOf(passes, along, behind, horizon);
+        float cosine = cos(turn), sine = sin(turn);
+        p = eye + (rel * (cosine / far) + way * sine) * far;
+        vec2 m = vec2(dot(way, fr.camRight.xyz), dot(way, fr.camUp.xyz));
+        m /= max(length(m), 1e-6);
+        float full = max((passes - b) / max(along, 1e-6), 1e-6);  // if both ends were far away
+        float wide = clamp(cosine + along / b * sine, 0.2, 6.0), high = mix(1.0, 0.5 + 0.5 * b / root, clamp(turn / full, 0.0, 1.0));
+        // high along m, wide across it
+        mat2 one = mat2(wide + (high - wide) * m.x * m.x, (high - wide) * m.x * m.y, (high - wide) * m.x * m.y, wide + (high - wide) * m.y * m.y);
+        drawn = one * drawn;
+        float edge = SHADOW * horizon;
+        if (along > 0.0 && behind > 0.0 && passes / edge < length(shade)) {
+            shade = m * (passes / edge);
+            shadeOf = along / (far * edge);
+        }
+    }
+    return p;
+}

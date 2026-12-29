@@ -7,7 +7,26 @@ constexpr double kMaxPitch = 89.5 * kPi / 180.0;
 constexpr double kFlight = 1.3;  // seconds from orbit to the ground
 }  // namespace
 
-bool CameraMatrices::project(const Vec3f& w, float& x, float& y, float& depth) const {
+// See lens.glsl. Nothing bends the way to the middle of a hole itself, where its name is.
+Vec3f CameraMatrices::seenAt(Vec3f p) const {
+    for (const Vec4f& hole : holes) {
+        const Vec3f rel = p - eye, to = Vec3f{hole.x, hole.y, hole.z} - eye;
+        if (hole.w <= 0 || length(rel - to) < hole.w) continue;
+        const float far = std::max(length(rel), 1e-6f), along = dot(to, rel) / far, behind = far - along;
+        const Vec3f miss = rel * (along / far) - to;
+        const float apart = length(miss), ring = 2 * hole.w * std::max(along, 0.0f) * std::max(behind, 0.0f) / far;
+        const Vec3f way = apart > 1e-5f * far ? miss / apart : up;
+        const float passes = 0.5f * (apart + std::sqrt(apart * apart + 4 * ring)), q = std::max(passes * passes, 1e-10f * far * far);
+        const float here = 1 / std::sqrt(along * along + q), there = 1 / std::sqrt(behind * behind + q), a = along * here, b = behind * there;
+        const float both = a * b >= 0 ? (a + b) / q : (there * there - here * here) / (a - b);
+        const float turn = hole.w * std::sqrt(q) / far * (there - here + behind * both);
+        p = eye + (rel * (std::cos(turn) / far) + way * std::sin(turn)) * far;
+    }
+    return p;
+}
+
+bool CameraMatrices::project(const Vec3f& world, float& x, float& y, float& depth) const {
+    const Vec3f w = seenAt(world);
     const Vec4f c = viewProj * Vec4f{w.x, w.y, w.z, 1};
     depth = c.w;
     if (c.w < 1e-3f) return false;
@@ -105,7 +124,7 @@ void Camera::pan(float dx, float dy) {
 
 void Camera::zoom(float factor) {
     if (grounded_) return ground_.zoom(factor);
-    goal_.distance = std::clamp(goal_.distance / std::max(factor, 0.05f), kMinDistance, kMaxDistance);
+    goal_.distance = std::clamp(goal_.distance / std::max(factor, 0.05f), kMinDistance, most_);
 }
 
 void Camera::moveTo(const CameraPose& p) {
@@ -204,6 +223,7 @@ CameraMatrices Camera::matrices() const {
     m.right = toFloat(eye.right);
     m.up = toFloat(eye.up);
     m.forward = toFloat(eye.forward);
+    m.holes = holes_;
     m.width = width_;
     m.height = height_;
     m.freeL = insetL_;

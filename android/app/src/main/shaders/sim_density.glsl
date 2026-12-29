@@ -3,6 +3,10 @@
 #define MATE_ACCESS writeonly
 #include "sim_common.glsl"
 #include "sim_mates.glsl"
+#include "holes.glsl"
+#ifdef STAR_GAS
+#include "gas.h"
+#endif
 layout(local_size_x = 64) in;
 
 const int MAX_ITER = 4;
@@ -40,6 +44,7 @@ void main() {
 
     float omega = 1.0, late = 0.0;  // late: the correction of h left to the next step
     float enough = st.dt > 0.0 ? LAX : STRICT;
+    vec3 look = walk ? placeInTree(i, pc.b == 1u) : xi;
     for (int iter = 0; iter < MAX_ITER; ++iter) {
         invH = 1.0 / h;
         rho = dRhoDh = 0.0;
@@ -49,7 +54,7 @@ void main() {
             uint idx = 0u;
             while (true) {
                 uint k = cfg.level[lvl].x + idx;
-                vec3 d = max(max(boxMin(k).xyz - xi, xi - boxMax(k).xyz), vec3(0.0));
+                vec3 d = max(max(boxMin(k).xyz - look, look - boxMax(k).xyz), vec3(0.0));
                 if (dot(d, d) < support * support) {
                     if (lvl > 0) {
                         --lvl;
@@ -78,7 +83,12 @@ void main() {
     if (h >= 0.999 * hMost) omega = 1.0;
 
     uint mat = meta[i].y & 1u;
-#ifdef MEASURED_ROCK
+#if defined(STAR_GAS)
+    float u = max(aux[i].x, gasEnergy(rho, GAS_COLDEST));
+    GasState e = gasState(rho, u);
+    float tempK = 1e6 * e.temperature;
+    uint phase = PHASE_VAPOR;
+#elif defined(MEASURED_ROCK)
     RockRow row = rockRow(mat, rho);
     float u = max(aux[i].x, row.least);
     RockState e = rockState(mat, row, rho, u);

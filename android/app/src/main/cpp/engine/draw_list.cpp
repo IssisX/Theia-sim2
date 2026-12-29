@@ -18,9 +18,10 @@ void DrawList::begin(gpu::LineSegment* lines, gpu::Glyph* glyphs, const CameraMa
     lineCount_ = glyphCount_ = 0;
 }
 
-void DrawList::segment(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& s, float phase,
+void DrawList::segment(const Vec3f& from, const Vec3f& to, const Color& ca, const Color& cb, const LineStyle& s, float phase,
                        bool goesOn) {
     if (lineCount_ >= Renderer::kMaxLines) return;
+    const Vec3f a = camera_.seenAt(from), b = camera_.seenAt(to);
     if (goesOn) lines_[lineCount_ - 1].extra.w = wentOn_ ? 3.0f : 2.0f;  // written whole: this memory is slow to read
     wentOn_ = goesOn;
     gpu::LineSegment& l = lines_[lineCount_++];

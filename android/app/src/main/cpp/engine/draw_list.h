@@ -51,7 +51,7 @@ public:
     uint32_t glyphCount() const { return glyphCount_; }
 
 private:
-    void segment(const Vec3f& a, const Vec3f& b, const Color& ca, const Color& cb, const LineStyle& style, float phase,
+    void segment(const Vec3f& from, const Vec3f& to, const Color& ca, const Color& cb, const LineStyle& style, float phase,
                  bool goesOn);
 
     gpu::LineSegment* lines_ = nullptr;

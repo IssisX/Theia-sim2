@@ -9,7 +9,7 @@ namespace theia {
 namespace {
 
 constexpr Color kInk = rgb(0xEAF0F3), kMuted = rgb(0x9FB0BA), kAmber = rgb(0xF4B63F), kCyan = rgb(0x67D6F5),
-                kBlue = rgb(0x6FA6FF), kRust = rgb(0xF2794B);
+                kBlue = rgb(0x6FA6FF), kRust = rgb(0xF2794B), kStar = rgb(0xFFD88A), kHole = rgb(0xC3B1FF);
 
 template <class... Args> std::string format(const char* f, Args... args) {
     char buffer[96];
@@ -17,8 +17,9 @@ template <class... Args> std::string format(const char* f, Args... args) {
     return buffer;
 }
 
-// Three digits say enough: "21,500".
+// Three digits say enough: "21,500", "1.45 million".
 std::string rounded(double v) {
+    if (v >= 0.9995e6) return format(v < 9.995e6 ? "%.2f million" : v < 99.95e6 ? "%.1f million" : "%.0f million", v * 1e-6);
     long step = 1;
     while (v / double(step) >= 999.5) step *= 10;
     const long shown = std::lround(v / double(step)) * step;
@@ -29,10 +30,22 @@ std::string speedText(double v, const units::Unit& unit) { return rounded(units:
 
 // `earths`: how to say it in Earth radii.
 std::string lengthText(const char* earths, double v, const units::Unit& unit) {
+    if (unit.length > 1) return format(v < 9.95 ? "%.1f Sun radii" : "%.0f Sun radii", v);
     return unit.length < 1 ? rounded(v * unit.length / units::kMile) + " mi" : format(earths, v);
 }
 
+// Of a body in a scene: stars and black holes in Suns, planets in Earths.
+std::string weightText(double earths, ClumpKind kind) {
+    const double suns = earths / units::kSunEarths;
+    if (kind == ClumpKind::Star || suns >= 0.0995) {
+        if (suns >= 0.9995e6) return format(suns < 9.95e6 ? "%.1f million Suns" : "%.0f million Suns", suns * 1e-6);
+        return suns >= 99.5 ? rounded(suns) + " Suns" : format(std::abs(suns - 1) < 0.005 ? "1 Sun" : suns < 9.95 ? "%.2f Suns" : "%.0f Suns", suns);
+    }
+    return earths >= 99.5 ? rounded(earths) + " Earths" : format(std::abs(earths - 1) < 0.005 ? "1 Earth" : "%.2f Earths", earths);
+}
+
 std::string massText(const SceneBody& b, const Scene& s) {
+    if (s.mixed) return weightText(b.massLunar * units::kLunarMass * s.unit.mass(), b.kind);
     if (s.unit.length < 1) {
         const double share = 100 * b.massLunar * units::kLunarMass * s.unit.mass() / kSmallMass;
         return format(share >= 9.5 ? "%.0f %% of both worlds" : "%.1f %% of both worlds", share);
@@ -46,6 +59,9 @@ Color bodyColor(ClumpKind k) {
         case ClumpKind::Impactor: return kAmber;
         case ClumpKind::MoonSeed: return kCyan;
         case ClumpKind::Escaping: return kBlue;
+        case ClumpKind::Planet: return kInk;
+        case ClumpKind::Star: return kStar;
+        case ClumpKind::Hole: return kHole;
         default: return rgb(0xD5C6B0);
     }
 }
@@ -126,44 +142,63 @@ public:
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
         return {at.x - w, at.y - h, at.x + w, at.y + h};
     }
-    // Centers the text on the first wish that is free, otherwise on the first one, pushed inside.
-    void put(std::initializer_list<Vec3f> wishes, const std::string& s, float size, const Color& c) {
+    void takeText(const Box& b) {
+        take(b);
+        texts_.push_back(b);
+    }
+    bool crossesText(float ax, float ay, float bx, float by) const {
+        const int n = std::max(int(std::hypot(bx - ax, by - ay) / d_.dp(3)), 1);
+        for (int i = 0; i <= n; ++i) {
+            const float x = std::lerp(ax, bx, float(i) / float(n)), y = std::lerp(ay, by, float(i) / float(n));
+            for (const Box& t : texts_)
+                if (x > t.x0 && x < t.x1 && y > t.y0 && y < t.y1) return true;
+        }
+        return false;
+    }
+    // Centers the text on the first wish that is free, otherwise on the first one, pushed inside. `offBodies`: first it looks for
+    // one that covers no body either.
+    void put(const std::vector<Vec3f>& wishes, const std::string& s, float size, const Color& c, bool offBodies = false) {
         auto box = [&](const Vec3f& p) { return boxOf(p, s, size); };
         const float w = d_.textWidth(s, size) * 0.5f + d_.dp(3), h = d_.dp(size) * 0.62f;
-        Vec3f at = *wishes.begin();
+        Vec3f at = wishes.front();
         if (!sees(at.x, at.y, w, h)) return;
-        for (const Vec3f& p : wishes)
-            if (fits(box(p))) {
-                at = p;
-                break;
-            }
+        auto free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return offBodies ? clear(box(p)) : fits(box(p)); });
+        if (offBodies && free == wishes.end()) free = std::find_if(wishes.begin(), wishes.end(), [&](const Vec3f& p) { return fits(box(p)); });
+        if (free != wishes.end()) at = *free;
         at = at + inward(box(at));
-        take(box(at));
+        takeText(box(at));
         d_.text(at.x, at.y, s, size, c, Align::Center);
     }
     // A text about a ring, anywhere along it: at the first of 16 places around that is free, or not at all. `memory` keeps it
-    // where it was for as long as nothing gets in its way.
+    // where it was for as long as nothing gets in its way. `below`: a second line.
     template <class Place>
-    void putAround(const Place& place, const std::string& s, float size, const Color& c, uint8_t* memory) {
+    bool putAround(const Place& place, const std::string& s, float size, const Color& c, uint8_t* memory, const std::string& below = "") {
         auto free = [&](int k, bool bodiesToo) {
             const std::optional<Vec3f> p = place(float(k & 1 ? -(k + 1) / 2 : k / 2) * float(kPi / 8));
             if (!p) return false;
-            const Box b = boxOf(*p, s, size);
+            const Vec3f next = *p + Vec3f{0, d_.dp(13), 0};
+            Box b = boxOf(*p, s, size);
+            if (!below.empty()) {
+                const Box more = boxOf(next, below, size);
+                b = {std::min(b.x0, more.x0), b.y0, std::max(b.x1, more.x1), more.y1};
+            }
             if (!(bodiesToo ? clear(b) : fits(b))) return false;
-            take(b);
+            takeText(b);
             d_.text(p->x, p->y, s, size, c, Align::Center);
+            if (!below.empty()) d_.text(next.x, next.y, below, size, c, Align::Center);
             if (memory) *memory = uint8_t(k);
             return true;
         };
-        if (memory && free(*memory & 15, true)) return;
+        if (memory && free(*memory & 15, true)) return true;
         for (bool bodiesToo : {true, false})
             for (int k = 0; k < 16; ++k)
-                if (free(k, bodiesToo)) return;
+                if (free(k, bodiesToo)) return true;
+        return false;
     }
 
 private:
     DrawList& d_;
-    std::vector<Box> taken_;
+    std::vector<Box> taken_, texts_;
     std::vector<Vec3f> bodies_;  // center and radius in pixels
 };
 
@@ -178,7 +213,7 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
     const float r = std::min(b.radius / cam.pixelSize(depth), cam.height);
     const Color c = bodyColor(b.kind);
     const std::string name = bodyName(b.kind, b.ordinal, s.unit.length < 1);
-    const bool earth = b.kind == ClumpKind::Earth;
+    const bool earth = b.kind == ClumpKind::Earth;  // needs no explanation
     const std::string detail = earth ? "" : massText(b, s);
     const float size = 11.0f, small = 9.0f, line = d.dp(8);
     const float w = std::max(d.textWidth(name, size), d.textWidth(detail, small)) + d.dp(12), h = d.dp(earth ? 15 : 27);
@@ -203,8 +238,10 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
         p.ey += push.y;
         return p;
     };
+    auto free = [&](const Place& p) { return tags.clear(boxOf(p)) && !tags.crossesText(p.ax, p.ay, p.ex, p.ey); };
     auto cost = [&](int k) {
-        return tags.clear(boxOf(place(k))) ? 0 : tags.clear(boxOf(pushed(k))) ? 1 : tags.fits(boxOf(place(k))) ? 2 : 3;
+        const Place at = place(k), in = pushed(k);
+        return free(at) ? 0 : free(in) ? 1 : tags.clear(boxOf(at)) || tags.clear(boxOf(in)) ? 2 : tags.fits(boxOf(at)) ? 3 : 4;
     };
     int pick = memory ? *memory & 15 : 0, best = cost(pick);
     if (best > 1)
@@ -214,10 +251,10 @@ void label(DrawList& d, Tags& tags, const Scene& s, const SceneBody& b, float aw
                 pick = k;
             }
     // Two names on each other tell less than one.
-    if (best > 2 && !tracked && !earth) return;
+    if (best > 3 && !tracked && !earth) return;
     if (memory) *memory = uint8_t(pick);
     const Place p = pushed(pick);
-    tags.take(boxOf(p));
+    tags.takeText(boxOf(p));
     d.line2d(p.ax, p.ay, p.ex, p.ey, c.withAlpha(0.8f), 1.0f);
     d.line2d(p.ex, p.ey, p.ex + p.side * d.dp(5), p.ey, c.withAlpha(0.8f), 1.0f);
     const Align align = p.side > 0 ? Align::Left : Align::Right;
@@ -248,7 +285,7 @@ void gridNumbers(DrawList& d, Tags& tags, const units::Unit& unit) {
             const float fade = std::clamp((gap / d.dp(1) - 5.0f) / 8.0f, 0.0f, 1.0f);
             if (fade <= 0.0f || (k % 2 && std::abs(k) != 5 && gap < d.dp(10))) continue;
             const std::string s = (v < 0 ? "^" : "+") + (unit.length < 1 ? lengthText("", std::abs(v), unit) :
-                                  format("%d%s", std::abs(int(v)), std::abs(k) == 5 ? " R\x7F" : ""));
+                                  format("%d%s", std::abs(int(v)), std::abs(k) != 5 ? "" : unit.length > 1 ? " Sun radii" : " R\x7F"));
             const Box box = tags.boxOf({x0, y0 + d.dp(9), 0}, s, 9.0f);
             if (!tags.fits(box)) continue;
             tags.take(box);
@@ -263,32 +300,50 @@ Vec3f between(const Vec3f& p0, const Vec3f& v0, const Vec3f& p1, const Vec3f& v1
     return p0 * (2 * t3 - 3 * t2 + 1) + v0 * ((t3 - 2 * t2 + t) * duration) + p1 * (3 * t2 - 2 * t3) + v1 * ((t3 - t2) * duration);
 }
 
+// Puts a body where it is between two recorded moments, if both of them know it.
+bool settle(SceneBody& body, const Snapshot& a, const Snapshot& b, const Recorder::Bracket& k) {
+    const auto match = [&](const Snapshot& x) -> const Clump* {
+        for (const Clump& c : x.clumps)
+            if (c.id == body.id) return &c;
+        return nullptr;
+    };
+    const Clump *ca = match(a), *cb = match(b);
+    if (!ca || !cb) return false;
+    const float t = float(k.fraction);
+    body.pos = between(toFloat(ca->pos), toFloat(ca->vel), toFloat(cb->pos), toFloat(cb->vel), t, float(k.duration));
+    body.vel = lerp(toFloat(ca->vel), toFloat(cb->vel), t);
+    return true;
+}
+
 void trails(DrawList& d, const ScenePaint& p) {
     constexpr size_t kWindow = 72;
     const Recorder& h = *p.history;
     if (h.size() < 2 || !p.scene.hasEarth()) return;
     const size_t end = h.indexAt(p.scene.time), begin = end + 1 > kWindow ? end + 1 - kWindow : 0;
     const SceneBody& earth = p.scene.earth();
+    // Seen from Earth. In a scene nothing stands out like that, so its ways are drawn as they are.
+    const bool mixed = p.scene.mixed;
+    const Vec3f from0 = mixed ? Vec3f{} : earth.pos, fast0 = mixed ? Vec3f{} : earth.vel;
     // The old end moves on with the time shown, not in jumps from one recorded moment to the next.
     double oldest = h[begin].time;
     if (begin > 0) {
         const double next = end + 1 < h.size() ? h[end + 1].time - h[end].time : h.interval();
         oldest = std::lerp(oldest, h[begin + 1].time, std::clamp((p.scene.time - h[end].time) / next, 0.0, 1.0));
     }
-    struct Point { double time; Vec3f pos, vel; };  // seen from Earth
+    struct Point { double time; Vec3f pos, vel; };
     std::vector<Point> path;
     int drawn = 0;
     for (const SceneBody& b : p.scene.bodies) {
-        if (b.kind == ClumpKind::Earth) continue;
-        if (++drawn > 6) break;
+        if (b.kind == ClumpKind::Earth || (mixed && b.kind == ClumpKind::Clump)) continue;
+        if (++drawn > 6 + 2 * mixed) break;
         path.clear();
         for (size_t i = begin; i <= end; ++i) {
             const Snapshot& s = h[i];
             for (const Clump& c : s.clumps)
                 if (c.id == b.id && s.time < p.scene.time)
-                    path.push_back({s.time, toFloat(c.pos - s.clumps[0].pos), toFloat(c.vel - s.clumps[0].vel)});
+                    path.push_back({s.time, toFloat(mixed ? c.pos : c.pos - s.clumps[0].pos), toFloat(mixed ? c.vel : c.vel - s.clumps[0].vel)});
         }
-        path.push_back({p.scene.time, b.pos - earth.pos, b.vel - earth.vel});
+        path.push_back({p.scene.time, b.pos - from0, b.vel - fast0});
         const Color c = bodyColor(b.kind);
         const double start = std::max(oldest, path[0].time), span = std::max(p.scene.time - start, 1e-9);
         Vec3f from = path[0].pos;
@@ -304,9 +359,10 @@ void trails(DrawList& d, const ScenePaint& p) {
                 const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
                 // Newest end is widest and brightest.
                 const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
-                if (f1 > 0) {
-                    const bool inside = length(from - path.back().pos) < 2 * b.radius;  // there the body hides it for good
-                    d.line(earth.pos + from, earth.pos + to, c.withAlpha(0.55f * f0 * f0), c.withAlpha(0.55f * f1 * f1),
+                const bool hole = b.kind == ClumpKind::Hole;
+                const bool inside = length(from - path.back().pos) < (hole ? 1 : 2) * b.radius;  // there the body hides it for good
+                if (f1 > 0 && !(hole && inside)) {
+                    d.line(from0 + from, from0 + to, c.withAlpha(0.55f * f0 * f0), c.withAlpha(0.55f * f1 * f1),
                            {0.6f + 2.6f * f0, 0.0f, inside ? 1.0f : 0.8f}, goesOn);
                     goesOn = true;
                 }
@@ -319,7 +375,7 @@ void trails(DrawList& d, const ScenePaint& p) {
 
 // Osculating ellipse of the tracked clump, so the listed elements can be seen.
 void orbitEllipse(DrawList& d, const Scene& s, const SceneBody& b) {
-    if (b.kind == ClumpKind::Earth || !b.orbit.bound || b.orbit.apoapsis > 120.0) return;
+    if (&b == &s.earth() || !b.orbit.bound || b.orbit.apoapsis > (s.mixed ? 500.0 : 120.0)) return;
     const Vec3d r = toDouble(b.pos - s.earth().pos), v = toDouble(b.vel - s.earth().vel);
     const double mu = s.planetMass + b.massLunar * units::kLunarMass;
     const Vec3d h = cross(r, v), ev = cross(v, h) / mu - normalize(r);
@@ -413,6 +469,56 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
     }
 }
 
+// Where the bodies of a scene are going to go until two of them meet, and what happens there.
+void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
+    const Staging& s = *p.staging;
+    const Meeting& m = s.forecast.first;
+    // Where a body gets torn, nobody can say how it goes on. A little of the way back shows how it swings around.
+    const auto known = [&](const Forecast& f, size_t points) {
+        const double share = m.a < 0 ? 1.0 : std::min(1.2 * m.time / std::max(f.duration, 1e-9), 1.0);
+        return std::min(points, size_t(std::ceil(share * double(points))));
+    };
+    const Vec3f right = d.camera().right, up = d.camera().up;
+    float x, y, depth;
+    for (size_t i = 0; i < s.bodies.size(); ++i) {
+        const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
+        const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));
+        d.polyline(path, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
+        for (size_t k = 8; k < path.size(); k += 8) tags.takeLine(path[k - 8], path[k]);
+    }
+    if (m.a < 0) return;
+    const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
+    const BodyState* hole = a.type == BodyType::Hole ? &a : b.type == BodyType::Hole ? &b : nullptr;
+    const std::string fast = (!hole ? "meet at " : m.touch ? "falls in at " : "passes at ") + speedText(m.speed, p.scene.unit);
+    if (hole && s.contactDistance > 0) {
+        const Vec3f center = toFloat(hole->pos);
+        const float torn = float(s.contactDistance);
+        d.circle(center, {1, 0, 0}, {0, 1, 0}, torn, kRust.withAlpha(0.8f), {1.4f, 6.0f, 0.2f}, 96);
+        const auto beside = [&](float turn) -> std::optional<Vec3f> {
+            const float facing = std::atan2(d.camera().eye.y - center.y, d.camera().eye.x - center.x) + turn;
+            if (!d.camera().project(center + Vec3f{std::cos(facing), std::sin(facing), 0} * torn, x, y, depth)) return {};
+            return Vec3f{x, y + d.dp(13), 0};
+        };
+        if (tags.putAround(beside, "TORN INSIDE THIS RING", 9.5f, kRust, nullptr, fast)) return;
+    }
+    if (!d.camera().project(toFloat(m.at), x, y, depth)) return;
+    float beside = d.dp(16);
+    if (!hole) {
+        const float reach = float(std::min(a.radius, b.radius));
+        d.circle(toFloat(m.at), right, up, reach, kRust.withAlpha(0.9f), {1.4f, 5.0f, 0.2f});
+        beside = reach / d.camera().pixelSize(depth) + d.dp(11);
+    }
+    std::vector<Vec3f> wishes;
+    for (int k = 0; k < 16; ++k) wishes.push_back({x, y + (k & 1 ? -1.0f : 1.0f) * (beside + d.dp(float(14 * (k >> 1)))), 0});
+    for (const BodyState* one : {&a, &b}) {  // or beyond a large star
+        float bx, by, bz;
+        if (!d.camera().project(toFloat(one->pos), bx, by, bz)) continue;
+        const float limb = float(one->radius) / d.camera().pixelSize(bz) + d.dp(11);
+        wishes.insert(wishes.end(), {{x, by + limb, 0}, {x, by - limb, 0}});
+    }
+    tags.put(wishes, fast, 10.0f, kRust, true);
+}
+
 }  // namespace
 
 const SceneBody* Scene::find(uint32_t id) const {
@@ -439,14 +545,24 @@ std::string bodyName(ClumpKind kind, uint32_t ordinal, bool small) {
         case ClumpKind::Impactor: return small ? "LITTLE WORLD" : "THEIA";
         case ClumpKind::MoonSeed: return ordinal > 1 ? "MOON-SEED-" + std::to_string(ordinal) : "MOON-SEED";
         case ClumpKind::Escaping: return "EJECTA-" + std::to_string(ordinal);
-        default: return "CLUMP-" + std::to_string(ordinal);
+        case ClumpKind::Planet: return ordinal == kIsEarth ? "EARTH" : ordinal ? "PLANET " + std::to_string(ordinal) : "PLANET";
+        case ClumpKind::Star: return ordinal ? "STAR " + std::to_string(ordinal) : "STAR";
+        case ClumpKind::Hole: return ordinal ? "BLACK HOLE " + std::to_string(ordinal) : "BLACK HOLE";
+        default: return ordinal ? "CLUMP-" + std::to_string(ordinal) : "DEBRIS";
     }
 }
 
-std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps) {
+std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps, const Staging& s) {
     std::vector<uint32_t> out(clumps.size());
     uint32_t next[8] = {};
-    for (size_t i = 0; i < clumps.size(); ++i) out[i] = ++next[size_t(clumps[i].kind)];
+    for (size_t i = 0; i < clumps.size(); ++i) {
+        const BodyState* b = clumps[i].kind >= ClumpKind::Planet ? s.find(clumps[i].id) : nullptr;
+        out[i] = b ? b->ordinal : ++next[size_t(clumps[i].kind)];
+    }
+    // All that is left of a body that was torn apart.
+    if (!s.bodies.empty() && next[size_t(ClumpKind::Clump)] == 1) {
+        for (size_t i = 0; i < clumps.size(); ++i) if (clumps[i].kind == ClumpKind::Clump) out[i] = 0;
+    }
     return out;
 }
 
@@ -478,7 +594,7 @@ Scene sceneFromAnalysis(const std::vector<Clump>& clumps, const Outcome& outcome
     Scene s;
     s.time = time;
     applyOutcome(s, outcome);
-    const std::vector<uint32_t> ordinals = bodyOrdinals(clumps);
+    const std::vector<uint32_t> ordinals = bodyOrdinals(clumps, {});
     const float dt = float(time - at);
     for (size_t i = 0; i < clumps.size(); ++i) {
         SceneBody b = bodyFrom(clumps[i], uint32_t(i + 1), ordinals[i]);
@@ -502,24 +618,171 @@ Scene sceneFromRecording(const Recorder& recorder, double time) {
     Scene s;
     s.time = time;
     applyOutcome(s, near.outcome);
-    const std::vector<uint32_t> ordinals = bodyOrdinals(near.clumps);
-    const float t = float(k.fraction), dt = float(k.duration);
+    const std::vector<uint32_t> ordinals = bodyOrdinals(near.clumps, {});
     for (size_t i = 0; i < near.clumps.size(); ++i) {
-        SceneBody body = bodyFrom(near.clumps[i], uint32_t(i + 1), ordinals[i]);
-        auto match = [&](const Snapshot& x) -> const Clump* {
-            for (const Clump& c : x.clumps)
-                if (c.id == body.id) return &c;
-            return nullptr;
-        };
-        const Clump *ca = match(a), *cb = match(b);
-        if (ca && cb) {
-            body.pos = between(toFloat(ca->pos), toFloat(ca->vel), toFloat(cb->pos), toFloat(cb->vel), t, dt);
-            body.vel = lerp(toFloat(ca->vel), toFloat(cb->vel), t);
-        } else {
-            body.pos += body.vel * float(time - near.time);
-        }
-        s.bodies.push_back(body);
+        s.bodies.push_back(bodyFrom(near.clumps[i], uint32_t(i + 1), ordinals[i]));
+        if (!settle(s.bodies.back(), a, b, k)) s.bodies.back().pos += s.bodies.back().vel * float(time - near.time);
     }
+    return s;
+}
+
+namespace {
+
+void applyMixed(Scene& s, const Staging& staging, const Outcome& o, double time) {
+    s.mixed = true;
+    s.unit = staging.params.unit();
+    s.time = time;
+    applyOutcome(s, o);
+    s.middle = toFloat(o.middle);
+}
+
+SceneHole holeFrom(uint32_t id, const gpu::Hole& h) {
+    const Vec3f spin{h.spinX, h.spinY, h.spinZ};
+    return {id, {h.x, h.y, h.z}, {h.vx, h.vy, h.vz}, h.horizon, h.reach, double(h.mass) + h.swallowed, h.feeding, normalize(spin)};
+}
+
+// The black holes of a scene that are still there, each at its shown place.
+template <class Place>
+void addHoles(Scene& s, const Staging& staging, const Place& place) {
+    size_t k = 0;
+    for (const BodyState& b : staging.bodies)
+        if (b.type == BodyType::Hole)
+            if (const std::optional<SceneHole> h = place(b, k++)) s.holes.push_back(*h);
+    for (SceneBody& b : s.bodies)
+        for (const SceneHole& h : s.holes)
+            if (b.kind == ClumpKind::Hole && b.id == h.id) {
+                b.pos = h.pos;
+                b.vel = h.vel;
+                b.radius = kShadow * h.horizon;
+            }
+}
+
+// Lets the bodies of a scene go on by themselves, and the middle of the matter with the one that is nearest to it: a star
+// while that is whole, and what is left of it goes around its black hole.
+void goOn(Scene& s, double time) {
+    std::vector<Mover> movers;
+    for (const SceneBody& b : s.bodies)
+        movers.push_back({toDouble(b.pos), toDouble(b.vel), b.massLunar * units::kLunarMass, b.kind == ClumpKind::Hole ? 0.0 : double(b.radius)});
+    const auto away = [&](const SceneBody& b) { return length(b.pos - s.middle); };
+    const auto near = std::min_element(s.bodies.begin(), s.bodies.end(), [&](const SceneBody& a, const SceneBody& b) { return away(a) < away(b); });
+    const Vec3f from = near->pos;
+    moveOn(movers, time);
+    for (size_t i = 0; i < movers.size(); ++i) {
+        s.bodies[i].pos = toFloat(movers[i].pos);
+        s.bodies[i].vel = toFloat(movers[i].vel);
+    }
+    s.middle += near->pos - from;
+}
+
+}  // namespace
+
+Scene mixedFromStaging(const Staging& staging, double time) {
+    Scene s;
+    applyMixed(s, staging, {}, time);
+    const auto kind = [](BodyType t) { return t == BodyType::Hole ? ClumpKind::Hole : t == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet; };
+    const BodyState &main = *staging.find(1), *heaviest = nullptr;
+    double all = 0;
+    for (const BodyState& b : staging.bodies) {
+        SceneBody x;
+        x.id = b.id;
+        x.kind = kind(b.type);
+        x.ordinal = b.ordinal;
+        x.pos = toFloat(b.pos);
+        x.vel = toFloat(b.vel);
+        x.radius = float(b.radius);
+        x.massLunar = b.mass / units::kLunarMass;
+        x.distance = length(b.pos - main.pos);
+        x.orbit = elementsFromState(b.pos - main.pos, b.vel - main.vel, main.mass + b.mass);
+        s.bodies.push_back(x);
+        if (b.type == BodyType::Hole) continue;
+        s.middle += x.pos * float(b.mass);
+        all += b.mass;
+        if (!heaviest || b.mass > heaviest->mass) heaviest = &b;
+    }
+    s.middle = s.middle / float(all);
+    for (const BodyState& b : staging.bodies)
+        if (b.type != BodyType::Hole) s.extent = std::max(s.extent, length(toFloat(b.pos) - s.middle) + float(b.radius));
+    std::stable_partition(s.bodies.begin(), s.bodies.end(), [](const SceneBody& b) { return b.id == 1; });
+    s.planetMass = main.mass;
+    s.planetRadius = float(main.radius);
+    if (main.type == BodyType::Hole) s.roche = float(heaviest->radius * std::cbrt(main.mass / heaviest->mass));
+    if (time > 0) goOn(s, time);
+    addHoles(s, staging, [&](const BodyState& b, size_t) -> std::optional<SceneHole> {
+        const SceneBody& x = *s.find(b.id);
+        return SceneHole{b.id, x.pos, x.vel, float(b.radius), float(b.reach), b.mass};
+    });
+    return s;
+}
+
+Scene mixedFromAnalysis(const Staging& staging, const std::vector<Clump>& clumps, const Outcome& outcome, double at,
+                        const gpu::SimState& live, double time) {
+    if (clumps.empty()) return mixedFromStaging(staging, time);
+    Scene s;
+    applyMixed(s, staging, outcome, time);
+    const std::vector<uint32_t> ordinals = bodyOrdinals(clumps, staging);
+    for (size_t i = 0; i < clumps.size(); ++i) s.bodies.push_back(bodyFrom(clumps[i], uint32_t(i + 1), ordinals[i]));
+    goOn(s, time - at);
+    // The solver tells where they are in every frame.
+    const float dt = float(time - (double(live.timeHi) + live.timeLo + live.holesAhead));
+    addHoles(s, staging, [&](const BodyState& b, size_t k) -> std::optional<SceneHole> {
+        SceneHole h = holeFrom(b.id, live.hole[k]);
+        if (h.mass <= 0) return {};
+        const Vec3f pull{live.hole[k].ax, live.hole[k].ay, live.hole[k].az};
+        h.pos += h.vel * dt + pull * (0.5f * dt * dt);
+        h.vel += pull * dt;
+        return h;
+    });
+    return s;
+}
+
+Scene mixedFromRecording(const Staging& staging, const Recorder& recorder, double time) {
+    if (recorder.empty()) return mixedFromStaging(staging, time);
+    const Recorder::Bracket k = recorder.bracket(time);
+    const Snapshot &a = recorder[k.a], &b = recorder[k.b];
+    const Snapshot& near = (k.fraction < 0.5 && a.analyzed) || !b.analyzed ? a : b;
+    const float t = float(k.fraction), dt = float(k.duration);
+    Scene s;
+    if (near.clumps.empty()) {  // still in analysis
+        s = mixedFromStaging(staging, time);
+        s.holes.clear();
+    } else {
+        applyMixed(s, staging, near.outcome, time);
+        const std::vector<uint32_t> ordinals = bodyOrdinals(near.clumps, staging);
+        bool both = true;
+        for (size_t i = 0; i < near.clumps.size(); ++i) {
+            s.bodies.push_back(bodyFrom(near.clumps[i], uint32_t(i + 1), ordinals[i]));
+            both &= settle(s.bodies.back(), a, b, k);
+        }
+        if (both && a.analyzed && b.analyzed) {
+            s.middle = toFloat(lerp(a.outcome.middle, b.outcome.middle, k.fraction));
+            s.extent = float(std::lerp(a.outcome.extent, b.outcome.extent, k.fraction));
+            // The middle goes along with the body next to it, which does not go straight.
+            const auto off = [&](const Clump& c, const Vec3d& middle) { return length(c.pos - middle); };
+            const Clump* next = nullptr;
+            for (const Clump& c : near.clumps)
+                if (!next || off(c, near.outcome.middle) < off(*next, near.outcome.middle)) next = &c;
+            Vec3d from, to;
+            for (const Clump& c : a.clumps) if (c.id == next->id) from = c.pos;
+            for (const Clump& c : b.clumps) if (c.id == next->id) to = c.pos;
+            s.middle += s.find(next->id)->pos - toFloat(lerp(from, to, k.fraction));
+        } else {
+            goOn(s, time - near.time);
+        }
+    }
+    addHoles(s, staging, [&](const BodyState& body, size_t i) -> std::optional<SceneHole> {
+        const SceneHole x = holeFrom(body.id, a.state.hole[i]), y = holeFrom(body.id, b.state.hole[i]);
+        if (x.mass <= 0) return {};
+        if (y.mass <= 0) return k.fraction < 0.5 ? std::optional(x) : std::nullopt;
+        SceneHole h = y;
+        h.pos = between(x.pos, x.vel, y.pos, y.vel, t, dt);
+        h.vel = lerp(x.vel, y.vel, t);
+        h.horizon = std::lerp(x.horizon, y.horizon, t);
+        h.reach = std::lerp(x.reach, y.reach, t);
+        h.mass = std::lerp(x.mass, y.mass, k.fraction);
+        const auto deep = [](float f) { return std::log(std::max(f, 1e-9f)); };  // how brightly it shines goes by that
+        h.feeding = std::exp(std::lerp(deep(x.feeding), deep(y.feeding), t));
+        return h;
+    });
     return s;
 }
 
@@ -529,8 +792,14 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     // Tags lean away from Earth; Earth's own sits on the left, where the next blow does not come from.
     float x, y, depth, earthX = 0;
     d.camera().project(s.earth().pos, earthX, y, depth);
-    for (const SceneBody& b : s.bodies)
-        if (float bx, by, bz; d.camera().project(b.pos, bx, by, bz)) tags.addBody(bx, by, b.radius / d.camera().pixelSize(bz));
+    for (const SceneBody& b : s.bodies) {
+        float bx, by, bz;
+        if (!d.camera().project(b.pos, bx, by, bz)) continue;
+        const float dots = b.radius / d.camera().pixelSize(bz);
+        // Most black holes are too small to be seen from here. A little ring says where it is.
+        if (b.kind == ClumpKind::Hole && kShadow * dots < d.dp(3))
+            d.circle(b.pos, d.camera().right, d.camera().up, d.dp(4) * d.camera().pixelSize(bz), bodyColor(b.kind), {1.4f, 0.0f, 0.0f}, 24);
+    }
     // From the ground only what is above the horizon has a name to show.
     auto hidden = [&](const SceneBody& b) {
         if (!p.grounded) return false;
@@ -558,7 +827,7 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
         const Vec3f out = d.camera().eye - c;
         const float facing = std::atan2(out.y, out.x);
         tags.putAround([&](float turn) { return beside(c + Vec3f{std::cos(facing + turn), std::sin(facing + turn), 0} * s.roche); },
-                       "ROCHE " + lengthText("%.2f R\x7F", double(s.roche), s.unit), 9.5f, kAmber, memory(slots));
+                       (s.mixed ? "TORN WITHIN " : "ROCHE ") + lengthText("%.2f R\x7F", double(s.roche), s.unit), 9.5f, kAmber, memory(slots));
     }
     if ((p.overlays & OVERLAY_ESCAPE) && p.escapeRadius > 0) {
         const Vec3f right = d.camera().right, up = d.camera().up;
@@ -574,7 +843,11 @@ void paintScene(DrawList& d, const ScenePaint& p) {
         if (const SceneBody* b = s.find(p.trackId)) orbitEllipse(d, s, *b);
     }
     Tags tags(d);
-    if (p.staging) approach(d, tags, p);
+    float x, y, depth;
+    for (const SceneBody& b : s.bodies)
+        if (d.camera().project(b.pos, x, y, depth)) tags.addBody(x, y, b.radius / d.camera().pixelSize(depth));
+    if (p.staging && s.mixed) outlook(d, tags, p);
+    else if (p.staging) approach(d, tags, p);
     if ((p.overlays & OVERLAY_LABELS) && s.hasEarth()) names(d, tags, p);
     if (p.overlays & OVERLAY_GRID) gridNumbers(d, tags, s.unit);
 }

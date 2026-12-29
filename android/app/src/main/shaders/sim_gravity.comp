@@ -53,7 +53,7 @@ void pullLeaf(uint leaf) {
     uvec4 head = scratch[PACK_ROWS * leaf];
     vec3 from = xi - uintBitsToFloat(head.xyz), size = packedSize(head.w).xyz;
     // The last leaf may have fewer than eight, which its packed form does not tell.
-    if (max(size.x, max(size.y, size.z)) > coarse || leaf == cfg.level[0].y - 1u) {
+    if (max(size.x, max(size.y, size.z)) > coarse || leaf == (st.living - 1u) >> LEAF_SHIFT) {
         pullExactly(leaf);
         return;
     }
@@ -67,6 +67,10 @@ void pullLeaf(uint leaf) {
 void main() {
     if (gl_GlobalInvocationID.x >= pc.count) return;
     uint i = pc.first + gl_GlobalInvocationID.x;
+    if (i >= st.living) {
+        grav[i] = vec4(0.0);
+        return;
+    }
     xi = pos[i].xyz;
     ownLeaf = i >> LEAF_SHIFT;
     coarse = 0.05 * PACK_STEPS * sqrt(cfg.eps2);

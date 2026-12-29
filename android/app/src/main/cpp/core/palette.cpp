@@ -62,6 +62,17 @@ Palette build() {
                                            {0.68f, hex(0xE4C53A)},
                                            {0.85f, hex(0xEC6B23)},
                                            {1.00f, hex(0xFBF1E2)}}};
+    // To an eye in space the Sun is white. People know it as gold, so all of the scale is a little redder than it should be.
+    const std::array<Stop, 10> gas = {{{0.00f, {0.10f, 0.008f, 0.002f, 0.02f}},  // 1,000 K
+                                       {0.16f, {0.90f, 0.070f, 0.008f, 0.38f}},  // 3,000 K
+                                       {0.22f, {1.00f, 0.18f, 0.018f, 0.62f}},   // 4,600 K
+                                       {0.27f, {1.00f, 0.31f, 0.040f, 0.80f}},   // 6,500 K
+                                       {0.33f, {1.00f, 0.47f, 0.105f, 1.00f}},   // 10,000 K
+                                       {0.39f, {1.00f, 0.76f, 0.44f, 1.18f}},    // 15,000 K
+                                       {0.46f, {0.76f, 0.88f, 1.00f, 1.35f}},    // 24,000 K
+                                       {0.57f, {0.40f, 0.64f, 1.00f, 1.7f}},     // 51,000 K
+                                       {0.75f, {0.24f, 0.44f, 1.00f, 2.2f}},     // 180,000 K
+                                       {1.00f, {0.40f, 0.30f, 1.00f, 3.0f}}}};   // 1,000,000 K
     for (int i = 0; i < RAMP_SAMPLES; ++i) {
         const float x = float(i) / (RAMP_SAMPLES - 1);
         const double kelvin = std::max(500.0, double(x) * RAMP_MAX_KELVIN);
@@ -80,7 +91,7 @@ Palette build() {
                                                               float(std::max(rgb.z / peak, 0.0)), float(intensity)};
         p.ramps[size_t(RAMP_IRON * RAMP_SAMPLES + i)] = sample(iron, x * RAMP_MAX_KELVIN);
         p.ramps[size_t(RAMP_VELOCITY * RAMP_SAMPLES + i)] = sample(velocity, x);
-        p.ramps[size_t(RAMP_TEMPERATURE * RAMP_SAMPLES + i)] = p.ramps[size_t(RAMP_BLACKBODY * RAMP_SAMPLES + i)];
+        p.ramps[size_t(RAMP_GAS * RAMP_SAMPLES + i)] = sample(gas, x);
     }
     p.material = {hex(0xB5562C), hex(0x35BDE6), hex(0xE2B93B), hex(0xEAF4F7)};
     p.phase = {hex(0x5F7382), hex(0xE2581F), hex(0xF2B632), hex(0xDDEFF5), hex(0x4FC3D9)};
@@ -101,6 +112,11 @@ const Palette& palette() {
     return p;
 }
 
+Vec4f gasColor(double kelvin) {
+    const double x = std::log10(std::max(kelvin, double(GAS_DULL)) / GAS_DULL) / GAS_DECADES * (RAMP_SAMPLES - 1);
+    return palette().ramps[size_t(RAMP_GAS * RAMP_SAMPLES) + size_t(std::min(x, double(RAMP_SAMPLES - 1)))];
+}
+
 uint32_t legendColor(uint32_t viewMode, float x, bool iron) {
     const Palette& p = palette();
     Vec4f c;
@@ -114,6 +130,10 @@ uint32_t legendColor(uint32_t viewMode, float x, bool iron) {
             c = {toneMap(c.x * c.w), toneMap(c.y * c.w), toneMap(c.z * c.w), 1};
             break;
         }
+        case kGasLegend:
+            c = at(RAMP_GAS);
+            c = {toneMap(c.x * c.w), toneMap(c.y * c.w), toneMap(c.z * c.w), 1};
+            break;
         case VIEW_VELOCITY: c = at(RAMP_VELOCITY); break;
         case VIEW_MATERIAL: c = p.material[size_t(std::clamp(int(x * 4.0f), 0, 3))]; break;
         default: c = p.phase[size_t(std::clamp(int(x * 5.0f), 0, 4))]; break;

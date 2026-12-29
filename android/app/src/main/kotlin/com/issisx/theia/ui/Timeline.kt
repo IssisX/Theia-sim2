@@ -43,7 +43,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal val Bookmark.title: String
-    get() = if (kind == EventKind.PEAK_IMPACT) "Impact" else "Re-impact"
+    get() = when (kind) {
+        EventKind.PEAK_IMPACT -> "Impact"
+        EventKind.RECOLLISION -> "Re-impact"
+        EventKind.FLYBY -> "Closest"
+    }
 
 /** What the finger is doing on the timeline: the moment under it, or null, and how much its drag is slowed. */
 internal class Scrub {

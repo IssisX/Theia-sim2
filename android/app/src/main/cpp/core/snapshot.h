@@ -12,10 +12,10 @@ namespace theia {
 constexpr uint32_t snapshotWords(bool small) { return SNAPSHOT_WORDS + (small ? STRESS_WORDS : 0u); }
 
 float halfToFloat(uint32_t half);
-Vec3f decodePosition(uint32_t w0, uint32_t w1);
+Vec3f decodePosition(uint32_t w0, uint32_t w1, float rhoScale = 1);
 
-// Particle-id order in, particle-id order out.
-void decodeSnapshot(std::span<const uint32_t> words, ParticleFrame& out);
+// Particle-id order in, particle-id order out. `rhoScale`: see gpu_types.h.
+void decodeSnapshot(std::span<const uint32_t> words, ParticleFrame& out, float rhoScale = 1);
 
 // From the two words of sim_snapstress.comp: xx yy zz yz xz xy.
 std::array<float, 6> decodeStress(uint32_t w0, uint32_t w1);

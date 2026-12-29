@@ -8,6 +8,7 @@ import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.Experiment
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.OutcomeMetrics
+import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.ShockShare
 
 /** One saved run as stored on disk. Changing a column needs a new database version and a migration. */
@@ -42,6 +43,8 @@ data class ParamColumns(
     @ColumnInfo(defaultValue = "0") val theiaSpin: Float,
     /** Since version 6. Before it, all were as big as Earth and Theia. */
     @ColumnInfo(defaultValue = "0") val small: Boolean,
+    /** Since version 7: what stands in the scene, as [PlacedBody.write] puts it. Empty for two planets. */
+    @ColumnInfo(defaultValue = "") val bodies: String,
 )
 
 data class LaunchColumns(
@@ -58,6 +61,9 @@ data class OutcomeColumns(
     val planetMass: Double,
     val energyDriftPct: Double,
     val angularMomentumDriftPct: Double,
+    // Since version 7. They only mean something in a scene.
+    @ColumnInfo(defaultValue = "0") val wholePct: Double,
+    @ColumnInfo(defaultValue = "0") val swallowedPct: Double,
 )
 
 internal fun Experiment.toEntity() = ExperimentEntity(
@@ -88,7 +94,7 @@ internal fun ExperimentEntity.toModel(fileBytes: Long = 0) = Experiment(
 )
 
 internal fun ImpactParams.toColumns() =
-    ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin, small)
+    ParamColumns(angleDeg, velocity, massRatio, coreFraction, coolingBoost, seed, particles, earthSpin, theiaSpin, small, PlacedBody.write(bodies))
 
 internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boolean = false, realRock: Boolean = false) = ImpactParams(
     angleDeg = angleDeg,
@@ -104,6 +110,7 @@ internal fun ParamColumns.toModel(custom: CustomLaunch? = null, shockEngine: Boo
     shockEngine = shockEngine,
     realRock = realRock,
     small = small,
+    bodies = PlacedBody.read(bodies),
 )
 
 internal fun OutcomeMetrics.toColumns() = OutcomeColumns(
@@ -115,6 +122,8 @@ internal fun OutcomeMetrics.toColumns() = OutcomeColumns(
     planetMass = planetMass.orZero(),
     energyDriftPct = energyDriftPct.orZero(),
     angularMomentumDriftPct = angularMomentumDriftPct.orZero(),
+    wholePct = wholePct.orZero(),
+    swallowedPct = swallowedPct.orZero(),
 )
 
 internal fun OutcomeColumns.toModel() = OutcomeMetrics(
@@ -126,6 +135,8 @@ internal fun OutcomeColumns.toModel() = OutcomeMetrics(
     planetMass = planetMass,
     energyDriftPct = energyDriftPct,
     angularMomentumDriftPct = angularMomentumDriftPct,
+    wholePct = wholePct,
+    swallowedPct = swallowedPct,
 )
 
 /** SQLite stores NaN as NULL, which a required column rejects: the save would fail. */

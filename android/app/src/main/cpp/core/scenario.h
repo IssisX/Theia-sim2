@@ -1,5 +1,7 @@
-// Turns impact parameters into two staged bodies in the center-of-mass frame, in the unit of the parameters.
+// Turns impact parameters into two staged bodies in the center-of-mass frame, in the unit of the parameters. Or any scene
+// of planets, stars and black holes.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -9,6 +11,18 @@
 #include "core/units.h"
 
 namespace theia {
+
+// What can stand in a scene. The order is shared with the Kotlin model.
+enum class BodyType : uint8_t { Planet, Star, Hole };
+constexpr size_t kMostBodies = 8;
+
+struct PlacedBody {
+    BodyType type = BodyType::Planet;
+    float mass = 1.0f;          // of a planet in M_earth, of a star or a black hole in suns
+    float coreFraction = 0.3f;  // iron in a planet
+    Vec3f pos{}, vel{};         // in the unit of the scene
+    bool sameMatter(const PlacedBody& o) const { return type == o.type && mass == o.mass && coreFraction == o.coreFraction; }
+};
 
 struct ImpactParams {
     float angleDeg = 45.0f;       // impact angle at contact: 0 head-on, 90 grazing
@@ -27,11 +41,16 @@ struct ImpactParams {
     Vec3f customVel{};            // impactor relative to target, code velocity
     bool shockEngine = false;     // shock fronts half as thick, for about a fifth more work
     bool measuredRock = false;    // rock and iron melt and boil as measured, see shared/rock.h. Not in small worlds
+    // A scene. Then all above that is about the two planets counts for nothing. Empty: the two planets.
+    std::vector<PlacedBody> bodies;
 
+    bool scene() const { return !bodies.empty(); }
+    // In the units of stars, where a planet weighs less than a particle.
+    bool stars() const { return std::any_of(bodies.begin(), bodies.end(), [](const PlacedBody& b) { return b.type == BodyType::Star; }); }
     // Two worlds about as big as Pluto, long gone cold. Their own pull is too weak to crush rock, so its strength counts.
-    bool small() const { return totalMass < 0.05f; }
-    bool measured() const { return measuredRock && !small(); }
-    units::Unit unit() const { return {small() ? units::kSmallLength : 1.0}; }
+    bool small() const { return !scene() && totalMass < 0.05f; }
+    bool measured() const { return measuredRock && !small() && !stars(); }
+    units::Unit unit() const { return {stars() ? units::kStarLength : small() ? units::kSmallLength : 1.0}; }
 };
 constexpr float kSmallMass = float(1.02 * units::kSmallLength * units::kSmallLength * units::kSmallLength);
 
@@ -41,18 +60,29 @@ constexpr float kMinMassRatio = 0.02f, kMaxMassRatio = 0.5f;
 constexpr float kMinCoreFraction = 0.05f, kMaxCoreFraction = 0.7f;
 constexpr float kMostSpin = 9.0f;  // a day of 2.7 hours: much faster, and a planet no longer holds together
 constexpr uint32_t kMinParticles = 2048, kMaxParticles = 262144;
+// Bodies of a scene. Bigger holes have their tearing distance too far out for the grid of the solver.
+constexpr float kLightestPlanet = 0.01f, kHeaviestPlanet = 8.0f, kLightestStar = 0.1f, kHeaviestStar = 60.0f;
+constexpr float kLightestHole = 1e-6f, kHeaviestHole = 2e7f, kHeaviestNearPlanets = 10.0f;
+constexpr float kSceneReach = 1500.0f;  // nothing starts further out than that
+constexpr uint32_t kIsEarth = 99;      // as an ordinal: the only planet of a scene that weighs one Earth, which has a name
 
 ImpactParams sanitized(ImpactParams p);
 
 struct BodyState {
-    double mass = 0, radius = 0, coreRadius = 0;
+    double mass = 0, radius = 0, coreRadius = 0;  // the radius of a black hole is its horizon
     Vec3d pos, vel;
     uint32_t particles = 0, coreParticles = 0;
     double spin = 0;      // radians per code time about the z axis, against the orbit below 0
     double flatness = 0;  // how much shorter the axis of the turning body is than its equator, 0 = round
     double equator() const;
     double angularMomentum = 0;  // of the turning alone, along z
+    BodyType type = BodyType::Planet;
+    uint32_t id = 0;             // in a scene: 1 is the heaviest body, then as they were listed
+    uint32_t ordinal = 0;        // which of its type it is, 0 = the only one, or kIsEarth
+    double reach = 0;            // of a black hole: matter that comes this close is swallowed
+    double most = 0;             // of the others: the radius that holds most of the particles
 };
+constexpr double kMostShare = 0.92;
 
 struct Staging {
     ImpactParams params;
@@ -63,6 +93,14 @@ struct Staging {
     double impactParameter = 0;    // sin(angle)
     double angularMomentum = 0;    // about the center of mass
     double velocityAtInfinity = 0; // 0 when bound
+    // Of a scene: all its bodies as they were listed. The first two that are made of particles are above as well, and what
+    // is told there about an approach is about the first two that meet.
+    std::vector<BodyState> bodies;
+    Forecast forecast;
+    double mass = 0;               // of all particles
+    const BodyState* find(uint32_t id) const;
+    // The bodies made of particles, in the order of those.
+    std::vector<const BodyState*> solid() const;
 };
 
 class ScenarioBuilder {
@@ -74,10 +112,13 @@ public:
     // Their crust, see crust.h, on planets that have turned so far, in radians.
     std::vector<uint8_t> crust(double targetTurned = 0, double impactorTurned = 0) const;
     // Where each particle was when its planet was built, and how hot, for planets that have turned so far. Packed as
-    // shaders/world.glsl reads it, two words for each. A planet's core comes first, and both from the inside out.
+    // shaders/world.glsl reads it, two words for each. A planet's core comes first, and both from the inside out. In a scene
+    // of stars places count in radii of the body, and gas.vert reads them.
     std::vector<uint32_t> homes(double targetTurned = 0, double impactorTurned = 0) const;
-    // How far from Earth's center its outermost particles are.
-    double top() const { return targetParticles_.empty() ? 1.0 : length(toDouble(targetParticles_.back().pos)); }
+    // Where the disc of each star is seen to end, in its radii. `hides`: optical depth times area of a particle.
+    std::vector<float> rims(double eta, double hides) const;
+    // How far from its center the outermost particles of the first body are, that is Earth.
+    double top() const { return parts_.empty() || parts_[0].particles.empty() ? 1.0 : length(toDouble(parts_[0].particles.back().pos)); }
     // The temperature in rock and iron of Earth, then of Theia, without the odd values next to where rock and iron meet:
     // a + b r^2 + c r^4 in Kelvin, r = 1 at the edge of the layer.
     std::array<Vec4f, 4> homeHeat() const;
@@ -88,9 +129,18 @@ public:
     const Staging& staging() const { return staging_; }
 
 private:
+    const Staging& stageScene(const ImpactParams& p);
+
     Staging staging_;
     PlanetProfile target_, impactor_;
-    std::vector<ParticleInit> targetParticles_, impactorParticles_;
+    // The particles of each body around its center, and in a scene also what they were made for.
+    struct Part {
+        std::vector<ParticleInit> particles;
+        PlacedBody made;
+        double particleMass = 0;
+        BodyState body;
+    };
+    std::vector<Part> parts_;
     float builtRatio_ = -1, builtCore_ = -1, builtMass_ = -1;
     bool builtMeasured_ = false;
     uint64_t builtSeed_ = 0;

@@ -1,20 +1,18 @@
 #version 460
-// Replaces settling velocities with each body's own and its turning about its center (pc.v2, pc.v3: center, rate about
-// z), or (pc.a = 1) moves the bodies.
+// For one body after the other (pc.b): replaces settling velocities with its own and its turning about its center (pc.v2:
+// center, rate about z), or (pc.a = 1) moves it.
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
-    if (i >= cfg.n) return;
-    bool impactor = (meta[i].y & 2u) != 0u;
-    vec3 v = impactor ? pc.v1.xyz : pc.v0.xyz;
+    if (i >= cfg.n || bitfieldExtract(meta[i].y, 1, 3) != pc.b) return;
+    vec3 v = pc.v0.xyz;
     if (pc.a == 1u) {
         pos[i].xyz += v;
         return;
     }
-    vec4 spin = impactor ? pc.v3 : pc.v2;
-    v.xy += spin.w * vec2(spin.y - pos[i].y, pos[i].x - spin.x);
+    v.xy += pc.v2.w * vec2(pc.v2.y - pos[i].y, pos[i].x - pc.v2.x);
     vel[i].xyz = v;
     pred[i].xyz = v;
     meta[i].y &= 0xFFFFu;  // no shock yet

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,14 +36,20 @@ import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Leaves
 import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.Preset
+import com.issisx.theia.model.SCENES
+import com.issisx.theia.model.lastOf
 import com.issisx.theia.model.moonZone
+import com.issisx.theia.model.ready
 import com.issisx.theia.model.usual
 import kotlin.math.PI
 import kotlin.math.cbrt
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** The ready-made crashes, named after what comes out, and the user's own. A tap goes there, and a tap on another one back. */
+/**
+ * The ready-made crashes, named after what comes out, or the scenes with stars and black holes, and the user's own. A tap goes
+ * there, and a tap on another one back. Each kind is found as it was left.
+ */
 @Composable
 internal fun Crashes(screen: Screen) {
     val params = screen.state.params
@@ -52,34 +59,45 @@ internal fun Crashes(screen: Screen) {
         screen.actions.setParams(it)
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Segments(2, Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
+            Segment("Planets", !params.scene, { if (params.scene) take(screen.state.lastOf(scene = false)) })
+            Segment("Stars, black holes", params.scene, { if (!params.scene) take(screen.state.lastOf(scene = true)) })
+        }
         val pick: @Composable (Preset, Modifier) -> Unit = { preset, modifier ->
             val next = preset.like(usual)
             Pick(preset.name, preset.outcome(next.realRock), preset.fits(params), modifier, { take(next) }) { LeftPicture(preset.leaves) }
         }
-        val (small, earthSize) = PRESETS.partition { it.params.small }
-        Title("Pick what comes out")
-        ChoiceGrid(earthSize + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
+        val (small, large) = (if (params.scene) SCENES else PRESETS).partition { it.params.small }
+        val picked = params.ready
+        Title(if (params.scene) "Pick what happens" else "Pick what comes out")
+        ChoiceGrid(large + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
             if (preset != null) {
                 pick(preset, modifier)
             } else {
-                val own = screen.state.own
-                Pick("My own", ownText(own), own != null && PRESETS.none { it.fits(params) }, modifier, { own?.let { take(it.calculatedLike(usual)) } }) { HitPicture(own ?: params) }
+                val own = screen.state.run { if (params.scene) ownScene else own }
+                Pick("My own", ownText(own), own != null && picked == null, modifier, { own?.let { take(it.calculatedLike(usual)) } }) {
+                    if (params.scene) ScenePicture((own ?: params).bodies) else HitPicture(own ?: params)
+                }
             }
         }
-        Txt("Two small, cold worlds", size = 12.sp, color = Ink.soft, maxLines = 1, shadow = true)
-        ChoiceGrid(small, columnsForWords(2), gap = 3.dp) { preset, modifier -> pick(preset, modifier) }
-        val picked = PRESETS.find { it.fits(params) }
+        if (small.isNotEmpty()) {
+            Txt("Two small, cold worlds", size = 12.sp, color = Ink.soft, maxLines = 1, shadow = true)
+            ChoiceGrid(small, columnsForWords(2), gap = 3.dp) { preset, modifier -> pick(preset, modifier) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(if (picked != null) "In tests" else "My own", size = 11.sp, color = Ink.amber, maxLines = 1, shadow = true)
             Txt(picked?.outcome(params.realRock) ?: ownText(params), size = 11.sp, color = Ink.text, maxLines = 1, shadow = true)
         }
-        if (picked != null) Txt("There after about ${picked.hour} hours on the clock", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        if (picked != null) {
+            Txt("There after about ${if (picked.hour == 1) "an hour" else "${picked.hour} hours"} on the clock", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        }
     }
 }
 
 /** Says where the crash lies, not what will come of it. */
 internal fun ownText(own: ImpactParams?): String = when {
     own == null -> "Move a slider"
+    own.scene -> ownSceneText(own.bodies)
     own.custom != null -> "Aimed by hand"
     own.small -> "Two small, cold worlds"
     moonZone(own)?.holds(own.angleDeg, own.velocity) == true -> "In the Moon range"
@@ -149,6 +167,7 @@ private fun HitPicture(params: ImpactParams) = Canvas(Modifier.size(30.dp, 26.dp
 /** Earth, or the bigger of two small worlds, and what is left around it. Not to scale: it has to be told apart at a glance. */
 @Composable
 private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
+    if (leaves.scene) return@Canvas sceneLeaves(leaves)
     val earth = Offset(size.width * 0.42f, size.height * 0.5f)
     val r = size.height * 0.22f
     fun moon(angle: Float, far: Float, size: Float, color: Color = Ink.moon) {
@@ -185,6 +204,7 @@ private fun LeftPicture(leaves: Leaves) = Canvas(Modifier.size(30.dp, 26.dp)) {
             moon(18f, 14f, 3.6f, THEIA)
             for (k in 0..2) moon(14f - 6f * k, 9.6f - 1.4f * k, 0.8f, THEIA)
         }
+        else -> {}
     }
 }
 

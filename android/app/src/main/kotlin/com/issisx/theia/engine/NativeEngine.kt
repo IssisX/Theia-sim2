@@ -52,6 +52,7 @@ internal object NativeEngine {
         seed: Long, particles: Int,
         custom: Boolean, x: Float, y: Float, z: Float, vx: Float, vy: Float, vz: Float,
         earthSpin: Float, theiaSpin: Float, shockEngine: Boolean, realRock: Boolean, small: Boolean,
+        bodies: FloatArray,
     )
 
     external fun command(engine: Long, code: Int, value: Double)
@@ -92,6 +93,6 @@ internal object NativeEngine {
 
     external fun setConditions(engine: Long, thermalStatus: Int, displayHz: Float)
 
-    /** ARGB of a view's color scale at [position] 0..1. */
+    /** ARGB of a view's color scale at [position] 0..1. One view more than there are is the heat of a star's gas. */
     external fun legendColor(viewMode: Int, position: Float, iron: Boolean): Int
 }

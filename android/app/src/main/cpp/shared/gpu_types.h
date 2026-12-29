@@ -87,9 +87,18 @@ using uint = std::uint32_t;
 #define ENGINE_SHOCK 2u
 #define SNAPSHOT_SLOTS 8u
 #define POS_COMPAND_A 2.0f
-#define POS_COMPAND_K 6.2383246f   // asinh(512 / 2) -> +-512 R_earth
+// asinh(512 / 2) -> +-512 R_earth. What a black hole flings away goes much further: asinh(100000 / 2)
+#define POS_COMPAND_K(rhoScale) ((rhoScale) > 1.0f ? 11.512925f : 6.2383246f)
 
 #define MAX_CLUMPS 16
+
+#define MAX_HOLES 4
+#define HOLE_ROWS 5u       // of sums for each, see sim_holes.comp
+#define HOLE_NEAR 3.0f     // horizons: nothing circles a hole nearer than that, so it counts as swallowed
+#define HOLE_PACE 0.25f    // steps are no longer than this share of the time in which a hole turns matter around
+#define HOLE_FINE 0.05f    // the same for the steps in which matter falls within those, and how many these can be
+#define HOLE_FALLS 16.0f
+#define HOLE_LATELY 0.5f   // code time that `feeding` looks back
 
 struct SimConfig {
     uint n;
@@ -115,8 +124,24 @@ struct SimConfig {
     float substeps;       // steps per gravity evaluation
     float groupOpen;      // scales a cell's squared opening radius for walks shared by a group
     uint walkerRoom;      // length of the queue described at LIST_ROWS, whole workgroups
-    float pad0, pad1;
+    float speedStep;      // of velocities as neighbors read them, see sim_mates.glsl
+    uint pushDrop;        // digits that their pressure goes without, see there
+    uint holes;           // black holes
+    float horizonPerMass; // of these
+    float wideSteps;      // 1: how far a step may go is up to the wider kernel of a pair, 0: to each one's own
+    float rhoScale;       // recorded densities are this many times the true ones. Above 1 in scenes with stars or black
+                          // holes: there one of 0 is a swallowed particle, and places are recorded out to further away
     Material mat[2];
+};
+
+// A black hole: a heavy point that pulls and is pulled, and swallows what comes too near.
+struct Hole {
+    float x, y, z, mass;       // at the start of the run. What it has swallowed comes on top
+    float vx, vy, vz, horizon; // its radius
+    float ax, ay, az, reach;   // what comes nearer than that is gone
+    float swallowed, heat;     // mass, and the energy that is lost with it
+    float spinX, spinY, spinZ; // angular momentum about the hole that came with it
+    float feeding;             // mass per time, over the last while
 };
 
 // GPU-resident clock and diagnostics. Copied to host-visible memory after every submission.
@@ -149,18 +174,24 @@ struct SimState {
     float frontPower;     // what shock fronts give to the matter
     float frontX, frontY, frontZ;  // where they do
     uint engines;         // what has calculated the run so far: ENGINE_USUAL, ENGINE_SHOCK or both
+    uint living;          // particles that no hole has swallowed. The others come last in the order of the tree
+    float holesAhead;     // how far beyond the clock the holes have moved already
+    Hole hole[MAX_HOLES];
 };
 
 // What the renderer consumes, whether it came from the live solver or from the recorder.
 struct RenderParticle {
     VEC4 posH;      // xyz, smoothing length
-    UVEC4 attr;     // x: half(T/1000), half(speed)  y: half(rho), last shock  z: material|phase|clump|surface|crust  w: normal
+    // x: half(T/1000), half(speed)  y: half(rho), last shock  z: material|phase|clump|surface|crust  w: normal
+    // Of the gas of stars, y: 1 = a black hole has swallowed it.
+    UVEC4 attr;
 };
 
 #ifdef __cplusplus
 static_assert(sizeof(Material) == 64);
-static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 80 + 128);
-static_assert(sizeof(SimState) == 188);
+static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 96 + 128);
+static_assert(sizeof(Hole) == 72);
+static_assert(sizeof(SimState) == 196 + 72 * MAX_HOLES);
 static_assert(sizeof(RenderParticle) == 32);
 }  // namespace theia::gpu
 #endif

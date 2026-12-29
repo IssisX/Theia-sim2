@@ -8,6 +8,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "core/planet.h"
@@ -33,6 +34,8 @@ struct SimSettings {
     bool shockEngine = false;  // sharper shocks, see sim_hydro.glsl
     bool small = false;         // small worlds: in their own units, and solid rock holds its shape. No shock engine there
     bool measuredRock = false;  // rock and iron by shared/rock.h instead of eos.h
+    bool stars = false;         // gas by shared/gas.h instead of either, in the units of stars. No shock engine there
+    std::vector<gpu::Hole> holes;  // black holes, MAX_HOLES at most. They act from launch on
     BodySpin target, impactor;  // from launch on. Settling gives the bodies the shape for it
 };
 
@@ -80,15 +83,20 @@ public:
     void recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& state,
                        const gpu::SimState& at, double nextSnapshot);
 
-    // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities.
+    // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities, one for each body.
     void recordSettleMode(VkCommandBuffer cmd);
     // Bodies that will meet at `contactSpeed` around `contactTime` take short enough steps until then
     // that they do not sink into each other before the first forces between them act.
-    void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0,
-                      double contactSpeed = 0);
+    void recordLaunch(VkCommandBuffer cmd, std::span<const Vec3f> velocities, double contactTime = 0, double contactSpeed = 0);
+    void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0, double contactSpeed = 0) {
+        recordLaunch(cmd, std::array{target, impactor}, contactTime, contactSpeed);
+    }
+    // Black holes as they are now set up, before launch.
+    void recordHoles(VkCommandBuffer cmd, const std::vector<gpu::Hole>& holes);
     // Shifts the bodies without touching their internal state, for dragging before launch. Drops what is left of a cycle,
     // whose passes would not agree on the positions: then an upload has to follow before the solver goes on.
-    void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor);
+    void recordTranslate(VkCommandBuffer cmd, std::span<const Vec3f> shifts);
+    void recordTranslate(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor) { recordTranslate(cmd, std::array{target, impactor}); }
     // Snapshots come by themselves, one per interval. This one holds the end of a finished cycle whether it is
     // due or not; all `taken` before it must have been consumed.
     void recordSnapshot(VkCommandBuffer cmd, uint32_t taken);
@@ -103,7 +111,7 @@ public:
     struct Slice {
         Pass pass;
         uint32_t first, count;
-        bool flag;  // drift: opens a cycle, hydro and kick: close one, groups and leaves: follow a sort
+        bool flag;  // drift: opens a cycle, density, hydro and kick: close one, groups and leaves: follow a sort
     };
     static constexpr uint32_t kGrain = 4096;
     static bool divisible(Pass p);
@@ -150,7 +158,10 @@ private:
     void makeStress();
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
     uint32_t withWalkers(uint32_t count) const;
+    void recordHolePass(VkCommandBuffer cmd, bool drift);
+    void moveBodies(VkCommandBuffer cmd, std::span<const Vec3f> ways, bool shift);
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
+    gpu::SimState beginning() const;
     void resetState(VkCommandBuffer cmd, const gpu::SimState& from, double nextSnapshot, float velocityKeep);
     // seen: density and surface are known. stressed: so is the stress in small worlds
     void copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool seen, bool stressed = false);
@@ -163,8 +174,8 @@ private:
 
     VkDescriptorSetLayout setLayout_, auxLayout_;
     VkPipelineLayout layout_;
-    VkPipeline kickdrift_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, gravity_, hydro_,
-        hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, diag_, diagRock_, advance_, front_, snapshot_, snapshotStress_, launch_, path_;
+    VkPipeline kickdrift_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, densityGas_, gravity_, hydro_,
+        hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, path_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
                     pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, stressSet_ = VK_NULL_HANDLE,

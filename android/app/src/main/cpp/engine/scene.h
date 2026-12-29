@@ -25,13 +25,28 @@ struct SceneBody {
     OrbitalElements orbit;
 };
 
+struct SceneHole {
+    uint32_t id = 0;
+    Vec3f pos, vel;
+    float horizon = 0;       // its radius
+    float reach = 0;         // matter that comes nearer than that is gone
+    double mass = 0;
+    float feeding = 0;       // mass that it takes in per time
+    Vec3f axis{};            // about which that went around it, 0 as long as there was none
+};
+constexpr float kShadow = 2.598f;  // horizons: light that passes nearer than that does not get by a black hole
+
 struct Scene {
     units::Unit unit;                // what all of it is in. Labels tell it in miles and shares for small worlds
     double time = 0;                 // code units
-    std::vector<SceneBody> bodies;   // Earth first
+    std::vector<SceneBody> bodies;   // Earth first, or whatever a scene goes by
     double planetMass = 1;
     float planetRadius = 1, roche = 0;
     float extent = 0;                // around Earth, almost all of the mass; 0 before launch
+    // Of a scene of planets, stars and black holes. There the extent goes around the middle of what is to be seen.
+    bool mixed = false;
+    std::vector<SceneHole> holes;
+    Vec3f middle{};
 
     bool hasEarth() const { return !bodies.empty(); }
     const SceneBody& earth() const { return bodies.front(); }
@@ -42,11 +57,17 @@ Scene sceneFromStaging(const Staging& s);
 // Moves the latest analyzed clumps ballistically to `time`.
 Scene sceneFromAnalysis(const std::vector<Clump>& clumps, const Outcome& outcome, double analyzedAt, double time);
 Scene sceneFromRecording(const Recorder& recorder, double time);
+// The same for a scene of planets, stars and black holes. `live`: the latest the solver told. Without clumps the bodies go
+// their way from where they were staged.
+Scene mixedFromStaging(const Staging& s, double time);
+Scene mixedFromAnalysis(const Staging& s, const std::vector<Clump>& clumps, const Outcome& outcome, double analyzedAt,
+                        const gpu::SimState& live, double time);
+Scene mixedFromRecording(const Staging& s, const Recorder& recorder, double time);
 
-// "EARTH", "THEIA", "CLUMP-1", "MOON-SEED", ...
+// "EARTH", "THEIA", "CLUMP-1", "MOON-SEED", "STAR 2", ...
 std::string bodyName(ClumpKind kind, uint32_t ordinal, bool small = false);
-// Ordinals are assigned per kind in order of mass.
-std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps);
+// Ordinals are assigned per kind in order of mass. Bodies of a scene keep theirs, and 0 is the only one of its kind.
+std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps, const Staging& s);
 
 // Where the light comes from, and the plane that it shines at, which the shadows are drawn on.
 struct Sunlight { Vec3f from, right, up; };

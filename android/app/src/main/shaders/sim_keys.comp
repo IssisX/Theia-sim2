@@ -50,6 +50,7 @@ void main() {
     vec3 end = uintBitsToFloat(scratch[AXIS_ROWS - 1u].xyz);
     vec3 at = mix(before(bin), before(bin + 1u), fract(w)) / max(end.x, max(end.y, end.z));
     uvec3 q = uvec3(clamp(at * 1024.0, 0.0, 1023.0));
-    sortKeys[i] = hilbert(q);
+    // What a hole has swallowed goes behind everything else.
+    sortKeys[i] = pos[i].w == 0.0 ? 0x3FFFFFFFu : min(hilbert(q), 0x3FFFFFFEu);
     sortVals[i] = i;
 }

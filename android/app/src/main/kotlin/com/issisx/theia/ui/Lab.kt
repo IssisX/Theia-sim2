@@ -42,6 +42,7 @@ import com.issisx.theia.model.LabWait
 import com.issisx.theia.model.NightLab
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.holdsBack
+import com.issisx.theia.model.labWorld
 import kotlin.math.roundToInt
 
 /** The night lab: a map of which crashes leave enough in orbit for a moon, and the button that lets the phone fill it. */
@@ -51,7 +52,8 @@ internal fun LabScreen(screen: Screen, modifier: Modifier, upperHalfOnly: Boolea
     val lab = state.lab
     val memory = screen.memory
     val safeArea = screen.safeArea
-    val results = remember(lab.crashes, state.params) { NightLab.map(lab.crashes, state.params) }
+    val world = state.labWorld
+    val results = remember(lab.crashes, world) { NightLab.map(lab.crashes, world) }
     val escapeKms = labEscapeKms(state)
     Box(modifier.background(Ink.black), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -85,8 +87,8 @@ internal fun LabScreen(screen: Screen, modifier: Modifier, upperHalfOnly: Boolea
                 Hairline()
                 Control(lab, results, screen)
                 Txt(
-                    (if (state.params.small) "Here it is always Earth and Theia, with the shares from Setup: " else "Both planets are as in Setup: ") +
-                        "${worldText(state.params)}. Other planets get a map of their own.",
+                    (if (world.small) "Here it is always Earth and Theia, with the shares from Setup: " else "Both planets are as in Setup: ") +
+                        "${worldText(world)}. Other planets get a map of their own.",
                     size = 11.sp, color = Ink.soft,
                 )
             }
@@ -195,7 +197,7 @@ private fun Key(results: Collection<LabResult>) {
 }
 
 /** The speeds in Setup are those of small worlds while the lab still speaks of Earth and Theia: then it is not known. */
-private fun labEscapeKms(state: SimUiState): Float = if (state.params.small) 0f else state.preview.escapeKms
+private fun labEscapeKms(state: SimUiState): Float = if (state.params.small || state.params.scene) 0f else state.preview.escapeKms
 
 /** What came of one square, and the way to watch that crash with all particles. */
 @Composable

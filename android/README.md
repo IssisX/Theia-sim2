@@ -59,6 +59,24 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   takes about four times as long to calculate, because the steps are that much shorter. Every recorded moment holds the
   stress in the rock and how broken it is, so a branch or a loaded run goes on under the same load. They have no air, no
   lava, no shock engine and no "Real rock".
+- **Stars:** balls of hot gas that carry their own weight, from a tenth of a Sun to 60 Suns, on the same solver as the
+  planets. Inside they are built as Eddington's models of stars are. What pushes back is the pressure of the gas and of the
+  light caught in it: next to nothing in the Sun, but much of it in heavy stars and where streams of gas crash into each
+  other. Such a scene counts in masses and radii of the Sun, where a planet weighs less than one particle, so none can be in
+  it. Nothing burns in there: stars do not age or explode, and none collapses into a black hole, however much gas comes
+  together. Gas cools only by spreading out, because within hours stars lose next to nothing by shining.
+- **Black holes:** one heavy point each, up to 20 million Suns, that pulls on everything and is pulled itself. Close to it
+  Newton's law is wrong: orbits turn about it, and there is no way back from too near. A small formula puts that right within
+  a hundredth for matter that falls in from far away (Wegg 2012, arXiv:1202.5336, his potential C). Three horizons out, where
+  nothing circles any more, or where a turn would take less than a minute or two, matter is swallowed: the hole takes over its
+  mass and momentum, and the sums of energy and spin still add up. Near planets a hole weighs ten Suns at most. The one that
+  tears up Earth is as heavy as Jupiter and 18 feet across, so a ring marks its place, and it swallows what comes within
+  1,250 miles.
+- **Stars and holes, calculated or painted:** calculated are where the gas goes, how dense and hot it is, and the way of
+  light: a hole bends the picture of all that is behind it, its own disc included, as Einstein's formula has it. Painted are
+  the sky, always the same Milky Way, and all that is finer than a particle: boiling cells, spots, arcs and corona of a star,
+  threads in the gas, and the glowing disc around a hole. That disc lights up while the hole takes gas in, and lies the way
+  that gas went around. On a busy phone the picture of stars is drawn smaller, down to 68 %, and brought to size.
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
@@ -143,6 +161,13 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   soon as a slider moves, "My own" holds what it was moved to, also after a restart, so trying another crash costs nothing.
   Two more crashes stand below, between small, cold worlds: "Stuck" and "Torn off". The line "Worlds" switches any crash
   between Earth's size and small.
+- **Stars, black holes:** the second name at the top of the crash page leads to nine ready-made scenes: a black hole tears a
+  star apart, takes its outer layers, pulls it into one long streak or swallows it whole, one as heavy as Jupiter draws
+  Earth out like dough, two Suns merge head-on or after a dance, a star of ten Suns eats a small one, and two are blown to bits.
+  Under each name stands what tests of it came to. How near and how fast, and the mass of both, are sliders. On two of them a
+  mark shows where nothing of the star holds together (half the distance at which tides begin to tear it: Guillochon &
+  Ramirez-Ruiz 2013, arXiv:1206.2350). In the picture a ring around the hole shows where the tearing starts. Runs of scenes
+  are recorded, played back, branched, saved and compared like all others. The night lab knows planets only.
 - **Synestia:** one of the ready-made crashes, two halves that hit fast and nearly head-on while both turn as fast as they
   can. They part, meet again, and what is left is no planet any more but a spinning, glowing doughnut of rock vapor (Lock &
   Stewart 2017, doi:10.1002/2016JE005239). It takes real rock: with the simple one the vapor falls back within two hours. So
@@ -219,8 +244,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 149 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, engine | pass |
-| 109 Kotlin tests: ready-made crashes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 167 native tests: log, EOS, measured rock, planet builder, crust, orbits, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their gas, light and sky, engine | pass |
+| 137 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -290,6 +315,14 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Recording of 24 simulated hours, 262,144 particles, on a computer's disk | 538 frames in 3.2 GB, 10 MB of them in memory |
 | Night lab in the app's own logic with the real engine: next crash with the screen off, charger pulled in the middle of a crash and while its planets settle, and back, box ticked, battery low, Stop, taking a crash over, 33 fixed steps and four robots | all as described above |
 | View from the ground on a computer's processor, 30,000 particles, 1160 by 1080 | balls: a picture takes about as long as from orbit, about five times as long while Theia fills the sky; mountains and sky: about four times as long as from orbit |
+| A star like the Sun left alone, at rest and in flight, 4,096 particles, 1.6 simulated hours | keeps its radius within 1 %, 10 million K in its middle; energy drift at most 0.12 % |
+| A star that passes a hole of 100,000 Suns, 4,096 particles, against what the setup page foretells | nearest at 14.1 radii of the Sun after 0.705 hours, foretold 14.0 and 0.706: torn, a quarter still holds together, 39 % leaves for good. At 74.8, outside of the ring, it stays whole |
+| A star that a hole of 10 million Suns swallows, 4,096 particles | all of its mass and all but 0.03 % of its momentum are the hole's, energy off by 0.12 %; a branch from before brings it back |
+| Two Suns that fall into each other, and two that hit head-on at 6.5 million mph, 4,096 particles | one star of 1.86 Suns, 6.8 % leaves; everything leaves, 164 million K at the hottest |
+| Earth past a hole as heavy as Jupiter, with the simple and with real rock, 4,096 particles | 36 and 35 % still hold together after 45 minutes, 28 and 26 % leave; energy drift 0.01 % |
+| A scene that goes on from a branch or out of a file, against the run that never stopped | 35 moments, at most 0.0007 radii of the Sun apart |
+| The ready-made scenes with 10,000 particles, one run each | what stands under their names |
+| Pictures of scenes with GPU memory that starts out full of garbage and with every step that Vulkan leaves open, also saved, opened, played back and branched | a value nobody had set and an overflow are fixed, nothing else found. How fast stars are on the phone is not measured yet |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 
 **How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the
@@ -327,10 +360,10 @@ particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed
 **On the real phone:** early builds ran on a Galaxy Z Fold 6 on 2026-12-23. What came back: at first far too slow and
 blurry, with controls that covered the picture; then usable, but crawling at the highest particle count and slowed
 down for heat on a cool phone; then saved runs that opened at the start, and a run that went on after the app was
-swiped away. What is described above is the answer to those reports. **It has not run on the phone yet.** Also open:
-the frame rate and particle count it settles at, how fast a run goes on with the screen off, whether other apps stay
-fluid meanwhile, heat over a long run, the feel of the vibration, the sound from its speakers, folding on the real
-hinge, and the colors on the OLED panel.
+swiped away. What is described above is the answer to those reports, and to the ones from later builds that ran there since.
+**Stars and black holes have not run on the phone yet.** Also open: the frame rate and particle count it settles at, how
+fast a run goes on with the screen off, whether other apps stay fluid meanwhile, heat over a long run, the feel of the
+vibration, the sound from its speakers, folding on the real hinge, and the colors on the OLED panel.
 
 ## Get the APK
 

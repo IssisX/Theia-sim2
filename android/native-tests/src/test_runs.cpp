@@ -37,6 +37,7 @@ SavedRun example(size_t moments, bool small = false) {
     SavedRun r;
     r.params = {v(), v(), v(), v(), v(), v(), v(), v(), 0xFEDCBA9876543210u, kParticles, true, {v(), v(), v()}, {v(), v(), v()}, true, true};
     if (small) r.params.totalMass = kSmallMass;
+    else for (const BodyType type : {BodyType::Planet, BodyType::Star, BodyType::Hole}) r.params.bodies.push_back({type, v(), v(), {v(), v(), v()}, {v(), v(), v()}});
     r.baseEnergy = -1.0 / 3;
     r.energyScale = v();
     r.angularScale = v();
@@ -47,6 +48,7 @@ SavedRun example(size_t moments, bool small = false) {
     r.playhead = 1.7;
     r.turned[0] = -2.5;
     r.turned[1] = 0.75;
+    r.boiled = 4.25;
     r.bookmarks = {{ImpactEvent::Type::PeakImpact, 0.5, v(), v(), {v(), v(), v()}},
                    {ImpactEvent::Type::Recollision, 1.5, v(), v(), {v(), v(), v()}}};
     for (int i = 0; i < 3; ++i) r.blasts.push_back({v(), v(), {v(), v(), v()}, v()});
@@ -64,7 +66,7 @@ SavedRun example(size_t moments, bool small = false) {
         auto* state = reinterpret_cast<float*>(&s.state);
         for (size_t k = 0; k < sizeof s.state / 4; ++k) state[k] = v();
         s.state.step = 123456789 + uint32_t(i);
-        s.outcome = {v(), v(), v(), v(), v(), v(), v(), v(), v(), v()};
+        s.outcome = {v(), v(), v(), v(), v(), v(), v(), v(), v(), v(), v(), v(), {v(), v(), v()}};
         for (uint32_t c = 0; c <= i % 3; ++c) {
             Clump b;
             b.id = c + 1;
@@ -123,10 +125,15 @@ TEST("runs/a file gives back every value and every particle, even after it was d
     CHECK(p.totalMass == q.totalMass && p.coolingBoost == q.coolingBoost && p.seed == q.seed && p.particleCount == q.particleCount);
     CHECK(p.targetSpin == q.targetSpin && p.impactorSpin == q.impactorSpin && p.shockEngine == q.shockEngine && p.measuredRock == q.measuredRock);
     CHECK(p.custom == q.custom && same(p.customPos, q.customPos) && same(p.customVel, q.customVel));
+    CHECK(p.bodies.size() == 3 && q.bodies.size() == 3);
+    for (size_t i = 0; i < q.bodies.size(); ++i) {
+        const PlacedBody &c = p.bodies[i], &d = q.bodies[i];
+        CHECK(c.type == d.type && c.mass == d.mass && c.coreFraction == d.coreFraction && same(c.pos, d.pos) && same(c.vel, d.vel));
+    }
     CHECK(a.baseEnergy == b.baseEnergy && a.energyScale == b.energyScale && a.angularScale == b.angularScale);
     CHECK(a.shockScale == b.shockScale && same(a.baseAngular, b.baseAngular) && a.branchedAtHours == b.branchedAtHours);
     CHECK(a.interval == b.interval && a.playhead == b.playhead && a.materials == b.materials);
-    CHECK(a.turned[0] == b.turned[0] && a.turned[1] == b.turned[1]);
+    CHECK(a.turned[0] == b.turned[0] && a.turned[1] == b.turned[1] && a.boiled == b.boiled);
     CHECK(b.bookmarks.size() == 2 && b.moments.size() == 20);
     for (size_t i = 0; i < b.bookmarks.size(); ++i) {
         const ImpactEvent &e = a.bookmarks[i], &f = b.bookmarks[i];
@@ -297,7 +304,13 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         CHECK(it != values.end());
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
-    drop(a.params.impactorSpin, -2, 1);  // the measured rock
+    drop(a.params.impactorSpin, -3, 1 + 9 * a.params.bodies.size());  // the scene, and what each moment says about it
+    drop(a.boiled, 0, 1);
+    for (const Snapshot& s : a.moments) {
+        drop(s.state.living, 0, 3 + 18 * MAX_HOLES);
+        drop(s.outcome.wholePercent, 0, 5);
+    }
+    if (version < 7) drop(a.params.impactorSpin, -2, 1);  // the measured rock
     if (version < 6) {
         drop(a.params.impactorSpin, -1, 1);  // the shock engine, and what each moment says about it
         for (const Snapshot& s : a.moments) drop(s.state.engines, 0, 1);
@@ -339,7 +352,7 @@ TEST("runs/files of every older version still open") {
     CHECK(writeRun(folder.file(), a, progress) == RunFile::Ok);
     std::ifstream in(folder.file(), std::ios::binary);
     const std::string file((std::istreambuf_iterator<char>(in)), {});
-    for (const uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u}) {
+    for (const uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
         std::ofstream(folder.file("old"), std::ios::binary) << olderFile(file, version, a);
         SavedRun b;
         CHECK(readRun(folder.file("old"), b) == RunFile::Ok);
@@ -349,7 +362,8 @@ TEST("runs/files of every older version still open") {
         CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
-        CHECK(!b.params.measuredRock);  // 6: from before there was any
+        CHECK(b.params.bodies.empty() && b.moments[2].state.living == kParticles && b.moments[2].state.hole[0].mass == 0 && b.boiled == 0);  // 7: from before scenes
+        CHECK(b.params.measuredRock == (version == 7));  // 6: from before there was any
         CHECK(b.params.shockEngine == (version >= 6) && b.moments[2].state.engines == (version < 6 ? ENGINE_USUAL : a.moments[2].state.engines));  // 5: from before there was another
         CHECK(b.turned[0] == (version < 5 ? 0 : a.turned[0]) && b.turned[1] == (version < 5 ? 0 : a.turned[1]));  // 4: from before the crust came along
         if (version >= 4) {

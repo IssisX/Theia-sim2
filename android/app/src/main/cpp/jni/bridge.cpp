@@ -67,7 +67,7 @@ private:
 
 void write(Writer& w, const Outcome& o) {
     w << o.planetMass << o.planetRadius << o.rocheLimit << o.diskMassLunar << o.diskIronFraction * 100.0
-      << o.escapingPercent << o.moonSeedMassLunar << o.peakTempK;
+      << o.escapingPercent << o.moonSeedMassLunar << o.peakTempK << o.wholePercent << o.swallowedPercent;
 }
 
 void write(Writer& w, const Published& p) {
@@ -83,9 +83,14 @@ void write(Writer& w, const Published& p) {
     const ImpactParams& q = p.params;
     w << q.angleDeg << q.velocity << q.massRatio << q.coreFraction << q.coolingBoost << double(q.seed) << q.particleCount
       << q.custom << q.customPos.x << q.customPos.y << q.customPos.z << q.customVel.x << q.customVel.y << q.customVel.z
-      << q.targetSpin << q.impactorSpin << q.shockEngine << q.measuredRock << q.small();
+      << q.targetSpin << q.impactorSpin << q.shockEngine << q.measuredRock << q.small() << double(q.bodies.size());
+    for (const PlacedBody& b : q.bodies)
+        w << double(b.type) << b.mass << b.coreFraction << b.pos.x << b.pos.y << b.pos.z << b.vel.x << b.vel.y << b.vel.z;
     w << p.autoParticles << p.hits << p.impactAngleDeg << p.impactSpeedKms << p.impactSpeedRatio << p.missDistance
-      << p.impactParameter << p.angularMomentum << p.speedAtInfinityKms << p.trackedId << double(p.camera);
+      << p.impactParameter << p.angularMomentum << p.speedAtInfinityKms;
+    const Published::Encounter& m = p.encounter;
+    w << (m.a != 0) << m.touch << m.hours << m.distance << m.torn << m.speedKms << p.topSpeedKms;
+    w << p.trackedId << double(p.camera);
 
     w << double(p.bodies.size());
     for (size_t i = 0; i < p.bodies.size(); ++i) {
@@ -197,9 +202,10 @@ NATIVE(void, readClock)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
     env->SetDoubleArrayRegion(out, 0, std::size(values), values);
 }
 
-NATIVE(void, setParams)(JNIEnv*, jobject, jlong handle, jfloat angle, jfloat velocity, jfloat massRatio, jfloat coreFraction,
+NATIVE(void, setParams)(JNIEnv* env, jobject, jlong handle, jfloat angle, jfloat velocity, jfloat massRatio, jfloat coreFraction,
                         jfloat cooling, jlong seed, jint particles, jboolean custom, jfloat x, jfloat y, jfloat z, jfloat vx,
-                        jfloat vy, jfloat vz, jfloat targetSpin, jfloat impactorSpin, jboolean shockEngine, jboolean realRock, jboolean small) {
+                        jfloat vy, jfloat vz, jfloat targetSpin, jfloat impactorSpin, jboolean shockEngine, jboolean realRock, jboolean small,
+                        jfloatArray bodies) {
     ImpactParams p;
     p.angleDeg = angle;
     p.velocity = velocity;
@@ -216,6 +222,12 @@ NATIVE(void, setParams)(JNIEnv*, jobject, jlong handle, jfloat angle, jfloat vel
     p.shockEngine = shockEngine;
     p.measuredRock = realRock;
     if (small) p.totalMass = kSmallMass;
+    // As PlacedBody in Scenes.kt gives them.
+    constexpr size_t kNumbers = 9;
+    std::vector<float> v(size_t(env->GetArrayLength(bodies)));
+    env->GetFloatArrayRegion(bodies, 0, jsize(v.size()), v.data());
+    for (size_t i = 0; i + kNumbers <= v.size(); i += kNumbers)
+        p.bodies.push_back({BodyType(int(v[i])), v[i + 1], v[i + 2], {v[i + 3], v[i + 4], v[i + 5]}, {v[i + 6], v[i + 7], v[i + 8]}});
     host(handle).engine().post([p](Engine& e) { e.setParams(p); });
 }
 

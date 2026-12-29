@@ -72,6 +72,10 @@ struct Published {
     bool hits = true;
     double impactAngleDeg = 0, impactSpeedKms = 0, impactSpeedRatio = 0, missDistance = 0, impactParameter = 0,
            angularMomentum = 0, speedAtInfinityKms = 0;
+    // Which two bodies of a scene are going to meet first, by their ids, 0 = none. `torn`: where they touch, or where a
+    // black hole tears the other one.
+    struct Encounter { uint32_t a = 0, b = 0; bool touch = false; double hours = 0, distance = 0, torn = 0, speedKms = 0; } encounter;
+    double topSpeedKms = 0;           // of a scene: the bright end of the colors for speed
     std::vector<Clump> bodies;        // Earth first
     std::vector<uint32_t> ordinals;   // for bodyName()
     uint32_t trackedId = 0;
@@ -225,6 +229,9 @@ private:
     void beginRun();
     void markPlanets(double targetTurned, double impactorTurned, uint64_t placement);
     void lookAtPlanets(gpu::FrameUniforms& u) const;
+    void lookIntoSpace(gpu::FrameUniforms& u) const;
+    double topSpeed() const;
+    double looseness() const;
     void continueFrom(const Snapshot& at);
     void recordPresent();
     void prepareSolver();
@@ -259,7 +266,7 @@ private:
     bool animating() const { return moving() || turning(); }
     bool moving() const;
     double stir(double dt);
-    bool turning() const;  // planets that show on the setup page which way and how fast they turn
+    bool turning() const;  // planets that show on the setup page which way and how fast they turn, or stars that boil
     bool held() const { return share_ <= 0; }
 
     double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
@@ -275,6 +282,8 @@ private:
     void follow(uint32_t id);
     void takeOver();
     void frameAll(double k);
+    void frameScene(double k, double passed);  // `passed`: code time since the picture before
+    Vec3f stagedPlace() const;
     bool planetInSight() const;
     void touch() { drawFrames_ = int(kFrameSlots) + 1; }
 
@@ -316,13 +325,16 @@ private:
     std::vector<uint32_t> homes_;            // see ScenarioBuilder
     Net net_;
     std::array<Vec4f, FITS> homeHeat_{};
+    std::vector<float> rims_;  // where the disc of each star ends, in its radii
     double top_ = 1;  // how far from its center Earth's particles reached when it was built
     uint64_t crustVersion_ = 1, crustPlacement_ = 0;  // of both. The latter: the builder's it is for, 0 = none of them
     double turned_[2] = {};                  // how far each planet has turned on the setup page, in radians
+    double boiled_ = 0;                      // for how long stars have boiled there, in code time. The run on screen begins with it
+    double hurry_ = 0;                       // how many patterns of their boiling gas go by in a second
     double launched_[2] = {};                // and how far when the run on screen began
     bool stageDirty_ = true, rebuild_ = true;
     Work work_ = Work::None;
-    Vec3d placedTarget_, placedImpactor_;    // where the particles on the GPU are
+    std::vector<Vec3d> placed_;              // where the particles of each body are on the GPU
     bool drifted_ = false;                   // bodies were moved after settling began
     double lastEdit_ = -1;
     int settleLeft_ = 0;
@@ -361,6 +373,8 @@ private:
     std::vector<ImpactEvent> bookmarks_;
     std::vector<Blast> blasts_;
     BlastWatch blastWatch_;
+    static constexpr double kNever = -1e30;
+    double touched_ = kNever;                // when two bodies of a scene were last close enough to crash
     struct FrontPower { double time, power; };
     std::vector<FrontPower> fronts_;         // of a live run, from the shown moment on
     double playhead_ = 0;

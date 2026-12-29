@@ -1,6 +1,7 @@
 #version 460
 // Combines up to eight children of level pc.first - 1 into level pc.first.
 #define TREE_ACCESS
+#define MAKES_TREE
 #include "sim_common.glsl"
 layout(local_size_x = 64) in;
 
@@ -16,10 +17,15 @@ void main() {
     float m = 0.0;
     for (uint c = childBase + begin; c < childBase + end; ++c) {
         float cm = uintBitsToFloat(nodeB(c).x);
+        if (cm == 0.0) break;  // the living come first
         com += cm * (nodeA(c).xyz - origin);
         m += cm;
         lo = min(lo, boxMin(c).xyz);
         hi = max(hi, boxMax(c).xyz);
+    }
+    if (m == 0.0) {
+        nobody(cfg.level[l].x + k);
+        return;
     }
     com = origin + com / m;
     vec3 qb = vec3(0.0), qc = vec3(0.0);  // xx xy xz, yy yz zz
@@ -27,6 +33,7 @@ void main() {
     for (uint c = childBase + begin; c < childBase + end; ++c) {
         vec4 a = nodeA(c);
         uvec4 b = nodeB(c);
+        if (b.x == 0u) break;
         float cm = uintBitsToFloat(b.x), scale = momentScale(cm, a.w);
         vec2 q0 = unpackSnorm2x16(b.y), q1 = unpackSnorm2x16(b.z), q2 = unpackSnorm2x16(b.w);
         vec3 d = a.xyz - com;

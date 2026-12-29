@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CameraSnap
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.ViewMode
@@ -50,11 +51,13 @@ internal fun LookPage(screen: Screen) {
     Group("Camera") { Cameras(screen, if (screen.low) 5 else 3, Modifier) }
     Group("Color") { Colors(screen, Modifier) }
     Group("Surface") {
-        Fuzziness(screen)
+        // All but the last are about rock.
+        val stars = state.params.stars
+        if (!stars) Fuzziness(screen)
         Ticks(screen) {
-            Tick("Real planets", state.realPlanets, { screen.actions.setRealPlanets(!state.realPlanets) })
-            Tick("Sunlight", state.sunlight, { screen.actions.setSunlight(!state.sunlight) })
-            Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
+            if (!stars) Tick("Real planets", state.realPlanets, { screen.actions.setRealPlanets(!state.realPlanets) })
+            if (!stars) Tick("Sunlight", state.sunlight, { screen.actions.setSunlight(!state.sunlight) })
+            if (!stars) Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
             Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })
         }
     }
@@ -72,13 +75,20 @@ private fun Group(name: String, content: @Composable () -> Unit) = Column(vertic
 @Composable
 private fun Cameras(screen: Screen, columns: Int, modifier: Modifier) = Segments(columns, modifier.fillMaxWidth()) {
     for (snap in CameraSnap.values()) {
+        if (snap == CameraSnap.GROUND && screen.state.params.scene) continue  // nobody could stand there for long
         Segment(snap.title, snap == screen.state.camera, { screen.actions.snapCamera(snap) }, role = Role.Button)
     }
 }
 
+/** The gas of a star is neither solid nor liquid nor vapor: there the picture shows its heat instead. */
 @Composable
-private fun Colors(screen: Screen, modifier: Modifier) = Segments(if (screen.low) 4 else 2, modifier.fillMaxWidth()) {
-    for (mode in ViewMode.values()) Segment(mode.title, mode == screen.state.viewMode, { screen.actions.setViewMode(mode) })
+private fun Colors(screen: Screen, modifier: Modifier) {
+    val stars = screen.state.params.stars
+    val shown = screen.state.viewMode.let { if (stars && it == ViewMode.PHASE) ViewMode.THERMAL else it }
+    val modes = ViewMode.entries.filter { it != ViewMode.PHASE || !stars }
+    Segments(if (screen.low || stars) modes.size else 2, modifier.fillMaxWidth()) {
+        for (mode in modes) Segment(mode.title, mode == shown, { screen.actions.setViewMode(mode) })
+    }
 }
 
 @Composable
@@ -90,22 +100,23 @@ private fun Ticks(screen: Screen, content: @Composable () -> Unit) =
 private fun Effects(screen: Screen) {
     val state = screen.state
     val actions = screen.actions
+    val stars = state.params.stars
     Ticks(screen) {
-        Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
-        Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
-        Tick("Debris rain", state.debrisRain, { actions.setDebrisRain(!state.debrisRain) })
-        Tick("Vapor cloud", state.vaporCloud, { actions.setVaporCloud(!state.vaporCloud) })
-        if (!state.params.small) Tick("Magma ocean", state.magmaOcean, { actions.setMagmaOcean(!state.magmaOcean) })
+        if (!stars) Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
+        if (!stars) Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
+        if (!stars) Tick("Debris rain", state.debrisRain, { actions.setDebrisRain(!state.debrisRain) })
+        if (!stars) Tick("Vapor cloud", state.vaporCloud, { actions.setVaporCloud(!state.vaporCloud) })
+        if (!stars && !state.params.small) Tick("Magma ocean", state.magmaOcean, { actions.setMagmaOcean(!state.magmaOcean) })
         // It is part of how a run is calculated, but this is where one looks for sharper shocks.
-        if (state.lab.running == null && !state.params.small) Tick("Shock engine", state.params.shockEngine, { actions.setShockEngine(!state.params.shockEngine) })
+        if (state.lab.running == null && !state.params.small && !stars) Tick("Shock engine", state.params.shockEngine, { actions.setShockEngine(!state.params.shockEngine) })
         Tick("Sound", state.sound, { actions.setSound(!state.sound) })
         Tick("Vibration", state.haptics, { actions.setHaptics(!state.haptics) })
     }
-    Txt(
+    if (!stars) Txt(
         if (state.params.small) "Small worlds hit too slowly for shock waves" else "Shock engine: sharper shocks, a fifth slower",
         size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true,
     )
-    if (!state.params.small) Txt("Magma ocean: more Cooling grows a crust sooner", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+    if (!stars && !state.params.small) Txt("Magma ocean: more Cooling grows a crust sooner", size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
 }
 
 /** What is drawn besides the particles. */
@@ -114,6 +125,8 @@ private fun Extras(screen: Screen) = Ticks(screen) {
     val state = screen.state
     for (overlay in Overlay.values()) {
         if (overlay == Overlay.SHOCKS) continue  // is with the other effects
+        // A planet has one edge of what gets away. Among several bodies nobody could say from where, and only a hole tears.
+        if (state.params.scene && (overlay == Overlay.ESCAPE || overlay == Overlay.ROCHE && state.params.bodies.none { it.type == BodyType.HOLE })) continue
         val on = overlay in state.overlays
         Tick(overlay.title, on, { screen.actions.setOverlay(overlay, !on) })
     }

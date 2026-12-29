@@ -43,6 +43,7 @@ layout(std430, set = 0, binding = 7) restrict buffer AuxBlock { vec4 aux[]; };  
 layout(std430, set = 0, binding = 8) restrict buffer GravBlock { vec4 grav[]; };      // gravity, potential
 layout(std430, set = 0, binding = 9) restrict buffer SurfBlock { vec4 surf[]; };      // outward normal * surface weight, exposure
 layout(std430, set = 0, binding = 10) restrict buffer MetaBlock { uvec2 meta[]; };    // particle id, material | phase << 8 | last shock << 16, see front.glsl. In small worlds that is how broken it is
+// What a black hole has swallowed has no mass any more, see sim_holes.comp.
 layout(std430, set = 0, binding = 11) restrict buffer LedgerBlock { float ledger[]; };  // energy radiated in this cycle
 layout(std430, set = 0, binding = 12) restrict TREE_ACCESS buffer NodeBlock { uvec4 node[]; };  // see nodeA, nodeB
 layout(std430, set = 0, binding = 13) restrict TREE_ACCESS buffer BoxBlock { vec4 box[]; };    // see boxMin, boxMax
@@ -94,6 +95,16 @@ uvec4 packMoments(float m, float open2, vec3 xx_xy_xz, vec3 yy_yz_zz) {
     return uvec4(floatBitsToUint(m), packSnorm2x16(a.xy), packSnorm2x16(vec2(a.z, b.x)), packSnorm2x16(b.yz));
 }
 
+#ifdef MAKES_TREE
+// A node without anyone in it: far away, without mass, and its box is inside out, so nothing touches it.
+void nobody(uint k) {
+    node[2u * k] = floatBitsToUint(vec4(1e6, 1e6, 1e6, 0.0));
+    nodeB(k) = uvec4(0u);
+    boxMin(k) = vec4(vec3(1e15), 0.0);
+    boxMax(k) = vec4(vec3(-1e15), 0.0);
+}
+#endif
+
 const float PI = 3.14159265358979;
 const float WENDLAND = 21.0 / (16.0 * PI);  // C2 kernel, compact support 2h
 
@@ -126,9 +137,9 @@ bool takeParticle(out uint i, out bool walks) {
         uint k = i - queue;
         if (k >= listHead[walkerCount()].x) return false;
         i = listHead[walkerSlot(k)].x;
-        return i < cfg.n;
+        return i < cfg.n && pos[i].w > 0.0;
     }
-    if (i >= pc.first + pc.count) return false;
+    if (i >= pc.first + pc.count || pos[i].w == 0.0) return false;
     if (pc.a == 1u) return true;
     uint entries = listHead[i].x;
     walks = entries > 4u * LIST_ROWS;

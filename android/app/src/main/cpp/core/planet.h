@@ -21,6 +21,9 @@ struct PlanetProfile {
 };
 
 constexpr double kSmoothing = 1.25;  // smoothing length in particle spacings: ~65 neighbors
+// How far apart particles are inside a planet, or a star in the units of stars. The solver softens gravity over 0.6 of it.
+inline double usualSpacing(double particleMass, bool stars) { return std::cbrt(particleMass / (stars ? 1.0 : 0.22)); }
+constexpr double kSoftening = 0.6;
 
 struct ParticleInit {
     Vec3f pos;

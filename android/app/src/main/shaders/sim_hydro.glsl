@@ -15,6 +15,7 @@
 #define POS_ACCESS readonly
 #include "sim_common.glsl"
 #include "sim_mates.glsl"
+#include "holes.glsl"
 layout(local_size_x = 64) in;
 
 #ifdef SHOCK_ENGINE
@@ -207,7 +208,9 @@ void force(uvec4 j) {
 #ifdef SHOCK_ENGINE
     pace += approach - closing;  // the whole approach, also where it is too even for viscosity
 #endif
-    pace *= vec4(lessThan(gm, vec4(0.0)));
+    // Where a lonely particle far off reaches into a dense stream of gas, what they do to each other is as gentle as its
+    // kernel is wide, however narrow theirs is.
+    pace *= vec4(lessThan(gm, vec4(0.0))) * max(vec4(1.0 - cfg.wideSteps), min(m.invH / invHi, vec4(1.0)));
     paceMax = max(paceMax, max(max(pace.x, pace.y), max(pace.z, pace.w)));
     vec4 visc = -cfg.alphaVisc * share * vsig * approach / (rhoI + m.rho);
     vec4 viscous = visc * gm;
@@ -266,12 +269,13 @@ void main() {
 #endif
 
     if (walk) {
+        vec3 look = placeInTree(i, pc.b != 0u);
         int lvl = int(cfg.levels) - 1;
         uint idx = 0u;
         while (true) {
             uint k = cfg.level[lvl].x + idx;
             vec4 lo = boxMin(k);
-            vec3 d = max(max(lo.xyz - xi, xi - boxMax(k).xyz), vec3(0.0));
+            vec3 d = max(max(lo.xyz - look, look - boxMax(k).xyz), vec3(0.0));
             float reach = 2.0 * cfg.listReach * max(hi, lo.w);
             if (dot(d, d) < reach * reach) {
                 if (lvl > 0) {

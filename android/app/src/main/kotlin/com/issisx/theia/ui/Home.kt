@@ -156,10 +156,12 @@ internal fun HomeLines(screen: Screen) {
     } else if (state.aiming) {
         AimPage(screen)
     } else {
-        Hit(screen)
-        if (!screen.state.params.small) Rock(screen)
+        val params = state.params
+        if (params.scene) Meet(screen) else Hit(screen)
+        if (!params.small && !params.scene) Rock(screen)
         Lines(screen, setupLines(screen) + particleLine(screen) + Opening(Item.PACE, "Sim speed", paceText(state.telemetry.speed)) { LivePace(screen, Modifier) })
-        if (meets(state.preview)) Txt(meetingText(state.preview, state.params.small), size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
+        val forecast = if (params.scene) forecastText(state.preview) else if (meets(state.preview)) meetingText(state.preview, params.small) else null
+        if (forecast != null) Txt(forecast, size = 11.sp, color = Ink.soft, maxLines = 1, shadow = true)
     }
 }
 
