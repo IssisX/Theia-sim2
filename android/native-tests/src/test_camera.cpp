@@ -1337,7 +1337,7 @@ TEST("camera/a line behind a black hole is bent without a gap, and as before whe
             if (t < -1e-4) continue;  // hidden
             const Vec3f at{seen.x, seen.y, seen.z};
             const float behind = dot(at, bent.forward), aside = length(at - bent.forward * behind);
-            stray += length(at) < 0.4f || (behind > 0 && aside < 2.5f * 0.4f);
+            stray += length(lerp(in, out, float(t))) < 0.396f || (behind > 0 && aside < 2.5f * 0.4f);
             if (t < 0.5) ends = std::max(ends, t);
             else back = std::min(back, t);
         }

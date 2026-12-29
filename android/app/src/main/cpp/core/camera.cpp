@@ -9,28 +9,36 @@ constexpr float kNear = 0.05f, kNearOnGround = 0.012f;
 constexpr float kShadow = 2.598f;  // horizons, see lens.glsl
 }  // namespace
 
-// See lens.glsl. Nothing bends the way to the middle of a hole itself, where its name is.
+// Nothing bends the way to the middle of a hole itself, where its name is.
 Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed) const {
     if (swallowed) *swallowed = false;
+    Vec3f rel = p - eye;
+    const float far = std::max(length(rel), 1e-6f);
+    rel = rel / far;
+    Vec3f seen = rel;
+    bool bent = false;
     for (const Vec4f& hole : holes) {
-        const Vec3f rel = p - eye, to = Vec3f{hole.x, hole.y, hole.z} - eye;
-        if (hole.w <= 0) continue;
-        if (length(rel - to) < hole.w) {
+        const float size = hole.w;
+        if (size <= 0) continue;
+        const Vec3f middle{hole.x, hole.y, hole.z}, to = middle - eye;
+        if (length(p - middle) < size) {
             if (swallowed) *swallowed = true;
             continue;
         }
-        const float far = std::max(length(rel), 1e-6f), along = dot(to, rel) / far, behind = far - along;
-        const Vec3f miss = rel * (along / far) - to;
-        const float apart = length(miss), ring = 2 * hole.w * std::max(along, 0.0f) * std::max(behind, 0.0f) / far;
-        const Vec3f way = apart > 1e-5f * far ? miss / apart : up;
-        const float passes = 0.5f * (apart + std::sqrt(apart * apart + 4 * ring)), q = std::max(passes * passes, 1e-10f * far * far);
-        const float here = 1 / std::sqrt(along * along + q), there = 1 / std::sqrt(behind * behind + q), a = along * here, b = behind * there;
-        const float both = a * b >= 0 ? (a + b) / q : (there * there - here * here) / (a - b);
-        const float turn = hole.w * std::sqrt(q) / far * (there - here + behind * both);
-        if (swallowed && along > 0 && behind > 0 && passes < kShadow * hole.w * std::sqrt(1 - 1 / std::max(length(to) / hole.w, 1.0001f))) *swallowed = true;
-        p = eye + (rel * (std::cos(turn) / far) + way * std::sin(turn)) * far;
+        const float along = dot(to, rel), last = far - along, dist = std::max(length(to), 1e-3f * size);
+        Vec3f way = rel * along - to;
+        const float straight = length(way), b = std::max(straight, 1e-5f * far), away = std::sqrt(last * last + b * b), near = std::min(far / dist, 1.0f);
+        way = straight > 1e-5f * far ? way / straight : up;
+        const Vec3f between = (p - middle) / away + to / dist;
+        const float pull = size / far * std::max(0.5f * away * dot(between, between) + 0.5f * b * b * (1 / dist - 1 / away) * near * near * (3 - 2 * near), 0.0f);
+        float passes = 0.5f * (b + std::sqrt(b * b + 4 * std::max(along, 0.0f) * pull));
+        const float turn = pull / passes * (1 + 0.2125f * std::min(size / passes, 1e3f) * (1 + along / dist) * (1 + last / away)), c = std::cos(turn), s = std::sin(turn);
+        passes = b * c + along * s;
+        if (swallowed && along > 0 && last > 0 && passes < kShadow * size * std::sqrt(1 - 1 / std::max(dist / size, 1.0001f))) *swallowed = true;
+        seen = seen + rel * (c - 1) + way * s;
+        bent = true;
     }
-    return p;
+    return bent ? eye + normalize(seen) * far : p;
 }
 
 bool CameraMatrices::onDisplay(const Vec3f& seen, float& x, float& y, float& depth) const {

@@ -595,11 +595,14 @@ TEST("space/a planet by a black hole is seen where its name says, and as a ring 
 
 // By how much light has turned that comes to an eye resting `here` horizons away from a hole, at `angle` from the middle of it:
 // u = 1 / distance follows u'' = 3/2 u^2 - u over the angle that it has gone around the hole. 0 for light from the hole itself.
-double turnedBy(double here, double angle) {
+// `at` hears where it has been: how far around, and u there.
+template <class At>
+double turnedBy(double here, double angle, const At& at) {
     double u = 1 / here, v = u * std::sqrt(1 - u) / std::tan(angle), gone = 0;
     const double h = 2e-3;
     const auto pull = [](double w) { return 1.5 * w * w - w; };
     for (; gone < 40; gone += h) {
+        at(gone, u);
         const double k1 = pull(u), l1 = v, k2 = pull(u + h / 2 * l1), l2 = v + h / 2 * k1, k3 = pull(u + h / 2 * l2), l3 = v + h / 2 * k2, k4 = pull(u + h * l3), l4 = v + h * k3;
         const double next = u + h / 6 * (l1 + 2 * l2 + 2 * l3 + l4);
         v += h / 6 * (k1 + 2 * k2 + 2 * k3 + k4);
@@ -608,6 +611,9 @@ double turnedBy(double here, double angle) {
         u = next;
     }
     return 0;
+}
+double turnedBy(double here, double angle) {
+    return turnedBy(here, angle, [](double, double) {});
 }
 
 TEST("space/the sky around a black hole is bent as the exact way of light says, for an eye right beside it too") {
@@ -660,6 +666,107 @@ TEST("space/the sky around a black hole is bent as the exact way of light says, 
         CHECK(seen == should);
     }
     for (size_t i = inside; i < looks.size(); ++i) CHECK(turned[i].y < 0 && std::abs(turned[i].x) < 100);  // fallen in: dark all around
+    CHECK_VALIDATION();
+}
+
+// Gas, planets, names and lines go by one rule, the sky and the dark by another. Were one of them wrong, a star and its name would
+// part ways beside a hole, or both would sit beside the light that they throw on the sky.
+TEST("space/what is near a black hole is seen where the exact way of light says, in the picture and for names") {
+    struct Look {
+        Vec3f at, seen;  // seen: the direction
+        bool close;      // beside the eye
+    };
+    const Vec3f hole{3.0f, -20.0f, 7.0f}, out = normalize(Vec3f{0.6f, -0.7f, 0.3f}), right = normalize(cross(out, {0, 0, 1}));  // out: from the hole to the eye
+    const float size = 5.0f;
+    double worst[2] = {}, sum[2] = {}, apart = 0, least = 1, most = 1;
+    int many[2] = {}, drawnOut = 0;
+    for (double here : {2.5, 3.0, 5.0, 12.0, 49.0}) {
+        std::vector<Look> looks;
+        std::vector<Vec4f> cases;
+        const Vec3f eye = hole + out * float(here * size);
+        const double shadow = std::asin(1.5 * std::sqrt(3 * (1 - 1 / here)) / here);
+        const auto take = [&](const Look& one) { looks.push_back(one), cases.push_back({one.at.x, one.at.y, one.at.z, 1}); };
+        for (double wider : {1.04, 1.1, 1.25, 1.6, 2.2, 3.5, 6.0, 12.0}) {
+            const double angle = shadow * wider;
+            const Vec3f side = right * float(std::cos(1.1 * wider)) + cross(right, out) * float(std::sin(1.1 * wider));  // each on another side of the hole
+            const Vec3f seen = side * float(std::sin(angle)) - out * float(std::cos(angle));
+            take({eye + seen * float(0.01 * here * size), seen, true});
+            if (angle > 0.6 * kPi) continue;
+            int step = 0;
+            turnedBy(here, angle, [&](double gone, double u) {
+                if (++step % 50 || gone > 0.99 * kPi || u < 2e-3 || u > 0.8) return;
+                const Vec3f at = hole + (out * float(std::cos(gone)) + side * float(std::sin(gone))) * float(size / u);
+                // Lengths toward the hole are longer than from afar. Close to the eye that is left out on purpose.
+                if (length(at - eye) > 0.7 * here * size) take({at, seen, false});
+            });
+        }
+        CameraMatrices m{};
+        m.eye = eye, m.right = right, m.up = cross(right, out * -1.0f), m.holes[0] = {hole.x, hole.y, hole.z, size};
+        gpu::FrameUniforms u{};
+        u.camPos = {eye.x, eye.y, eye.z, 0}, u.camRight = {m.right.x, m.right.y, m.right.z, 0}, u.camUp = {m.up.x, m.up.y, m.up.z, 0}, u.hole[0] = m.holes[0];
+        const std::vector<Vec4f> seen = test::ask(kLensSpv, u, cases);
+        for (Vec4f& c : cases) c.w = 2;
+        const std::vector<Vec4f> drawn = test::ask(kLensSpv, u, cases);
+        for (size_t i = 0; i < looks.size(); ++i) {
+            const Vec3f there{seen[i].x, seen[i].y, seen[i].z}, at = looks[i].at, name = m.seenAt(at);
+            apart = std::max(apart, double(length(there - name) / length(name - eye)));
+            const double off = here * length(normalize(there - eye) - looks[i].seen);  // in horizons, at the distance of the hole
+            const bool close = looks[i].close;
+            worst[close] = std::max(worst[close], off), sum[close] += off, ++many[close];
+            if (here < 40 || length(looks[i].seen + out) > 0.25) continue;
+            // A bit to the side it is seen as far from there as `drawn` says. That is kept within limits.
+            const auto moved = [&](const Vec3f& by) { return length(m.seenAt(at + by * 0.1f) - name) / 0.1; };
+            const double x = moved(m.right), y = moved(m.up), wide = std::hypot(x, y);
+            if (wide < 0.5 || x > 5 || y > 5) continue;
+            const double ratio = std::hypot(std::hypot(drawn[i].x, drawn[i].y), std::hypot(drawn[i].z, drawn[i].w)) / wide;
+            least = std::min(least, ratio), most = std::max(most, ratio), ++drawnOut;
+        }
+    }
+    std::printf("    in horizons: of %d places %.3f off on average, %.2f at most; close to the eye %.4f. Names are %.6f off the picture. %d are drawn out %.2f to %.2f times as far as they should\n",
+                many[0], sum[0] / many[0], worst[0], worst[1], apart, drawnOut, least, most);
+    CHECK(many[0] > 500 && many[1] > 30 && drawnOut > 100);
+    CHECK_LT(sum[0] / many[0], 0.04);
+    CHECK_LT(worst[0], 0.18);
+    CHECK_LT(worst[1], 0.01);  // what the camera follows stays in the middle of the picture
+    CHECK_LT(apart, 1e-4);
+    CHECK(least > 0.8 && most < 1.25);
+    CHECK_VALIDATION();
+}
+
+// Light that passes two holes was turned by one after the other, each at one point. So when they changed places in depth, twice in
+// each round, all of the picture leapt aside. And the name of the one behind was shifted, that of the one in front was not.
+TEST("space/two black holes do not leap aside when they change places in depth, and their names sit on them") {
+    View v(2048, {{BodyType::Hole, 4.3e6f, 0.3f, {-100.0f, 0, 0}, {0, 40.0f, 0}}, {BodyType::Hole, 4.3e6f, 0.3f, {100.0f, 0, 0}, {0, -40.0f, 0}}, {BodyType::Star, 1.0f, 0.3f, {0, 0, 900.0f}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    v.frames(20);
+    const Vec3f one = toFloat(e.staging().bodies[0].pos), other = toFloat(e.staging().bodies[1].pos), middle = (one + other) * 0.5f;
+    const Vec3f line = normalize(other - one), side = normalize(cross(line, {0, 0, 1}));
+    std::vector<uint8_t> px[3];
+    CameraMatrices m[3];
+    for (int k = 0; k < 3; ++k) {  // the other one comes nearer, and is the nearer one in the last two pictures
+        const float turn = 0.001f * (float(k) - 0.5f);
+        lookAt(e, middle, 900, middle + side + line * turn);
+        v.frames(3);
+        px[k] = e.readPixels(), m[k] = e.camera().matrices();
+    }
+    const double leap = apart(px[0], px[1]), usual = apart(px[1], px[2]);
+    float x1, y1, x2, y2, depth;
+    CHECK(m[1].project(one, x1, y1, depth) && m[1].project(other, x2, y2, depth));
+    // From a name to where the dark ends on both sides, a bit above the line of their way.
+    const auto dark = [&](float x, float y, int by) {
+        int n = 0;
+        while (n < 200 && brightness(px[1], uint32_t(int(x) + n * by), uint32_t(y) - 15) < 60) ++n;
+        return n;
+    };
+    const int out1 = dark(x1, y1, x1 < x2 ? -1 : 1), in1 = dark(x1, y1, x1 < x2 ? 1 : -1), out2 = dark(x2, y2, x1 < x2 ? 1 : -1), in2 = dark(x2, y2, x1 < x2 ? -1 : 1);
+    std::printf("    the picture changes by %.2f when they change places, by %.2f in the step after it. Names at %.1f and %.1f of %u, the dark reaches %d and %d dots outward from there, %d and %d inward\n",
+                leap, usual, x1, x2, kWide, out1, out2, in1, in2);
+    CHECK(usual > 0.01);
+    CHECK_LT(leap, 1.5 * usual);
+    CHECK_LT(std::abs(x1 + x2 - float(kWide)), 0.5f);  // alike from both sides, as they are
+    CHECK(out1 > 20 && std::abs(out1 - out2) <= 1 && std::abs(in1 - in2) <= 1 && std::abs(out1 - in1) <= 4);
     CHECK_VALIDATION();
 }
 

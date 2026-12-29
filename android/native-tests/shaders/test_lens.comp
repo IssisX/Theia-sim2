@@ -1,6 +1,8 @@
 #version 460
-// By how much light has turned when it gets to an eye, and how far outside of the dark it is. Each case x: how many horizons away
-// from a hole the eye is, y and z: cosine and sine of the angle between the hole and where the light is seen to come from.
+// What lens.glsl says of light on its way past a hole. A case with w = 0 asks by how much light has turned when it gets to an eye,
+// and how far outside of the dark it is. x: how many horizons away from a hole the eye is, y and z: cosine and sine of the angle
+// between the hole and where the light is seen to come from. A case with w = 1 asks where in the frame something at xyz is seen,
+// one with w = 2 how that is drawn out.
 #include "render_common.glsl"
 #include "lens.glsl"
 layout(local_size_x = 1) in;
@@ -9,5 +11,9 @@ layout(std430, set = 0, binding = 2) writeonly buffer ResultBlock { vec4 result[
 
 void main() {
     vec4 c = cases[gl_GlobalInvocationID.x];
-    result[gl_GlobalInvocationID.x] = vec4(turned(c.x, c.y, c.z), outside(c.x, c.y, c.z), 0.0, 0.0);
+    mat2 drawn;
+    vec2 shade;
+    float shadeOf;
+    vec4 said = c.w > 0.0 ? vec4(seenAt(c.xyz, drawn, shade, shadeOf), 1.0) : vec4(turned(c.x, c.y, c.z), outside(c.x, c.y, c.z), 0.0, 0.0);
+    result[gl_GlobalInvocationID.x] = c.w > 1.0 ? vec4(drawn[0], drawn[1]) : said;
 }
