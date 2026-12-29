@@ -218,6 +218,44 @@ TEST("orbit/what is moved on past a black hole is not thrown anywhere, and what 
     CHECK_NEAR(apart(b) / 10, 1.0, 0.2);
 }
 
+// A star that swings around a black hole within minutes, and planets that circle many times in the same hours.
+TEST("orbit/a way ahead is round wherever it turns, however fast that is, and each of its points has its time") {
+    const double sun = units::kSunMass, earth = sun / units::kSunEarths;
+    const auto body = [](Vec3d pos, Vec3d vel, double mass, double radius, double horizon = 0) {
+        Mover m;
+        m.pos = pos, m.vel = vel, m.mass = mass, m.radius = radius, m.horizon = horizon;
+        return m;
+    };
+    const auto circling = [&](double r, double mass) { return body({r, 0, 0}, {0, std::sqrt(mass / r), 0}, earth, 0.01); };
+    const double horizon = 4.245e-6 * 1e5;
+    const std::vector<Mover> scenes[] = {{body({}, {}, 1e5 * sun, 0, horizon), body({92.83, 0, 0}, {-1.375, 7.649, 0}, sun, 1)},
+                                         {body({}, {}, sun, 1), circling(2, sun), circling(4, sun)}};
+    for (const std::vector<Mover>& bodies : scenes) {
+        const Forecast f = forecast(bodies, 120, 240);
+        double corner = 0, off = 0;
+        for (size_t i = 0; i < bodies.size(); ++i) {
+            CHECK(f.times[i].size() == f.paths[i].size() && std::is_sorted(f.times[i].begin(), f.times[i].end()));
+            for (size_t k = 2; k < f.paths[i].size(); ++k) {
+                const Vec3f was = f.paths[i][k - 1] - f.paths[i][k - 2], is = f.paths[i][k] - f.paths[i][k - 1];
+                if (length(was) * length(is) > 1e-6f) corner = std::max(corner, std::acos(std::clamp(double(dot(was, is) / length(was) / length(is)), -1.0, 1.0)));
+            }
+            // Between the points it leads along where the body is by then.
+            for (const double until : {0.31 * f.duration, 0.05 * f.duration, 0.013 * f.duration}) {
+                const Vec3d there = toDouble(forecast(bodies, until, 2).paths[i].back());
+                off = std::max(off, length(toDouble(f.way(i, until).back()) - there) / std::max(length(there), 1e-3));
+            }
+            CHECK(f.way(i, 0).size() == 1 && f.way(i, f.duration).size() == f.paths[i].size());
+        }
+        std::printf("    corners of %.1f degrees at most, %.2f %% beside the way\n", corner * 180 / kPi, 100 * off);
+        CHECK(corner < 0.16);
+        CHECK(off < 0.01);
+    }
+    // Once around takes a planet its year. A star that flies by never gets around.
+    const Forecast years = forecast(scenes[1], 120, 240), by = forecast(scenes[0], 12, 240);
+    for (size_t i : {1, 2}) CHECK_NEAR(years.around[i] / (2 * kPi * std::sqrt(std::pow(double(i) * 2, 3) / sun)), 1, 0.02);
+    CHECK(by.first.b == 1 && by.around[1] > 1.2 * by.first.time);
+}
+
 TEST("orbit/all who are about to touch are told, also while others do so already") {
     const auto ball = [](const Vec3d& pos, const Vec3d& vel) { return Mover{pos, vel, 1e-6, 1}; };  // so light that all go straight
     // Two pairs, and one body that nobody meets. Told are those that come within 1.15 times the distance at which they touch.

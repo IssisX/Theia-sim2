@@ -734,6 +734,97 @@ TEST("camera/a way ahead begins outside of the ring around a planet, from wherev
     }
 }
 
+// Also straight from above, where no side of the ring is the near one, and from below.
+TEST("camera/the text about the ring in which a hole tears stands off that ring, from wherever one looks") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    ImpactParams params;
+    params.particleCount = 4000;
+    params.bodies = {{BodyType::Hole, 1e5f}, {BodyType::Star, 1, 0.3f, {92.8f, 0, 0}, {-1.375f, 7.649f, 0}}};
+    ScenarioBuilder builder;
+    const Staging& staging = builder.stage(params);
+    const Scene scene = mixedFromStaging(staging, 0);
+    ScenePaint paint{scene};
+    paint.staging = &staging;
+    paint.overlays = OVERLAY_LABELS;
+    for (const Panels& p : {kLayouts[10], kLayouts[11]}) {
+        int pictures = 0, silent = 0, letters = 0, crossed = 0;
+        for (const double pitch : {-1.2, -0.5, 0.3, 0.8, 1.3, 1.55})
+            for (int k = 0; k < 12; ++k) {
+                Camera camera = cameraFor(p, 1.0);
+                camera.setMost(1e5);
+                camera.jumpTo({{46, 0, 0}, camera.framingDistance(90, 1.0), k * kPi / 6, pitch});
+                const CameraMatrices m = camera.matrices();
+                DrawList d;
+                d.begin(lines.data(), glyphs.data(), m, 3.1f);
+                paintScene(d, paint);
+                const auto rust = [](const auto& c) { return c.x > 1.6f * c.y && c.y > 1.2f * c.z; };
+                const int before = letters;
+                for (uint32_t i = 0; i < d.glyphCount(); ++i) {
+                    if (!rust(glyphs[i].color)) continue;
+                    ++letters;
+                    const auto& r = glyphs[i].rect;
+                    bool through = false;
+                    for (uint32_t l = 0; l < d.lineCount(); ++l) {
+                        float ax, ay, bx, by, depth;
+                        if (lines[l].extra.x != 0 || !rust(lines[l].colorA) || !m.onDisplay({lines[l].a.x, lines[l].a.y, lines[l].a.z}, ax, ay, depth) ||
+                            !m.onDisplay({lines[l].b.x, lines[l].b.y, lines[l].b.z}, bx, by, depth)) continue;
+                        for (const float t : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+                            const float x = std::lerp(ax, bx, t), y = std::lerp(ay, by, t);
+                            through |= x > r.x && x < r.x + r.z && y > r.y && y < r.y + r.w;
+                        }
+                    }
+                    crossed += through;
+                }
+                ++pictures;
+                silent += letters == before;
+            }
+        std::printf("    %d of %d letters on the ring in %d pictures, %d without the text\n", crossed, letters, pictures, silent);
+        CHECK(letters > 30 * (pictures - silent) && silent < pictures / 10);
+        // Beside the open page of his cover there is not always room for two names, the text, the ring and the way.
+        CHECK(crossed <= (p.width < 1000 ? 0.1 * letters : 0));
+    }
+}
+
+// All the hours that are foreseen would be many rounds on top of each other: a scribble.
+TEST("camera/the way of a planet that circles leads once around and ends beside its ring") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr float kPx = 3.1f, kFar = 2;
+    ImpactParams params;
+    params.particleCount = 4000;
+    params.bodies = {{BodyType::Star, 1}, {BodyType::Planet, 1, 0.3f, {kFar, 0, 0}, {0, float(std::sqrt(units::kSunMass / kFar)), 0}}};
+    ScenarioBuilder builder;
+    const Staging& staging = builder.stage(params);
+    const Scene scene = mixedFromStaging(staging, 0);
+    ScenePaint paint{scene};
+    paint.staging = &staging;
+    Camera camera = cameraFor(kLayouts[10], 1.0);
+    camera.setMost(1e5);
+    camera.jumpTo({{}, camera.framingDistance(3, 1.0), 0.3, 1.2});
+    DrawList d;
+    d.begin(lines.data(), glyphs.data(), camera.matrices(), kPx);
+    paintScene(d, paint);
+    const Vec3f planet = scene.bodies[1].pos;
+    double way = 0, corner = 0;
+    float nearest = 1e9f, x, y, x0, y0, depth;
+    CHECK(camera.matrices().project(planet, x, y, depth));
+    Vec3f last{};
+    for (uint32_t i = 0; i < d.lineCount(); ++i) {
+        const Vec3f a{lines[i].a.x, lines[i].a.y, lines[i].a.z}, b{lines[i].b.x, lines[i].b.y, lines[i].b.z};
+        if (lines[i].extra.x != 0 || length(a) < 1.5f || length(b) < 1.5f) continue;  // the star's own little way
+        const Vec3f was = std::exchange(last, b - a);
+        if (way > 0) corner = std::max(corner, std::acos(std::clamp(double(dot(was, last) / length(was) / length(last)), -1.0, 1.0)) * 180 / kPi);
+        way += length(b - a);
+        for (const Vec3f& at : {a, b})
+            if (camera.matrices().project(at, x0, y0, depth)) nearest = std::min(nearest, std::hypot(x0 - x, y0 - y) / kPx);
+    }
+    std::printf("    %.2f times around, corners of %.1f degrees, no nearer to the planet than %.1f dp\n", way / (2 * kPi * kFar), corner, nearest);
+    CHECK(way > 0.8 * 2 * kPi * kFar && way < 2 * kPi * kFar);
+    CHECK(corner < 9);
+    CHECK(nearest > 8);
+}
+
 // Two holes with discs around each other, and a star that comes by: the bright discs are no place for a name.
 TEST("camera/the names of black holes keep off their glowing discs") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
@@ -850,6 +941,26 @@ TEST("camera/a line behind a black hole is bent without a gap, and as before whe
     CHECK_NEAR(apart, 0, 0);
     CHECK_NEAR(darker, 0, 0);
     CHECK_NEAR(off, 0, 1.0);
+
+    // One that passes exactly behind it, up to a hair, is seen all around it on that side, and nowhere across.
+    const Vec3f hair = away + bent.up * 1e-4f;
+    d.begin(lines.data(), glyphs.data(), bent, 2.625f);
+    d.line(hair - bent.right * 5.0f, hair + bent.right * 5.0f, bright, bright, {2, 0, 0});
+    double farthest = 0;
+    for (int k = 0; k <= 4000; ++k) {  // closer and closer to its middle
+        const float t = std::copysign(std::pow(10.0f, float(-std::abs(k - 2000)) / 400), float(k) - 2000.5f) * 5;
+        float x, y, ax, ay, bx, by, depth, beside = 1e9f;
+        if (!bent.project(hair + bent.right * t, x, y, depth)) continue;
+        for (uint32_t i = 0; i < d.lineCount(); ++i) {
+            if (!straight.project({lines[i].a.x, lines[i].a.y, lines[i].a.z}, ax, ay, depth) || !straight.project({lines[i].b.x, lines[i].b.y, lines[i].b.z}, bx, by, depth)) continue;
+            const float ux = bx - ax, uy = by - ay, f = std::clamp(((x - ax) * ux + (y - ay) * uy) / std::max(ux * ux + uy * uy, 1e-9f), 0.0f, 1.0f);
+            beside = std::min(beside, std::hypot(ax + ux * f - x, ay + uy * f - y));
+        }
+        farthest = std::max(farthest, double(beside));
+    }
+    std::printf("    exactly behind it: %u pieces, at most %.2f dots beside the way that is seen\n", d.lineCount(), farthest);
+    CHECK_NEAR(farthest, 0, 1.5);
+    CHECK(d.lineCount() < 400);
 
     // A way in front of a hole is seen all along.
     d.begin(lines.data(), glyphs.data(), bent, 2.625f);

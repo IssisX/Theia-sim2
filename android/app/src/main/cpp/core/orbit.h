@@ -59,9 +59,12 @@ struct Meeting {
 };
 
 struct Forecast {
-    std::vector<std::vector<Vec3f>> paths;  // of each body, start first. They end where two of them touch
+    std::vector<std::vector<Vec3f>> paths;  // of each body, start first, closer points where it turns. They end where two of them touch
+    std::vector<std::vector<float>> times;  // when it is at each of them
+    std::vector<double> around;             // when it has gone around once and starts to lie on top of itself
     double duration = 0;
     Meeting first;                          // between two that matter, if there is one
+    std::vector<Vec3f> way(size_t body, double until) const;
 };
 Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints);
 

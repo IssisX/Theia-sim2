@@ -170,7 +170,9 @@ bool cuts(const Leader& l, const Box& b) {
 // text, close to its body, some room around it.
 constexpr int kOnText = 4096, kMissing = 3072, kOnBody = 2048, kLineThrough = 1024, kLinesCross = 512, kMoves = 160;
 constexpr int kFromOther = 48, kOnWay = 40, kFarther = 16, kNear = 8;
-constexpr int kTidier = 48;  // how much better all places have to be together for names to go there once nothing moves any more
+// How much better all places have to be together for names to go there once nothing moves any more: to get off a way it is worth
+// standing a step farther out.
+constexpr int kTidier = kOnWay - kFarther - 4;
 
 // One of the places where a text can stand, the line to its body, and what is in its way there even without the other texts.
 struct Spot {
@@ -828,20 +830,21 @@ void handles(DrawList& d, Tags& tags, const ScenePaint& p) {
     tags.put(wishes, way.empty() || fast.empty() ? way + fast : way + ", " + fast, 10.5f, kAmber);
 }
 
-// A way ahead from where it leaves its body in the picture, or the mark that shows where a small one is. Nothing is left of one
-// that never does.
-std::vector<Vec3f> leaving(const DrawList& d, std::span<const Vec3f> path, float radius, float mark) {
+// A way ahead from where it leaves its body at `at` in the picture, or the mark that shows where a small one is. Nothing is left of
+// one that never does.
+std::vector<Vec3f> leaving(const DrawList& d, const Vec3f& at, std::span<const Vec3f> path, float radius, float mark) {
     float x, y, depth;
-    if (path.empty() || !d.camera().project(path[0], x, y, depth)) return {path.begin(), path.end()};
-    const Vec3f eye = d.camera().eye, ahead = d.camera().forward, body = path[0] - eye;
+    if (path.empty() || !d.camera().project(at, x, y, depth)) return {path.begin(), path.end()};
+    const Vec3f eye = d.camera().eye, ahead = d.camera().forward, body = at - eye;
     const float size = d.camera().pixelSize(depth), clear = std::max(radius, mark * size) + d.dp(4) * size;
     // From the body to there in the picture, as far away as the body is, and that times how far ahead of the eye there is.
     const auto beside = [&](const Vec3f& there) { return there * depth - body * dot(there, ahead); };
-    const auto next = std::find_if(path.begin(), path.end(), [&](const Vec3f& at) {
-        const float far = dot(at - eye, ahead);
-        return far <= 0 || length(beside(at - eye)) > clear * far;
+    const auto next = std::find_if(path.begin(), path.end(), [&](const Vec3f& there) {
+        const float far = dot(there - eye, ahead);
+        return far <= 0 || length(beside(there - eye)) > clear * far;
     });
     if (next == path.end()) return {};
+    if (next == path.begin()) return {path.begin(), path.end()};
     // On that piece of the way: |from + step * t| = clear * (how far ahead of the eye it is by then).
     const Vec3f last = *(next - 1), piece = *next - last, from = beside(last - eye), step = beside(piece);
     const float far = clear * dot(last - eye, ahead), further = clear * dot(piece, ahead);
@@ -855,18 +858,22 @@ std::vector<Vec3f> leaving(const DrawList& d, std::span<const Vec3f> path, float
 void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Staging& s = *p.staging;
     const Meeting& m = s.forecast.first;
-    // Where a body gets torn, nobody can say how it goes on. A little of the way back shows how it swings around.
-    const auto known = [&](const Forecast& f, size_t points) {
-        const double share = m.a < 0 ? 1.0 : std::min(1.2 * m.time / std::max(f.duration, 1e-9), 1.0);
-        return std::min(points, size_t(std::ceil(share * double(points))));
+    // Where a body gets torn, nobody can say how it goes on. A little of the way back shows how it swings around. And going around
+    // again and again is a scribble: once tells it all, or a few times for those who meet in the end.
+    const auto told = [&](size_t i) {
+        const bool meets = int(i) == m.a || int(i) == m.b;
+        return s.forecast.way(i, std::min(m.a < 0 ? s.forecast.duration : 1.2 * m.time, (meets ? 3 : 1) * s.forecast.around[i]));
     };
     const Vec3f right = d.camera().right, up = d.camera().up;
     float x, y, depth;
     if (p.building) handles(d, tags, p);
     for (size_t i = 0; i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
-        const std::span<const Vec3f> path = std::span(s.forecast.paths[i]).first(known(s.forecast, s.forecast.paths[i].size()));
-        const std::vector<Vec3f> way = leaving(d, path, float(s.bodies[i].radius), d.dp(p.building ? 9.0f : 5.0f));
+        std::vector<Vec3f> way = told(i);
+        for (int end = 0; end < 2; ++end) {  // one that goes around comes back to where it began
+            way = leaving(d, toFloat(s.bodies[i].pos), way, float(s.bodies[i].radius), d.dp(p.building ? 9.0f : 5.0f));
+            std::reverse(way.begin(), way.end());
+        }
         d.polyline(way, {}, c.withAlpha(0.95f), c.withAlpha(0.25f), {1.8f, 8.0f, 0.35f});
         for (size_t k = 8; k < way.size(); k += 8) tags.takeLine(way[k - 8], way[k]);
     }
@@ -878,8 +885,12 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
         const Vec3f center = toFloat(hole->pos);
         const float torn = float(s.contactDistance);
         d.circle(center, {1, 0, 0}, {0, 1, 0}, torn, kRust.withAlpha(0.8f), {1.4f, 6.0f, 0.2f}, 96);
+        const auto onRing = [&](int k) { return center + Vec3f{std::cos(float(kPi / 24) * float(k)), std::sin(float(kPi / 24) * float(k)), 0} * torn; };
+        for (int k = 0; k < 48; ++k) tags.takeLine(onRing(k), onRing(k + 1));
+        // Its lowest place in the picture, also when one looks straight down on it, and on its near side when one sees only its edge.
+        const Vec3f low = up * -1.0f - d.camera().forward * 0.05f;
         const auto beside = [&](float turn) -> std::optional<Vec3f> {
-            const float facing = std::atan2(d.camera().eye.y - center.y, d.camera().eye.x - center.x) + turn;
+            const float facing = std::atan2(low.y, low.x) + turn;
             if (!d.camera().project(center + Vec3f{std::cos(facing), std::sin(facing), 0} * torn, x, y, depth)) return {};
             return Vec3f{x, y + d.dp(13), 0};
         };
