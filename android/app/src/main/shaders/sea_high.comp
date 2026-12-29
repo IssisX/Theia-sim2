@@ -19,7 +19,7 @@ void main() {
         vec3 d;
         uint k = seaOf(p.posH.xyz, d);
         float r = length(d);
-        if (r > seaReach(k) || r < 1e-3) return;
+        if (!seaThere(k) || r > seaReach(k) || r < 1e-3) return;
         // Rock lies open to the core as well, down there. The higher up, the more a particle counts.
         float open_ = float((p.attr.z >> 16) & 255u) / 255.0, up = r / seaSize(k), up4 = up * up * up * up;
         float w = min(open_ * open_ * up4 * up4 / HIGH_WEIGHT, 1.0);

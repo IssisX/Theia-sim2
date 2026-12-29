@@ -2010,14 +2010,14 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
         r.frames(400);
         const auto balls = shows(false), cloud = shows(true), again = shows(false), cloudAgain = shows(true);
         std::printf("    %.1f h: %.3f of fire without, %.3f with\n", hours, red(balls), red(cloud));
-        CHECK(samePicture(balls, again));
-        CHECK(samePicture(cloud, cloudAgain));
+        CHECK(samePicture(balls, again, 1));  // the last step of a color goes with the rounding
+        CHECK(samePicture(cloud, cloudAgain, 1));
         CHECK(samePicture(balls, cloud) == (hours < 0.5));  // before the impact nothing boils
     }
     // Data colors belong to particles.
     for (uint32_t view : {VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
         e.post([=](Engine& g) { g.setViewMode(view); });
-        CHECK(samePicture(shows(false), shows(true), 1));  // the last step goes with the rounding
+        CHECK(samePicture(shows(false), shows(true), 1));
     }
     e.post([](Engine& g) {
         g.setViewMode(VIEW_THERMAL);
@@ -2082,6 +2082,10 @@ TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, 
         open(r, same);
         e.post([](Engine& g) {
             g.setViewMode(VIEW_THERMAL);
+            g.setSunlight(false);  // brown rock in the sun is red as well
+            g.setShockInside(false);  // the last blow and rock that comes down shine whatever the heat
+            g.setDebrisRain(false);
+            g.setOverlays(0);
             g.scrubTo(2.9);
         });
         r.frames(400);
@@ -2092,6 +2096,31 @@ TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, 
         std::printf("    %.1f MJ/kg of heat: %.3f of fire\n", heat * 62.6, fire.back());
     }
     CHECK(fire[1] < 0.95 * fire[0] && fire[2] < 0.95 * fire[1]);
+
+    // Without a core that holds together there is no sea, however hot all of it is.
+    SavedRun thin = run;
+    for (Snapshot& m : thin.moments) {
+        const size_t words = size_t(kParticles) * SNAPSHOT_WORDS;
+        auto thinned = std::make_shared<uint32_t[]>(words);
+        std::copy_n(m.words.get(), words, thinned.get());
+        for (size_t i = 0; i < words; i += SNAPSHOT_WORDS) {
+            thinned[i + 3] = (thinned[i + 3] & 0xFFFFu) | half(0.12f) << 16;
+            thinned[i + 4] = (thinned[i + 4] & 0xFFFF0000u) | half(0.1f);
+        }
+        m.words = thinned;
+    }
+    open(r, thin);
+    e.post([](Engine& g) {
+        g.setViewMode(VIEW_MATERIAL);  // with the sea on, hot balls look like its lava
+        g.scrubTo(2.9);
+    });
+    r.frames(400);
+    const auto bare = shows(false);
+    size_t seen = 0;
+    for (size_t i = 0; i < bare.size(); i += 4) seen += bare[i] > 40;
+    std::printf("    %zu dots of thin matter\n", seen);
+    CHECK(seen > 200);
+    CHECK(samePicture(bare, shows(true), 1));
     r.done();
 }
 
@@ -2171,8 +2200,8 @@ TEST("engine/debris rain burns where rock comes down, only when it is on, and no
         r.frames(400);
         const auto dry = shows(false), rain = shows(true), again = shows(false), rainAgain = shows(true);
         std::printf("    %.1f h: light %.3f without, %.3f with\n", hours, light(dry), light(rain));
-        CHECK(samePicture(dry, again));
-        CHECK(samePicture(rain, rainAgain));
+        CHECK(samePicture(dry, again, 1));  // the last step of a color goes with the rounding
+        CHECK(samePicture(rain, rainAgain, 1));
         if (hours < 0.5) CHECK(samePicture(dry, rain));  // before the impact nothing falls
         else falling += !samePicture(dry, rain);
     }
