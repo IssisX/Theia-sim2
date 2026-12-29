@@ -134,9 +134,9 @@ private fun BodyList(screen: Screen) {
         Heading(if (screen.state.params.run { small || scene }) "Bodies" else "Bodies, in Moons", trailing = "Tap to follow")
         OpeningList(
             bodies, 1, bodies.firstOrNull { it.id == trackedId },
-            cell = { body, modifier ->
+            cell = { body ->
                 val tracked = body.id == trackedId
-                BodyRow(body, bodyMassText(body.massLunar, body.kind, screen.state.params), tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
+                BodyRow(body, bodyMassText(body.massLunar, body.kind, screen.state.params), tracked) { screen.actions.track(if (tracked) 0 else body.id) }
             },
             more = { Box(Modifier.padding(start = 14.dp, bottom = 4.dp)) { Facts(screen, details(it, screen.state.params, it === bodies.first())) } },
         )
@@ -155,11 +155,11 @@ private fun HitList(screen: Screen) {
 }
 
 @Composable
-private fun BodyRow(body: Body, mass: String, tracked: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun BodyRow(body: Body, mass: String, tracked: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
-        modifier
+        Modifier
             .height(LineHeight)
             .clip(Corner)
             .background(if (tracked) Ink.picked else Ink.field(pressed))

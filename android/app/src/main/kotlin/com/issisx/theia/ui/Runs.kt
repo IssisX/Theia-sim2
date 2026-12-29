@@ -87,7 +87,7 @@ private fun RunList(screen: Screen) {
     val runs = shown.sortedByDescending { it.savedAtMillis }
     OpeningList(
         runs, 1, runs.firstOrNull { it.id == memory.openRun },
-        cell = { run, modifier -> key(run.id) { RunRow(run, run.id in picked, screen, modifier) } },
+        cell = { run -> key(run.id) { RunRow(run, run.id in picked, screen) } },
         more = { run -> key(run.id) { RunDetails(run, run.id in picked, screen) } },
     )
 }
@@ -139,13 +139,13 @@ private fun LoadButton(label: String, run: Experiment, screen: Screen, modifier:
 }
 
 @Composable
-private fun RunRow(run: Experiment, picked: Boolean, screen: Screen, modifier: Modifier) {
+private fun RunRow(run: Experiment, picked: Boolean, screen: Screen) {
     val memory = screen.memory
     val open = memory.openRun == run.id
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
-        modifier
+        Modifier
             .height(RunHeight)
             .clip(Corner)
             .background(Ink.field(pressed))

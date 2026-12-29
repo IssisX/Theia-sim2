@@ -146,8 +146,8 @@ internal class Opening(val item: Item, val label: String, val value: String, val
 internal fun Lines(screen: Screen, lines: List<Opening>) {
     val memory = screen.memory
     ItemGrid(
-        lines, if (screen.low) columnsForWords(2) else 1, lines.firstOrNull { it.item == memory.item }, fill = true,
-        cell = { line, modifier -> Line(line.label, line.value, modifier, open = memory.item == line.item) { memory.toggle(line.item) } },
+        lines, if (screen.low) 2 else 1, lines.firstOrNull { it.item == memory.item }, fill = true,
+        cell = { line -> Line(line.label, line.value, open = memory.item == line.item) { memory.toggle(line.item) } },
         more = { line -> InSight(Modifier.padding(bottom = 6.dp)) { line.more() } },
     )
 }
@@ -168,8 +168,8 @@ internal fun InSight(modifier: Modifier = Modifier, content: @Composable () -> U
 /** Values that are only there to be read, laid out like [Lines]. */
 @Composable
 internal fun Facts(screen: Screen, stats: List<Stat>) =
-    ItemGrid<Stat>(stats, if (screen.low) columnsForWords(2) else 1, null, cell = { stat, modifier -> Line(stat.label, stat.value, modifier, stat.color) }, more = {})
+    ItemGrid<Stat>(stats, if (screen.low) 2 else 1, null, cell = { stat -> Line(stat.label, stat.value, color = stat.color) }, more = {})
 
 @Composable
-private fun <T> ItemGrid(items: List<T>, columns: Int, open: T?, fill: Boolean = false, cell: @Composable (T, Modifier) -> Unit, more: @Composable (T) -> Unit) =
+private fun <T> ItemGrid(items: List<T>, columns: Int, open: T?, fill: Boolean = false, cell: @Composable (T) -> Unit, more: @Composable (T) -> Unit) =
     OpeningList(items, columns, open, gap = if (columns > 1) 14.dp else 0.dp, fill = fill, cell = cell, more = more)

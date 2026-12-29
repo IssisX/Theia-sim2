@@ -45,10 +45,10 @@ internal fun Bodies(screen: Screen) {
             }
         }
         OpeningList(
-            bodies.indices.toList(), if (screen.low) columnsForWords(2) else 1, state.chosen.takeIf { it in bodies.indices },
-            cell = { i, modifier ->
+            bodies.indices.toList(), if (screen.low) 2 else 1, state.chosen.takeIf { it in bodies.indices },
+            cell = { i ->
                 val way = state.parts.getOrNull(i)?.takeIf { it.host >= 0 }?.way
-                Choice(partName(state, i), weightText(bodies[i]), i == state.chosen, modifier, { screen.actions.choose(if (i == state.chosen) -1 else i) }) {
+                Choice(partName(state, i), weightText(bodies[i]), i == state.chosen, Modifier, { screen.actions.choose(if (i == state.chosen) -1 else i) }) {
                     BodyPicture(bodies[i].type, way)
                 }
             },
