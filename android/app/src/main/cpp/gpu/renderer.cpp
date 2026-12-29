@@ -25,7 +25,6 @@ constexpr uint32_t kImages = 14;  // that a pass which reads the picture can see
 constexpr uint32_t kLists = 9;  // of balls to draw, see publish_common.glsl. The last four: rock and iron that the net does
                                 // not show, pieces of crust and then what is loose
 static_assert(VAPOR_ARGS * 4 == kLists * sizeof(VkDrawIndexedIndirectCommand) && VAPOR_LIST == kLists + 1 && SEA_LIST == VAPOR_LIST + 2 && SEA_ARGS == VAPOR_ARGS + 4);
-constexpr uint32_t kKnots = FITS * (6 * NET_CELLS * NET_CELLS + 2), kCorners = FITS * 36 * NET_CELLS * NET_CELLS;
 constexpr uint32_t kTorusVertices = 160 * 14 * 6;
 constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto UNIFORM = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -190,9 +189,9 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     for (Slot& s : slots_) {
         // One for every slot, or a new frame would have to wait until the one before it is drawn.
         s.fits = device.createBuffer(16 * std::max(FITS * FIT_VECS, MAX_STARS * STAR_VECS), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
-        s.net = device.createBuffer(kKnots * sizeof(gpu::NetKnot), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
-        s.knots = device.createBuffer(kKnots * NET_WORDS * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
-        s.corners = device.createBuffer(kCorners * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
+        s.net = device.createBuffer(NET_KNOTS * sizeof(gpu::NetKnot), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
+        s.knots = device.createBuffer(NET_KNOTS * NET_WORDS * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
+        s.corners = device.createBuffer(NET_CORNERS * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
     }
     shadowMap_ = device.createImage(SHADOW_SIZE, SHADOW_SIZE, kShadow,
                                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -495,7 +494,7 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
         vk::computeBarrier(cmd);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, space ? starFit_ : worldFit_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, publishLivePL_, 0, 1, &s.publish, 0, nullptr);
-        vkCmdDispatch(cmd, space ? uint32_t(u->space.z) : FITS, 1, 1);
+        vkCmdDispatch(cmd, space ? uint32_t(u->space.z) : 2 * u->worlds.x, 1, 1);
     }
     if (probing)
         vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
@@ -512,9 +511,9 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, publishLivePL_, 0, 1, &s.publish, 0, nullptr);
         uint32_t most = 0;
         for (const auto& part : u->net) most = std::max(most, part.y);
-        vkCmdDispatch(cmd, (most + 63) / 64, FITS, 1);
+        vkCmdDispatch(cmd, (most + 63) / 64, 2 * u->worlds.x, 1);
         if (sea) {
-            sea_->lay(cmd, s.publish, drawArgs_);
+            sea_->lay(cmd, s.publish, drawArgs_, u->worlds.x);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, publishLivePL_, 0, 1, &s.publish, 0, nullptr);
         }
         vk::computeBarrier(cmd);
@@ -682,7 +681,7 @@ void Renderer::drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool par
             const auto* u = s.uniforms.as<gpu::FrameUniforms>();
             vkCmdBindPipeline(cmd, GFX, liquid_ ? netGlowing_ : net_);
             vkCmdBindIndexBuffer(cmd, s.corners.handle, 0, VK_INDEX_TYPE_UINT32);
-            for (uint32_t part = 0; part < FITS; ++part) {
+            for (uint32_t part = 0; part < 2 * u->worlds.x; ++part) {
                 const bool iron = part & 1;
                 if (iron != (layer == 1) && (!iron || u->quality.w > 0)) continue;  // without a layer of its own iron goes with the rock
                 const gpu::UVec4& net = u->net[part];
@@ -693,7 +692,7 @@ void Renderer::drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool par
                 vkCmdDrawIndexed(cmd, 36 * u->net[0].w * u->net[0].w, 2, u->net[0].z, int32_t(u->net[0].x), 0);
             }
             if (layer == 0 && u->sea.x > 0) {
-                sea_->draw(cmd, s.frame, worldSet_, coreSet_[through ? 1 : 0], liquid_);
+                sea_->draw(cmd, s.frame, worldSet_, coreSet_[through ? 1 : 0], u->worlds.x, liquid_);
                 vkCmdBindDescriptorSets(cmd, GFX, tilePL_, 0, 3, sets, 0, nullptr);
             }
         }

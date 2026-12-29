@@ -1,14 +1,34 @@
 #version 460
-// Finds the middle of the iron of each planet: what the net over its sea of lava is spanned around. One group for each.
+// Finds the middle of the iron of each planet: what the net over its sea of lava is spanned around. One group for each, and
+// then one that sees which of them have become one.
 #include "particle.glsl"
 #include "sea.glsl"
 layout(local_size_x = 64) in;
 layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
+layout(push_constant) uniform Push { uint together; } pc;
 
 shared vec4 part_[64];
 shared vec4 found;
 
+// A planet is a body of its own until its core has reached that of a larger one.
+void merge() {
+    bool own[SEA_BODIES];
+    for (uint k = 0u; k < fr.worlds.x; ++k) {
+        own[k] = true;
+        for (uint j = 0u; j < fr.worlds.x; ++j) {
+            bool larger = fr.world[j].x > fr.world[k].x || (fr.world[j].x == fr.world[k].x && j < k);
+            if (larger && body[j].w > 0.0 && distance(body[j].xyz, body[k].xyz) <= fr.world[j].y + fr.world[k].y) own[k] = false;
+        }
+    }
+    for (uint k = 0u; k < fr.worlds.x; ++k)
+        if (!own[k]) body[k].w = 0.0;
+}
+
 void main() {
+    if (pc.together != 0u) {
+        if (gl_GlobalInvocationID.x == 0u) merge();
+        return;
+    }
     uint who = gl_WorkGroupID.x, me = gl_LocalInvocationID.x;
     uvec2 range = fr.fitFrom[who].xy;
     uint stride = max(range.y / FIT_SAMPLES, 1u), samples = min(range.y, FIT_SAMPLES);

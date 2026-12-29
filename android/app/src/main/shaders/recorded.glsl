@@ -63,7 +63,7 @@ Recorded recorded(uint i) {
     vec4 sa = unpackUnorm4x8(snapA[o + 5u]), sb = unpackUnorm4x8(last);
     q.normal = mix(octDecode(sa.xy * 2.0 - 1.0), octDecode(sb.xy * 2.0 - 1.0), t);
     q.surface = mix(sa.z, sb.z, t);
-    q.mat = (materialOf[i >> 2] >> ((i & 3u) * 8u)) & 3u;
+    q.mat = (materialOf[i >> 2] >> ((i & 3u) * 8u)) & 15u;
     q.clump = (t < 0.5 ? snapA[o + 5u] : last) >> 24;
     return q;
 }

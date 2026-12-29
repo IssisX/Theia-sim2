@@ -15,14 +15,32 @@ layout(set = 2, binding = 1) uniform sampler2D coreDepthTex;
 layout(depth_less) out float gl_FragDepth;                    // the ground is never nearer than the frame that is drawn
 #endif
 
-bool theia, iron;
+uint whose;    // planet
+bool theia;    // whether it wears the second of the two surfaces that there are
+bool iron;
+void standOn(uint who) { whose = who; theia = (who & 1u) != 0u; }
 float edge;    // radius of the layer
 vec3 middle;   // of the ball that the ground lies on
 float amp;     // how high the ground goes, for a height of 1
 float torn;    // how far cracks have opened, 0 to 1
 
-vec4 paintAt(vec3 q, float lod) { return theia ? textureLod(theiaPaint, q, lod) : textureLod(earthPaint, q, lod); }
-vec4 slopesAt(vec3 q, float lod) { return theia ? textureLod(theiaSlopes, q, lod) : textureLod(earthSlopes, q, lod); }
+// Every other planet wears the same surface, but each has another side of it up, so that no two look alike from anywhere.
+vec3 mapWay(vec3 q) { return whose < 2u ? q : whose < 4u ? q.yzx : whose < 6u ? q.zxy : -q.zxy; }
+vec3 wayBack(vec3 q) { return whose < 2u ? q : whose < 4u ? q.zxy : whose < 6u ? q.yzx : -q.yzx; }
+// And its rock is of another color.
+vec3 rockTint() {
+    return whose < 2u ? vec3(1.0) : whose == 2u ? vec3(1.12, 1.04, 0.72) : whose == 3u ? vec3(0.72, 0.98, 1.30) : whose == 4u ? vec3(0.78, 1.00, 1.18) :
+           whose == 5u ? vec3(0.95, 1.22, 0.95) : whose == 6u ? vec3(1.30, 0.86, 0.70) : vec3(0.70, 0.78, 0.95);
+}
+
+// Tone, root of the heat, height, where it cracks next.
+vec4 paintAt(vec3 q, float lod) { q = mapWay(q); return theia ? textureLod(theiaPaint, q, lod) : textureLod(earthPaint, q, lod); }
+// How the ground leans there, from -1 to 1, and its hue.
+vec4 slopesAt(vec3 q, float lod) {
+    q = mapWay(q);
+    vec4 s = theia ? textureLod(theiaSlopes, q, lod) : textureLod(earthSlopes, q, lod);
+    return vec4(wayBack(s.xyz * 2.0 - 1.0), s.a);
+}
 
 // How open a crack is that a blow has opened, from the middle of where it could crack next.
 float crackAt(float next) { return smoothstep(1.02 - 0.72 * torn, 1.14 - 0.50 * torn, next); }
@@ -88,7 +106,7 @@ void groundLook(vec4 map, float hue, float fire, float kelvin, float melted, out
     vec4 g = sampleRamp(RAMP_BLACKBODY, mix(deep, kelvin * (0.90 + 0.20 * map.r), melted) / RAMP_MAX_KELVIN);
     glow = g.rgb * g.w * mix(smoothstep(0.05, 0.55, heat) * mix(0.22, 1.0, open_) * mix(0.7, 2.6, fresh), 1.0, melted);
     rock = theia ? mix(vec3(0.055, 0.030, 0.020), vec3(0.34, 0.20, 0.115), map.r) : mix(vec3(0.030, 0.027, 0.027), vec3(0.27, 0.225, 0.185), map.r);
-    rock *= mix(vec3(0.86, 0.98, 1.12), vec3(1.18, 0.98, 0.80), hue);
+    rock *= mix(vec3(0.86, 0.98, 1.12), vec3(1.18, 0.98, 0.80), hue) * rockTint();
     rock = mix(rock, vec3(0.105, 0.075, 0.058) * (0.5 + 1.1 * map.r), melted);
     // Lava lights up the walls that it runs between.
     glow += rock * vec3(1.0, 0.30, 0.06) * (4.0 * fire * fire * (1.0 - melted) * fr.light.w);
@@ -101,7 +119,7 @@ vec3 overCore(vec3 c, vec4 map, float loose, float depth) {
     if (core <= 0.0 || core >= depth) return c;
     float cover = fr.range.x / core - fr.range.x / depth, through = exp(-0.35 * cover);
     if (fr.mode.x == VIEW_THERMAL) {
-        float thick = max(edge - fr.world[theia ? 1 : 0].y, 0.05);
+        float thick = max(edge - fr.world[whose].y, 0.05);
         float closed = min(2.6 * exp(-1.55 * cover / thick), 1.0) * mix(1.0, 0.55, map.r) * (1.0 - 0.9 * smoothstep(0.05, 0.45, map.g * map.g));
         through = mix(closed, through, loose);
     }

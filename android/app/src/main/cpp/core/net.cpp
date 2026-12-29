@@ -4,7 +4,6 @@
 #include <bit>
 #include <cmath>
 
-#include "shared/render_types.h"
 
 namespace theia {
 namespace {
@@ -66,6 +65,7 @@ void spanNet(Net& net, int part, std::span<const Vec3f> outer, uint32_t first) {
     // Between two particles, and a little more between two knots.
     const float apart = std::sqrt(12.566f / float(ways.size()));
     const int n = int(std::clamp(uint32_t(std::lround(1.5708f / (1.3f * apart))), kFewestCells, kMostCells));
+    if (p.firstKnot + 6 * n * n + 2 > NET_KNOTS || p.firstCorner + 36 * n * n > NET_CORNERS) return;
     p.cells = uint32_t(n);
 
     // The knots are the points of a lattice that lie on the sides of a box, blown up to a ball.

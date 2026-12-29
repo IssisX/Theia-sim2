@@ -1912,6 +1912,56 @@ TEST("engine/what a hit throws out gets softer and softer from the left end of f
     r.done();
 }
 
+TEST("engine/each of eight planets in a scene wears a crust and colors of its own") {
+    constexpr int kWidth = 320, kHeight = 240;
+    Rig r;
+    Engine& e = r.engine;
+    ImpactParams p;
+    p.particleCount = kParticles;
+    for (int k = 0; k < WORLDS; ++k) {
+        PlacedBody b;
+        b.mass = 0.6f;
+        b.pos = {5 * std::cos(k * 0.7853982f), 5 * std::sin(k * 0.7853982f), 0};
+        p.bodies.push_back(b);
+    }
+    e.post([=](Engine& g) {
+        g.setParams(p);
+        g.setOverlays(0);
+        g.setSoftness(0);
+        g.setViewMode(VIEW_MATERIAL);
+        g.snap(CameraSnap::Top);
+    });
+    r.frames(400);
+    auto shows = [&](bool worlds) {
+        e.post([=](Engine& g) { g.setWorlds(worlds); });
+        r.frames(100);
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    const auto balls = shows(false), crust = shows(true);
+    CHECK(samePicture(balls, shows(false), 1) && samePicture(crust, shows(true), 1));
+    // Each lies in an eighth of the picture, as seen from its middle.
+    double color[WORLDS][3]{}, change[WORLDS]{}, dots[WORLDS]{};
+    for (int y = 0; y < kHeight; ++y)
+        for (int x = 0; x < kWidth; ++x) {
+            const size_t i = 4 * size_t(y * kWidth + x);
+            if (crust[i] + crust[i + 1] + crust[i + 2] < 60) continue;
+            const double angle = std::atan2(0.5 * kHeight - y, x - 0.5 * kWidth);
+            const int k = int(std::lround(angle / 0.7853982) + WORLDS) % WORLDS;
+            ++dots[k];
+            for (size_t c = 0; c < 3; ++c) color[k][c] += crust[i + c], change[k] += std::abs(int(crust[i + c]) - int(balls[i + c])) / 3.0;
+        }
+    for (int k = 0; k < WORLDS; ++k) {
+        CHECK(dots[k] > 100);
+        for (double& c : color[k]) c /= std::max(dots[k], 1.0);
+        std::printf("    planet %d: %.0f dots of color %.0f %.0f %.0f, %.1f of 255 between crust and balls\n", k, dots[k], color[k][0], color[k][1], color[k][2],
+                    change[k] / std::max(dots[k], 1.0));
+        CHECK(change[k] / std::max(dots[k], 1.0) > 4);
+        for (int j = 0; j < k; ++j) CHECK(std::abs(color[k][0] - color[j][0]) + std::abs(color[k][1] - color[j][1]) + std::abs(color[k][2] - color[j][2]) > 15);
+    }
+    r.done();
+}
+
 TEST("engine/full softness lists nothing, however long it stays, and the planets come back whole") {
     Rig r;
     Engine& e = r.engine;

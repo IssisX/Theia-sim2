@@ -41,6 +41,7 @@ constexpr float kVaporDense = 900.0f, kVaporDust = 0.03f;  // how much of the li
 constexpr double kBlastLife = 1.8;        // code time that a blast stays visible
 constexpr double kTumble = 0.064, kTumbleMost = 0.0128;  // of what loose rocks turn in all, in an hour of the crash and at most in a second
 constexpr float kRaft = 0.17f;             // Earth radii across a raft of crust on a sea of lava
+constexpr float kRaftGround = 2.4f;        // squares of Earth's radius that SEA_RAFTS of them cover, with some to spare
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
@@ -1572,9 +1573,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
     u.range = {near, far, 1.0f / std::log(far / near), float(pacer_.shown())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
-    for (int k = 0; k < 2; ++k) {
-        const Vec3d axis = size_t(k) < placed_.size() ? placed_[size_t(k)] : Vec3d{};
-        u.turned[k] = {float(axis.x), float(axis.y), float(std::sin(turned_[k])), float(std::cos(turned_[k]))};
+    for (size_t k = 0; k < WORLDS; ++k) {
+        const Vec3d axis = k < placed_.size() ? placed_[k] : Vec3d{};
+        const double turned = k < 2 ? turned_[k] : 0;  // planets of a scene stand still
+        u.turned[k] = {float(axis.x), float(axis.y), float(std::sin(turned)), float(std::cos(turned))};
     }
     lookAtPlanets(u);
     if (mode_ == RunMode::Replay) {
@@ -1637,7 +1639,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     if (sea_ && !untouched && !sim_->settings().small && sim_->settings().holes.empty() && tiled_ && u.quality.y < 1) {
         // One raft for each patch this wide, carried by one of the particles there.
         const float apart = u.world[0].z;
-        u.sea = {1.0f, std::min(0.8f * (apart * apart) / (kRaft * kRaft), 1.0f), kRaft, 0.0f};
+        float ground = 0;  // of all planets together, in squares of Earth's radius: the rafts are as large as there may be of them
+        for (uint32_t k = 0; k < u.worlds.x; ++k) ground += u.world[k].x * u.world[k].x;
+        const float raft = kRaft * std::max(1.0f, std::sqrt(ground / kRaftGround));
+        u.sea = {1.0f, std::min(0.8f * (apart * apart) / (raft * raft), 1.0f), raft, 0.0f};
     }
     if (clouds) {
         u.vapor = {1.0f, kVaporDense, kVaporDust, 0.0f};
@@ -1665,6 +1670,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     }
     const Palette& pal = palette();
     std::copy(pal.material.begin(), pal.material.end(), u.materialColor);
+    std::copy(pal.others.begin(), pal.others.end(), u.materialColor + pal.material.size());
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
     if (scene_.mixed) u.gas.z = float(topSpeed());
     if (stars) lookIntoSpace(u);
@@ -1731,10 +1737,12 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
 }
 
 void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
+    const std::vector<const BodyState*> bodies = builder_.staging().solid();
+    u.worlds.x = uint32_t(std::min(bodies.size(), size_t(WORLDS)));
     uint32_t first = 0;
-    for (int k = 0; k < 2; ++k) {
-        const BodyState& b = k ? builder_.staging().impactor : builder_.staging().target;
-        const double turned = mode_ == RunMode::Staged ? turned_[k] : launched_[k] + b.spin * shownTime();
+    for (uint32_t k = 0; k < u.worlds.x; ++k) {
+        const BodyState& b = *bodies[k];
+        const double turned = k > 1 ? 0 : mode_ == RunMode::Staged ? turned_[k] : launched_[k] + b.spin * shownTime();
         u.world[k] = {float(b.radius), float(b.coreRadius), float(b.radius * std::cbrt(4.19 / std::max(double(b.particles), 1.0))),
                       float(std::remainder(turned, 2 * kPi))};
         // The outer part of either layer says how a planet lies in space, or all of it if that is little.

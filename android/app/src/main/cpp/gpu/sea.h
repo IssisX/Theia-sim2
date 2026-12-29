@@ -1,4 +1,4 @@
-// What a crash leaves of Earth and Theia as a sea of lava with rafts of crust, see shaders/sea.glsl.
+// What a crash leaves of each planet as a sea of lava with rafts of crust, see shaders/sea.glsl.
 #pragma once
 #include "gpu/device.h"
 
@@ -11,9 +11,10 @@ public:
         VkDescriptorSetLayout core, VkFormat picture, VkFormat depth);
     ~Sea();
     // After the particles are listed and the net over what is left of the old crust lies. `counts`: how many, see SEA_ARGS.
-    void lay(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buffer& counts) const;
+    // `bodies`: how many planets there are.
+    void lay(VkCommandBuffer cmd, VkDescriptorSet particles, const vk::Buffer& counts, uint32_t bodies) const;
     // Inside of a pass. `glowing`: into a picture with light for the liquid skin as well.
-    void draw(VkCommandBuffer cmd, VkDescriptorSet frame, VkDescriptorSet maps, VkDescriptorSet core, bool glowing) const;
+    void draw(VkCommandBuffer cmd, VkDescriptorSet frame, VkDescriptorSet maps, VkDescriptorSet core, uint32_t bodies, bool glowing) const;
 
 private:
     vk::Device& device_;
