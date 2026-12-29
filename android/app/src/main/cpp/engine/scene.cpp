@@ -210,13 +210,13 @@ public:
             return cross(o, l) || cross(o, down) || cross(o, up) || (o.bx > text.x0 && o.bx < text.x1 && o.by > text.y0 && o.by < text.y1);
         });
     }
-    // Whether a line goes right across a body. It may begin at the rim of one.
+    // Whether a line goes right across a body. It may begin at the rim of one, or in front of it.
     bool crossesBody(float ax, float ay, float bx, float by) const {
         const Vec3f from{ax, ay, 0}, way{bx - ax, by - ay, 0};
         return std::any_of(bodies_.begin(), bodies_.end(), [&](const Vec3f& c) {
             const Vec3f to{c.x - ax, c.y - ay, 0};
             const float t = std::clamp(dot(to, way) / std::max(dot(way, way), 1e-6f), 0.0f, 1.0f);
-            return c.z > d_.dp(3) && length(from + way * t - Vec3f{c.x, c.y, 0}) < 0.9f * c.z;
+            return c.z > d_.dp(3) && length(from + way * t - Vec3f{c.x, c.y, 0}) < 0.9f * c.z && length(to) >= 0.9f * c.z;
         });
     }
     // Centers the text on the first wish that is free, or free once it is pushed inside, otherwise on the first one. `offBodies`:
@@ -465,27 +465,37 @@ void trails(DrawList& d, const ScenePaint& p) {
         path.push_back({p.scene.time, b.pos - from0, b.vel - fast0});
         const Color c = bodyColor(b.kind);
         const bool hole = b.kind == ClumpKind::Hole;
-        const float hidden = hole ? std::max(b.radius, discReach(p.scene, b)) : 2 * b.radius;  // so near the body is in the way for good
+        const float hidden = hole ? b.radius : 2 * b.radius;  // so near the body is in the way for good
+        // The way of a hole is gone by the time it gets to its glowing disc: how much of it is left at a place.
+        const std::optional<Oval> disc = ovalOf(d.camera(), p.scene, b);
+        const auto left = [&](const Vec3f& at) {
+            float x, y, depth;
+            if (!disc || !d.camera().project(from0 + at, x, y, depth)) return 1.0f;
+            return std::clamp((1 / disc->rim(x - disc->x, y - disc->y) - 1) / 0.35f, 0.0f, 1.0f);
+        };
         const double start = std::max(oldest, path[0].time), span = std::max(p.scene.time - start, 1e-9);
         Vec3f from = path[0].pos;
-        float f0 = 0;
+        float f0 = 0, left0 = left(from);
         bool goesOn = false;
         for (size_t i = 1; i < path.size(); ++i) {
             const Point &a = path[i - 1], &z = path[i];
             const float duration = float(z.time - a.time), speeds = length(a.vel) * length(z.vel);
             const float turn = speeds > 0 ? std::acos(std::clamp(dot(a.vel, z.vel) / speeds, -1.0f, 1.0f)) : 0;
-            const int pieces = std::clamp(int(std::ceil(turn / 0.03f)), 1, 16);  // corners too flat to be seen
+            const int fading = left0 < 1 || left(z.pos) < 1 ? 8 : 1;
+            const int pieces = std::clamp(int(std::ceil(turn / 0.03f)), fading, 16);  // corners too flat to be seen
             for (int k = 1; k <= pieces; ++k) {
                 const float t = float(k) / float(pieces);
                 const Vec3f to = between(a.pos, a.vel, z.pos, z.vel, t, duration);
                 // Newest end is widest and brightest.
                 const float f1 = float(std::clamp((a.time + double(t) * duration - start) / span, 0.0, 1.0));
+                const float left1 = left(to);
                 const bool inside = length(from - path.back().pos) < hidden;
-                if (f1 > 0 && !(hole && inside)) {
-                    d.line(from0 + from, from0 + to, c.withAlpha(0.55f * f0 * f0), c.withAlpha(0.55f * f1 * f1),
+                const bool seen = f1 > 0 && left0 + left1 > 0 && !(hole && inside);
+                if (seen)
+                    d.line(from0 + from, from0 + to, c.withAlpha(0.55f * left0 * f0 * f0), c.withAlpha(0.55f * left1 * f1 * f1),
                            {0.6f + 2.6f * f0, 0.0f, inside ? 1.0f : 0.8f}, goesOn);
-                    goesOn = true;
-                }
+                goesOn = seen;
+                left0 = left1;
                 from = to;
                 f0 = f1;
             }

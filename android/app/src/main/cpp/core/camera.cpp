@@ -13,7 +13,11 @@ Vec3f CameraMatrices::seenAt(Vec3f p, bool* swallowed) const {
     if (swallowed) *swallowed = false;
     for (const Vec4f& hole : holes) {
         const Vec3f rel = p - eye, to = Vec3f{hole.x, hole.y, hole.z} - eye;
-        if (hole.w <= 0 || length(rel - to) < hole.w) continue;
+        if (hole.w <= 0) continue;
+        if (length(rel - to) < hole.w) {
+            if (swallowed) *swallowed = true;
+            continue;
+        }
         const float far = std::max(length(rel), 1e-6f), along = dot(to, rel) / far, behind = far - along;
         const Vec3f miss = rel * (along / far) - to;
         const float apart = length(miss), ring = 2 * hole.w * std::max(along, 0.0f) * std::max(behind, 0.0f) / far;
