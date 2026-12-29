@@ -339,12 +339,14 @@ std::vector<uint8_t> Engine::readPixels() {
 bool Engine::prepareTargets() {
     const Governor::Plan& plan = governor_.plan();
     const float fixed = options_.renderScale;
-    const float scale = fixed > 0 ? fixed : still_ ? 1.0f : plan.renderScale;
+    const bool stars = builder_.staging().params.stars();
+    const float coarsest = stars ? Governor::kScales[Governor::kStarry] : 0.0f;
+    const float scale = fixed > 0 ? fixed : still_ ? 1.0f : std::max(plan.renderScale, coarsest);
     const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : still_ ? 1.0f : plan.glowScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
     // Nor do stars have one.
-    const bool worlds = worlds_ && renderer_->surfaces().good() && camera_.flight() <= 0 && !builder_.staging().params.stars();
+    const bool worlds = worlds_ && renderer_->surfaces().good() && camera_.flight() <= 0 && !stars;
     if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_) return true;
     drain();
     if (device_.lost()) return false;

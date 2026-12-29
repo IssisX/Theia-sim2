@@ -22,7 +22,8 @@ public:
     Engine engine;
     double now = 1;
 
-    View(uint32_t particles, std::vector<PlacedBody> bodies) : engine(options()) {
+    // `scale`: how large the picture is worked out, or 0 for as large as time allows.
+    View(uint32_t particles, std::vector<PlacedBody> bodies, float scale = 0) : engine(options(scale)) {
         ok = engine.init({}, false);
         if (!ok) std::printf("    %s\n", engine.error().c_str());
         CHECK(ok);
@@ -37,8 +38,9 @@ public:
         });
     }
     bool ok = false;
-    static Engine::Options options() {
+    static Engine::Options options(float scale) {
         Engine::Options o;
+        o.renderScale = scale;
         o.validation = true;
         o.settleCycles = 2;
         o.solverMs = 1e6;
@@ -56,6 +58,12 @@ public:
 int brightness(const std::vector<uint8_t>& px, uint32_t x, uint32_t y) {
     const uint8_t* p = &px[4 * (size_t(y) * kWide + x)];
     return p[0] + p[1] + p[2];
+}
+
+double apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {  // of 255 on average
+    double sum = 0;
+    for (size_t i = 0; i < a.size(); ++i) sum += i % 4 == 3 ? 0 : std::abs(int(a[i]) - int(b[i]));
+    return sum / (double(a.size()) / 4 * 3);
 }
 
 }  // namespace
@@ -124,15 +132,31 @@ TEST("space/the sky has light everywhere around a star, and the star is a disc w
     CHECK(v.engine.device().validationErrors() == 0);
 }
 
+TEST("space/a phone that is busy draws a smaller picture, and it looks the same") {
+    // Grain, rim and arcs have sizes that go by the display, and the sky keeps its light.
+    std::vector<uint8_t> px[2];
+    double light[2] = {}, sky[2] = {};
+    for (int k = 0; k < 2; ++k) {
+        View v(4096, {{BodyType::Star, 1.0f}, {BodyType::Hole, 1e3f, 0.3f, {-14.0f, 0, 0}, {}}}, k ? Governor::kScales[Governor::kStarry] : 1.0f);
+        if (!v.ok) return;
+        px[k] = v.rested();
+        for (uint32_t y = 0; y < kHigh; ++y)
+            for (uint32_t x = 0; x < kWide; ++x) {
+                const double b = brightness(px[k], x, y);
+                light[k] += b / (3.0 * kWide * kHigh);
+                if (y < kHigh / 5) sky[k] += b / (3.0 * kWide * (kHigh / 5));
+            }
+        CHECK(v.engine.device().validationErrors() == 0);
+    }
+    std::printf("    of 255: %.2f apart, %.2f and %.2f bright, the sky %.2f and %.2f\n", apart(px[0], px[1]), light[0], light[1], sky[0], sky[1]);
+    CHECK(apart(px[0], px[1]) < 6);  // the points of light are softer
+    CHECK(std::abs(light[1] / light[0] - 1) < 0.05 && std::abs(sky[1] / sky[0] - 1) < 0.05);
+}
+
 TEST("space/two stars that meet look the same live, played back and out of a file") {
     const auto seenBy = [](View& v, double hours) {
         v.engine.post([=](Engine& g) { g.scrubTo(hours); });
         return v.rested();
-    };
-    const auto apart = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {  // of 255 on average
-        double sum = 0;
-        for (size_t i = 0; i < a.size(); ++i) sum += i % 4 == 3 ? 0 : std::abs(int(a[i]) - int(b[i]));
-        return sum / (double(a.size()) / 4 * 3);
     };
     View v(4096, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.6f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.6f, 0, 0}}});
     if (!v.ok) return;

@@ -41,6 +41,7 @@ public:
 
     static constexpr float kScales[] = {0.36f, 0.45f, 0.55f, 0.68f, 0.84f, 1.0f};  // of the display's resolution
     static constexpr int kSharp = 4;  // the coarsest of them for planets and balls
+    static constexpr int kStarry = 3;  // and for the rims and points of light in a scene with stars, whose gas is blurry
 
 private:
     Plan plan_;

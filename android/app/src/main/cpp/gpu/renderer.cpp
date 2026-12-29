@@ -151,6 +151,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     composite_ = device.createGraphics({"fullscreen.vert", "composite.frag", drawPL_, {outputFormat}, Blend::None});
     compositeBalls_ = device.createGraphics({"fullscreen.vert", "composite.frag", drawPL_, {kLdr}, Blend::None});
     smooth_ = device.createGraphics({"fullscreen.vert", "smooth.frag", bloomPL_, {outputFormat}, Blend::None});
+    grow_ = device.createGraphics({"fullscreen.vert", "space_grow.frag", bloomPL_, {outputFormat}, Blend::None});
     grid_ = device.createGraphics({"grid.vert", "grid.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
     torus_ = device.createGraphics({"torus.vert", "torus.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
     line_ = device.createGraphics({"line.vert", "line.frag", drawPL_, {outputFormat}, Blend::Premultiplied});
@@ -172,7 +173,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     ramps_ = device.createBuffer(sizeof(Palette::ramps), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
     std::memcpy(ramps_.map, palette().ramps.data(), sizeof(Palette::ramps));
     vapor_ = std::make_unique<Vapor>(device, publishLayout_, frameLayout_, depthLayout_, ramps_, sampler_, kHdr);
-    space_ = std::make_unique<Space>(device, frameLayout_, sampler_, kHdr, kDepth, outputFormat);
+    space_ = std::make_unique<Space>(device, frameLayout_, sampler_, kHdr, kDepth, kLdr, outputFormat);
     sea_ = std::make_unique<Sea>(device, publishLayout_, frameLayout_, worldLayout_, coreLayout_, ballFormat_, kBallDepth);
     drawArgs_ = device.createBuffer(4 * (SEA_ARGS + 4),
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
@@ -241,7 +242,7 @@ Renderer::~Renderer() {
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
     for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
-                         compositeBalls_, smooth_, grid_, torus_, line_, text_})
+                         compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_}) vkDestroyPipelineLayout(d, l, nullptr);
     for (VkDescriptorSetLayout l : {publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, depthLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_})
@@ -861,17 +862,20 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     }
     done(Part::Bloom);
 
-    // 5. Tone mapping, for the balls into a picture whose edges can be smoothed.
+    // 5. Tone mapping, for the balls into a picture whose edges can be smoothed. That of stars goes straight to the display
+    // unless it is smaller.
+    const bool small = space && width_ < target.width;
     VkDescriptorSet sets[] = {s.frame, compositeSet_, s.lineSet};
     auto composite = [&](VkPipeline pipeline) {
         vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 3, sets, 0, nullptr);
         vkCmdBindPipeline(cmd, GFX, pipeline);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     };
-    if (balls) {
+    if (balls || small) {
         toAttachment(cmd, ldr_, false);
         beginPass(cmd, {&ldr_.view, 1}, width_, height_, true);
-        composite(compositeBalls_);
+        if (small) space_->draw(cmd, s.frame, true);
+        else composite(compositeBalls_);
         vkCmdEndRendering(cmd);
         toSampled(cmd, ldr_);
     }
@@ -881,14 +885,14 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     vk::transition(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, COLOR_OUT, 0,
                    COLOR_OUT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     beginPass(cmd, {&target.view, 1}, target.width, target.height, true);
-    if (balls) {
+    if (balls || small) {
         const float push[4] = {1.0f / float(width_), 1.0f / float(height_), 0, 0};
-        vkCmdBindPipeline(cmd, GFX, smooth_);
+        vkCmdBindPipeline(cmd, GFX, small ? grow_ : smooth_);
         vkCmdBindDescriptorSets(cmd, GFX, bloomPL_, 0, 1, &ldrSet_, 0, nullptr);
         vkCmdPushConstants(cmd, bloomPL_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     } else if (space) {
-        space_->draw(cmd, s.frame);
+        space_->draw(cmd, s.frame, false);
     } else {
         composite(composite_);
     }
