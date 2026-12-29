@@ -1,6 +1,7 @@
 // Pictures of scenes with stars and black holes, see gpu/space.h.
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
@@ -64,6 +65,21 @@ double apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {  //
     double sum = 0;
     for (size_t i = 0; i < a.size(); ++i) sum += i % 4 == 3 ? 0 : std::abs(int(a[i]) - int(b[i]));
     return sum / (double(a.size()) / 4 * 3);
+}
+
+// The light of the points in the upper fifth, where there is only sky: all above the darker quarter of the dots around them.
+double points(const std::vector<uint8_t>& px) {
+    constexpr uint32_t kSide = 16, kRows = kHigh / 5 / kSide;
+    double sum = 0;
+    std::vector<int> around(kSide * kSide);
+    for (uint32_t tile = 0; tile < kRows * (kWide / kSide); ++tile) {
+        const uint32_t left = tile % (kWide / kSide) * kSide, top = tile / (kWide / kSide) * kSide;
+        for (uint32_t k = 0; k < kSide * kSide; ++k) around[k] = brightness(px, left + k % kSide, top + k / kSide);
+        const auto haze = around.begin() + kSide * kSide / 4;
+        std::nth_element(around.begin(), haze, around.end());
+        for (const int b : around) sum += std::max(b - *haze, 0);
+    }
+    return sum / (3.0 * kSide * kRows * kWide);
 }
 
 }  // namespace
@@ -135,22 +151,21 @@ TEST("space/the sky has light everywhere around a star, and the star is a disc w
 TEST("space/a phone that is busy draws a smaller picture, and it looks the same") {
     // Grain, rim and arcs have sizes that go by the display, and the sky keeps its light.
     std::vector<uint8_t> px[2];
-    double light[2] = {}, sky[2] = {};
+    double light[2] = {}, stars[2] = {};
     for (int k = 0; k < 2; ++k) {
         View v(4096, {{BodyType::Star, 1.0f}, {BodyType::Hole, 1e3f, 0.3f, {-14.0f, 0, 0}, {}}}, k ? Governor::kScales[Governor::kStarry] : 1.0f);
         if (!v.ok) return;
         px[k] = v.rested();
+        stars[k] = points(px[k]);
         for (uint32_t y = 0; y < kHigh; ++y)
-            for (uint32_t x = 0; x < kWide; ++x) {
-                const double b = brightness(px[k], x, y);
-                light[k] += b / (3.0 * kWide * kHigh);
-                if (y < kHigh / 5) sky[k] += b / (3.0 * kWide * (kHigh / 5));
-            }
+            for (uint32_t x = 0; x < kWide; ++x) light[k] += brightness(px[k], x, y) / (3.0 * kWide * kHigh);
         CHECK(v.engine.device().validationErrors() == 0);
     }
-    std::printf("    of 255: %.2f apart, %.2f and %.2f bright, the sky %.2f and %.2f\n", apart(px[0], px[1]), light[0], light[1], sky[0], sky[1]);
+    std::printf("    of 255: %.2f apart, %.2f and %.2f bright, the points in the sky %.2f and %.2f\n", apart(px[0], px[1]), light[0], light[1], stars[0], stars[1]);
     CHECK(apart(px[0], px[1]) < 6);  // the points of light are softer
-    CHECK(std::abs(light[1] / light[0] - 1) < 0.05 && std::abs(sky[1] / sky[0] - 1) < 0.05);
+    // Up to a step of 255 is lost where the software GPU cuts off digits when it mixes neighbors, as it does on ARM.
+    CHECK(std::abs(light[1] - light[0]) < 0.05 * light[0] + 1);
+    CHECK(std::abs(stars[1] / stars[0] - 1) < 0.15);
 }
 
 TEST("space/a star beside the middle of the picture ends where its gas does") {

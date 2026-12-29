@@ -947,15 +947,16 @@ void Engine::beginRun() {
 
 // --- Solver ---------------------------------------------------------------------------------------
 
-// Makes the solver's state and any snapshots readable for the CPU once the commands are done.
+// Makes the solver's state and any snapshots readable for the CPU once the commands are done. The next cycle, which writes the
+// state, waits for the copy.
 void Engine::copyState(VkCommandBuffer cmd, const vk::Buffer& to) {
     vk::barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                 VK_ACCESS_2_TRANSFER_READ_BIT);
     const VkBufferCopy region{0, 0, sizeof(gpu::SimState)};
     vkCmdCopyBuffer(cmd, sim_->stateBuffer().handle, to.handle, 1, &region);
     vk::barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                VK_ACCESS_2_HOST_READ_BIT);
+                VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_HOST_READ_BIT);
 }
 
 void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
