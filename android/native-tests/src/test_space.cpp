@@ -723,6 +723,30 @@ TEST("space/the surface of a star is as fine with few particles as with many") {
     CHECK(fine[0] > 0.92 * fine[1]);
 }
 
+TEST("space/stirred gas shows wisps and no static, however many particles lie over each other") {
+    // How large the swirls are must not differ from one block of 2 x 2 dots to the next, or the steps between those blocks are
+    // larger than the ones inside of them.
+    View v(12288, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.9f, 0.2f, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.9f, -0.2f, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 4000 && e.frameClock().hours < 0.31; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(3);
+    const std::vector<uint8_t> px = e.readPixels();
+    double steps[2] = {};  // inside of the blocks, and from one to the next
+    for (uint32_t y = kHigh / 4; y < 3 * kHigh / 4; ++y)
+        for (uint32_t x = kWide / 4; x < 3 * kWide / 4; ++x) {
+            steps[x & 1] += std::abs(brightness(px, x + 1, y) - brightness(px, x, y));
+            steps[y & 1] += std::abs(brightness(px, x, y + 1) - brightness(px, x, y));
+        }
+    std::printf("    at %.3f h the steps from one block of 2 x 2 dots to the next are %.3f times as large as those inside of them\n",
+                e.frameClock().hours, steps[1] / steps[0]);
+    CHECK(e.frameClock().hours >= 0.31);
+    CHECK_LT(steps[1], 1.05 * steps[0]);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("space/played back, matter is there until a black hole has it, and no longer") {
     // Each of them is swallowed whole in between two moments that are kept.
     const std::vector<PlacedBody> star = {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {5.0f, 0, 0}, {-250.0f, 0, 0}}};

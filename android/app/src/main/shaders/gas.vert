@@ -81,8 +81,13 @@ void main() {
     // Below a pixel it keeps its light by growing to one and thinning out.
     float pixel = z * 2.0 / (fr.camPos.w * fr.target.y), grown = max(radius, 1.1 * pixel);
     tau *= left * clear * (radius * radius) / (grown * grown) / keep;
-    // The fragment stage drops opacity below SPLAT_CUTOFF; end the quad exactly there.
-    vUv = corner * sqrt(max(1.0 - pow(SPLAT_CUTOFF / max(tau, SPLAT_CUTOFF), 1.0 / 6.0), 0.0));
+    // The fragment stage takes SPLAT_CUTOFF off the opacity, and the quad ends exactly where nothing is left. Without that each
+    // particle would end in a small step, and where hundreds lie over each other those add up to static. It is so much thicker
+    // that it gives as much light as without that. What would hardly be seen is left out.
+    float thick = tau / SPLAT_CUTOFF, more = max(thick, 1.0);
+    for (int i = 0; i < 3; ++i) more = max(thick + clamp(thick - 1.0, 0.0, 1.0) * (7.0 - 6.0 * pow(more, -1.0 / 6.0)), 1.0);
+    tau = more * SPLAT_CUTOFF;
+    vUv = corner * sqrt(max(1.0 - pow(more, -1.0 / 6.0), 0.0));
 
     mat2 drawn;
     vec2 shade;

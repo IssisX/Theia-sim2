@@ -51,9 +51,16 @@ vec3 skyAt(vec3 way, float blur, float dots) {
 // Puts something behind all there is.
 void under(inout vec4 all_, vec4 one) { all_ += (1.0 - all_.a) * one; }
 
+// Where in its star the gas beside a dot was at first, or `here` if there is none.
+vec3 homeBeside(vec2 uv, vec3 here) {
+    vec4 h = textureLod(homeTex, uv, 0.0);
+    return h.a > 0.002 ? h.xyz / h.a : here;
+}
+
 // The light that comes in at a dot of the picture, but for that of shocks and the shine of bright things.
 vec3 lightAt(vec2 uv, bool sky) {
     float row = abs(dFdy(uv.y)), dots = 2.0 * row / fr.camPos.w;  // the size of a dot, which is not always one of the display
+    vec2 four = 4.0 * vec2(dFdx(uv.x), dFdy(uv.y));
     vec4 g = textureLod(gasTex, uv, 0.0);
     float z = g.a > 1e-3 ? textureLod(depthTex, uv, 0.0).r / g.a : 1e6;
     vec3 home = textureLod(homeTex, uv, 0.0).xyz / max(g.a, 1e-4);
@@ -119,8 +126,14 @@ vec3 lightAt(vec2 uv, bool sky) {
         // Where gas came from is known only as finely as there are particles. As long as that agrees with a star that is whole,
         // it is where that says. How deep one looks into the star does not matter.
         float aside = length(home - star.home * clamp(dot(home, star.home) / max(dot(star.home, star.home), 1e-6), 0.7, 1.1));
-        vec3 was = mix(home, star.home, smoothstep(0.0, 0.3, star.calm) * (1.0 - smoothstep(0.10, 0.28, aside)));
-        vec3 right = dFdx(was), down = dFdy(was);
+        float whole = smoothstep(0.0, 0.3, star.calm) * (1.0 - smoothstep(0.10, 0.28, aside));
+        vec3 was = mix(home, star.home, whole), right = dFdx(was), down = dFdy(was);
+        if (glows && g.a > 0.002 && whole < 1.0) {
+            // How fast that changes decides how large the swirls of stirred gas are. Told from one dot to the next it would be
+            // another one in each block of 2 x 2 dots.
+            right = mix((homeBeside(uv + vec2(four.x, 0.0), home) - homeBeside(uv - vec2(four.x, 0.0), home)) / 8.0, right, whole);
+            down = mix((homeBeside(uv + vec2(0.0, four.y), home) - homeBeside(uv - vec2(0.0, four.y), home)) / 8.0, down, whole);
+        }
         float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
         vec3 size = vec3(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)), 0.0);
         size.z = size.x / row;

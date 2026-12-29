@@ -25,9 +25,10 @@ void main() {
         if (top * all_ > vRay.z * fall) out_ = max(away, vRim.x * (1.0 - 2.0 * to * vRay.z + to * to * all_));
     }
     float ends = clamp(12.0 * out_ - 5.0, 1.0, 7.0) * exp2(min(vRim.y * (1.0 - out_) - 4.3, 0.0));
-    float alpha = 1.0 - exp(-vGlow.w * t2 * t2 * t2 * mix(1.0, ends, vCalm));  // kernel column density, 3 % fit
+    // Kernel column density, 3 % fit. It fades to nothing where the quad ends, see gas.vert.
+    float alpha = 1.0 - SPLAT_CUTOFF - exp(-vGlow.w * t2 * t2 * t2 * mix(1.0, ends, vCalm));
     alpha *= clamp(8.3 * dot(vShade, vShade) - 7.8, 0.0, 1.0);   // no light gets out of a black hole
-    if (alpha < SPLAT_CUTOFF) discard;
+    if (alpha <= 0.0) discard;
     // Toward the rim one looks through less of it, into cooler gas that lies higher. That of a hot star is still white there.
     vec3 light = vGlow.rgb + vMore * exp2(vec3(0.5, vRim.zw) * log2(max(1.0 - away, 1e-4)));
     outColor = vec4(light * alpha, alpha);
