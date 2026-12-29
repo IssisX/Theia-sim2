@@ -19,12 +19,12 @@ float boiling(vec3 p, float size, float often) {
 }
 
 // Swirls and threads of gas that is stirred up. However far it has been drawn out, they are about as large in the picture,
-// and more of them show up from nearby. Means are taken off. `even`: 1 where it is drawn out the same both ways. Where it is
-// drawn out far one way only, all that would be left of them are hairs. `many`: how many there are from top to bottom.
-vec4 swirlsAt(vec3 home, float size, float even, float many) {
-    float level = log2(clamp(many / (size * fr.output_.y), 0.25, 32.0)), low = floor(level), next = level - low;
-    vec4 a = grain(home + 0.37 * low, size, exp2(low)), b = grain(home + 0.37 * (low + 1.0), size, 2.0 * exp2(low));
-    return (mix(a, b, next) - vec4(GRAIN_MEAN, 0.42, 0.5, 0.5)) * (mix(0.25, 1.0, smoothstep(0.05, 0.45, even)) / sqrt(next * next + (1.0 - next) * (1.0 - next)));
+// and more of them show up from nearby. Means are taken off. `size`: see gasAt(). Where gas is drawn out far one way only,
+// all that would be left of them are hairs. `many`: how many there are from top to bottom.
+vec4 swirlsAt(vec3 home, vec3 size, float many) {
+    float level = log2(clamp(many / size.z, 0.25, 32.0)), low = floor(level), next = level - low;
+    vec4 a = grain(home + 0.37 * low, size.x, exp2(low)), b = grain(home + 0.37 * (low + 1.0), size.x, 2.0 * exp2(low));
+    return (mix(a, b, next) - vec4(GRAIN_MEAN, 0.42, 0.5, 0.5)) * (mix(0.25, 1.0, smoothstep(0.05, 0.45, size.y)) / sqrt(next * next + (1.0 - next) * (1.0 - next)));
 }
 
 // How much brighter or darker than the rest the gas is there: 1 on average. `calm`: 1 as long as it lies where it belongs in

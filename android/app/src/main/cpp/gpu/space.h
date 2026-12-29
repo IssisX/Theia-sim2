@@ -11,8 +11,9 @@ void markStars(gpu::FrameUniforms& u);
 
 class Space {
 public:
-    // `frame`: the set that the renderer has for a frame. `smooth` averages between dots.
-    Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, VkFormat glow, VkFormat depth, VkFormat output);
+    // `frame`: the set that the renderer has for a frame. `smooth` averages between dots. `small`: the picture before it is
+    // brought to the size of the display.
+    Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, VkFormat glow, VkFormat depth, VkFormat small, VkFormat output);
     ~Space();
     // What of the picture is drawn before the last pass. Needs an idle device.
     struct Targets {
@@ -26,7 +27,7 @@ public:
     // is what of the picture is bright enough to spread.
     void drawGas(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& corners, uint32_t particles) const;
     void drawShine(VkCommandBuffer cmd, VkDescriptorSet frame) const { cover(cmd, frame, shine_); }
-    void draw(VkCommandBuffer cmd, VkDescriptorSet frame) const { cover(cmd, frame, picture_); }
+    void draw(VkCommandBuffer cmd, VkDescriptorSet frame, bool small) const { cover(cmd, frame, small ? small_ : picture_); }
 
 private:
     void cover(VkCommandBuffer cmd, VkDescriptorSet frame, VkPipeline pipeline) const;
@@ -35,7 +36,7 @@ private:
     VkSampler smooth_, leveled_, around_;  // the last begins again where a block ends
     VkDescriptorSetLayout imagesLayout_, makeLayout_;
     VkPipelineLayout drawPL_, makePL_;
-    VkPipeline gas_, shine_, picture_, makeSky_, makeGrain_;
+    VkPipeline gas_, shine_, small_, picture_, makeSky_, makeGrain_;
     vk::Image sky_, grain_;
     VkDescriptorPool pool_;
     VkDescriptorSet images_;

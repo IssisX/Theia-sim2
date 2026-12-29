@@ -18,14 +18,18 @@ vec3 discGlow(float kelvin) {
 float heatOf(float r, float glow) { return mix(8000.0, 26000.0, glow) * pow(DISC_IN / r, 0.95); }
 
 // Light of the disc where the path of a ray crosses it, at `r` times the place `at`, going `way`, and how opaque it is there.
-// `wide`: how much of the disc a dot of the picture takes in, in horizons.
-vec4 discLight(vec3 axis, vec3 at, float r, vec3 way, float glow, float wide) {
-    if (r < DISC_IN - 0.3 || r > DISC_OUT) return vec4(0.0);
+// `wide`: how much of the disc a dot of the picture takes in from the hole outward, and around it, in horizons.
+vec4 discLight(vec3 axis, vec3 at, float r, vec3 way, float glow, vec2 wide) {
+    // Behind the hole a dot takes in much of it. Two places on either side of its middle stand for all of that at the edge.
+    float soft = 0.25 * wide.x / r, first = smoothstep(DISC_IN - 0.25 - 0.5 * wide.x, DISC_IN + 0.35 + 0.5 * wide.x, r);
+    vec2 last = r / vec2(1.0 + soft, max(1.0 - soft, 0.1));
+    if (first <= 0.0 || last.x > DISC_OUT) return vec4(0.0);
+    r = max(r, DISC_IN - 0.3);
     vec3 x = normalize(cross(axis, vec3(0.137, 0.942, 0.305))), y = cross(axis, x);
     float turn = atan(dot(at, y), dot(at, x)) + 1.6 * log(r);  // what moves outward lags behind
     // Long arcs and fine threads that the inside, being faster, draws out. Before they are too long, others have taken over.
     const float OFTEN = 0.20, LIFE = 6.0;
-    float speed = 1.7 * pow(DISC_IN / r, 1.5), fine = log2(max(wide, 1e-4) * OFTEN * float(SPACE_GRAIN));
+    float speed = 1.7 * pow(DISC_IN / r, 1.5), fine = log2(max(max(wide.x * OFTEN, wide.y * 0.13 / r), 1e-5) * float(SPACE_GRAIN));
     vec4 arcs = vec4(0.0), threads = vec4(0.0);
     for (int k = 0; k < 2; ++k) {
         float age = fract(fr.space.y / LIFE + 0.5 * float(k)), a = turn - speed * LIFE * (age - 0.5), share = 1.0 - abs(2.0 * age - 1.0);
@@ -37,8 +41,8 @@ vec4 discLight(vec3 axis, vec3 at, float r, vec3 way, float glow, float wide) {
     float lit = clamp(0.5 + 1.5 * (rings - 0.5) + 2.0 * (arcs.b - 0.5), 0.0, 1.0);       // where there is more of it
     float net = clamp(0.5 + 1.3 * (arcs.g - 0.42) + 1.5 * (threads.g - 0.42) + 0.9 * (threads.a - 0.5), 0.0, 1.0);
     float far = smoothstep(DISC_IN, 0.6 * DISC_OUT, r);  // near the hole all runs together
-    float torn = r + 6.0 * (0.5 - lit) + 2.0 * (0.5 - net);  // its edge ends in shreds
-    float there = smoothstep(DISC_IN - 0.25, DISC_IN + 0.35, r) * (1.0 - smoothstep(0.50 * DISC_OUT, 0.95 * DISC_OUT, torn));
+    last = smoothstep(0.50 * DISC_OUT, 0.95 * DISC_OUT, last + 6.0 * (0.5 - lit) + 2.0 * (0.5 - net));  // its edge ends in shreds
+    float there = first * (1.0 - 0.5 * (last.x + last.y));
     float shift = beamed(axis, at, r, way), bright = mix(0.75 + 0.35 * lit + 0.45 * net, (0.10 + 1.5 * lit) * (0.35 + 1.3 * net), 0.35 + 0.65 * far);
     vec3 light = discGlow(heatOf(r, glow) * shift * (0.84 + 0.22 * lit + 0.10 * net)) * (shift * shift * bright * (1.0 + 0.5 * exp(2.2 * (DISC_IN - r))));
     light /= 1.0 + 0.22 * max(light.r, light.b);
@@ -56,20 +60,29 @@ void addDisc(uint k, vec3 from, vec3 ray, float dots, inout vec3 light, inout fl
     float s = max(length(side), 1e-5);
     if (dot(ray, out_) > 0.0 && far > DISC_OUT || far * s > DISC_OUT + 4.0) return;
     side /= s;
-    float turn = atan(-dot(axis, out_), dot(axis, side)), u = 1.0 / far, du = -u * dot(ray, out_) / s, gone = 0.0;
+    float up = dot(axis, out_), over = dot(axis, cross(out_, side)), turn = atan(-up, dot(axis, side)), u = 1.0 / far, gone = 0.0;
     if (turn <= 0.0) turn += PI;
+    // `v`: how u changes when the ray turns a little toward the hole or away from it, `tilt`: how the place where its plane
+    // meets the disc does when it turns sideways.
+    float du = -u * dot(ray, out_) / s, v = 0.0, dv = u / (s * s), tilt = up * over / (max(1.0 - over * over, 1e-3) * s);
     const int STEPS = 22;
     for (int pass = 0; pass < 2; ++pass) {
         float goal = turn + PI * float(pass), dt = (goal - gone) / float(STEPS);
+        du += 0.5 * dt * u * (1.5 * u - 1.0);
+        dv += 0.5 * dt * v * (3.0 * u - 1.0);
         for (int i = 0; i < STEPS; ++i) {
-            du += 0.5 * dt * (1.5 * u * u - u);
             u += dt * du;
-            du += 0.5 * dt * (1.5 * u * u - u);
+            v += dt * dv;
             if (u >= 1.0 || u <= 0.0) return;  // fallen in, or on its way to the sky
+            du += dt * u * (1.5 * u - 1.0);
+            dv += dt * v * (3.0 * u - 1.0);
         }
+        du -= 0.5 * dt * u * (1.5 * u - 1.0);
+        dv -= 0.5 * dt * v * (3.0 * u - 1.0);
         gone = goal;
         vec3 at = out_ * cos(goal) + side * sin(goal), ahead = side * cos(goal) - out_ * sin(goal), way = normalize(ahead - at * (du / u));
-        vec4 c = discLight(axis, at, 1.0 / u, way, glow, dots * far / max(abs(dot(way, axis)), 0.12) * (pass == 0 ? 1.0 : 6.0));
+        vec2 wide = dots * vec2(length(vec2(v, du * tilt)) / (u * u), far / max(abs(dot(way, axis)), 0.12));
+        vec4 c = discLight(axis, at, 1.0 / u, way, glow, wide);
         light += left * c.a * c.rgb;
         left *= 1.0 - c.a;
     }

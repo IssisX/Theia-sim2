@@ -43,7 +43,7 @@ void markStars(gpu::FrameUniforms& u) {
     std::copy(std::begin(kArcWays), std::end(kArcWays), u.arcWay);
 }
 
-Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, VkFormat glow, VkFormat depth, VkFormat output)
+Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, VkFormat glow, VkFormat depth, VkFormat small, VkFormat output)
     : device_(device), smooth_(smooth) {
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
@@ -64,6 +64,7 @@ Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, 
     using Blend = vk::Device::GraphicsDesc::Blend;
     gas_ = device.createGraphics({"gas.vert", "gas.frag", drawPL_, {glow, depth, glow}, Blend::Premultiplied});
     shine_ = device.createGraphics({"fullscreen.vert", "space_shine.frag", drawPL_, {glow}, Blend::None});
+    small_ = device.createGraphics({"fullscreen.vert", "space.frag", drawPL_, {small}, Blend::None});
     picture_ = device.createGraphics({"fullscreen.vert", "space.frag", drawPL_, {output}, Blend::None});
     makeSky_ = device.createCompute("space_sky.comp", makePL_);
     makeGrain_ = device.createCompute("space_grain.comp", makePL_);
@@ -76,7 +77,7 @@ Space::~Space() {
     vkDestroyDescriptorPool(d, pool_, nullptr);
     device_.destroy(sky_);
     device_.destroy(grain_);
-    for (VkPipeline p : {gas_, shine_, picture_, makeSky_, makeGrain_}) vkDestroyPipeline(d, p, nullptr);
+    for (VkPipeline p : {gas_, shine_, small_, picture_, makeSky_, makeGrain_}) vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {drawPL_, makePL_}) vkDestroyPipelineLayout(d, l, nullptr);
     for (VkDescriptorSetLayout l : {imagesLayout_, makeLayout_}) vkDestroyDescriptorSetLayout(d, l, nullptr);
     for (VkSampler s : {leveled_, around_}) vkDestroySampler(d, s, nullptr);

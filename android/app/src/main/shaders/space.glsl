@@ -15,9 +15,9 @@ layout(set = 1, binding = 6) uniform sampler3D grainTex;   // see space_grain.co
 #include "star.glsl"
 #include "disc.glsl"
 
-// How gas looks that came from `home`, by how opaque it is. `size`: how far apart two dots of the picture are there, and how
-// even that is. `star`: what a star that is whole is like there.
-vec4 gasAt(vec4 g, vec3 home, vec2 size, Air star) {
+// How gas looks that came from `home`, by how opaque it is. `size`: how far apart two dots of the picture are there, how even
+// that is, and how far apart its top and bottom would be. `star`: what a star that is whole is like there.
+vec4 gasAt(vec4 g, vec3 home, vec3 size, Air star) {
     if (g.a < 0.002 || fr.mode.x != VIEW_THERMAL) return g;
     // Where another star has struck, or has come between, it looks like stirred gas, while the rest of the star is still whole.
     float calm = star.calm * (1.0 - smoothstep(0.28, 0.50, length(home - star.home) * (1.0 - 0.5 * star.deep)));
@@ -35,7 +35,7 @@ vec4 gasAt(vec4 g, vec3 home, vec2 size, Air star) {
     // At the edge of stirred gas one looks into less of it, and so into cooler gas that lies higher: flames.
     vec3 flames = mix(vec3(0.85, 0.20, 0.15), vec3(1.0, 0.46, 0.17), smoothstep(0.02, 0.45, thick));
     color *= mix(mix(flames, vec3(1.0), smoothstep(0.1, 2.6, thick)), vec3(1.0), calm);
-    vec4 swirls = swirlsAt(home, size.x, size.y, mix(2.2, 5.0, solid));
+    vec4 swirls = swirlsAt(home, size, mix(2.2, 5.0, solid));
     color *= mix(tinted(strandsAt(swirls, calm, thin), hot), tinted(surfaceAt(star.deep > 0.5 ? star.home : home, size.x, swirls, calm, star.deep), hot), solid);
     float share = mix(thin, 1.0, solid);
     return vec4(color * share, share);
@@ -46,21 +46,22 @@ vec4 gasAt(vec4 g, vec3 home, vec2 size, Air star) {
 vec3 skyAt(vec3 way, float blur, float dots) {
     blur = clamp(blur, dots, 40.0 * dots);
     vec3 band = textureLod(skyTex, way, log2(blur * 0.5 * float(SPACE_SKY))).rgb;
-    float crowd = min(dot(band, vec3(2.2)), 1.0);
-    return band * 0.75 + starsAt(way, 15.0, 0.34, 7.0, blur, dots) + 0.45 * starsAt(way, 53.0, 0.30, 6.0, blur, dots) +
-           (0.16 + 0.20 * crowd) * starsAt(way, 171.0, 0.16 + 0.60 * crowd, 4.0, blur, dots) +
-           0.30 * crowd * starsAt(way, 611.0, 0.75 * crowd, 3.0, blur, dots);
+    float crowd = min(dot(band, vec3(2.2)), 1.0), fine = 2.0 / (fr.camPos.w * fr.output_.y);
+    return band * 0.75 + starsAt(way, 15.0, 0.34, 7.0, blur, fine) + 0.45 * starsAt(way, 53.0, 0.30, 6.0, blur, fine) +
+           (0.16 + 0.20 * crowd) * starsAt(way, 171.0, 0.16 + 0.60 * crowd, 4.0, blur, fine) +
+           0.30 * crowd * starsAt(way, 611.0, 0.75 * crowd, 3.0, blur, fine);
 }
 
 // The light that comes in at a dot of the picture, but for that of shocks and the shine of bright things.
 vec3 lightAt(vec2 uv, bool sky) {
-    float dots = (sky ? 2.0 : 8.0) / (fr.camPos.w * fr.output_.y);  // the shine is worked out for a quarter of the size
+    float row = abs(dFdy(uv.y)), dots = 2.0 * row / fr.camPos.w;  // the size of a dot, which is not always one of the display
     vec4 g = textureLod(gasTex, uv, 0.0);
     float z = g.a > 1e-3 ? textureLod(depthTex, uv, 0.0).r / g.a : 1e6;
     vec3 home = textureLod(homeTex, uv, 0.0).xyz / max(g.a, 1e-4);
     vec3 right = dFdx(home), down = dFdy(home);
     float a = dot(right, right), b = dot(down, down), c = dot(right, down), sum = 0.5 * (a + b), apart = sqrt(0.25 * (a - b) * (a - b) + c * c);
-    vec2 size = vec2(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)));
+    vec3 size = vec3(max(sqrt(sum + apart), 1e-6), sqrt(max(sum - apart, 0.0) / max(sum + apart, 1e-12)), 0.0);
+    size.z = size.x / row;
     bool glows = fr.mode.x == VIEW_THERMAL;
     // From the eye to the nearest hole, on to the next one and out into the sky. `from`: where light that goes straight
     // `way` would have come by.

@@ -78,25 +78,25 @@ vec3 milkyWay(vec3 g) {
 }
 
 // Each side of a box around the eye is cut into cells, and some cells have a star. `blur`: how wide a dot of the picture is
-// there, as an angle, `steep`: how much rarer bright ones are than faint ones.
-vec3 starsAt(vec3 d, float cells, float share, float steep, float blur, float dots) {
+// there, as an angle, `fine`: how wide one of the display is, `steep`: how much rarer bright ones are than faint ones.
+vec3 starsAt(vec3 d, float cells, float share, float steep, float blur, float fine) {
     vec3 a = abs(d);
     float most = max(a.x, max(a.y, a.z));
     int axis = a.x == most ? 0 : a.y == most ? 1 : 2;
     vec2 uv = axis == 0 ? d.yz : axis == 1 ? d.xz : d.xy;
     vec2 g = (uv / most * 0.5 + 0.5) * cells, cell = floor(g);
     ivec3 key = ivec3(ivec2(cell), axis * 2 + (d[axis] > 0.0 ? 1 : 0) + int(cells) * 8);
-    vec3 one = random3(key);
+    uvec3 bits = mixed(uvec3(key + 4096));  // the upper half of each: whether there is one, how bright, of which color
+    vec3 one = vec3(bits >> 16u) / 65535.0;
     if (one.x > share) return vec3(0.0);
-    vec3 two = random3(key + ivec3(0, 0, 100000));
-    vec2 spot = (cell + 0.15 + 0.7 * two.xy) / cells * 2.0 - 1.0;
+    vec2 spot = (cell + 0.15 + 0.7 / 65535.0 * vec2(bits.xy & 0xFFFFu)) / cells * 2.0 - 1.0;
     vec3 at = axis == 0 ? vec3(d.x / most, spot) : axis == 1 ? vec3(spot.x, d.y / most, spot.y) : vec3(spot, d.z / most);
-    float away = length(d - normalize(at)), size = 0.80 * max(blur, dots);
+    float x = length(d - normalize(at)) / (0.80 * blur);
+    if (x > 18.0) return vec3(0.0);  // most of the sky is empty
     float bright = 0.06 + 2.6 * pow(one.y, steep);
     // Most look white. A few are plainly red, orange or blue.
     vec3 tint = one.z < 0.16 ? vec3(1.0, 0.56, 0.30) : one.z < 0.42 ? vec3(1.0, 0.82, 0.62) : one.z < 0.72 ? vec3(1.0, 0.97, 0.94) : vec3(0.62, 0.77, 1.0);
-    float x = away / size;
     // The brightest have a faint glow around them.
     float shape = exp(-x * x) + 0.010 * max(bright - 0.5, 0.0) / (0.3 + 0.12 * x * x) * exp(-0.012 * x * x);
-    return tint * (bright * (dots * dots) / (size * size / 0.64) * shape);
+    return tint * (bright * (fine * fine) / (blur * blur) * shape);  // however wide it is drawn, its light stays the same
 }
