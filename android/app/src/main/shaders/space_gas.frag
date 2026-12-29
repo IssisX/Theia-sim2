@@ -25,7 +25,7 @@ Disc discOf(uint o, vec2 at, vec3 home, float z, out float fits) {
     d.disc = 1.0 - smoothstep(-half_, half_, p.b - rim);
     if (cutOpen()) {
         // How high above the plane of the cut the ray begins, and how much it falls on its way.
-        float top = aboveCut(fr.camPos.xyz), fall = (top - ahead.w) / p.far;
+        float top = aboveCut(fr.camPos.xyz), fall = -ahead.w / p.far;
         if (top > fall * to) {
             // Its skin is not there any more. One looks at the plane, if that is met inside the star.
             bool met = fall > 1e-6 && top > 0.0;
@@ -39,7 +39,7 @@ Disc discOf(uint o, vec2 at, vec3 home, float z, out float fits) {
     // while the rest of the star is still whole. So where two of them cover each other, the gas tells whose it is.
     float other = length(home - d.home);
     d.calm *= 1.0 - smoothstep(0.28, 0.50, other * (1.0 - 0.5 * d.deep));
-    fits = d.calm / (0.05 + other + abs(z - more.z * to / p.far) / more.y);
+    fits = d.calm / (0.05 + other + abs(z - to / p.far) / more.y);
     return d;
 }
 

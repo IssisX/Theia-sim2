@@ -25,7 +25,7 @@ void main() {
     float r2 = dot(d, d);
     if (r2 > 4.0 || p.along <= 0.0 || p.b > rim + 1.0) discard;
     if (cutOpen()) {  // that half is gone, and its air too
-        float top = aboveCut(fr.camPos.xyz), fall = (top - ahead.w) / p.far;
+        float top = aboveCut(fr.camPos.xyz), fall = -ahead.w / p.far;
         if (top > fall * (p.along - rim * facing)) discard;
         there *= smoothstep(-0.04, 0.04, (p.along * fall - top) * vAcross.w);
     }

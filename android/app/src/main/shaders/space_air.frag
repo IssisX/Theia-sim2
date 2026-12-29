@@ -40,7 +40,7 @@ void main() {
     if (p.along <= 0.0 || p.b > AIR_REACH) return;
     float there = vLook.x * dim, rim = vLook.y, high = max(p.b - rim, 0.0);
     if (cutOpen()) {  // the air of that half is gone as well
-        float top = aboveCut(fr.camPos.xyz), fall = (top - ahead.w) / p.far;
+        float top = aboveCut(fr.camPos.xyz), fall = -ahead.w / p.far;
         there *= smoothstep(-0.04, 0.04, (p.along * fall - top) * vLook.w);
     }
     // Rays: what is along one way from the star has the same pattern.
