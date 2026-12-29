@@ -27,6 +27,7 @@ constexpr int kSteps = 4;
 
 struct Phone {
     double drawMs = 18.4;   // for a picture
+    bool stars = false;     // which cost with their dots, and that much where rims are fine
     double rough = 0.35;    // how much pieces of a pass differ, relative
     double others = 0;      // share of the time that the display and other apps take
     int status = kThermalModerate;
@@ -49,7 +50,7 @@ struct Phone {
         size_t at = 0;
         uint32_t done = 0;
         long cycles = 0;
-        double now = 0, due = 0, last = -1, free = 0, known = drawMs, shown = 0;
+        double now = 0, due = 0, last = -1, free = 0, known = drawMs, shown = 0, seenAt = 0;
         const double start = 3000, end = start + seconds * 1000, refresh = 1000.0 / 120;
         Seen seen;
         std::vector<double> moves;
@@ -69,7 +70,8 @@ struct Phone {
                 }
                 for (size_t i = 0; i < cycle.size(); ++i)
                     if (count[i] > 0) cost[i] += (time[i] / count[i] - cost[i]) * 0.25;
-                known += (f.draw - known) * 0.15;
+                known += (f.draw - known) * std::clamp((f.done - seenAt) / 110, 0.15, 0.5);
+                seenAt = f.done;
                 if (f.expected > 0) budget.correct((took - f.expected) * 1e6);
             }
             const double dt = last < 0 ? 1.0 / 60 : (now - last) * 1e-3;
@@ -80,12 +82,14 @@ struct Phone {
             in.simulating = true;
             in.thermalStatus = status;
             in.behind = pacer.behind();
-            in.stir = 1000;
+            in.stir = stars ? 10 : 1000;
+            in.stars = stars;
             const Governor::Plan plan = governor.update(in);
             const double period = 1000.0 / plan.targetFps, slower = 1 / (1 - others);
 
             Frame f;
-            f.draw = drawMs * wavers(random) * slower;
+            const double fine = plan.renderScale / Governor::kScales[Governor::kStarry];
+            f.draw = drawMs * (stars ? 0.15 + 0.85 * fine * fine : 1) * wavers(random) * slower;
             const double begun = std::max(now, free), ready = begun + f.draw;
             const bool counts = now > start;
             if (counts) {
@@ -165,6 +169,20 @@ TEST("budget/the GPU has no pauses while physics lags, and pictures still come i
             CHECK(s.late < 0.03);
             CHECK(s.physics > 300);
         }
+}
+
+TEST("budget/pictures of stars come often enough to look like motion, whatever one costs") {
+    for (double drawMs : {8.0, 25.0, 40.0, 61.0}) {  // the last one: a black hole beside a star with APK 263, 5 pictures per second then
+        Phone phone;
+        phone.drawMs = drawMs;
+        phone.stars = true;
+        const Phone::Seen s = phone.run(60);
+        std::printf("    %4.1f ms a picture: %.0f pictures/s, physics %.0f ms/s, idle %.1f %%, too late %.1f %%, steps between pictures differ by %.0f %%\n", drawMs,
+                    s.pictures, s.physics, s.idle * 100, s.late * 100, s.uneven * 100);
+        CHECK(s.pictures > (drawMs < 60 ? 19 : 14));
+        CHECK(s.physics > 450);
+        CHECK(s.idle < 0.03);
+    }
 }
 
 TEST("budget/pieces of any size come out even over the frames") {

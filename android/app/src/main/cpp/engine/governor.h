@@ -26,6 +26,7 @@ public:
         bool hand = false;       // on the scene: pictures follow it at once, whatever that costs
         // How fast things move over the display, in dots per second.
         double stir = std::numeric_limits<double>::infinity();
+        bool stars = false;      // a scene with stars: all of it glows, but their rims and the points of light in the sky are fine
     };
     struct Plan {
         float targetFps = 60;
@@ -42,12 +43,15 @@ public:
 
     static constexpr float kScales[] = {0.36f, 0.45f, 0.55f, 0.68f, 0.84f, 1.0f};  // of the display's resolution
     static constexpr int kSharp = 4;  // the coarsest of them for planets and balls
-    static constexpr int kStarry = 3;  // and for the rims and points of light in a scene with stars, whose gas is blurry
+    static constexpr int kStarry = 3;  // and for a scene with stars, as long as enough of its pictures come
+    static constexpr int kSoft = 1;    // and where they would not: a softer picture beats one that stutters
 
 private:
     Plan plan_;
     int scale_ = 5;
+    int stars_ = kStarry;           // the coarsest one that a scene with stars gets now
     double heavy_ = 0, light_ = 0;  // seconds spent over / under the drawing budget
+    double roomy_ = 0;              // and for which its next finer one would do
     double sinceChange_ = 0;
     float rate_ = 60;    // pictures per second that leave physics its share
     double fewer_ = 0;   // seconds for which fewer would have done

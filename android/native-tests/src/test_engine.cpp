@@ -1336,6 +1336,27 @@ TEST("engine/a picture at rest gets every pixel, a moving one as many as the GPU
     r.done();
 }
 
+TEST("engine/a scene with stars gets softer while its pictures take too long, and is sharp at rest") {
+    Engine::Options o = Rig::options(1e6);
+    o.renderScale = 0;
+    Rig r(o, 800, 600);
+    r.frameTime = 0.1;
+    Engine& e = r.engine;
+    ImpactParams p;
+    p.particleCount = 0;
+    p.bodies = {{BodyType::Star, 1.0f}, {BodyType::Star, 0.5f, 0.3f, {6, 0, 0}, {}}};
+    e.post([=](Engine& g) { g.setParams(p); });
+    auto finer = [&] { return e.published().telemetry.renderScale; };
+    CHECK(r.until([&] { return finer() > 0 && finer() < Governor::kScales[Governor::kStarry]; }, 60));  // a computer without a GPU never has the time
+    r.frames(20);
+    CHECK(finer() >= Governor::kScales[Governor::kSoft]);  // its gas alone gets coarser than that
+    r.launch();
+    e.post([](Engine& g) { g.pause(); });
+    CHECK([&] { for (int i = 0; i < 100; ++i) if (!r.step()) return true; return false; }());
+    CHECK(finer() == 1);
+    r.done();
+}
+
 TEST("engine/the first picture stands still, with the panels where they are") {
     Rig r;
     r.engine.post([](Engine& e) { e.setInsets(60, 0, 0, 80); });
