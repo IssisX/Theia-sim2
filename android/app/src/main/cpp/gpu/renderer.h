@@ -40,7 +40,7 @@ public:
     void bindSim(const GpuSim& sim);  // after every change of the particle count
     // Before the first replay of a run. `measuredRock` as in SimSettings.
     void setMaterials(std::span<const uint32_t> materialById, bool measuredRock);
-    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, float glowScale, bool liquid, bool worlds);
+    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, float glowScale, bool liquid, bool worlds, bool space);
     // The surfaces of Earth and Theia, for a pair of planets each. Whether they are not there yet, and makes them.
     bool wantsWorlds(uint32_t seed) const { return worldSeed_ != seed || worldSize_ != wantedWorld_; }
     void makeWorlds(uint32_t seed);
@@ -72,7 +72,7 @@ public:
     };
     void recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source);
     // What a picture is made of, in the order in which the GPU makes it.
-    enum class Part { Lists, Cells, Core, Planets, Skin, Glow, Vapor, Shocks, Bloom, Colors, Overlays, Count };
+    enum class Part { Lists, Cells, Core, Planets, Skin, Glow, Space, Vapor, Shocks, Bloom, Colors, Overlays, Count };
     static constexpr uint32_t kParts = uint32_t(Part::Count);
     static const char* partName(Part part);
     // Leaves the time at the end of every part in `stamps`, from `first` on, also of those that add nothing.
@@ -134,6 +134,7 @@ private:
     vk::Image scene_, depth_, normal_, bloom_[kBloomLevels];  // the soft volume, at most half the display size
     vk::Image front_;  // light of shock fronts, half of that
     vk::Image cloud_;  // light of the vapor and how much of the rest it lets through, as large
+    vk::Image near_;   // of a scene with stars, as large as the ball layers: all that is in front of the sky
     VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE, depthSet_ = VK_NULL_HANDLE, ldrSet_ = VK_NULL_HANDLE, skinSet_[3]{};
     VkDescriptorSet bloomSet_[kBloomLevels + 1]{};  // 0 samples the scene, k samples bloom level k - 1
 };

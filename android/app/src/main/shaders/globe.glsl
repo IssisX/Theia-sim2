@@ -1,6 +1,8 @@
 // A planet beside stars. It goes its way as a heavy point without particles, so all of it is drawn: a ball in the light of the
 // stars around it and of black holes that feed. How hot that makes its ground is worked out, and what it looks like comes from
-// that: ice, seas and clouds, deserts, bare rock, and close to a star lava. Needs star.glsl and look.glsl.
+// that: ice, seas and clouds, deserts, bare rock, and close to a star lava. Needs space.glsl and lens.glsl.
+const float GLOBE_REACH = 1.25;                                                           // radii that its ball and air take up
+float globeCloud(uint k) { return 2.0 * max(fr.globeLook[k].w - 1.0, 0.0); }  // and how much more what a hole has torn of it does
 
 struct Lit {
     vec4 day;      // light that falls on the ground there. w: how much, in that of the Sun from one of its radii away
@@ -26,9 +28,9 @@ vec3 glowOf(float kelvin) {
     vec4 g = sampleRamp(RAMP_BLACKBODY, kelvin / RAMP_MAX_KELVIN);
     return g.rgb * g.w;
 }
-float highAt(vec3 at, float size, out vec4 fine) {
-    fine = grain(at, size, 2.9);
-    return 0.62 * grain(at, size, 0.8).b + 0.26 * fine.b + 0.12 * fine.a;
+float highAt(vec3 at, float lod, out vec4 fine) {
+    fine = grain(at, lod, 2.9);
+    return 0.62 * grain(at, lod, 0.8).b + 0.26 * fine.b + 0.12 * fine.a;
 }
 
 // `miss` and `way`: see pastGlobe(), `size`: how far apart two dots are there. a: how much of what is behind it hides, rgb: its
@@ -55,7 +57,7 @@ vec4 globeAt(uint k, vec3 miss, vec3 way, float size) {
     vec4 crumbs = vec4(0.0);
     if (torn > 0.0) {
         vec3 in_ = 0.33 * miss + look.z * vec3(0.37, 0.61, 0.83);
-        vec4 lumps = grain(in_, 0.33 * size, 1.0), bits = grain(in_, 0.33 * size, 3.7);
+        vec4 lumps = grain(in_, log2(0.33 * size), 1.0), bits = grain(in_, log2(0.33 * size), 3.7);
         float much = lumps.b + 0.35 * (bits.a - 0.5), wide = 1.0 + 2.0 * torn * (1.0 - point);
         crumbs.a = smoothstep(0.0, 0.5, torn) * (1.0 - exp(-2.2 * exp(-1.3 * b * b / wide) * smoothstep(0.18, 0.50, much)));
         crumbs.rgb = crumbs.a * mix(glowOf(1350.0 + 2300.0 * smoothstep(0.35, 0.75, much + 0.25 * (bits.g - 0.42)) * exp(-0.7 * b * b / wide)), dot_, point);
@@ -69,7 +71,7 @@ vec4 globeAt(uint k, vec3 miss, vec3 way, float size) {
     float ground = max(min(5772.0 * pow(lit.day.w + 0.012 * lit.all_.w, 0.25), 3500.0), 2600.0 * melted);
 
     vec4 fine, other;
-    float s = 0.5 * size, high = highAt(at, s, fine), slope = high - highAt(at + 0.012 * lit.from, s, other);
+    float s = log2(0.5 * size), high = highAt(at, s, fine), slope = high - highAt(at + 0.012 * lit.from, s, other);
     float relief = clamp(1.0 + 7.0 * slope, 0.35, 1.8), big = smoothstep(0.05, 0.4, look.y);  // the small ones lose air and water
     // Rock, brighter and redder where it was never hot.
     float dry = smoothstep(285.0, 340.0, warm + 60.0 * (fine.b - 0.5)), burnt = smoothstep(450.0, 800.0, warm);

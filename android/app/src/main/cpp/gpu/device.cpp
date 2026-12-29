@@ -619,10 +619,10 @@ VkPipeline Device::createGraphics(const GraphicsDesc& d) {
     blend.colorWriteMask = 0xF;
     if (d.blend != GraphicsDesc::Blend::None) {
         blend.blendEnable = VK_TRUE;
-        blend.srcColorBlendFactor = blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        const bool add = d.blend == GraphicsDesc::Blend::Additive;
+        blend.srcColorBlendFactor = blend.srcAlphaBlendFactor =
+            d.blend == GraphicsDesc::Blend::Behind ? VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA : VK_BLEND_FACTOR_ONE;
         blend.dstColorBlendFactor = blend.dstAlphaBlendFactor =
-            add ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            d.blend == GraphicsDesc::Blend::Premultiplied ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
         blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     // Every attachment of a multi-target pass uses the same blend state.

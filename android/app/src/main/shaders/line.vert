@@ -5,7 +5,7 @@
 layout(std430, set = 2, binding = 0) readonly buffer LineBlock { LineSegment seg[]; };
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec4 vShape;   // across (px), half width (px), along (px), dash period (px)
-layout(location = 2) out vec2 vDepth;   // view depth, occlusion strength
+layout(location = 2) out vec3 vDepth;   // view depth, occlusion strength, how wide its dark edge is (px)
 
 float depthOf(vec3 p) { return dot(p - fr.camPos.xyz, fr.camForward.xyz); }
 
@@ -63,10 +63,12 @@ void main() {
     // Between two segments the corner lies on the line that halves their angle, on sharp turns not all the way out.
     vec2 across = vec2(-along.y, along.x) / (hasU && hasV ? max(1.0 + dot(u, v), 0.5) : 1.0);
     if (!joined) p += along * (end ? 0.5 : -0.5);
-    p += across * (c.y * (halfWidth + 1.0));
+    // In front of a star a line needs a dark edge to be seen, as names have it.
+    float edge = fr.space.x > 0.0 && s.extra.x < 1.5 ? 1.8 * fr.output_.z : 0.0, reach = c.y * (halfWidth + 1.0 + edge);
+    p += across * reach;
 
     vColor = end ? s.colorB : s.colorA;
-    vShape = vec4(c.y * (halfWidth + 1.0), halfWidth, (end ? lu : 0.0) + s.extra.z, s.b.w);
-    vDepth = vec2(z, s.extra.y);
+    vShape = vec4(reach, halfWidth, (end ? lu : 0.0) + s.extra.z, s.b.w);
+    vDepth = vec3(z, s.extra.y, edge);
     gl_Position = vec4(p / fr.output_.xy * 2.0 - 1.0, 0.0, 1.0);
 }

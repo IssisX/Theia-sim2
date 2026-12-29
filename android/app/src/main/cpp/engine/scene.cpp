@@ -523,7 +523,7 @@ struct Label {
     DrawList& d;
     const Tags& view;
     uint32_t id;
-    bool mixed, tracked;
+    bool mixed, tracked, star = false;
     float x, y, r, limb, swell, w, h, outward;
     Color color;
     std::string name, detail;
@@ -542,6 +542,7 @@ struct Label {
         swell = mixed ? std::min(r, 0.6f * room) : 0;
         disc = ovalOf(cam, s, b);
         color = bodyColor(b.kind);
+        star = b.kind == ClumpKind::Star;
         name = bodyName(b.kind, b.ordinal, s.unit.length < 1);
         if (b.kind != ClumpKind::Earth && (!brief || tracked)) detail = massText(b, s);  // that one needs no explanation
         w = std::max(d.textWidth(name, kName), d.textWidth(detail, kDetail)) + d.dp(12);
@@ -623,8 +624,8 @@ struct Label {
         std::array<float, 8> off{};
         if (glide) off = glideTo(*glide, {l.ax - x, l.ay - y, l.bx - x, l.by - y, last, tx - x, p.ey - y, toLeft}, elsewhere, seconds);
         const float bx = l.bx + off[2], by = l.by + off[3];
-        d.line2d(l.ax + off[0], l.ay + off[1], bx, by, color.withAlpha(0.8f), 1.0f);
-        if (last + off[4] != 0) d.line2d(bx, by, bx + (last + off[4]), by, color.withAlpha(0.8f), 1.0f);
+        d.line2d(l.ax + off[0], l.ay + off[1], bx, by, color.withAlpha(0.8f), 1.0f, !star);
+        if (last + off[4] != 0) d.line2d(bx, by, bx + (last + off[4]), by, color.withAlpha(0.8f), 1.0f, !star);
         const auto write = [&](const std::string& t, float sizeDp, const Color& c, float below) {
             d.text(tx + off[5] - (toLeft + off[7]) * d.textWidth(t, sizeDp), p.ey + below + off[6], t, sizeDp, c, Align::Left);
         };
