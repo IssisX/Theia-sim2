@@ -14,6 +14,10 @@ void main() {
     vec3 v, p = pathOf(i, v);
     vec4 now = path[o + 6u], surface = path[o + 7u];
     uint flags = uint(surface.w);
+    if (now.x <= 0.0) {
+        publishGone(i, now.w, flags & 3u);
+        return;
+    }
     vec4 turned = fr.turned[(flags >> 1) & 1u];
     mat2 turn = mat2(turned.w, turned.z, -turned.z, turned.w);
     p.xy = turned.xy + turn * (p.xy - turned.xy);

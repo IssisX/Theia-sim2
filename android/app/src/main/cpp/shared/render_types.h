@@ -175,6 +175,8 @@ struct FrameUniforms {
                                   // what is cooler, w: -
     VEC4 swirl[2];                // two sets of swirls in the cloud: how long the gas has been drawing them out, how much
                                   // of each is seen, how fine they are, which part of the block they come from
+    VEC4 gulp[MAX_HOLES];         // while it is played back: place of a black hole, how near to it matter is gone (0 = there
+                                  // is none)
     VEC4 hole[MAX_HOLES];         // of a scene with stars: place, horizon (0 = there is none)
     VEC4 holeDisc[MAX_HOLES];     // the axis that matter goes around it by, how brightly that glows, 0 to 1
     VEC4 gas;                     // x: how opaque it is to its own light, per density and length, y: how opaque it is drawn,

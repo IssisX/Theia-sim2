@@ -135,6 +135,14 @@ float frontLag(vec3 front, vec3 p, float rho, float surface) {
     return landed(front, length(p - fr.planet.xyz), rho, surface) ? 0.0 : FRONT_LAG;
 }
 
+// What a black hole has swallowed is out of sight, and whatever hangs on it finds it torn away.
+void publishGone(uint i, float h, uint mat) {
+    outp[i].posH = vec4(vec3(1e6), h);
+    outp[i].attr = uvec4(0u, 0u, mat, packSnorm2x16(vec2(0.0)));
+    depthKey[i] = 0u;
+    depthIndex[i] = i;
+}
+
 // `front`: time since the last shock, its energy, and whether that is known (1) or made from the heat (0). `fresh`: share of the new values to show, the rest stays what the
 // previous frame showed.
 void publish(uint i, vec3 p, float h, vec3 v, float rho, float tempK, vec3 front, uint mat, uint phase, uint clump,

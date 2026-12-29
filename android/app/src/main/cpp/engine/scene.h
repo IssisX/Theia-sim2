@@ -29,6 +29,7 @@ struct SceneHole {
     uint32_t id = 0;
     Vec3f pos, vel;
     float horizon = 0;       // its radius
+    float reach = 0;         // matter that comes nearer than that is gone
     double mass = 0;
     float feeding = 0;       // mass that it takes in per time
     Vec3f axis{};            // about which that went around it, 0 as long as there was none

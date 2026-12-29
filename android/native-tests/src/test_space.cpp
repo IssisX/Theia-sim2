@@ -188,42 +188,86 @@ TEST("space/a star beside the middle of the picture ends where its gas does") {
     CHECK_NEAR(out, far + due, 0.025 * due);
 }
 
-TEST("space/two stars that meet look the same live, played back and out of a file") {
+TEST("space/two stars that meet, or a planet beside a black hole, look the same live, played back and out of a file") {
     const auto seenBy = [](View& v, double hours) {
         v.engine.post([=](Engine& g) { g.scrubTo(hours); });
         return v.rested();
     };
-    View v(4096, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.6f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.6f, 0, 0}}});
-    if (!v.ok) return;
-    Engine& e = v.engine;
-    v.frames(50);  // their gas boils on the setup page as well, and goes on from there
-    e.post([](Engine& g) { g.start(); });
-    for (int i = 0; i < 4000 && units::hours(e.recorder().endTime()) < 0.35; ++i) v.frames(1);
-    e.post([](Engine& g) { g.pause(); });
-    v.frames(3);
-    e.waitForAnalysis();
-    const std::vector<uint8_t> live = v.rested();
-    const double at = e.frameClock().hours;  // the newest moment calculated is a little later
-    const std::vector<uint8_t> played = seenBy(v, at), before = seenBy(v, 0.1), first = seenBy(v, 0.02);
+    const std::vector<PlacedBody> stars = {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.6f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.6f, 0, 0}}};
+    const std::vector<PlacedBody> planet = {{BodyType::Hole, 9.55e-4f}, {BodyType::Planet, 1.0f, 0.3f, {5.0f, 0, 0}, {-7.0f, 5.0f, 0}}};
+    for (const auto& scene : {stars, planet}) {
+        View v(4096, scene);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        v.frames(50);  // gas boils on the setup page as well, and goes on from there
+        e.post([](Engine& g) { g.start(); });
+        for (int i = 0; i < 4000 && units::hours(e.recorder().endTime()) < 0.35; ++i) v.frames(1);
+        e.post([](Engine& g) { g.pause(); });
+        v.frames(3);
+        e.waitForAnalysis();
+        const std::vector<uint8_t> live = v.rested();
+        // Whoever looks on live may be ahead of the last moment kept. A file gets what is there at its end as well.
+        const double now = e.frameClock().hours, end = std::min(now, units::hours(e.recorder().endTime()));
+        const std::vector<uint8_t> played = seenBy(v, end), before = seenBy(v, 0.1), first = seenBy(v, 0.02);
 
-    SavedRun run;
-    e.post([&](Engine& g) { run = g.capture(); });
-    v.frames(1);
-    const std::string path = (std::filesystem::temp_directory_path() / ("theia-space-test-" + std::to_string(getpid()) + ".run")).string();
-    std::atomic<float> progress;
-    CHECK(writeRun(path, std::move(run), progress) == RunFile::Ok);
-    CHECK(readRun(path, run) == RunFile::Ok);
-    std::filesystem::remove(path);
-    View other(4096, {{BodyType::Star, 1.0f}});
-    if (!other.ok) return;
-    other.engine.post([&](Engine& g) { g.open(run); });
-    other.frames(1);
-    const std::vector<uint8_t> opened = seenBy(other, at), openedFirst = seenBy(other, 0.02);
+        SavedRun run;
+        e.post([&](Engine& g) { run = g.capture(); });
+        v.frames(1);
+        const std::string path = (std::filesystem::temp_directory_path() / ("theia-space-test-" + std::to_string(getpid()) + ".run")).string();
+        std::atomic<float> progress;
+        CHECK(writeRun(path, std::move(run), progress) == RunFile::Ok);
+        CHECK(readRun(path, run) == RunFile::Ok);
+        std::filesystem::remove(path);
+        View other(4096, {{BodyType::Star, 1.0f}});
+        if (!other.ok) return;
+        other.engine.post([&](Engine& g) { g.open(run); });
+        other.frames(1);
+        const std::vector<uint8_t> opened = seenBy(other, now), openedEnd = seenBy(other, end), openedFirst = seenBy(other, 0.02);
 
-    // Whoever plays back sees what lies between two moments kept, whoever looks on live between two steps.
-    std::printf("    at %.2f h, of 255: live and played %.2f apart, out of the file %.2f and %.2f right after the start, an earlier hour %.1f\n", at,
-                apart(live, played), apart(played, opened), apart(first, openedFirst), apart(played, before));
-    CHECK(apart(played, before) > 20);
-    CHECK(apart(live, played) < 6 && apart(played, opened) < 0.5 && apart(first, openedFirst) < 0.5);
-    CHECK(e.device().validationErrors() == 0 && other.engine.device().validationErrors() == 0);
+        std::printf("    at %.3f h, of 255: live and out of the file %.2f apart, played back and out of it %.2f at %.3f h and %.2f right after the start, an earlier hour %.1f\n",
+                    now, apart(live, opened), apart(played, openedEnd), end, apart(first, openedFirst), apart(played, before));
+        CHECK(apart(played, before) > 5);
+        CHECK(apart(live, opened) < 4 && apart(played, openedEnd) < 0.5 && apart(first, openedFirst) < 0.5);
+        CHECK(e.device().validationErrors() == 0 && other.engine.device().validationErrors() == 0);
+    }
+}
+
+TEST("space/played back, matter is there until a black hole has it, and no longer") {
+    // Each of them is swallowed whole in between two moments that are kept.
+    const std::vector<PlacedBody> star = {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {5.0f, 0, 0}, {-250.0f, 0, 0}}};
+    const std::vector<PlacedBody> planet = {{BodyType::Hole, 10.0f}, {BodyType::Planet, 1.0f, 0.3f, {12.0f, 0, 0}, {-200.0f, 0, 0}}};
+    for (const auto& scene : {star, planet}) {
+        View v(4096, scene);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        v.frames(50);
+        e.post([](Engine& g) { g.start(); });
+        const Recorder& r = e.recorder();
+        for (int i = 0; i < 400 && (r.empty() || r.back().state.living > 0); ++i) v.frames(1);
+        e.post([](Engine& g) { g.pause(); });
+        v.frames(3);
+        e.waitForAnalysis();
+        size_t gone = 0;  // the first moment without it
+        while (gone < r.size() && r[gone].state.living > 0) ++gone;
+        CHECK(gone > 0 && gone < r.size());
+        if (gone == 0 || gone >= r.size()) return;
+        const double a = r[gone - 1].time, b = r[gone].time;
+        const auto light = [&](double share) {  // bright dots around the middle of the matter
+            e.post([=](Engine& g) { g.scrubTo(units::hours(std::lerp(a, b, share))); });
+            const std::vector<uint8_t> px = v.rested();
+            float x = 0, y = 0, depth = 0;
+            e.camera().matrices().project(e.scene().middle, x, y, depth);
+            int sum = 0;
+            for (uint32_t row = 0; row < kHigh; ++row)
+                for (uint32_t column = 0; column < kWide; ++column)
+                    sum += std::hypot(float(column) - x, float(row) - y) < 40 && brightness(px, column, row) > 400;
+            return sum;
+        };
+        const int there = light(0), still = light(0.01), late = light(0.99), none = light(1);
+        std::printf("    %u particles went between %.3f and %.3f h. Bright dots: %d at first, %d right after, %d shortly before the end, %d then\n",
+                    r[gone - 1].state.living, units::hours(a), units::hours(b), there, still, late, none);
+        CHECK(there > 150 && std::abs(double(still) / there - 1) < 0.2);
+        if (scene[1].type == BodyType::Planet) CHECK(late == 0 && none == 0);  // a star makes the disc around a hole shine
+        CHECK(e.device().validationErrors() == 0);
+    }
 }

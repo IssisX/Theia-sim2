@@ -1574,6 +1574,10 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         u.replay.x = float(k.fraction);
         u.replay.y = float(k.duration);
         u.mode.y |= uint32_t(recorder_[k.a].fronts) << SHOWN_FRONTS_A | uint32_t(recorder_[k.b].fronts) << SHOWN_FRONTS_B;
+        for (size_t i = 0; i < std::min(scene_.holes.size(), size_t(MAX_HOLES)); ++i) {
+            const SceneHole& h = scene_.holes[i];
+            u.gulp[i] = {h.pos.x, h.pos.y, h.pos.z, h.reach};
+        }
         easingRun_ = 0;
     } else {
         // New results blend in over one cycle, unless the previous frame showed something else.
