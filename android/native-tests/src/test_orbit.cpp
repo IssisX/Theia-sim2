@@ -1,5 +1,7 @@
 // Two-body elements, trajectory prediction and impact staging.
+#include <algorithm>
 #include <limits>
+#include <numeric>
 
 #include "check.h"
 #include "core/orbit.h"
@@ -212,6 +214,29 @@ TEST("orbit/what is moved on past a black hole is not thrown anywhere, and what 
     moveOn(three, 1);
     CHECK(apart(three) == 0 && length(three[2].pos - three[0].pos) == 0);
     CHECK_LT(length(three[0].pos - there), 1e-4);
+    // Nobody counts for more by standing first in the list. Two that fall into a third one from both sides within one step: it has
+    // both, and stays where it is. One that flies through two within one step: the first one has it. Two that are as heavy unite too.
+    const auto anyOrder = [&](std::vector<Mover> scene, double time, const auto& look) {
+        std::vector<size_t> order(scene.size());
+        std::iota(order.begin(), order.end(), size_t(0));
+        do {
+            std::vector<Mover> b, sorted(scene.size());
+            for (const size_t i : order) b.push_back(scene[i]);
+            const Vec3d middleThen = middle(b, time);
+            moveOn(b, time);
+            CHECK_LT(length(middle(b, 0) - middleThen), 1e-6);
+            for (size_t i = 0; i < order.size(); ++i) sorted[order[i]] = b[i];
+            look(sorted);
+        } while (std::next_permutation(order.begin(), order.end()));
+    };
+    anyOrder({{{}, {}, 60235, 0, 1}, {{-2, 1, 0}, {340, 0, 0}, 30117.5, 0, 0.5}, {{2, -1, 0}, {-340, 0, 0}, 30117.5, 0, 0.5}}, 2, [&](const std::vector<Mover>& b) {
+        CHECK(apart(b) == 0 && length(b[2].pos - b[0].pos) == 0);
+        CHECK_LT(length(b[0].pos), 1e-9);
+    });
+    anyOrder({{{}, {}, 1, 0, 1}, {{10, 0, 0}, {}, 1, 0, 1}, {{-5, 0.2, 0}, {5000, 0, 0}, 1e-6, 0.1}}, 2, [&](const std::vector<Mover>& b) {
+        CHECK(length(b[2].pos - b[0].pos) == 0 && apart(b) > 5);
+    });
+    anyOrder({{{-3, 0.1, 0}, {}, 60235, 0, 1}, {{3, -0.1, 0}, {}, 60235, 0, 1}}, 2, [&](const std::vector<Mover>& b) { CHECK(apart(b) == 0); });
     const auto energy = [&](const std::vector<Mover>& b) { return 0.5 * dot(b[1].vel - b[0].vel, b[1].vel - b[0].vel) - heavy / apart(b); };
     for (const double beside : {5.0, 8.0, 20.0}) {
         std::vector<Mover> b = pair({15, beside, 0}, {-250, 0, 0});
