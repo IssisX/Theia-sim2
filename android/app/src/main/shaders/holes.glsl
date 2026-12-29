@@ -1,6 +1,9 @@
 // What black holes do to matter, see shared/hole.h. They act from launch on: until then all bodies only settle.
 #include "hole.h"
 
+// In aux.w of a particle that has been swallowed in this step and is not part of the hole yet.
+#define ON_ITS_WAY -1.0
+
 bool holesAct() { return cfg.holes > 0u && st.velocityKeep == 1.0; }
 
 float holeMass(uint k) { return st.hole[k].mass + st.hole[k].swallowed; }
@@ -21,28 +24,53 @@ vec4 holePull(uint k, vec3 from, inout float quick) {
     return vec4(-pull * from, m * holeDepth(x) / r - 0.5 * pull * (r - away) * (r + away));
 }
 
-vec4 holesPull(vec3 at, float ahead, inout float quick) {
+// All of them together. A shader that wants to know what came from each defines FROM_HOLE, where `time` times that is added up.
+vec4 holesPull(vec3 at, float ahead, float time, inout float quick) {
     vec4 sum = vec4(0.0);
-    for (uint k = 0u; k < cfg.holes; ++k) sum += holePull(k, at - holeAt(k, ahead), quick);
+    for (uint k = 0u; k < cfg.holes; ++k) {
+        vec4 pull = holePull(k, at - holeAt(k, ahead), quick);
+#ifdef FROM_HOLE
+        FROM_HOLE(k) += time * pull.xyz;
+#endif
+        sum += pull;
+    }
     return sum;
 }
 
 // Matter falls past the holes for a while, or back for a negative one, in as many steps as its own way needs. So those
-// few that are close to a hole keep their energy without holding up all others.
+// few that are close to a hole keep their energy without holding up all others. In each step the pull is felt at the
+// beginning, in the middle and at the end, and in the middle a little farther along itself: that makes the error of a
+// step as small as the fourth power of its length (Chin 1997). What is swallowed never gets to the way out, where the
+// error of a simpler step would cancel. FROM_HOLE gets what each hole gave beyond half of its pull at either end: holes move
+// in such simple steps, so that is what they still have to get back, see sim_kickdrift.
 void fall(inout vec3 at, inout vec3 v, float time) {
     if (!holesAct()) {
         at += time * v;
         return;
     }
     float quick = 0.0;
-    vec3 pull = holesPull(at, 0.0, quick).xyz;
+    vec3 pull = holesPull(at, 0.0, 1.0, quick).xyz;
     float steps = clamp(ceil(abs(time) * sqrt(quick) / HOLE_FINE), 1.0, HOLE_FALLS), dt = time / steps;
+#ifdef FROM_HOLE
+    for (uint k = 0u; k < cfg.holes; ++k) FROM_HOLE(k) *= dt / 6.0 - 0.5 * time;
+#endif
     for (float k = 1.0; k <= steps; ++k) {
-        v += 0.5 * dt * pull;
-        at += dt * v;
-        pull = holesPull(at, k * dt, quick).xyz;
-        v += 0.5 * dt * pull;
+        v += dt / 6.0 * pull;
+        at += 0.5 * dt * v;
+        pull = holesPull(at, (k - 0.5) * dt, 0.0, quick).xyz;
+        v += dt / 1.5 * holesPull(at + dt * dt / 24.0 * pull, (k - 0.5) * dt, dt / 1.5, quick).xyz;
+        at += 0.5 * dt * v;
+        pull = holesPull(at, k * dt, k < steps ? dt / 3.0 : dt / 6.0 - 0.5 * time, quick).xyz;
+        v += dt / 6.0 * pull;
     }
+}
+
+// Whether a hole takes in what is at `at`, `ahead` of the moment that the solver has reached.
+bool swallowed(vec3 at, float ahead) {
+    if (!holesAct()) return false;
+    for (uint k = 0u; k < cfg.holes; ++k)
+        if (st.hole[k].horizon > 0.0 && distance(at, holeAt(k, ahead)) < st.hole[k].reach) return true;
+    return false;
 }
 
 // Where a particle was when the tree was made, unless that was just now. What is near it has come along since, so that is

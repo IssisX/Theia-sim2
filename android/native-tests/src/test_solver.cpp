@@ -1,5 +1,6 @@
 // The GPU solver against brute force, conservation through a giant impact, and determinism.
 #include <algorithm>
+#include <array>
 
 #include "core/materials.h"
 #include "core/units.h"
@@ -628,5 +629,182 @@ TEST("solver/planets far off the middle are as little work as in the middle") {
         }
         CHECK_LT(alone, groups / 50);
     }
+    CHECK_VALIDATION();
+}
+
+namespace {
+
+// Blocks of matter around two holes, one step after the other. `off` is by how much the momentum of all of it has changed, `spinOff`
+// the same for the spin.
+struct Falls {
+    static constexpr uint32_t kSide = 16, kParticles = kSide * kSide * kSide;
+    static constexpr float kRho = 0.12f;  // that of rock
+
+    SimSettings settings;
+    float spacing, wide;
+    ParticleState matter;
+    gpu::SimState at{};
+    std::vector<Vec4f> pos, vel;
+    double off = 0, spinOff = 0;
+
+    explicit Falls(double mass) : sim(test::gpu().device, *test::gpu().sort) {
+        settings.particles = kParticles;
+        settings.totalMass = mass;
+        spacing = std::cbrt(float(mass) / kParticles / kRho);
+        wide = kSide * spacing;
+    }
+    ~Falls() { test::gpu().device.destroy(staging); }
+
+    void begin() {
+        sim.configure(settings);
+        staging = test::gpu().device.createBuffer(sim.stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
+        for (Vec4f& p : matter.posMass) p.w = sim.config().particleMass;
+        matter.rho.assign(kParticles, kRho);
+        matter.material.assign(kParticles, kSilicate);
+        std::copy(settings.holes.begin(), settings.holes.end(), at.hole);
+        restore();
+        look();
+        first = sums;
+    }
+
+    // As out of a file.
+    void saveAndRestore() {
+        const std::vector<test::Meta> meta = test::download<test::Meta>(*sim.arrays().meta, kParticles);
+        const std::vector<Vec4f> thermo = test::download<Vec4f>(*sim.arrays().thermo, kParticles);
+        for (uint32_t i = 0; i < kParticles; ++i) {
+            const uint32_t id = meta[i].id;
+            matter.posMass[id] = pos[i];
+            matter.velU[id] = vel[i];
+            matter.rho[id] = thermo[i].x;
+        }
+        restore();
+    }
+
+    // Returns whether that was the last step of a cycle. After a `cut` one a much shorter one follows.
+    bool step(bool cut = false) {
+        bool over = false, closes = false;
+        test::gpu().device.immediate([&](VkCommandBuffer cmd) {
+            if (cut) sim.recordTouches(cmd, std::array{gpu::Touch{at.timeHi, at.timeHi + 1.5f * at.dt, 0.55f * at.dt, 0}});
+            closes = sim.recordCycle(cmd, [&](const GpuSim::Slice& s) -> uint32_t {
+                if (over) return 0;
+                over = s.pass == GpuSim::Pass::Clock;
+                return s.count;
+            });
+            if (closes) sim.recordHandover(cmd);
+        });
+        look();
+        off = std::max(off, length(sums.momentum - first.momentum) / most);
+        spinOff = std::max(spinOff, length(sums.spin - first.spin) / (most * wide));
+        return closes;
+    }
+
+    double swallowed() const { return double(at.hole[0].swallowed) + at.hole[1].swallowed; }
+
+private:
+    GpuSim sim;
+    vk::Buffer staging;
+    struct Sums { Vec3d momentum, spin; } sums, first;
+    double most = 0;  // momentum of all matter, if nothing canceled out
+
+    void restore() {
+        test::gpu().device.immediate([&](VkCommandBuffer cmd) { sim.recordRestore(cmd, staging, matter, at, 1e9); });
+    }
+
+    void look() {
+        pos = test::download<Vec4f>(*sim.arrays().pos, kParticles);
+        vel = test::download<Vec4f>(*sim.arrays().vel, kParticles);
+        at = test::download<gpu::SimState>(sim.stateBuffer(), 1)[0];
+        sums = {};
+        double all = 0;
+        for (const gpu::Hole& h : at.hole) {
+            const Vec3d x{h.x, h.y, h.z}, v{h.vx, h.vy, h.vz};
+            const double m = double(h.mass) + h.swallowed;
+            sums.momentum += v * m;
+            sums.spin += cross(x, v) * m + Vec3d{h.spinX, h.spinY, h.spinZ};
+        }
+        for (uint32_t i = 0; i < kParticles; ++i) {
+            const Vec3d one = Vec3d{vel[i].x, vel[i].y, vel[i].z} * double(pos[i].w);
+            sums.momentum += one;
+            sums.spin += cross(Vec3d{pos[i].x, pos[i].y, pos[i].z}, one);
+            all += length(one);
+        }
+        most = std::max(most, all);
+    }
+};
+
+}  // namespace
+
+// Each push and pull has two sides. Once a hole had taken in a particle, its neighbors still got the push that they had from
+// it, for half of the next step, while it had not pushed back. And a hole got back a rougher sum of its pull than matter felt.
+TEST("solver/what falls into holes leaves no push and no pull behind that has only one side") {
+    // A hot block that bursts between two holes, and a cold one that hits it.
+    Falls f(1e-3);
+    gpu::Hole near{}, far{};
+    near.mass = 5.0f;
+    far.mass = 0.01f;  // two heavy ones would fall toward each other so hard that rounding hides the matter
+    near.horizon = far.horizon = 1e-9f;
+    near.reach = 0.25f * f.wide;
+    far.reach = 0.15f * f.wide;
+    near.x = -0.15f * f.wide;
+    far.x = 1.2f * f.wide;
+    f.settings.holes = {near, far};
+    for (uint32_t i = 0; i < f.kParticles; ++i) {
+        const bool fast = i >= f.kParticles / 2;
+        const float y = f.spacing * (float(i / f.kSide % f.kSide) - 0.5f * f.kSide), z = f.spacing * float(i / f.kSide / f.kSide);
+        f.matter.posMass.push_back({f.spacing * float(i % f.kSide), y, z + (fast ? 2.5f * f.spacing : 0), 0});
+        f.matter.velU.push_back({0, 0, fast ? -20.0f : 0, fast ? 0.02f : 4.0f});
+    }
+    f.begin();
+    int within = 0, shorter = 0, closing = 0;
+    // Right after a hole has taken in something, and after the next push.
+    auto run = [&](int steps) {
+        for (int k = 0; k < steps; ++k) {
+            const double before = f.swallowed();
+            const bool closes = f.step(k % 8 == 2);
+            if (f.swallowed() > before) ++(closes ? closing : f.at.dt < 0.6f * f.at.dtPrev ? shorter : within);
+        }
+    };
+    run(1 + 4 * 12);
+    std::printf("    swallowed %.1f %% in %d steps within a cycle, %d before a shorter one and %d at its end: momentum off by %.1e, spin by %.1e\n",
+                100 * f.swallowed() / f.settings.totalMass, within, shorter, closing, f.off, f.spinOff);
+    CHECK(shorter > 0 && within > 0 && closing > 0 && f.at.hole[0].swallowed > 0 && f.at.hole[1].swallowed > 0);
+    f.saveAndRestore();
+    run(1 + 4 * 3);
+    std::printf("    three cycles after it was saved: %.1f %%, momentum off by %.1e, spin by %.1e\n",
+                100 * f.swallowed() / f.settings.totalMass, f.off, f.spinOff);
+    CHECK_LT(f.off, 5e-5);  // lists of neighbors that are three steps old account for 1e-5
+    CHECK_LT(f.spinOff, 5e-5);
+    CHECK_VALIDATION();
+}
+
+// Each hole gets back what matter got from it, and nothing of what came from another one.
+TEST("solver/two holes alike with matter in the middle between them go alike ways") {
+    Falls f(1.0);
+    gpu::Hole left{};
+    left.mass = 1.0f;
+    left.horizon = 1e-9f;
+    left.reach = f.spacing;
+    left.x = -8 * f.spacing;
+    gpu::Hole right = left;
+    right.x = -left.x;
+    f.settings.holes = {left, right};
+    // A sheet that flies through between them, each particle as far from one as from the other.
+    constexpr uint32_t kRow = 64;
+    for (uint32_t i = 0; i < f.kParticles; ++i) {
+        f.matter.posMass.push_back({0, f.spacing * (float(i % kRow) - 0.5f * (kRow - 1)), f.spacing * (float(i / kRow) - 0.8f * kRow), 0});
+        f.matter.velU.push_back({0, 0, std::sqrt(4 / right.x), 0.5f});
+    }
+    f.begin();
+    double apart = 0, fast = 0;
+    for (int k = 0; k < 1 + 4 * 20; ++k) {
+        f.step(k % 8 == 2);
+        const gpu::Hole &a = f.at.hole[0], &b = f.at.hole[1];
+        apart = std::max(apart, length(Vec3d{a.vx + b.vx, a.vy - b.vy, a.vz - b.vz}));
+        fast = std::max(fast, length(Vec3d{a.vx, a.vy, a.vz}));
+    }
+    std::printf("    both go up to %.3f fast, never more than %.1e apart; momentum off by %.1e, spin by %.1e\n", fast, apart, f.off, f.spinOff);
+    CHECK_LT(apart, 1e-6 * fast);
+    CHECK_LT(f.off, 5e-5);
+    CHECK_LT(f.spinOff, 5e-5);
     CHECK_VALIDATION();
 }

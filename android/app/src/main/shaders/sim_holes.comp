@@ -1,8 +1,8 @@
 #version 460
 // Black holes, step by step, and planets beside stars, which are heavy points as well. pc.a says which part:
 // 0: they move on while the matter does.
-// 1: every run of 64 particles sums up how it pulls each of them, what comes too near to a hole is swallowed, and the gas that
-//    a planet flies through stops it.
+// 1: every run of 64 particles sums up how it pulls each of them and what of it came too near to a hole, see sim_kickdrift, and
+//    the gas that a planet flies through stops it.
 // 2: sums of 64 such sums, pc.count of them from row pc.first on, to row pc.b on.
 // 3: the holes take up what is left to add, and with it the rest of their own kick.
 // What is swallowed lies far outside from then on, without mass: see sim_keys.comp. A hole gets all it had: mass, momentum,
@@ -12,9 +12,12 @@
 #include "sim_common.glsl"
 #include "holes.glsl"
 layout(local_size_x = 64) in;
+// From sim_kickdrift: how many particles were swallowed in this step, and for every run of 64 what each heavy point still has to
+// get back of its pull, see fall().
+layout(std430, set = 1, binding = 0) buffer FellBlock { uint gone; vec4 fell[]; };
 
 // Rows of each hole: pull on all matter, mass swallowed | momentum and energy of that, seen from the hole
-// | its angular momentum, number of particles | its place times mass | what of the pull went to it.
+// | its angular momentum | its place times mass | what of the pull went to it.
 // Rows of each planet: pull | momentum and energy that the gas got from it, seen from the planet | angular momentum of that,
 // density of the gas | how fast it flies past the planet times its mass, that mass.
 #define ROWS (HOLE_ROWS * MAX_POINTS)
@@ -22,6 +25,8 @@ layout(local_size_x = 64) in;
 vec4 sums[ROWS];
 
 void moveOn() {
+    st.living -= gone;
+    gone = 0u;
     st.holesAhead = st.dt;
     for (uint k = 0u; k < cfg.holes; ++k) {
         vec3 x = holeAt(k, st.dt);
@@ -52,33 +57,46 @@ void brake(uint k, uint i, vec3 from) {
     sums[o + 3u] += m * near * vec4(past, 1.0);
 }
 
-void takeParticles(uint begin) {
-    for (uint i = begin; i < min(begin + 64u, cfg.n); ++i) {
+void takeParticles(uint g) {
+    if (st.dt > 0.0)
+        for (uint k = 0u; k < cfg.holes; ++k) {
+            // Beyond the pull at either end, and in this step alone.
+            vec3 more = 2.0 / st.dt * fell[g * MAX_POINTS + k].xyz;
+            sums[HOLE_ROWS * k].xyz += more;
+            sums[HOLE_ROWS * k + 4u].xyz += more;
+        }
+    for (uint i = g * 64u; i < min(g * 64u + 64u, cfg.n); ++i) {
         vec4 p = pos[i];
-        if (p.w == 0.0) continue;
-        uint by = MAX_POINTS;
-        float nearest = 1.0, none = 0.0;
+        bool falls = p.w == 0.0;
+        if (falls) {
+            if (aux[i].w != ON_ITS_WAY) continue;  // has been part of a hole for long
+            p = vec4(pred[i].xyz, cfg.particleMass);
+        }
+        uint by = 0u;
+        float nearest = 1e30, none = 0.0;
         for (uint k = 0u; k < cfg.holes; ++k) {
             vec3 from = p.xyz - holeAt(k, 0.0);
             sums[HOLE_ROWS * k].xyz += p.w * holePull(k, from, none).xyz;
-            if (st.hole[k].horizon == 0.0) brake(k, i, from);
+            if (st.hole[k].horizon == 0.0) {
+                if (!falls) brake(k, i, from);
+                continue;
+            }
             float near = length(from) / st.hole[k].reach;
-            if (near < nearest && st.hole[k].horizon > 0.0) {
+            if (near < nearest) {
                 nearest = near;
                 by = k;
             }
         }
-        if (by == MAX_POINTS) continue;
+        if (!falls) continue;
         uint o = HOLE_ROWS * by;
         vec4 v = vel[i];
         vec3 from = p.xyz - holeAt(by, 0.0), fast = v.xyz - vec3(st.hole[by].vx, st.hole[by].vy, st.hole[by].vz);
         vec4 pull = holePull(by, from, none);
         sums[o].w += p.w;
         sums[o + 1u] += p.w * vec4(fast, 0.5 * dot(fast, fast) + v.w + pull.w + ledger[i]);  // the heat it gave off in this cycle too
-        sums[o + 2u] += vec4(p.w * cross(from, fast), 1.0);
+        sums[o + 2u].xyz += p.w * cross(from, fast);
         sums[o + 3u].xyz += p.w * from;
         sums[o + 4u].xyz += p.w * pull.xyz;
-        pos[i] = vec4(1e6, 1e6, 1e6, 0.0);
         vel[i] = vec4(0.0);
         acc[i] = vec4(0.0);
         grav[i] = vec4(0.0);
@@ -145,36 +163,41 @@ void slowDown(uint k, float m, vec3 kick, inout vec3 v) {
     if (st.dt > 0.0) st.hole[k].feeding = share;
 }
 
+// Adds how all the other heavy points pull this one to what moves it. `quick` as in holePull.
+void addOthers(uint k, inout float quick) {
+    if (holeMass(k) == 0.0) return;
+    for (uint other = 0u; other < cfg.holes; ++other) {
+        if (other == k || holeMass(other) == 0.0) continue;
+        vec3 pair = holePair(k, other).xyz, a = holeMass(other) * pair;
+        st.hole[k].ax += a.x; st.hole[k].ay += a.y; st.hole[k].az += a.z;
+        quick = max(quick, (holeMass(k) + holeMass(other)) * length(pair) / max(distance(holeAt(k, 0.0), holeAt(other, 0.0)), 1e-6));
+    }
+}
+
 void takeUp() {
     float quick = 0.0;
-    uint gone = 0u;
-    vec3 others[MAX_POINTS];
     for (uint k = 0u; k < cfg.holes; ++k) {
-        others[k] = vec3(0.0);
-        for (uint other = 0u; other < cfg.holes; ++other) {
-            if (other == k || holeMass(other) == 0.0) continue;
-            vec4 pair = holePair(k, other);
-            others[k] += holeMass(other) * pair.xyz;
-            quick = max(quick, (holeMass(k) + holeMass(other)) * length(pair.xyz) / max(distance(holeAt(k, 0.0), holeAt(other, 0.0)), 1e-6));
-        }
+        st.hole[k].ax = st.hole[k].ay = st.hole[k].az = 0.0;
+        addOthers(k, quick);
     }
     for (uint k = 0u; k < cfg.holes; ++k) {
         uint o = HOLE_ROWS * k;
         float more = sums[o].w, m = holeMass(k), both = m + more;
         if (m == 0.0) continue;
-        vec3 kick = 0.5 * st.dt * (others[k] - sums[o].xyz / m), v = vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz) + kick;
-        vec3 a = others[k] - (sums[o].xyz - sums[o + 4u].xyz) / both;
+        vec3 kick = 0.5 * st.dt * (vec3(st.hole[k].ax, st.hole[k].ay, st.hole[k].az) - sums[o].xyz / m);
+        vec3 v = vec3(st.hole[k].vx, st.hole[k].vy, st.hole[k].vz) + kick;
+        vec3 a = (sums[o + 4u].xyz - sums[o].xyz) / m;  // with its new weight it pulls the rest harder, and is as much harder to move
         if (more > 0.0) {
-            vec3 momentum = sums[o + 1u].xyz, shift = sums[o + 3u].xyz / both;
+            // Seen from the hole as it was before its kick, like all that it swallows.
+            vec3 momentum = sums[o + 1u].xyz + m * kick, shift = sums[o + 3u].xyz / both;
             vec3 spin = sums[o + 2u].xyz - cross(shift, momentum);
-            v += momentum / both;
+            v += momentum / both - kick;
             st.hole[k].x += shift.x; st.hole[k].y += shift.y; st.hole[k].z += shift.z;
             st.hole[k].spinX += spin.x; st.hole[k].spinY += spin.y; st.hole[k].spinZ += spin.z;
-            st.hole[k].heat += sums[o + 1u].w - 0.5 * dot(momentum, momentum) / both;
+            st.hole[k].heat += sums[o + 1u].w + 0.5 * (m * dot(kick, kick) - dot(momentum, momentum) / both);
             st.hole[k].swallowed += more;
             st.hole[k].horizon = cfg.horizonPerMass * both;
             st.hole[k].reach = max(st.hole[k].reach, HOLE_NEAR * st.hole[k].horizon);
-            gone += uint(sums[o + 2u].w + 0.5);
         }
         if (st.hole[k].horizon == 0.0) slowDown(k, m, kick, v);
         st.hole[k].vx = v.x; st.hole[k].vy = v.y; st.hole[k].vz = v.z;
@@ -187,7 +210,8 @@ void takeUp() {
             st.hole[k].met = max(st.hole[k].met, atPlay(k, other));
             if (takes(k, other)) unite(k, other);
         }
-    st.living -= min(gone, st.living);
+    quick = 0.0;
+    for (uint k = 0u; k < cfg.holes; ++k) addOthers(k, quick);  // they weigh more now
     if (quick > 0.0) st.dtCandidate = min(st.dtCandidate, floatBitsToUint(HOLE_PAIR / sqrt(quick)));
 }
 
@@ -202,7 +226,7 @@ void main() {
     if (pc.a == 1u ? begin >= cfg.n : begin >= pc.count || (pc.a == 3u && g > 0u)) return;
     for (uint r = 0u; r < rows; ++r) sums[r] = vec4(0.0);
     if (pc.a == 1u) {
-        takeParticles(begin);
+        takeParticles(g);
     } else {
         for (uint s = begin; s < min(begin + 64u, pc.count); ++s)
             for (uint r = 0u; r < rows; ++r) sums[r] += scratch[pc.first + s * rows + r];
