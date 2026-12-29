@@ -392,6 +392,43 @@ TEST("scenes/bodies have names, and the heaviest comes first") {
     CHECK(names({planet(1, {-3, 0, 0}), planet(1, {3, 0, 0})}).find("EARTH") == std::string::npos);  // which one?
 }
 
+TEST("scenes/a small star that sinks through a large one leaves the large one whole") {
+    // The small one is denser, and squeezed inside the large one. Both are one, but its core still races through the middle.
+    ImpactParams p;
+    p.particleCount = 5500;
+    p.bodies = {star(10, {-3, 0, 0}), star(1, {3, 0, 0})};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    std::vector<ParticleInit> laid;
+    builder.particles(laid);
+    std::vector<uint32_t> material;
+    for (const ParticleInit& q : laid) material.push_back(q.material);
+    SceneWatch watch;
+    watch.reset(s, material, float(s.mass / double(laid.size())));
+    ParticleFrame f;
+    f.resize(laid.size());
+    const auto look = [&](const Vec3f& away, const Vec3f& vel, float squeezed) {  // from the large one, which stands still
+        for (size_t i = 0; i < laid.size(); ++i) {
+            const bool small = laid[i].material >> 1 & 7u;
+            f.pos[i] = laid[i].pos - toFloat(s.bodies[small].pos) + (small ? away : Vec3f{});
+            f.vel[i] = small ? vel : Vec3f{};
+            f.rho[i] = laid[i].foundRho * (small ? squeezed : 1.0f);
+            f.u[i] = laid[i].u;
+        }
+        Analysis a;
+        watch.analyze(f, {}, a);
+        std::printf("    %.2f from the middle, %.1f fast:", length(away), length(vel));
+        for (const Clump& c : a.clumps) std::printf(" %.2f Suns", c.mass / kSun);
+        std::printf(", %.1f %% in them\n", a.outcome.wholePercent);
+        return a;
+    };
+    CHECK(look({4.5f, 0, 0}, {-1.0f, 0, 0}, 1).clumps.size() == 2);
+    for (const float x : {0.4f, -0.7f}) {
+        const Analysis both = look({x, 0, 0}, {-1.6f, 0, 0}, 4);
+        CHECK(both.clumps.size() == 1 && both.clumps.front().mass > 10.9 * kSun);
+    }
+}
+
 TEST("scenes/matter that gets away from a giant hole is told by its true pull") {
     // Four particles far apart around a hole of one, so light that they are none of its concern. Two of them just as fast
     // as matter that falls in from far away and comes out again, a little more and a little less.
