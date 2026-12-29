@@ -106,13 +106,13 @@ void DrawList::arrow(const Vec3f& a, const Vec3f& b, const Color& c, const LineS
         line2d(bx, by, bx - ux * h - uy * h * 0.55f * side, by - uy * h + ux * h * 0.55f * side, c, style.widthDp);
 }
 
-void DrawList::line2d(float x0, float y0, float x1, float y1, const Color& c, float widthDp) {
+void DrawList::line2d(float x0, float y0, float x1, float y1, const Color& c, float widthDp, bool edge) {
     if (lineCount_ >= Renderer::kMaxLines) return;
     gpu::LineSegment& l = lines_[lineCount_++];
     l.a = {x0, y0, 0, widthDp * pxPerDp_ * 0.5f};
     l.b = {x1, y1, 0, 0};
     l.colorA = l.colorB = {c.r, c.g, c.b, c.a};
-    l.extra = {1, 0, 0, 0};
+    l.extra = {edge ? 1.0f : 2.0f, 0, 0, 0};
 }
 
 float DrawList::textWidth(std::string_view s, float sizeDp) const {

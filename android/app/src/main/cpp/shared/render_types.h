@@ -229,7 +229,7 @@ struct LineSegment {
     VEC4 b;       // xyz, dash period in pixels (0 = solid)
     VEC4 colorA;
     VEC4 colorB;
-    VEC4 extra;   // x: 1 = coordinates are already pixels, y: occlusion strength, z: dash phase
+    VEC4 extra;   // x: 1 = coordinates are already pixels, 2 = and it has no dark edge, y: occlusion strength, z: dash phase
                   // w: 1 = starts where the segment before ended, 2 = the next one starts where this ends, 3 = both
 };
 

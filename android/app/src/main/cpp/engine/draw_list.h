@@ -39,7 +39,8 @@ public:
     void arrow(const Vec3f& a, const Vec3f& b, const Color& c, const LineStyle& style);
 
     // Display pixels.
-    void line2d(float x0, float y0, float x1, float y1, const Color& c, float widthDp);
+    // Beside stars all lines have a dark `edge`, see line.vert. In the glare of the star that one leads to it would be seen itself.
+    void line2d(float x0, float y0, float x1, float y1, const Color& c, float widthDp, bool edge = true);
     // `y` is the vertical center of the line of text.
     void text(float x, float y, std::string_view s, float sizeDp, const Color& c, Align align = Align::Left,
               float halo = 0.75f);

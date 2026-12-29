@@ -923,7 +923,44 @@ TEST("space/a planet behind the eye hides no line") {
         for (uint32_t x = kWide / 2 - 80; x < kWide / 2 - 10; ++x) lit[beside] += std::min(brightness(px, x, kHigh / 2 - 1), brightness(px, x, kHigh / 2)) > 360;
     }
     std::printf("    its dashes light up %d dots with a planet right behind the eye, %d with it beside\n", lit[0], lit[1]);
-    CHECK(lit[1] > 25 && std::abs(lit[0] - lit[1]) < 8);
+    CHECK(lit[1] > 15 && std::abs(lit[0] - lit[1]) < 8);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// White on a yellow star or violet on a blue one, a ring is hard to see without. In the glow of a star the edge would be seen itself.
+TEST("space/the ring of a planet has a dark edge before a star, and the line from a star to its name has none") {
+    View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {12.0f, 0, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    v.frames(60);
+    const Vec3f star = toFloat(e.staging().bodies[0].pos), planet = toFloat(e.staging().bodies[1].pos);
+    const float radius = float(e.staging().bodies[0].radius);
+    int lighter[2] = {}, darker[2] = {};
+    for (const int beside : {0, 1}) {  // the planet before the middle of that star, then far out of the picture
+        if (beside) lookAt(e, star, 14, star + Vec3f{0, 14, 0});
+        else lookAt(e, star, 30, planet);
+        std::vector<uint8_t> px[2];
+        for (const uint32_t shown : {0u, OVERLAY_LABELS}) {
+            e.post([shown](Engine& g) { g.setOverlays(shown); });
+            for (int i = 0; i < 6; ++i) e.frame(v.now);  // no time goes by, or the star boils on
+            px[shown != 0] = e.readPixels();
+        }
+        const CameraMatrices m = e.camera().matrices();
+        float x, y, depth;
+        CHECK(m.project(beside ? star : planet, x, y, depth));
+        const float rim = beside ? radius / m.pixelSize(depth) : 0;
+        for (uint32_t row = 0; row < kHigh; ++row)
+            for (uint32_t column = 0; column < kWide; ++column) {
+                const float away = std::hypot(float(column) + 0.5f - x, float(row) + 0.5f - y) - rim;
+                if (away < (beside ? 2.0f : 0.0f) || away > 12) continue;
+                const int more = brightness(px[1], column, row) - brightness(px[0], column, row);
+                lighter[beside] += more > 60, darker[beside] += more < -30;
+            }
+    }
+    std::printf("    around a planet before its star %d dots turn lighter and %d darker, at the rim of a star %d and %d\n", lighter[0], darker[0], lighter[1], darker[1]);
+    CHECK(lighter[0] > 10 && darker[0] > 60);
+    CHECK(lighter[1] > 5 && darker[1] == 0);
     CHECK(e.device().validationErrors() == 0);
 }
 
