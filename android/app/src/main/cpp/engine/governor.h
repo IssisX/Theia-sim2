@@ -27,6 +27,9 @@ public:
         // How fast things move over the display, in dots per second.
         double stir = std::numeric_limits<double>::infinity();
         bool stars = false;      // a scene with stars: all of it glows, but their rims and the points of light in the sky are fine
+        bool rests = false;      // nothing has moved for a moment
+        bool boils = false;      // but the gas of stars does boil, so one picture follows another
+        double stillMs = 0;      // what a picture with every dot takes, measured or worked out from `drawMs`, 0 = not known
     };
     struct Plan {
         float targetFps = 60;
@@ -36,6 +39,8 @@ public:
         float duty = 1;          // share of the GPU time that heat leaves, for pictures and physics
         bool halt = false;       // too hot to simulate at all
         bool full = false;       // physics takes all that pictures leave: the GPU is to have no pauses
+        bool still = false;      // the picture gets every dot. What moves is drawn as finely as the GPU manages in time
+        bool dozes = false;      // gas boils and nothing else goes on, so pictures are few
     };
 
     const Plan& update(const Input& in);
@@ -55,6 +60,7 @@ private:
     double sinceChange_ = 0;
     float rate_ = 60;    // pictures per second that leave physics its share
     double fewer_ = 0;   // seconds for which fewer would have done
+    bool slow_ = false;  // has been too slow for every dot of gas that boils, until something moves
 };
 
 }  // namespace theia

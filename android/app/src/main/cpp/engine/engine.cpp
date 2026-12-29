@@ -51,6 +51,7 @@ constexpr double kTumble = 0.064, kTumbleMost = 0.0128;  // of what loose rocks 
 constexpr float kRaft = 0.17f;             // Earth radii across a raft of crust on a sea of lava
 constexpr float kRaftGround = 2.4f;        // squares of Earth's radius that SEA_RAFTS of them cover, with some to spare
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
+constexpr double kDotShare = 0.85;        // of the time of a picture that goes by its dots
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
 constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
@@ -359,8 +360,8 @@ bool Engine::prepareTargets() {
     const Governor::Plan& plan = governor_.plan();
     const float fixed = options_.renderScale;
     const bool stars = builder_.staging().params.stars();
-    const float scale = fixed > 0 ? fixed : still_ ? 1.0f : plan.renderScale;
-    const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : still_ ? 1.0f : plan.glowScale;
+    const float scale = fixed > 0 ? fixed : plan.still ? 1.0f : plan.renderScale;
+    const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : plan.still ? 1.0f : plan.glowScale;
     const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
     // Nor do stars have one.
@@ -413,14 +414,21 @@ bool Engine::frame(double now, int64_t showAt) {
         cameraReady_ = false;
     }
 
+    const bool stars = builder_.staging().params.stars();
+    const bool boils = stars && turning() && !moving();  // and nothing else goes on
+    const bool stirs = (animating() && !boils) || shownTime() != restTime_ || softness_ != restSoftness_;
+    rested_ = stirs ? 0 : rested_ + dt;
     Governor::Input gov;
     gov.dt = dt;
     gov.drawMs = drawMs_;
-    gov.drawShare = 0.85;
+    gov.stillMs = stillMs_;
+    gov.drawShare = kDotShare;
     gov.glow = glow();
-    gov.stars = builder_.staging().params.stars();
+    gov.stars = stars;
     gov.simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
+    gov.rests = rested_ > kRest;
+    gov.boils = boils;
     gov.thermalStatus = thermalStatus_;
     gov.share = share_;
     gov.behind = pacer_.behind();
@@ -435,11 +443,8 @@ bool Engine::frame(double now, int64_t showAt) {
                       shownTime() == restTime_;
     calm_ = calm ? calm_ + dt : 0;
     untidy_ |= !calm;
-    const bool stirs = animating() || shownTime() != restTime_ || softness_ != restSoftness_;
-    rested_ = stirs ? 0 : rested_ + dt;
     restTime_ = shownTime();
     restSoftness_ = softness_;
-    still_ = rested_ > kRest;
     const bool ready = prepareTargets();
     prepareSolver();
     if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && !params_.stars() && renderer_->wantsWorlds(seed)) {
@@ -467,7 +472,7 @@ bool Engine::frame(double now, int64_t showAt) {
         boiled_ += kPace * dt;
     }
     s.drawn = true;
-    s.still = still_;
+    s.still = governor_.plan().still;
     s.drawnLast = work_ != Work::None || launchNow_;
     const vk::Swapchain::Frame* window = output ? &*output : nullptr;
     vkResetCommandPool(device_.handle(), s.pool, 0);
@@ -496,7 +501,7 @@ bool Engine::frame(double now, int64_t showAt) {
 
     hurry_ += (rate_ / units::hours(1.0) / GRAIN_LIFE - hurry_) * std::min(dt / 0.3, 1.0);
 
-    const bool sharper = !still_ && std::min(scale_, glowScale_) < 1 && options_.renderScale <= 0;  // is still to come
+    const bool sharper = !governor_.plan().still && std::min(scale_, glowScale_) < 1 && options_.renderScale <= 0;  // is still to come
     if (animating() || sharper || (calm && untidy_)) touch();
     else --drawFrames_;
     asleep_ = drawFrames_ <= 0;
@@ -699,11 +704,12 @@ void Engine::collect(Slot& s) {
         const double solve = ns(t[0], t[marks + 1]) * 1e-6, draw = s.drawn ? ns(t[kPictureStamp], t[kPictureEnd]) * 1e-6 : 0;
         const uint64_t end = t[s.drawnLast ? kPictureEnd : marks + 1];
         if (s.drawn && s.still) {
-            // Says nothing about how long a picture takes when they have to come fast.
+            stillMs_ += (draw - stillMs_) * 0.5;  // says nothing about how long one takes when they have to come fast
         } else if (s.drawn) {
             // Over about a tenth of a second, also where few pictures come in that time.
             const double fresh = drawMs_ > 0 ? std::clamp(ns(gpuEnd_, end) * 1e-9 / 0.11, 0.15, 0.5) : 1.0;
             drawMs_ += (draw - drawMs_) * fresh;
+            stillMs_ = drawMs_ * (1 + kDotShare * (1 / double(scale_ * scale_) - 1));  // until there is one
             for (uint32_t p = 0; p < Renderer::kParts; ++p) partMs_[p] += (ns(t[kPictureStamp + p], t[kPictureStamp + p + 1]) * 1e-6 - partMs_[p]) * fresh;
             gpuMs_ += (solve + draw - gpuMs_) * (gpuMs_ > 0 ? 0.15 : 1.0);
         } else {
