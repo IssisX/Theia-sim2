@@ -18,17 +18,19 @@ public:
     ~Space();
     // What of the picture is drawn before the last pass. Needs an idle device.
     struct Targets {
-        const vk::Image *gas, *depth, *home, *bloom, *near, *where, *wide[3];
+        const vk::Image *gas, *depth, *home, *bloom, *near, *own, *where, *wide[3];
     };
     void bind(const Targets& targets);
     // Works out the images, unless they are there.
     void make();
 
     // Each inside of a pass. The gas goes into `gas`, `depth` and `home`, six `corners` for each particle, as many as `args` says, see
-    // GAS_ARGS: first what needs every dot. Then, in larger dots, where that is, and all other gas, which is laid over it at last.
+    // GAS_ARGS: first what needs every dot. How far away that is gets kept in `own`. Then, in larger dots, where it is, and all other gas,
+    // which is laid over it at last.
     // `near` takes all that is in front of the sky, one behind the other. The shine is what of that is bright enough to spread. `u` is
     // what the set `frame` holds.
     void drawFine(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& corners, const vk::Buffer& args) const;
+    void keepDepth(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const;
     void drawWhere(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const;
     void drawWide(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Image& gas, const vk::Image& where, const vk::Buffer& corners, const vk::Buffer& args) const;
     void layWide(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const;
@@ -50,7 +52,7 @@ private:
     VkSampler smooth_, leveled_, around_;  // the last begins again where a block ends
     VkDescriptorSetLayout imagesLayout_, makeLayout_;
     VkPipelineLayout drawPL_, makePL_;
-    VkPipeline cores_, fine_, where_, wideCores_, wide_, layAtop_, layBehind_, rimsAtop_, rimsBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_;
+    VkPipeline cores_, fine_, keep_, where_, wideCores_, wide_, layAtop_, layBehind_, rimsAtop_, rimsBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_;
     VkPipeline small_[3], picture_[3];  // the last step without a black hole, with one, with several
     vk::Image sky_, grain_;
     VkDescriptorPool pool_;

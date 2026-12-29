@@ -22,13 +22,14 @@ vec3 dimmed(float left, vec3 light, float falls) {
 
 void main() {
     vec2 at = gl_FragCoord.xy / float(WIDE_DOTS) + 1.0, f = fract(at) - 0.5, here = fromMiddle(gl_FragCoord.xy * fr.soft.zw);
-    ivec2 first = ivec2(at) - 1;
-    if (texelFetch(where_, first + 1, 0).y < RIM_NEAR) discard;
+    ivec2 first = ivec2(at) - 1, part = ivec2(textureSize(where_, 0).x, 0);
+    float own = ownDepth();
+    if (texelFetch(where_, first + 1, 0).z < RIM_NEAR) discard;
     vec3 x = vec3(0.5 * (0.5 - f.x) * (0.5 - f.x), 0.375 - 0.5 * f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
     vec3 y = vec3(0.5 * (0.5 - f.y) * (0.5 - f.y), 0.375 - 0.5 * f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
     mat3 share = outerProduct(x, y), counts = share, seen = mat3(0.0), discs;
     // Half a number more: a GPU may divide a little too low, and mod() would be off by all of what it divides by.
-    for (int n = 0; n < 9; ++n) discs[n / 3][n % 3] = texelFetch(where_, first + ivec2(n % 3, n / 3), 0).y + 0.5;
+    for (int n = 0; n < 9; ++n) discs[n / 3][n % 3] = texelFetch(where_, first + ivec2(n % 3, n / 3), 0).z + 0.5;
 
     uint its = 0u;  // the star that is seen here
     float front = 1e9;
@@ -53,14 +54,20 @@ void main() {
     vec2 far = vec2(0.0);
     float all_ = 0.0;
     for (int n = 0; n < 9; ++n) {
-        ivec2 at_ = ivec2(n % 3, n / 3), from = first + at_;
-        if (pc.before != 0u) from.x += textureSize(where_, 0).x;
+        ivec2 at_ = ivec2(n % 3, n / 3), from = first + at_ + int(pc.before) * part;
         float w = counts[at_.y][at_.x] + 1e-3 * share[at_.y][at_.x], on = w * seen[at_.y][at_.x];  // where none is on the same side they all count
-        vec4 c = texelFetch(wideColor, from, 0);
+        vec4 c = texelFetch(wideColor, from, 0), h = texelFetch(wideHome, from, 0);
+        vec2 d = texelFetch(wideDepth, from, 0).rg;
+        if (pc.before != 0u) {
+            float t = between(texelFetch(where_, first + at_, 0), own);
+            c = mix(c, texelFetch(wideColor, from + part, 0), t);
+            h = mix(h, texelFetch(wideHome, from + part, 0), t);
+            d = mix(d, texelFetch(wideDepth, from + part, 0).rg, t);
+        }
         color += w * c;
         star += on * c;
-        far += w * texelFetch(wideDepth, from, 0).rg;
-        home += w * texelFetch(wideHome, from, 0).rgb;
+        far += w * d;
+        home += w * h.rgb;
         all_ += w;
         aside += on * vec3(vec2(at_) - 1.0 - f, 1.0);
     }

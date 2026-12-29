@@ -113,6 +113,7 @@ namespace theia::gpu {
 #define GAS_ARGS_WORDS 18u
 #define SPLAT_WORDS 16u          // of what is known about each in the lists of publish_common.glsl
 #define WIDE_DOTS 4              // how many times as large the dots for the wide ones are along each side
+#define WIDE_PARTS 3             // of the picture with those, see gas_wide.frag
 #define RIM_NEAR 256.0f          // see gas_where.frag
 
 #define SHADOW_SIZE 1024

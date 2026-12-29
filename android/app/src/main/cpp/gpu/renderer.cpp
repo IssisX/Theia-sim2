@@ -348,6 +348,7 @@ void Renderer::releaseTargets() {
     for (vk::Image& b : gasWide_) device_.destroy(b);
     device_.destroy(gasCores_);
     device_.destroy(wideCores_);
+    device_.destroy(gasOwn_);
     for (vk::Image& b : bloom_) device_.destroy(b);
     for (vk::Image& b : ballColor_) device_.destroy(b);
     for (vk::Image& b : ballDepth_) device_.destroy(b);
@@ -388,10 +389,11 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
         // One dot more on each side: between dots a curve goes through the neighbors.
         const uint32_t gw = (w + WIDE_DOTS - 1) / WIDE_DOTS + 2, gh = (h + WIDE_DOTS - 1) / WIDE_DOTS + 2;
         near_ = device_.createImage(bw, bh, kHdr, kUse);
-        gasWhere_ = device_.createImage(gw, gh, kPair, kUse);
-        for (int i = 0; i < 3; ++i) gasWide_[i] = device_.createImage(2 * gw, gh, i == 1 ? kPair : kHdr, kUse);
+        gasWhere_ = device_.createImage(gw, gh, kHdr, kUse);
+        for (int i = 0; i < 3; ++i) gasWide_[i] = device_.createImage(WIDE_PARTS * gw, gh, i == 1 ? kPair : kHdr, kUse);
         gasCores_ = device_.createImage(w, h, kCores, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-        wideCores_ = device_.createImage(2 * gw, gh, kCores, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        wideCores_ = device_.createImage(WIDE_PARTS * gw, gh, kCores, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        gasOwn_ = device_.createImage(w, h, kPair, kUse);
     }
     liquid_ = liquid;
     if (liquid) {
@@ -410,7 +412,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
         for (const vk::Image& im : bloom_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : ballDepth_) ready(im, DEPTH);
         if (space)
-            for (const vk::Image* im : {&near_, &gasWhere_, &gasWide_[0], &gasWide_[1], &gasWide_[2]}) ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
+            for (const vk::Image* im : {&near_, &gasOwn_, &gasWhere_, &gasWide_[0], &gasWide_[1], &gasWide_[2]}) ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
         if (!liquid) return;
         for (const vk::Image& im : ballGlow_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : skinShape_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -473,7 +475,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
     for (int i = 0; i <= kBloomLevels; ++i) bloomSet_[i] = bindSource(i == 0 ? scene_ : bloom_[i - 1]);
     ldrSet_ = bindSource(ldr_);
     const auto orElse = [&](const vk::Image& im) { return space ? &im : &scene_; };
-    space_->bind({&scene_, &depth_, &normal_, &bloom_[0], orElse(near_), orElse(gasWhere_), {orElse(gasWide_[0]), orElse(gasWide_[1]), orElse(gasWide_[2])}});
+    space_->bind({&scene_, &depth_, &normal_, &bloom_[0], orElse(near_), orElse(gasOwn_), orElse(gasWhere_), {orElse(gasWide_[0]), orElse(gasWide_[1]), orElse(gasWide_[2])}});
 }
 
 Renderer::SlotInputs Renderer::inputs(uint32_t slot) {
@@ -828,6 +830,7 @@ void Renderer::drawGas(VkCommandBuffer cmd, const Slot& s) {
         for (const vk::Image* im : images) toSampled(cmd, *im);
     };
     into({&scene_, &depth_, &normal_}, gas, true, &gasCores_, [&] { space_->drawFine(cmd, s.frame, indices_, drawArgs_); });
+    into({&gasOwn_}, {&gasOwn_.view, 1}, true, nullptr, [&] { space_->keepDepth(cmd, s.frame, drawArgs_); });
     into({&gasWhere_}, {&gasWhere_.view, 1}, true, nullptr, [&] { space_->drawWhere(cmd, s.frame, drawArgs_); });
     into({&gasWide_[0], &gasWide_[1], &gasWide_[2]}, wide, true, &wideCores_, [&] { space_->drawWide(cmd, s.frame, scene_, gasWhere_, indices_, drawArgs_); });
     into({&scene_, &depth_, &normal_}, gas, false, nullptr, [&] { space_->layWide(cmd, s.frame, drawArgs_); });

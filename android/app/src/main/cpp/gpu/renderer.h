@@ -137,8 +137,9 @@ private:
     vk::Image front_;  // light of shock fronts, half of that
     vk::Image cloud_;  // light of the vapor and how much of the rest it lets through, as large
     // Of a scene with stars, as large as the ball layers: all that is in front of the sky. Then in dots WIDE_DOTS times as large as the
-    // glow: where that is, and what of it is wide, its light, depth and home, see gas_wide.frag. For each size what hides the rest.
-    vk::Image near_, gasWhere_, gasWide_[3], gasCores_, wideCores_;
+    // glow: where that is, and what of it is wide, its light, depth and home, see gas_wide.frag. For each size what hides the rest. And
+    // how far away the gas is that needs every dot, see gas_keep.frag.
+    vk::Image near_, gasWhere_, gasWide_[3], gasCores_, wideCores_, gasOwn_;
     VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE, depthSet_ = VK_NULL_HANDLE, ldrSet_ = VK_NULL_HANDLE, skinSet_[3]{};
     VkDescriptorSet bloomSet_[kBloomLevels + 1]{};  // 0 samples the scene, k samples bloom level k - 1
 };
