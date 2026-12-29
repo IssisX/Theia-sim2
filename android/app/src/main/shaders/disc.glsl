@@ -1,9 +1,11 @@
 // The glowing disc of what is on its last rounds around a black hole. The disc and its streaks are drawn. How bright it is
 // comes from what the hole takes in, how it lies from the way the gas went around, and all of its light takes the way that
-// the hole bends it. Needs render_common.glsl, look.glsl and grainTex from space_grain.comp.
+// the hole bends it. Needs space.glsl and lens.glsl.
 
 // In horizons. Nearer than that nothing goes around a hole any more, it falls in.
 const float DISC_IN = 3.0, PI = 3.14159265;
+// How far from the hole light goes past that comes from the disc or belongs to the thread around the dark.
+float discReach(uint k) { return max(fr.holeDisc[k].w > 0.0 ? length(fr.holeDisc[k].xyz) + 4.0 : 0.0, 4.0 * SHADOW); }
 
 // How much brighter light gets that comes from `at`, `r` horizons out, going `way`: what comes toward the eye is brighter
 // and bluer, and climbing out costs all of it some.
@@ -62,7 +64,7 @@ void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, float plain, inout vec3 lig
     if (glow <= 0.0 || end < DISC_IN || far <= 1.0) return;  // an eye inside of the horizon sees nothing of it
     vec3 out_ = o / far, side = ray - out_ * dot(ray, out_);
     float s = max(length(side), 1e-5);
-    if (dot(ray, out_) > 0.0 && far > end || far * s > end + 4.0) return;
+    if (dot(ray, out_) > 0.0 && far > end || far * s > discReach(k)) return;
     side /= s;
     float up = dot(axis, out_), over = dot(axis, cross(out_, side)), turn = atan(-up, dot(axis, side)), u = 1.0 / far, gone = 0.0;
     if (turn <= 0.0) turn += PI;
@@ -74,13 +76,15 @@ void addDisc(uint k, vec3 from, vec3 ray, vec2 dots, float plain, inout vec3 lig
         float goal = turn + PI * float(pass), dt = (goal - gone) / float(STEPS);
         du += 0.5 * dt * u * (1.5 * u - 1.0);
         dv += 0.5 * dt * v * (3.0 * u - 1.0);
+        // Light that has fallen in or is on its way to the sky stays there. Leaving at once would cost far more: a compiler makes 22
+        // ways out of that, each with its own registers.
         for (int i = 0; i < STEPS; ++i) {
-            u += dt * du;
+            u = clamp(u + dt * du, 0.0, 1.0);
             v += dt * dv;
-            if (u >= 1.0 || u <= 0.0) return;  // fallen in, or on its way to the sky
             du += dt * u * (1.5 * u - 1.0);
             dv += dt * v * (3.0 * u - 1.0);
         }
+        if (u >= 1.0 || u <= 0.0) return;
         du -= 0.5 * dt * u * (1.5 * u - 1.0);
         dv -= 0.5 * dt * v * (3.0 * u - 1.0);
         gone = goal;

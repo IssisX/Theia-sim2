@@ -44,7 +44,7 @@ namespace theia::gpu {
 #define MAX_STARS 8
 #define STAR_SPOTS 14
 #define STAR_ARCS 11
-#define STAR_VECS 7u              // what star_fit.comp finds out about each, see star.glsl
+#define STAR_VECS 12u             // what star_fit.comp finds out about each, see fit.glsl
 #define SPACE_SKY 1024           // dots along each side of a box around the eye that holds the light of the Milky Way
 #define SPACE_GRAIN 128          // and of a block of patterns for the gas of stars, see space_grain.comp
 #define SPACE_GRAIN_LEVELS 6     // that and coarser ones

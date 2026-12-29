@@ -334,6 +334,7 @@ void Renderer::releaseTargets() {
     device_.destroy(normal_);
     device_.destroy(front_);
     device_.destroy(cloud_);
+    device_.destroy(near_);
     for (vk::Image& b : bloom_) device_.destroy(b);
     for (vk::Image& b : ballColor_) device_.destroy(b);
     for (vk::Image& b : ballDepth_) device_.destroy(b);
@@ -343,14 +344,15 @@ void Renderer::releaseTargets() {
     device_.destroy(ldr_);
 }
 
-void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale, bool liquid, bool worlds) {
+void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale, bool liquid, bool worlds, bool space) {
     auto sized = [](uint32_t full, float s) { return std::max(16u, uint32_t(float(full) * s)); };
     const uint32_t bw = sized(outW, scale), bh = sized(outH, scale);
     // A planet can fill the picture, and one side of the box then covers most of it.
     wantedWorld_ = std::clamp(std::bit_ceil(std::max(outW, outH) / 2), 64u, 1024u);
     const float soft = std::min(glowScale, kSoftScale);
     const uint32_t w = sized(outW, soft), h = sized(outH, soft);
-    if (bw == width_ && bh == height_ && w == scene_.width && h == scene_.height && liquid == liquid_ && worlds == tiled_) return;
+    if (bw == width_ && bh == height_ && w == scene_.width && h == scene_.height && liquid == liquid_ && worlds == tiled_ &&
+        space == bool(near_.handle)) return;
     releaseTargets();
     tiled_ = worlds;
     width_ = bw;
@@ -369,6 +371,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
                                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     }
     ldr_ = device_.createImage(bw, bh, kLdr, kUse);
+    if (space) near_ = device_.createImage(bw, bh, kHdr, kUse);
     liquid_ = liquid;
     if (liquid) {
         for (vk::Image& im : ballGlow_) im = device_.createImage(bw, bh, ballFormat_, kUse);
@@ -385,6 +388,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
             ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : bloom_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : ballDepth_) ready(im, DEPTH);
+        if (space) ready(near_, VK_IMAGE_ASPECT_COLOR_BIT);
         if (!liquid) return;
         for (const vk::Image& im : ballGlow_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : skinShape_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -446,7 +450,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
     };
     for (int i = 0; i <= kBloomLevels; ++i) bloomSet_[i] = bindSource(i == 0 ? scene_ : bloom_[i - 1]);
     ldrSet_ = bindSource(ldr_);
-    space_->bind({&scene_, &depth_, &normal_, &bloom_[0], &front_});
+    space_->bind({&scene_, &depth_, &normal_, &bloom_[0], space ? &near_ : &scene_});
 }
 
 Renderer::SlotInputs Renderer::inputs(uint32_t slot) {
@@ -775,7 +779,7 @@ void Renderer::drawVapor(VkCommandBuffer cmd, const Slot& s, bool particles) {
 }
 
 const char* Renderer::partName(Part part) {
-    static constexpr const char* kNames[kParts] = {"lists", "vapor cells", "core", "planets", "skin", "glow",
+    static constexpr const char* kNames[kParts] = {"lists", "vapor cells", "core", "planets", "skin", "glow", "stars and holes",
                                                     "vapor", "shocks", "bloom", "colors", "overlays"};
     return kNames[size_t(part)];
 }
@@ -828,6 +832,14 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     }
 
     done(Part::Glow);
+    if (space) {
+        toAttachment(cmd, near_, false);
+        beginPass(cmd, {&near_.view, 1}, width_, height_, true);
+        space_->drawNear(cmd, s.frame, *u, near_);
+        vkCmdEndRendering(cmd);
+        toSampled(cmd, near_);
+    }
+    done(Part::Space);
 
     // 3. Vapor and shock fronts.
     if (u->vapor.x > 0) drawVapor(cmd, s, clouds);
@@ -881,7 +893,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     if (balls || small) {
         toAttachment(cmd, ldr_, false);
         beginPass(cmd, {&ldr_.view, 1}, width_, height_, true);
-        if (small) space_->draw(cmd, s.frame, true);
+        if (small) space_->draw(cmd, s.frame, *u, width_, height_, true);
         else composite(compositeBalls_);
         vkCmdEndRendering(cmd);
         toSampled(cmd, ldr_);
@@ -899,7 +911,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         vkCmdPushConstants(cmd, bloomPL_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     } else if (space) {
-        space_->draw(cmd, s.frame, false);
+        space_->draw(cmd, s.frame, *u, width_, height_, false);
     } else {
         composite(composite_);
     }

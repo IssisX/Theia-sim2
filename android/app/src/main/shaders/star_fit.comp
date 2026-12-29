@@ -19,6 +19,9 @@ struct Sums {
 shared Sums part_[64];
 shared vec3 rowX, rowY, rowZ, middle;
 
+vec3 homeOf(mat3 rows, vec3 v) { return vec3(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v)); }
+vec3 onPicture(vec2 v) { return fr.camRight.xyz * v.x + fr.camUp.xyz * v.y; }
+
 void main() {
     uint k = gl_WorkGroupID.x, me = gl_LocalInvocationID.x, o = k * STAR_VECS;
     uvec2 range = fr.starFrom[k].xy;
@@ -84,6 +87,19 @@ void main() {
                 fit[o + 4u] = vec4(seen, 0.0);
                 fit[o + 5u] = vec4(unbent[0].x, unbent[1].x, unbent[0].y, unbent[1].y);  // its rows
                 fit[o + 6u] = vec4(point, 0.0);
+                // The way of the eye past it for each place of the picture, back to when the star was round and no black hole had
+                // bent the light. Light is bent in the plane through it that is parallel to the picture, see gas.vert.
+                vec3 to = seen - fr.camPos.xyz;
+                float depth = dot(to, fr.camForward.xyz);
+                vec2 mid = unbent * -vec2(dot(to, fr.camRight.xyz), dot(to, fr.camUp.xyz));
+                vec2 aside = unbent[0] * (depth * fr.camRight.w / fr.camPos.w), above = unbent[1] * (-depth / fr.camPos.w);
+                uint which = uint(fr.starLook[k].y);
+                vec3 eye = homeOf(back, fr.camPos.xyz - at);
+                fit[o + 7u] = vec4(ownWay(which, eye), depth * fit[o + 1u].w * fit[o + 3u].w);
+                fit[o + 8u] = vec4(ownWay(which, homeOf(back, onPicture(mid)) - eye), aboveCut(at + onPicture(mid)));
+                fit[o + 9u] = vec4(ownWay(which, homeOf(back, onPicture(aside))), onPicture(aside).z);
+                fit[o + 10u] = vec4(ownWay(which, homeOf(back, onPicture(above))), onPicture(above).z);
+                fit[o + 11u] = vec4(fr.starLook[k].z, radius, depth, 0.0);
             }
         }
         barrier();
