@@ -485,14 +485,14 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         watch()
     }
 
-    private fun push(p: ImpactParams) {
+    private fun push(p: ImpactParams, picked: Boolean = false) {
         if (engine == 0L) return
         val c = p.custom
         given = NativeEngine.setParams(
             engine, p.angleDeg, p.velocity, p.massRatio, p.coreFraction, p.coolingBoost, p.seed, p.particles,
             c != null, c?.x ?: 0f, c?.y ?: 0f, c?.z ?: 0f, c?.vx ?: 0f, c?.vy ?: 0f, c?.vz ?: 0f,
             p.earthSpin, p.theiaSpin, p.shockEngine, p.realRock, p.small,
-            p.bodies.flatMap { listOf(it.type.ordinal.toFloat()) + it.numbers }.toFloatArray(),
+            p.bodies.flatMap { listOf(it.type.ordinal.toFloat()) + it.numbers }.toFloatArray(), picked,
         )
         watch()
     }
@@ -525,12 +525,16 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         action()
     }
 
-    override fun setParams(params: ImpactParams) = setUp(params, ui.value.sandbox)
+    override fun setParams(params: ImpactParams) = change { setTo(params, ui.value.sandbox) }
 
     override fun setUp(params: ImpactParams, sandbox: Boolean) = change {
+        setTo(params, sandbox, picked = params != ui.value.params)
+    }
+
+    private fun setTo(params: ImpactParams, sandbox: Boolean, picked: Boolean = false) {
         particlesBefore = null
         ui.update { it.copy(sandbox = sandbox).withCrash(params) }
-        push(params)
+        push(params, picked)
     }
 
     override fun choose(body: Int) = tap { send(Command.CHOOSE, body.toDouble()) }

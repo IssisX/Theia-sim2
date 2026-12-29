@@ -815,7 +815,7 @@ void Engine::waitForAnalysis() {
 
 // --- Staging --------------------------------------------------------------------------------------
 
-void Engine::setParams(const ImpactParams& p) {
+void Engine::setParams(const ImpactParams& p, bool picked) {
     if (mode_ != RunMode::Staged) {  // all of a crash is settled by now, but not how the rest of it is calculated
         params_.shockEngine = p.shockEngine;
         sim_->useShockEngine(p.shockEngine);
@@ -827,6 +827,9 @@ void Engine::setParams(const ImpactParams& p) {
         choose(-1);
         namesAnew_ = true;
     }
+    // Crashes of planets are all of one size, so a camera that somebody has placed stays where it is. A scene can be a hundred times
+    // as wide as the one before: from the old place one of its bodies is a dot, or behind the camera.
+    unseen_ |= p.scene() != params_.scene() || (picked && p.scene());
     params_ = p;
     stageDirty_ = true;
     lastEdit_ = now_;
@@ -1392,6 +1395,7 @@ SavedRun Engine::capture(bool present) {
 void Engine::open(SavedRun run) {
     if (run.moments.empty()) return;
     drain();
+    unseen_ |= params_.scene() || run.params.scene();
     params_ = run.params;
     builder_.stage(sanitized(params_));
     const uint32_t n = uint32_t(run.materials.size());
@@ -1606,6 +1610,9 @@ void Engine::updateCamera(double dt) {
             if (with) track(with->id);
             else snap(CameraSnap::Auto);
         }
+        const bool unseen = !stageDirty_ && std::exchange(unseen_, false);
+        if (unseen && (snap_ == CameraSnap::Track || snap_ == CameraSnap::Ground)) snap(CameraSnap::Auto);  // what it was with is gone
+        else if (unseen && (snap_ == CameraSnap::Impact || snap_ == CameraSnap::Disk)) snap(snap_);
         if (autoFrame_ && !grabbing_) {
             const double k = cameraReady_ ? ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt) : 1.0;
             if (scene_.mixed) frameScene(k, passed);
@@ -1629,7 +1636,7 @@ void Engine::updateCamera(double dt) {
                 followPos_ += (b->pos - followPos_) * (scene_.unit.length > 1 && b->planetary() ? 1.0f : float(ease(mode_ == RunMode::Staged ? 9.0 : 1.8, dt)));
                 camera_.carry(toDouble(followPos_ - was));
             }
-            if (newScene_ && snap_ == CameraSnap::Manual && !planetInSight()) {  // else the start would be a black screen
+            if (snap_ == CameraSnap::Manual && (unseen || (newScene_ && !planetInSight()))) {  // else the start would be a black screen
                 if (scene_.mixed) frameScene(1.0, 0);
                 else frameAll(1.0);
                 cameraReady_ = false;

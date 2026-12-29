@@ -137,7 +137,8 @@ public:
     float patience() const { return governor_.plan().full ? 1.3f : 0.9f; }
 
     // --- Render thread: commands --------------------------------------------------------------
-    void setParams(const ImpactParams& p);  // before launch only; particleCount 0 = automatic
+    // Before launch only; particleCount 0 = automatic. Picked: another one from the list, and not the same with a slider moved.
+    void setParams(const ImpactParams& p, bool picked = false);
     void start();
     void pause();
     void resume();
@@ -413,6 +414,7 @@ private:
     bool autoFrame_ = true;
     bool newScene_ = false;                  // since the camera was last looked after
     bool newBody_ = false;                   // the same: the chosen one, which has to be seen
+    bool unseen_ = false;                    // the same: it may be of another size, and is to be seen whole once
     bool cameraReady_ = false;               // before, nobody can see what a finger would move, nor does the camera know
     double autoRadius_ = 0;
     Vec3d autoCenter_{};
