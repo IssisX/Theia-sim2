@@ -19,15 +19,15 @@ void main() {
     vec3 way = wayTo(side % 6u, q), a, b;
     alongGround(way, a, b);
     float cells = float(seaCells(k)), width = 1.5708 / cells;
-    q = floor(q * cells) + 0.5;
+    ivec2 cell_ = ivec2(floor(q * cells));
     // A plane through the particles around, that count less the farther they are.
     float all = 0.0, some = 0.0, high = 0.0, high2 = 0.0, heat = 0.0, fresh = 0.0, gas = 0.0, there = 0.0;
     vec2 mean = vec2(0.0), rise = vec2(0.0);
     vec3 light = vec3(0.0), wide = vec3(0.0);  // xx, yy, xy
-    for (int y = -3; y <= 3; ++y)
-        for (int x = -3; x <= 3; ++x) {
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x) {
             vec3 middle;
-            uint o = seaCell(k, wayTo(side % 6u, (q + vec2(x, y)) / cells), middle) * SEA_WORDS;
+            uint o = seaCellBeside(k, side % 6u, cell_ + ivec2(x, y), int(cells), middle) * SEA_WORDS;
             vec2 e = vec2(dot(middle, a), dot(middle, b));
             float say = exp(-0.55 * dot(e, e) / (width * width));
             all += say;

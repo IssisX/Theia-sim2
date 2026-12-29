@@ -21,6 +21,7 @@ struct SavedRun {
     double interval = 0;              // code time between moments
     double playhead = -1;             // the shown moment of a replay, -1 = the end of the run
     double turned[2] = {};            // how far each planet had turned when the run began: its crust is laid on from there
+    double boiled = 0;                // and for how long the gas of its stars had boiled, in code time
     std::vector<ImpactEvent> bookmarks;
     std::vector<Blast> blasts;
     std::vector<uint32_t> materials;  // per particle

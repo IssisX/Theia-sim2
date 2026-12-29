@@ -29,7 +29,7 @@ public:
     double now = 1;
     bool ok = false;
 
-    explicit Unseen(std::vector<PlacedBody> bodies = {}, bool measuredRock = false) : engine(options()) {
+    explicit Unseen(std::vector<PlacedBody> bodies = {}, bool measuredRock = false, bool shockEngine = false) : engine(options()) {
         ok = engine.init({VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME}, true);
         if (!ok) std::printf("    %s\n", engine.error().c_str());
         CHECK(ok);
@@ -46,6 +46,7 @@ public:
         ImpactParams p;
         p.particleCount = kParticles;
         p.measuredRock = measuredRock;
+        p.shockEngine = shockEngine;
         p.bodies = std::move(bodies);
         engine.post([=](Engine& e) {
             e.setBackground(true);
@@ -274,6 +275,26 @@ TEST("scenes/a small black hole draws Earth out, with either kind of rock") {
     }
 }
 
+TEST("scenes/a black hole swallows a planet, whatever its rock is and however shocks are calculated") {
+    for (int k : {0, 1, 2}) {
+        // Ten Suns tear Earth from 149 of its radii on and take in what comes closer than 6.9. Its middle passes at 4.5.
+        Unseen v({hole(10), planet(1, {308.5f, 0, 0}, {-145.81f, 18.01f, 0})}, k == 1, k == 2);
+        if (!v.ok) return;
+        const Published before = v.begin();
+        CHECK(before.telemetry.outcome.swallowedPercent == 0 && before.telemetry.outcome.wholePercent > 99);
+        CHECK(v.runTo(0.6));
+        const char* names[] = {"simple rock", "measured rock", "shock engine"};
+        v.tell(names[k]);
+        const Published p = v.engine.published();
+        CHECK(p.telemetry.outcome.swallowedPercent > 20);
+        CHECK_NEAR(v.swallowed(), p.telemetry.outcome.swallowedPercent / 100, 2e-3);  // of one Earth
+        CHECK_LT(std::abs(p.telemetry.energyDriftPct), 0.5);
+        CHECK_LT(std::abs(p.telemetry.angularMomentumDriftPct), 0.5);
+        CHECK(!p.bodies.empty() && p.bodies[0].kind == ClumpKind::Hole);
+        v.done();
+    }
+}
+
 TEST("scenes/a run goes on from a branch and out of a file as the one that never stopped") {
     const std::vector<PlacedBody> bodies = {hole(1e5f), star(1, {60, 0, 0}, {-28.0f, 6.0f, 0})};
     Unseen v(bodies);
@@ -303,8 +324,9 @@ TEST("scenes/a run goes on from a branch and out of a file as the one that never
     CHECK(other.runTo(1.1));
     other.tell("out of a file");
     const auto [moments, apart] = compared(e.recorder(), other.engine.recorder());
+    // Each records at a beat of its own after that, so how many moments they share is up to chance. Those before it are the same.
     std::printf("    %zu moments compared, %.4f Sun radii apart at most\n", moments, apart);
-    CHECK(moments > 20);
+    CHECK(moments > 10);
     CHECK_LT(apart, 0.05);
     CHECK_NEAR(v.swallowed() / kSun, other.swallowed() / kSun, 1e-3);
 

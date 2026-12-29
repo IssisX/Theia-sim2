@@ -153,6 +153,41 @@ TEST("space/a phone that is busy draws a smaller picture, and it looks the same"
     CHECK(std::abs(light[1] / light[0] - 1) < 0.05 && std::abs(sky[1] / sky[0] - 1) < 0.05);
 }
 
+TEST("space/a star beside the middle of the picture ends where its gas does") {
+    View v(4096, {{BodyType::Star, 1.0f}});
+    if (!v.ok) return;
+    // Where the rim is on either side of it, as angles from the middle of the picture.
+    const auto rim = [&](int from) {
+        const std::vector<uint8_t> px = v.rested();
+        const CameraMatrices m = v.engine.camera().matrices();
+        double at[2] = {};
+        for (int side = 0; side < 2; ++side) {
+            int most = 0, where = 0;
+            for (int x = 40; x < 200; ++x) {
+                int step = 0;
+                for (uint32_t y = kHigh / 2 - 12; y < kHigh / 2 + 12; ++y) {
+                    const int in = from + (side ? x : -x), out = in + (side ? 3 : -3);
+                    if (in < 0 || out < 0 || in >= int(kWide) || out >= int(kWide)) continue;
+                    step += std::min(std::abs(brightness(px, uint32_t(in), y) - brightness(px, uint32_t(out), y)), 100);  // a bright dot in the sky counts little
+                }
+                if (step > most) most = step, where = from + (side ? x + 1 : -x - 1);
+            }
+            at[side] = std::atan((where - kWide / 2.0) / (0.5 * m.projScale * kHigh));
+        }
+        return std::pair{at[0], at[1]};
+    };
+    const auto [left, right] = rim(kWide / 2);
+    v.engine.post([](Engine& g) { g.pinch(1, 190, 0); });
+    const auto [in, out] = rim(kWide / 2 + 190);
+    // The eye only went aside, so the star is farther away now.
+    const double far = std::atan(190 / (0.5 * v.engine.camera().matrices().projScale * kHigh)), due = std::asin(std::sin(0.5 * (right - left)) * std::cos(far));
+    std::printf("    from %.2f to %.2f degrees in the middle, %.2f to %.2f with its middle at %.2f, due %.2f to %.2f\n", left * 57.3, right * 57.3, in * 57.3,
+                out * 57.3, far * 57.3, (far - due) * 57.3, (far + due) * 57.3);
+    CHECK(std::abs(left + right) < 0.01 && right - left > 0.2 && far > 0.2);
+    CHECK_NEAR(in, far - due, 0.025 * due);
+    CHECK_NEAR(out, far + due, 0.025 * due);
+}
+
 TEST("space/two stars that meet look the same live, played back and out of a file") {
     const auto seenBy = [](View& v, double hours) {
         v.engine.post([=](Engine& g) { g.scrubTo(hours); });
@@ -161,6 +196,7 @@ TEST("space/two stars that meet look the same live, played back and out of a fil
     View v(4096, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.6f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.6f, 0, 0}}});
     if (!v.ok) return;
     Engine& e = v.engine;
+    v.frames(50);  // their gas boils on the setup page as well, and goes on from there
     e.post([](Engine& g) { g.start(); });
     for (int i = 0; i < 4000 && units::hours(e.recorder().endTime()) < 0.35; ++i) v.frames(1);
     e.post([](Engine& g) { g.pause(); });
@@ -168,7 +204,7 @@ TEST("space/two stars that meet look the same live, played back and out of a fil
     e.waitForAnalysis();
     const std::vector<uint8_t> live = v.rested();
     const double at = e.frameClock().hours;  // the newest moment calculated is a little later
-    const std::vector<uint8_t> played = seenBy(v, at), before = seenBy(v, 0.1);
+    const std::vector<uint8_t> played = seenBy(v, at), before = seenBy(v, 0.1), first = seenBy(v, 0.02);
 
     SavedRun run;
     e.post([&](Engine& g) { run = g.capture(); });
@@ -182,12 +218,12 @@ TEST("space/two stars that meet look the same live, played back and out of a fil
     if (!other.ok) return;
     other.engine.post([&](Engine& g) { g.open(run); });
     other.frames(1);
-    const std::vector<uint8_t> opened = seenBy(other, at);
+    const std::vector<uint8_t> opened = seenBy(other, at), openedFirst = seenBy(other, 0.02);
 
     // Whoever plays back sees what lies between two moments kept, whoever looks on live between two steps.
-    std::printf("    at %.2f h, of 255: live and played %.2f apart, out of the file %.2f, an earlier hour %.1f\n", at, apart(live, played),
-                apart(played, opened), apart(played, before));
+    std::printf("    at %.2f h, of 255: live and played %.2f apart, out of the file %.2f and %.2f right after the start, an earlier hour %.1f\n", at,
+                apart(live, played), apart(played, opened), apart(first, openedFirst), apart(played, before));
     CHECK(apart(played, before) > 20);
-    CHECK(apart(live, played) < 6 && apart(played, opened) < 0.5);
+    CHECK(apart(live, played) < 6 && apart(played, opened) < 0.5 && apart(first, openedFirst) < 0.5);
     CHECK(e.device().validationErrors() == 0 && other.engine.device().validationErrors() == 0);
 }

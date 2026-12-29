@@ -32,11 +32,13 @@ void main() {
             uvec2 w = home[i];
             vec3 h = vec3(unpackSnorm2x16(w.x), unpackSnorm2x16(w.y & 0xFFFFu).x) * HOME_REACH, p = part[i].posH.xyz - fr.star[k].xyz;
             float rim = smoothstep(0.45, 0.70, length(h)), share = rim;  // tides pull at the outside the most
+            s.rim.y += rim;
+            if (part[i].attr.y != 0u) continue;  // swallowed, it is nowhere
             float off = round == 0 ? 0.0 : length(p - middle - vec3(dot(rowX, h), dot(rowY, h), dot(rowZ, h))) / radius;
             share *= 1.0 - smoothstep(0.5, 1.0, off / (round == 1 ? 0.50 : 0.24));
             s.h += vec4(h * share, share);
             s.p += p * share;
-            s.rim += rim * vec2(1.0 - smoothstep(0.15, 0.35, off), 1.0);
+            s.rim.x += rim * (1.0 - smoothstep(0.15, 0.35, off));
             s.hhA += h * h * share;
             s.hhB += h * h.yzx * share;
             s.px += p.x * h * share;

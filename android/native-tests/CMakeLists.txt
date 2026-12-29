@@ -40,7 +40,7 @@ foreach(g ${GROUPS})
         set_tests_properties(${g} PROPERTIES TIMEOUT 600)
     endif()
 endforeach()
-foreach(share 0 1 2)  # as many cases as all the others together
-    add_test(NAME engine-${share} COMMAND theia_tests engine/ ${share} 3)
+foreach(share RANGE 5)  # as many cases as all the others together
+    add_test(NAME engine-${share} COMMAND theia_tests engine/ ${share} 6)
     set_tests_properties(engine-${share} PROPERTIES TIMEOUT 600)
 endforeach()

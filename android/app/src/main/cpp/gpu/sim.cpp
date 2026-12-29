@@ -303,9 +303,7 @@ void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool 
     vkCmdUpdateBuffer(cmd, config_.handle, 0, sizeof cfg_, &cfg_);
     vkCmdFillBuffer(cmd, acc_.handle, 0, VK_WHOLE_SIZE, 0);
     for (const vk::Buffer* b : {&thermo_, &surf_}) vkCmdFillBuffer(cmd, b->handle, seen ? 16 * n : 0, VK_WHOLE_SIZE, 0);
-    vkCmdFillBuffer(cmd, grav_.handle, 0, VK_WHOLE_SIZE, 0);
-    vkCmdFillBuffer(cmd, listHead_.handle, 0, VK_WHOLE_SIZE, 0);
-    vkCmdFillBuffer(cmd, mates_.handle, 0, VK_WHOLE_SIZE, 0);
+    for (const vk::Buffer* b : {&grav_, &ledger_, &listHead_, &mates_}) vkCmdFillBuffer(cmd, b->handle, 0, VK_WHOLE_SIZE, 0);
     strainKnown_ = false;
     stressKnown_ = stressTaken_ = stressed;
     if (stressed) {  // everybody's own, behind what neighbors see of it. The void has none

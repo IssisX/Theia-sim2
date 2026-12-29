@@ -102,7 +102,7 @@ private fun Effects(screen: Screen) {
     val actions = screen.actions
     val stars = state.params.stars
     Ticks(screen) {
-        Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
+        if (!stars) Tick(Overlay.SHOCKS.title, Overlay.SHOCKS in state.overlays, { actions.setOverlay(Overlay.SHOCKS, Overlay.SHOCKS !in state.overlays) })
         if (!stars) Tick("Shock inside", state.shockInside, { actions.setShockInside(!state.shockInside) })
         if (!stars) Tick("Debris rain", state.debrisRain, { actions.setDebrisRain(!state.debrisRain) })
         if (!stars) Tick("Vapor cloud", state.vaporCloud, { actions.setVaporCloud(!state.vaporCloud) })

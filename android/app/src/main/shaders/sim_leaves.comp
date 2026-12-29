@@ -93,7 +93,7 @@ void main() {
             Cells c = loadCells(k);
             vec4 dx = c.x - center.x, dy = c.y - center.y, dz = c.z - center.z;
             vec4 both = radius + sqrt(c.open2) / cfg.invTheta;
-            vec4 r2 = dx * dx + dy * dy + dz * dz;
+            vec4 r2 = min(dx * dx + dy * dy + dz * dz, 1e10);  // the void is so far away that the next line would overflow
             vec4 fits = vec4(lessThan(both * both, LEAF_REACH * LEAF_REACH * r2)) * vec4(lessThan(c.m, heavy * r2 * r2 * sqrt(r2)));
             addCells(far, c, center, fits);
             dx = max(abs(c.x - middle.x) - extent.x, 0.0);
