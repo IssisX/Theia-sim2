@@ -31,7 +31,7 @@ constexpr double kPhysicsShare = 0.65;    // of the GPU's time while a run is on
 constexpr double kReserve = 1.5;          // a phone gets slower as it warms up, and faster settings need room too
 constexpr double kImpactStep = 0.7;       // steps during an impact are this much shorter than before it
 constexpr uint32_t kTiers[] = {10000, 20000, 50000, 100000, 150000, 200000, 250000};
-constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
+constexpr float kFar = 600.0f;
 // Scenes reach further than the crash of two planets: how far the camera may go there, how much room it leaves around the
 // matter, from how many star radii on it shows all of a black hole and from how many times as far on it begins to, how much
 // too wide a picture has to be to wait for what grows, as a power of e, and by how much code time a picture can be later than
@@ -1641,8 +1641,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const float w = float(renderer_->sceneWidth()), h = float(renderer_->sceneHeight());
     u.target = {w, h, 1.0f / w, 1.0f / h};
     u.output_ = {float(width_), float(height_), pxPerDp_, kBloom};
-    const float ground = float(camera_.flight());
-    const float near = std::lerp(kNear, kNearOnGround, ground), far = std::max(kFar, 3.0f * float(camera_.pose().distance));
+    const float ground = float(camera_.flight()), near = m.nearest, far = std::max(kFar, 3.0f * float(camera_.pose().distance));
     if (ground > 0) u.groundLook = {float(groundBin()), ground, std::lerp(1.0f, 0.25f, ground), 0.0f};
     if (camera_.grounded()) {
         const Vec3f up = toFloat(camera_.ground().place());

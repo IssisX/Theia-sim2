@@ -21,6 +21,7 @@ struct CameraMatrices {
     float projScale = 1, aspect = 1;
     float offsetX = 0, offsetY = 0;  // principal point in NDC
     float width = 1, height = 1;     // display pixels
+    float nearest = 0.05f;           // no line is drawn closer to the eye, by view depth
     // Interface panels leave this part free, except for one that covers its top left corner, and for the names of the
     // pages in its top right corner, which reach left and down to a point.
     float freeL = 0, freeT = 0, freeR = 1, freeB = 1;

@@ -610,6 +610,34 @@ TEST("space/a planet behind the eye hides no line") {
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("space/the way ahead of a planet leads up to it, however closely one looks") {
+    View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}, {0, 0.2064f, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(20);
+    const Vec3f planet = toFloat(e.staging().bodies[1].pos);
+    const float radius = float(e.staging().bodies[1].radius);
+    e.post([&](Engine& g) { g.track(g.staging().bodies[1].id); });  // only then the camera may get so near
+    v.frames(60);
+    for (const float away : {12.0f, 5.0f, 4.0f}) {
+        lookAt(e, planet, away * radius, planet + Vec3f{1, 0, 0.2f});
+        v.frames(6);
+        const std::vector<uint8_t> px = e.readPixels();
+        int lit = 0;
+        for (int k = 0; k < 40; ++k) {  // up to the edge of the picture
+            float x, y, depth;
+            CHECK(e.camera().matrices().project(planet + Vec3f{0, radius * std::lerp(1.2f, 0.38f * away, float(k) / 40), 0}, x, y, depth));
+            int most = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) most = std::max(most, brightness(px, uint32_t(int(x) + dx), uint32_t(int(y) + dy)));
+            lit += most > 420;
+        }
+        std::printf("    from %.0f of its radii: %d of 40 places beside it are lit\n", away, lit);
+        CHECK(lit > 8);
+    }
+    CHECK(e.device().validationErrors() == 0);
+}
+
 // All on one line: two planets, a red star, and a large planet behind it. Another star lies beside that line, between the first two.
 // From so far away the planets are points of light, or dark ones before a star, and at their rims one half sees what is behind.
 TEST("space/a planet behind a star is not seen, not even at the rim of others before it") {
