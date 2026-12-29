@@ -70,11 +70,13 @@ void takeParticles(uint begin) {
         }
         if (by == MAX_POINTS) continue;
         uint o = HOLE_ROWS * by;
-        vec4 v = vel[i];
+        // Its neighbors still get the push that they had from it, for half of the next step. So it takes its own along,
+        // and leaves behind what that is still too much in its heat, see sim_kick.
+        vec4 push = 0.5 * st.dt * acc[i], v = vel[i] + push;
         vec3 from = p.xyz - holeAt(by, 0.0), fast = v.xyz - vec3(st.hole[by].vx, st.hole[by].vy, st.hole[by].vz);
         vec4 pull = holePull(by, from, none);
         sums[o].w += p.w;
-        sums[o + 1u] += p.w * vec4(fast, 0.5 * dot(fast, fast) + v.w + pull.w + ledger[i]);  // the heat it gave off in this cycle too
+        sums[o + 1u] += p.w * vec4(fast, 0.5 * dot(fast, fast) - dot(push.xyz, push.xyz) + v.w + pull.w + ledger[i]);  // the heat it gave off in this cycle too
         sums[o + 2u] += vec4(p.w * cross(from, fast), 1.0);
         sums[o + 3u].xyz += p.w * from;
         sums[o + 4u].xyz += p.w * pull.xyz;

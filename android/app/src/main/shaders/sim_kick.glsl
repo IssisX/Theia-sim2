@@ -14,6 +14,10 @@ void main() {
     vec4 v = vel[i] + 0.5 * dt * acc[i];
     if (pc.a == 1u) v.xyz += (st.cycleTime + dt - st.openKick) * grav[i].xyz;
     if (holesAct()) {
+        // The heat in acc went by the speed that was foreseen, so it is too much by the square of what that was off. In a
+        // crash of planets that is next to nothing. But what crashes right before a hole changes its speed a lot in a step.
+        vec3 off = v.xyz - pred[i].xyz;
+        v.w -= dot(off, off);
         float quick = 0.0;
         holesPull(pos[i].xyz, 0.0, quick);
         uint limit = floatBitsToUint(clamp(HOLE_PACE / sqrt(max(quick, 1e-12)), 1e-7, 1.0));

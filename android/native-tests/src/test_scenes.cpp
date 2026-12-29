@@ -241,6 +241,18 @@ TEST("scenes/what rock radiates right before a hole takes it stays in the books"
     v.done();
 }
 
+TEST("scenes/two planets that crash into each other right before a hole keep the books closed") {
+    // All of it falls in at the deepest place, and there each step changes its speed the most.
+    Unseen v({hole(9.551e-4f), planet(1, {14, 0, 0}), planet(1, {-14, 0, 0})});
+    if (!v.ok) return;
+    v.begin();
+    CHECK(v.runTo(0.95));
+    v.tell("both have fallen in");
+    CHECK(v.telemetry().outcome.swallowedPercent > 95);
+    CHECK_LT(std::abs(v.telemetry().energyDriftPct), 1);
+    v.done();
+}
+
 TEST("scenes/a giant black hole takes a star whole, keeps the books, and gives it back when time runs back") {
     const std::vector<PlacedBody> bodies = {hole(1e7f), star(1, {430.89f, 0, 0}, {-110.78f, 38.51f, 0})};
     Unseen v(bodies);

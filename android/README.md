@@ -266,7 +266,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 241 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 242 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -342,6 +342,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | A star that a hole of 10 million Suns swallows, 4,096 particles | all of its mass and all but 0.03 % of its momentum are the hole's, energy off by 0.12 %; a branch from before brings it back |
 | Two Suns that fall into each other, and two that hit head-on at 6.5 million mph, 4,096 particles | one star of 1.86 Suns, 6.8 % leaves; everything leaves, 164 million K at the hottest |
 | Earth past a hole as heavy as Jupiter, with the simple and with real rock, 4,096 particles | 36 and 35 % still hold together after 45 minutes, 28 and 26 % leave; energy drift 0.01 % |
+| Two Earths that crash into each other right before such a hole and fall in, 4,096 particles | energy off by 0.36 %, before it was 2.7 % |
+| 48 random scenes of the Sandbox, 3,000 particles, 1 to 9 simulated hours | energy off by 0.6 % at most, 0.1 % on average |
 | A scene that goes on from a branch or out of a file, against the run that never stopped | 35 moments, at most 0.0007 radii of the Sun apart |
 | The ready-made scenes with 10,000 particles, one run each | what stands under their names |
 | Pictures of scenes with GPU memory that starts out full of garbage and with every step that Vulkan leaves open, also saved, opened, played back and branched | a value nobody had set and an overflow are fixed, nothing else found. How fast stars are on the phone is not measured yet |

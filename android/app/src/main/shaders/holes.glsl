@@ -28,7 +28,10 @@ vec4 holesPull(vec3 at, float ahead, inout float quick) {
 }
 
 // Matter falls past the holes for a while, or back for a negative one, in as many steps as its own way needs. So those
-// few that are close to a hole keep their energy without holding up all others.
+// few that are close to a hole keep their energy without holding up all others. In each step the pull is felt at the
+// beginning, in the middle and at the end, and in the middle a little farther along itself: that makes the error of a
+// step as small as the fourth power of its length (Chin 1997). What is swallowed never gets to the way out, where the
+// error of a simpler step would cancel.
 void fall(inout vec3 at, inout vec3 v, float time) {
     if (!holesAct()) {
         at += time * v;
@@ -38,10 +41,13 @@ void fall(inout vec3 at, inout vec3 v, float time) {
     vec3 pull = holesPull(at, 0.0, quick).xyz;
     float steps = clamp(ceil(abs(time) * sqrt(quick) / HOLE_FINE), 1.0, HOLE_FALLS), dt = time / steps;
     for (float k = 1.0; k <= steps; ++k) {
-        v += 0.5 * dt * pull;
-        at += dt * v;
+        v += dt / 6.0 * pull;
+        at += 0.5 * dt * v;
+        pull = holesPull(at, (k - 0.5) * dt, quick).xyz;
+        v += dt / 1.5 * holesPull(at + dt * dt / 24.0 * pull, (k - 0.5) * dt, quick).xyz;
+        at += 0.5 * dt * v;
         pull = holesPull(at, k * dt, quick).xyz;
-        v += 0.5 * dt * pull;
+        v += dt / 6.0 * pull;
     }
 }
 
