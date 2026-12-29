@@ -94,7 +94,8 @@ float sunOn(vec3 way, vec3 r, float s) {
 
 void main() {
     if ((vHigh == 1u) == gl_FrontFacing) discard;
-    iron = theia = false;
+    iron = false;
+    standOn(0u);
     edge = fr.world[0].x;
     middle = vec3(0.0);
     amp = edge;

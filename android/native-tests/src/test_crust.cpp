@@ -103,7 +103,7 @@ TEST("crust/the net over every layer is closed, faces outward and hangs on parti
         std::vector<ParticleInit> at;
         b.particles(at);
         const Net net = b.net();
-        const std::array<Vec4f, 4> heat = b.homeHeat();
+        const std::array<Vec4f, FITS> heat = b.homeHeat();
         for (int k = 0; k < 4; ++k) {
             const Net::Part& part = net.of[k];
             const BodyState& planet = k / 2 ? s.impactor : s.target;
@@ -152,13 +152,48 @@ TEST("crust/the net over every layer is closed, faces outward and hangs on parti
     }
 }
 
+TEST("crust/eight planets of a scene each get a net and a crust of their own, and all of it fits") {
+    for (const bool alike : {true, false}) {
+        ImpactParams p;
+        p.particleCount = kMaxParticles;
+        for (int k = 0; k < int(kMostBodies); ++k) {
+            PlacedBody b;
+            b.mass = alike ? 1.0f : 0.05f + 0.3f * float(k * k);
+            b.pos = {8.0f * float(k), 0, 0};
+            p.bodies.push_back(b);
+        }
+        ScenarioBuilder b;
+        const Staging s = b.stage(p);
+        std::vector<ParticleInit> at;
+        b.particles(at);
+        const Net net = b.net();
+        const std::array<Vec4f, FITS> heat = b.homeHeat();
+        const std::vector<const BodyState*> planets = s.solid();
+        CHECK(planets.size() == kMostBodies);
+        CHECK(net.knots.size() <= size_t(NET_KNOTS) * NET_WORDS && net.corners.size() <= NET_CORNERS);
+        std::printf("    %.0f %% of the knots and %.0f %% of the corners in use\n", 100.0 * double(net.knots.size()) / double(NET_KNOTS * NET_WORDS),
+                    100.0 * double(net.corners.size()) / double(NET_CORNERS));
+        for (uint32_t k = 0; k < FITS; ++k) {
+            const Net::Part& part = net.of[k];
+            CHECK(part.cells > 0 && heat[k].x > 1000);
+            for (uint32_t knot = 0; knot < part.knots; ++knot)
+                for (uint32_t j = 0; j < NET_NEAR; ++j) {
+                    const uint32_t held = net.knots[size_t(part.firstKnot + knot) * NET_WORDS + 8 + j];
+                    if (held != ~0u) CHECK(at[held & 0xFFFFFFu].material == k);
+                }
+        }
+        const std::vector<uint8_t> crust = b.crust();
+        CHECK(crust.size() == p.particleCount);
+    }
+}
+
 TEST("crust/the usual temperature of a layer leaves out what is off where rock and iron meet") {
     for (uint32_t n : {16384u, 65536u}) {
         ScenarioBuilder b;
         const Staging s = b.stage(round(n, 0.13f));
         std::vector<ParticleInit> at;
         b.particles(at);
-        const std::array<Vec4f, 4> heat = b.homeHeat();
+        const std::array<Vec4f, FITS> heat = b.homeHeat();
         const double spacing = s.target.radius * std::cbrt(4.19 / s.target.particles);
         for (uint32_t i = 0; i < s.target.particles; ++i) {
             const int k = at[i].material & 1;

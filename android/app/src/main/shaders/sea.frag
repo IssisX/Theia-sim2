@@ -49,7 +49,7 @@ void main() {
     if (seaOf(vAt.xyz, out_) != vBody) discard;
     gl_FragDepth = gl_FragCoord.z;
     iron = false;
-    theia = vBody == 1u;
+    standOn(vBody);
     edge = seaSize(vBody);
     vec3 n = normalize(vNormal.xyz), flat_ = n, ray = viewRay(gl_FragCoord.xy * fr.target.zw * 2.0 - 1.0);
 

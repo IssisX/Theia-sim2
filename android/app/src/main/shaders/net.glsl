@@ -42,7 +42,7 @@ vec3 strayed(uint kind, vec3 p, vec3 home_, out float closed) {
 bool underSkin(uint i, RenderParticle p, out float sound) {
     sound = 0.0;
     if (onCut(p.posH.xyz, ballRadius(lowerHalf(p.attr.y), (p.attr.z & 1u) != 0u))) return false;
-    uint kind = p.attr.z & 3u, f = fitOf(kind);
+    uint kind = p.attr.z & 15u, f = fitOf(kind);
     uvec2 w = home[i];
     vec3 h = homeOf(w);
     float edge = (kind & 1u) != 0u ? fr.world[kind >> 1].y : fr.world[kind >> 1].x, apart = fr.world[kind >> 1].z;
