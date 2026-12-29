@@ -357,8 +357,6 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
         if (main.kind == ClumpKind::Hole && heaviest) o.rocheLimit = heaviest->radius * std::cbrt(main.mass / heaviest->mass);
     }
 
-    Vec3d drift;
-
     // Loose matter gets away when it is faster than the pull of all bodies together allows.
     std::vector<uint8_t> leaves(n, 0);
     size_t whole = 0, loose = 0, leaving = 0;
@@ -384,8 +382,10 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
     const bool all = double(whole + loose) < kMostStays * double(n);
     size_t seen = 0;
     for (size_t i = 0; i < n; ++i)
-        if (f.rho[i] > 0 && (all || !leaves[i])) o.middle += toDouble(f.pos[i]), drift += toDouble(f.vel[i]), ++seen;
+        if (f.rho[i] > 0 && (all || !leaves[i])) o.middle += toDouble(f.pos[i]), o.drift += toDouble(f.vel[i]), ++seen;
     o.middle = o.middle / std::max(double(seen), 1.0);
+    o.drift = o.drift / std::max(double(seen), 1.0);
+    if (seen == 0 && !out.clumps.empty()) o.middle = out.clumps.front().pos, o.drift = out.clumps.front().vel;  // a black hole has it all
     const Vec3f middle = toFloat(o.middle);
     const auto reach = [&](double share, bool everything) {
         far_.clear();
@@ -398,8 +398,9 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
     };
     o.extent = reach(kMostShare, all);
     if (!all && leaving && o.extent > 0) {
-        const double cloud = reach(kNearlyAll, true) / o.extent, part = 1 - smoothstep(kCloud, kCloudGone, cloud);
-        o.extent *= std::lerp(1.0, std::clamp(cloud, 1.0, kCloud), part);
+        // Little by little: the first particle that gets away is no cloud yet.
+        const double cloud = reach(kNearlyAll, true) / o.extent, thick = std::min(double(leaving) / ((1 - kNearlyAll) * double(n)), 1.0);
+        o.extent *= std::lerp(1.0, std::clamp(cloud, 1.0, kCloud), thick * (1 - smoothstep(kCloud, kCloudGone, cloud)));
     }
     if (out.clumps.empty()) {  // nothing is left in one piece
         Clump debris;
@@ -407,7 +408,7 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
         debris.count = uint32_t(seen);
         debris.mass = double(mass_) * double(seen);
         debris.pos = o.middle;
-        debris.vel = drift / std::max(double(seen), 1.0);
+        debris.vel = o.drift;
         out.clumps.push_back(debris);
     }
 }

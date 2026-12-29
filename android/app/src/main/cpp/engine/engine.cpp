@@ -33,9 +33,10 @@ constexpr double kImpactStep = 0.7;       // steps during an impact are this muc
 constexpr uint32_t kTiers[] = {10000, 20000, 50000, 100000, 150000, 200000, 250000};
 constexpr float kNear = 0.05f, kNearOnGround = 0.012f, kFar = 600.0f;
 // Scenes reach further than the crash of two planets: how far the camera may go there, how much room it leaves around the
-// matter, from how many star radii on it takes in a black hole, and by how much code time a picture can be later than the
-// one before without being another moment.
-constexpr double kMostDistance = 20000.0, kRoom = 1.35, kClose = 18.0, kJump = 0.5;
+// matter, from how many star radii on it shows all of a black hole and from how many times as far on it begins to, how much
+// too wide a picture has to be to wait for what grows, as a power of e, and by how much code time a picture can be later than
+// the one before without being another moment.
+constexpr double kMostDistance = 20000.0, kRoom = 1.35, kClose = 18.0, kComing = 3.0, kWaits = 0.5, kJump = 0.5;
 // Where all bodies are watched: room around them, and in sizes of the scene at its start, how far from the main one a body
 // stays in the picture and how close that gets at most.
 constexpr double kMargin = 1.06, kStays = 1.6, kNever = 0.2;
@@ -709,7 +710,8 @@ void Engine::collect(Slot& s) {
     if (!s.running) return;
     live_ = st;
     // The clock may already be inside the next cycle, and a finished one may still wait for its hand-over.
-    liveTime_ = clockOf(st) - st.cycleTime - (s.ready ? st.lastCycle : 0.0f) + double(cyclesDone_ - s.cyclesDone) * cycleTime();
+    ends_.learn(double(s.cyclesDone + s.ready), clockOf(st) - st.cycleTime, st.lastCycle);
+    liveTime_ = ends_.time(double(cyclesDone_), cycleTime());
     if (s.launched) {
         baseEnergy_ = totalEnergy(st);
         energyScale_ = std::max({std::abs(baseEnergy_), 0.1 * std::abs(double(st.potential)), energyAtPlay(builder_.staging())});
@@ -940,6 +942,7 @@ void Engine::beginRun() {
     outcome_ = {};
     ++runId_;
     cyclesDone_ = 0;
+    ends_.reset(0);
     live_ = {};
     baseEnergy_ = 0;  // both are measured with the first results. Until then nothing has drifted
     baseAngular_ = {};
@@ -1098,6 +1101,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         return budget_.admit(slice.count, least, passNs_[size_t(slice.pass)]);
     };
     auto room = [&] { return passMeasured_ && budget_.left() && s.marks.size() + 2 < kMaxMarks; };
+    auto shown = [&] { return double(cyclesDone_) - 2.0 + pacer_.shown(); };  // where the picture is, in cycles
 
     if (full) {
         sim_->recordCycle(cmd, nullptr, mark);
@@ -1114,35 +1118,32 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         // No picture to keep an even pace for: every finished cycle is handed over at once.
         while (sim_->cycleReady() || (room() && sim_->recordCycle(cmd, admit, mark))) {
             sim_->recordHandover(cmd);
-            liveTime_ += cycleTime();
             ++cyclesDone_;
             totalSteps_ += GpuSim::kCycle;
         }
         pacer_.reset();
-        liveShown_ = std::max(liveShown_, liveTime_ - (2.0 - pacer_.shown()) * cycleTime());
+        liveTime_ = ends_.time(double(cyclesDone_), cycleTime());
+        liveShown_ = std::max(liveShown_, ends_.time(shown(), cycleTime()));
     } else if (mode_ == RunMode::Running && !full) {
         const double h = cycleTime();
         auto phase = [&] { return double(cyclesDone_) + sim_->progress(passNs_); };
-        const double from = phase(), shown = pacer_.shown();
-        double handed = 0;  // cycles
+        const double from = phase(), before = shown(), wasAt = ends_.time(before, h);
         bool limited = false;
-        pacer_.begin(dt, speed_ * kPace / h);
+        pacer_.begin(dt, ends_.way(before, speed_ * kPace * dt, h));
         while (true) {  // the solver stays one cycle ahead, so the way goes on when the picture gets there
             if (!sim_->cycleReady() && (limited = !room() || !sim_->recordCycle(cmd, admit, mark))) break;
             if (!pacer_.wantsCycle()) break;
             sim_->recordHandover(cmd);
             pacer_.handOver();
-            ++handed;
-            liveTime_ += h;
             ++cyclesDone_;
             totalSteps_ += GpuSim::kCycle;
         }
         pacer_.end(sim_->progress(passNs_), phase() - from, budget_.load(), limited);
-        // How long the latest cycles were is only known once their results are back. The clock moves
-        // on evenly and takes such news in over several frames. Until the first cycle of a run is on
-        // the picture nothing moves there, and a clock that did would have the names run ahead.
-        const double next = liveShown_ + (pacer_.shown() + handed - shown) * h, exact = liveTime_ - (2.0 - pacer_.shown()) * h;
-        liveShown_ = std::max(liveShown_, next + (exact - next) * (cyclesDone_ < 2 ? 1.0 : ease(kClockNews, dt)));
+        liveTime_ = ends_.time(double(cyclesDone_), h);
+        // The clock goes exactly as the matter does, or names and camera would run away from it. Only where several cycles fit
+        // into one frame does the picture get to one whose results are not back. Such news it takes in over several frames.
+        const double exact = ends_.time(shown(), h), late = wasAt - liveShown_;
+        liveShown_ = std::max(liveShown_, exact - late * (1.0 - ease(kClockNews, dt)));
     }
 
     if (governed) budget_.end();
@@ -1285,6 +1286,7 @@ void Engine::continueFrom(const Snapshot& at) {
     ++membershipVersion_;
     ++runId_;
     cyclesDone_ = 0;
+    ends_.reset(at.time);
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
     blastWatch_.goBack(at.watch, blasts_);
@@ -1322,7 +1324,8 @@ void Engine::recordPresent() {
     });
     if (recorder_.empty() || recorder_.endTime() < clockOf(live_))
         run([&](VkCommandBuffer cmd) { sim_->recordSnapshot(cmd, snapshotsTaken_); });
-    liveTime_ = clockOf(live_) - live_.lastCycle;  // the finished cycle still waits for its hand-over
+    ends_.learn(double(cyclesDone_ + 1), clockOf(live_), live_.lastCycle);  // the finished cycle still waits for its hand-over
+    liveTime_ = ends_.time(double(cyclesDone_), cycleTime());
 }
 
 SavedRun Engine::capture(bool present) {
@@ -1885,9 +1888,15 @@ double tornWithin(const Staging& s, const BodyState& hole) {
 
 namespace {
 
-// What a picture of a scene takes in, and how that moves.
+// How near the first body that comes by a black hole gets to it.
+double closestTo(const Staging& s, uint32_t hole) {
+    const Meeting& m = s.forecast.first;
+    return m.a >= 0 && (s.bodies[size_t(m.a)].id == hole || s.bodies[size_t(m.b)].id == hole) ? m.distance : 0;
+}
+
+// What a picture of a scene takes in.
 struct Shot {
-    Vec3d center, vel;
+    Vec3d center;
     double radius = 0;
 };
 
@@ -1912,58 +1921,62 @@ Shot tightly(const Outlook& before, double least) {
         lo = {std::min(lo.x, p.x - r), std::min(lo.y, p.y - r), std::min(lo.z, p.z - r)};
         hi = {std::max(hi.x, p.x + r), std::max(hi.y, p.y + r), std::max(hi.z, p.z + r)};
     });
-    return {(lo + hi) * 0.5, {}, std::max(0.55 * length(hi - lo), 1.6 * least)};
+    return {(lo + hi) * 0.5, std::max(0.55 * length(hi - lo), 1.6 * least)};
 }
 
-// The matter of a scene, and a black hole or a planet beside stars as soon as that comes near.
-Shot closely(const Scene& scene, bool stars, double least) {
-    // It goes along with the body nearest to the middle.
-    const auto away = [&](const SceneBody& b) { return length(b.pos - scene.middle); };
-    const auto near = std::min_element(scene.bodies.begin(), scene.bodies.end(), [&](const SceneBody& a, const SceneBody& b) { return away(a) < away(b); });
-    Shot shot{toDouble(scene.middle), toDouble(near->vel), std::max(kRoom * double(scene.extent), 1.6 * least)};
-    const auto take = [&](const Vec3f& pos, const Vec3f& vel, double own, double close) {
-        const Vec3d to = toDouble(pos) - shot.center;
-        const double d = length(to), share = 1 - smoothstep(shot.radius + close, 2 * (shot.radius + close), d);
+// Below, `ago` is how long before the shown moment, if everything had gone straight since then.
+template <class Thing>
+Vec3d placeOf(const Thing& x, double ago) { return toDouble(x.pos) - toDouble(x.vel) * ago; }
+
+// The matter of a scene, and a black hole or a planet beside stars as soon as that comes near: both are in the picture when
+// they are closest.
+Shot closely(const Scene& scene, const Staging& s, bool stars, double least, double ago) {
+    Shot shot{toDouble(scene.middle) - toDouble(scene.drift) * ago, std::max(kRoom * double(scene.extent), 1.6 * least)};
+    const auto take = [&](const Vec3d& at, double own, double room) {
+        const Vec3d to = at - shot.center;
+        const double d = length(to), close = shot.radius + room, share = 1 - smoothstep(close, kComing * close, d);
         if (share <= 0 || d + own <= shot.radius) return;
-        const double both = std::max(own, 0.5 * (d + shot.radius + own)), way = share * std::min((both - shot.radius) / std::max(d, 1e-9), 1.0);
-        shot.center += to * way;
-        shot.vel += (toDouble(vel) - shot.vel) * way;
-        shot.radius = std::lerp(shot.radius, both, share);
+        // As many times as wide in every moment, so that it does not start with a jolt. The matter stays at the edge.
+        const double wide = shot.radius * std::pow(std::max(own, 0.5 * (d + shot.radius + own)) / shot.radius, share);
+        shot.center += to * std::min((wide - shot.radius) / std::max(d, 1e-9), 1.0);
+        shot.radius = wide;
     };
-    for (const SceneHole& h : scene.holes) take(h.pos, h.vel, 3.0 * kShadow * h.horizon, std::max(kClose * least, 6.0 * h.horizon));
+    for (const SceneHole& h : scene.holes)
+        take(placeOf(h, ago), 3.0 * kShadow * h.horizon, std::max({kClose * least, 12.0 * h.horizon, 1.1 * closestTo(s, h.id)}));
     if (stars)  // its planets are none of its matter
         for (const SceneBody& b : scene.bodies)
-            if (b.kind == ClumpKind::Planet) take(b.pos, b.vel, least, kClose * least);
+            if (b.kind == ClumpKind::Planet) take(placeOf(b, ago), least, kClose * least);
     return shot;
 }
 
 // All bodies, around their center of mass, so that it stands still while they circle each other. One that gets far away from
 // the main one is left alone.
-Shot fromAfar(const Scene& scene, const Staging& s, double least) {
+Shot fromAfar(const Scene& scene, const Staging& s, double least, double ago) {
     double size = 0;  // of the scene at its start
     for (const BodyState& b : s.bodies) size = std::max(size, length(b.pos) + b.radius);
-    const auto stays = [&](const Vec3f& p) { return 1 - smoothstep(kStays * size, 2 * kStays * size, double(length(p - scene.earth().pos))); };
+    const Vec3d main = placeOf(scene.earth(), ago), middle = toDouble(scene.middle) - toDouble(scene.drift) * ago;
+    const auto stays = [&](const Vec3d& p) { return 1 - smoothstep(kStays * size, 2 * kStays * size, length(p - main)); };
     Shot shot;
     double mass = 0, together = 1;
     for (const SceneBody& b : scene.bodies) {
         if (b.kind == ClumpKind::Clump) continue;
-        const double share = stays(b.pos), m = b.massLunar * share;
-        shot.center += toDouble(b.pos) * m;
-        shot.vel += toDouble(b.vel) * m;
+        const Vec3d p = placeOf(b, ago);
+        const double share = stays(p), m = b.massLunar * share;
+        shot.center += p * m;
         mass += m;
         if (b.kind != ClumpKind::Hole) together = std::min(together, share);
     }
-    shot.center = mass > 0 ? shot.center / mass : toDouble(scene.middle);
-    shot.vel = mass > 0 ? shot.vel / mass : Vec3d{};
-    const auto take = [&](const Vec3f& p, double own, double share) { shot.radius = std::max(shot.radius, share * (length(toDouble(p) - shot.center) + own)); };
+    shot.center = mass > 0 ? shot.center / mass : middle;
+    const auto take = [&](const Vec3d& p, double own, double share) { shot.radius = std::max(shot.radius, share * (length(p - shot.center) + own)); };
     double known = 1e-9;  // as far as its whole bodies reach from the middle of its matter
     for (const SceneBody& b : scene.bodies)
         if (b.kind == ClumpKind::Star || b.kind == ClumpKind::Planet) {
-            take(b.pos, b.radius, stays(b.pos));
-            known = std::max(known, stays(b.pos) * (double(length(b.pos - scene.middle)) + b.radius));
+            const Vec3d p = placeOf(b, ago);
+            take(p, b.radius, stays(p));
+            known = std::max(known, stays(p) * (length(p - middle) + b.radius));
         }
-    for (const SceneHole& h : scene.holes) take(h.pos, 3.0 * kShadow * h.horizon, stays(h.pos));
-    take(scene.middle, kRoom * scene.extent, together * smoothstep(1.0, 1.25, scene.extent / known));  // what is torn and lies further out
+    for (const SceneHole& h : scene.holes) take(placeOf(h, ago), 3.0 * kShadow * h.horizon, stays(placeOf(h, ago)));
+    take(middle, kRoom * scene.extent, together * smoothstep(1.0, 1.25, scene.extent / known));  // what is torn and lies further out
     shot.radius = std::max(kMargin * shot.radius, std::max(1.6 * least, kNever * size));
     return shot;
 }
@@ -1977,21 +1990,30 @@ void Engine::frameScene(double k, double passed) {
     double least = 0;  // the radius of its widest star or planet
     for (const BodyState* b : s.solid()) least = std::max(least, b->radius);
     const bool two = s.bodies.size() == 2 && s.forecast.first.a >= 0;
-    Shot shot = two ? closely(scene_, sim_->settings().stars, least) : fromAfar(scene_, s, least);
+    const auto shot = [&](double ago) {
+        return two ? closely(scene_, s, sim_->settings().stars, least, ago) : fromAfar(scene_, s, least, ago);
+    };
+    Shot now = shot(0);
     if (mode_ == RunMode::Staged) {
         const std::optional<Bench::Arrow> a = building() ? bench_.arrow(camera_.matrices(), pxPerDp_, params_) : std::nullopt;
         const Outlook before{s, a ? std::optional(a->tip) : std::nullopt};
-        if (two) shot = tightly(before, least);
-        else before.each([&](const Vec3d& p, double r) { shot.radius = std::max(shot.radius, kMargin * (length(p - shot.center) + r)); });
+        if (two) now = tightly(before, least);
+        else before.each([&](const Vec3d& p, double r) { now.radius = std::max(now.radius, kMargin * (length(p - now.center) + r)); });
     }
-    if (std::abs(passed) < kJump) {
-        autoCenter_ += shot.vel * passed;
-        camera_.carry(shot.vel * passed);
-    } else {
+    if (std::abs(passed) >= kJump) {
         k = 1;  // another moment
+    } else if (mode_ != RunMode::Staged) {
+        // It goes along with what everything does by itself, so nothing is too fast for it. Only news it takes up gently. A
+        // picture that is wider than it has to be waits until what grows needs the room, and a narrow one for what shrinks.
+        const Shot before = shot(passed);
+        const double grown = std::log(now.radius / before.radius), over = std::log(autoRadius_ / before.radius);
+        const double farther = std::exp(grown * (grown * over > 0 ? 1 - smoothstep(0.0, kWaits, std::abs(over)) : 1.0));
+        autoCenter_ += now.center - before.center;
+        autoRadius_ *= farther;
+        camera_.carry(now.center - before.center, farther);
     }
-    autoCenter_ += (shot.center - autoCenter_) * k;
-    autoRadius_ += (shot.radius - autoRadius_) * k;
+    autoCenter_ += (now.center - autoCenter_) * k;
+    autoRadius_ += (now.radius - autoRadius_) * k;
     camera_.setGoalTarget(autoCenter_);
     camera_.setGoalDistance(camera_.framingDistance(autoRadius_));
 }

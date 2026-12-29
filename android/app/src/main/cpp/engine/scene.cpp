@@ -682,6 +682,7 @@ void applyMixed(Scene& s, const Staging& staging, const Outcome& o, double time)
     s.time = time;
     applyOutcome(s, o);
     s.middle = toFloat(o.middle);
+    s.drift = toFloat(o.drift);
 }
 
 SceneHole holeFrom(uint32_t id, const gpu::Hole& h) {
@@ -710,36 +711,54 @@ void addHoles(Scene& s, const Staging& staging, const Place& place) {
     }
 }
 
-// Lets the bodies of a scene go on by themselves, and the middle of the matter with the one that is nearest to it: a star
-// while that is whole, and what is left of it goes around its black hole.
+// Lets the bodies of a scene go on by themselves, and all matter that is to be seen as if it were one ball: as a whole nothing
+// but the black holes can pull it anywhere.
 void goOn(Scene& s, double time) {
-    std::vector<Mover> movers;
-    for (const SceneBody& b : s.bodies)
-        movers.push_back({toDouble(b.pos), toDouble(b.vel), b.massLunar * units::kLunarMass, b.kind == ClumpKind::Hole ? 0.0 : double(b.radius),
-                          b.kind == ClumpKind::Hole ? double(b.radius) : 0.0});
-    const auto away = [&](const SceneBody& b) { return length(b.pos - s.middle); };
-    const auto near = std::min_element(s.bodies.begin(), s.bodies.end(), [&](const SceneBody& a, const SceneBody& b) { return away(a) < away(b); });
-    const Vec3f from = near->pos;
-    moveOn(movers, time);
-    for (size_t i = 0; i < movers.size(); ++i) {
-        s.bodies[i].pos = toFloat(movers[i].pos);
-        s.bodies[i].vel = toFloat(movers[i].vel);
+    std::vector<Mover> all, ball;
+    double matter = 0;
+    for (const SceneBody& b : s.bodies) {
+        const bool hole = b.kind == ClumpKind::Hole;
+        const double mass = b.massLunar * units::kLunarMass;
+        all.push_back({toDouble(b.pos), toDouble(b.vel), mass, hole ? 0.0 : double(b.radius), hole ? double(b.radius) : 0.0});
+        if (hole) ball.push_back(all.back());
+        else matter += mass;
     }
-    s.middle += near->pos - from;
+    ball.push_back({toDouble(s.middle), toDouble(s.drift), matter, double(s.extent)});
+    moveOn(all, time);
+    moveOn(ball, time);
+    for (size_t i = 0; i < all.size(); ++i) {
+        s.bodies[i].pos = toFloat(all[i].pos);
+        s.bodies[i].vel = toFloat(all[i].vel);
+    }
+    s.middle = toFloat(ball.back().pos);
+    s.drift = toFloat(ball.back().vel);
 }
 
-// The same moment as told by the one before it and the one after it. What there is comes from the nearer one.
-Scene between(const Scene& a, const Scene& b, double fraction) {
-    const float t = float(fraction);
-    Scene s = t < 0.5f ? a : b;
-    for (SceneBody& body : s.bodies) {
-        const SceneBody *x = a.find(body.id), *y = b.find(body.id);
-        if (!x || !y) continue;
-        body.pos = lerp(x->pos, y->pos, t);
-        body.vel = lerp(x->vel, y->vel, t);
-    }
-    s.middle = lerp(a.middle, b.middle, t);
-    s.extent = std::lerp(a.extent, b.extent, t);
+// What was found at the moment `from`, moved on to `time`.
+Scene wentOn(const Staging& staging, const std::vector<Clump>& clumps, const Outcome& outcome, double from, double time) {
+    Scene s;
+    applyMixed(s, staging, outcome, time);
+    const std::vector<uint32_t> ordinals = bodyOrdinals(clumps, staging);
+    for (size_t i = 0; i < clumps.size(); ++i) s.bodies.push_back(bodyFrom(clumps[i], uint32_t(i + 1), ordinals[i]));
+    goOn(s, time - from);
+    return s;
+}
+
+// All but the black holes as the recorded moments around `time` tell it, if they do. What there is comes from the nearer one,
+// where it is from both.
+std::optional<Scene> fromMoments(const Staging& staging, const Recorder& recorder, double time) {
+    if (recorder.empty()) return {};
+    const Recorder::Bracket k = recorder.bracket(time);
+    const Snapshot &a = recorder[k.a], &b = recorder[k.b];
+    const Snapshot& near = (k.fraction < 0.5 && !a.clumps.empty()) || b.clumps.empty() ? a : b;
+    if (near.clumps.empty()) return {};  // still in analysis
+    Scene s = wentOn(staging, near.clumps, near.outcome, near.time, time);
+    if (k.a == k.b || a.clumps.empty() || b.clumps.empty()) return s;
+    for (SceneBody& body : s.bodies) settle(body, a, b, k);
+    const Outcome &x = a.outcome, &y = b.outcome;
+    s.middle = between(toFloat(x.middle), toFloat(x.drift), toFloat(y.middle), toFloat(y.drift), float(k.fraction), float(k.duration));
+    s.drift = toFloat(lerp(x.drift, y.drift, k.fraction));
+    s.extent = float(std::lerp(x.extent, y.extent, k.fraction));
     return s;
 }
 
@@ -765,10 +784,12 @@ Scene mixedFromStaging(const Staging& staging, double time) {
         s.bodies.push_back(x);
         if (!b.solid()) continue;
         s.middle += x.pos * float(b.mass);
+        s.drift += x.vel * float(b.mass);
         all += b.mass;
         if (!heaviest || b.mass > heaviest->mass) heaviest = &b;
     }
     s.middle = s.middle / float(all);
+    s.drift = s.drift / float(all);
     for (const BodyState& b : staging.bodies)
         if (b.solid()) s.extent = std::max(s.extent, length(toFloat(b.pos) - s.middle) + float(b.radius));
     std::stable_partition(s.bodies.begin(), s.bodies.end(), [](const SceneBody& b) { return b.id == 1; });
@@ -786,20 +807,9 @@ Scene mixedFromStaging(const Staging& staging, double time) {
 Scene mixedFromAnalysis(const Staging& staging, const Recorder& recorder, const std::vector<Clump>& clumps, const Outcome& outcome,
                         double at, const gpu::SimState& live, double time) {
     if (clumps.empty()) return mixedFromStaging(staging, time);
-    const auto seen = [&](const std::vector<Clump>& found, const Outcome& o, double from) {
-        Scene s;
-        applyMixed(s, staging, o, time);
-        const std::vector<uint32_t> ordinals = bodyOrdinals(found, staging);
-        for (size_t i = 0; i < found.size(); ++i) s.bodies.push_back(bodyFrom(found[i], uint32_t(i + 1), ordinals[i]));
-        goOn(s, time - from);
-        return s;
-    };
     // The latest is often of a moment that the picture has yet to reach, and by then a star that is blown apart is far larger.
-    const Recorder::Bracket k = recorder.bracket(time);
-    const bool around = !recorder.empty() && !recorder[k.a].clumps.empty() && !recorder[k.b].clumps.empty();
-    Scene s = around ? between(seen(recorder[k.a].clumps, recorder[k.a].outcome, recorder[k.a].time),
-                               seen(recorder[k.b].clumps, recorder[k.b].outcome, recorder[k.b].time), k.fraction)
-                     : seen(clumps, outcome, at);
+    std::optional<Scene> told = fromMoments(staging, recorder, time);
+    Scene s = told ? std::move(*told) : wentOn(staging, clumps, outcome, at, time);
     for (SceneBody& b : s.bodies) {  // which particles are whose is known as of the latest
         const auto same = std::find_if(clumps.begin(), clumps.end(), [&](const Clump& c) { return c.id == b.id; });
         b.slot = same == clumps.end() ? 0 : uint32_t(same - clumps.begin()) + 1;
@@ -821,36 +831,10 @@ Scene mixedFromRecording(const Staging& staging, const Recorder& recorder, doubl
     if (recorder.empty()) return mixedFromStaging(staging, time);
     const Recorder::Bracket k = recorder.bracket(time);
     const Snapshot &a = recorder[k.a], &b = recorder[k.b];
-    const Snapshot& near = (k.fraction < 0.5 && a.analyzed) || !b.analyzed ? a : b;
     const float t = float(k.fraction), dt = float(k.duration);
-    Scene s;
-    if (near.clumps.empty()) {  // still in analysis
-        s = mixedFromStaging(staging, time);
-        s.holes.clear();
-    } else {
-        applyMixed(s, staging, near.outcome, time);
-        const std::vector<uint32_t> ordinals = bodyOrdinals(near.clumps, staging);
-        bool both = true;
-        for (size_t i = 0; i < near.clumps.size(); ++i) {
-            s.bodies.push_back(bodyFrom(near.clumps[i], uint32_t(i + 1), ordinals[i]));
-            both &= settle(s.bodies.back(), a, b, k);
-        }
-        if (both && a.analyzed && b.analyzed) {
-            s.middle = toFloat(lerp(a.outcome.middle, b.outcome.middle, k.fraction));
-            s.extent = float(std::lerp(a.outcome.extent, b.outcome.extent, k.fraction));
-            // The middle goes along with the body next to it, which does not go straight.
-            const auto off = [&](const Clump& c, const Vec3d& middle) { return length(c.pos - middle); };
-            const Clump* next = nullptr;
-            for (const Clump& c : near.clumps)
-                if (!next || off(c, near.outcome.middle) < off(*next, near.outcome.middle)) next = &c;
-            Vec3d from, to;
-            for (const Clump& c : a.clumps) if (c.id == next->id) from = c.pos;
-            for (const Clump& c : b.clumps) if (c.id == next->id) to = c.pos;
-            s.middle += s.find(next->id)->pos - toFloat(lerp(from, to, k.fraction));
-        } else {
-            goOn(s, time - near.time);
-        }
-    }
+    std::optional<Scene> told = fromMoments(staging, recorder, time);
+    Scene s = told ? std::move(*told) : mixedFromStaging(staging, time);
+    s.holes.clear();
     addHoles(s, staging, [&](const BodyState& body, size_t i) -> std::optional<SceneHole> {
         const SceneHole x = holeFrom(body.id, a.state.hole[i]), y = holeFrom(body.id, b.state.hole[i]);
         if (x.mass <= 0) return {};

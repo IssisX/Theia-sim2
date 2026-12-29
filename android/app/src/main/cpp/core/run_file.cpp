@@ -263,6 +263,29 @@ RunFile write(File& file, SavedRun& run, std::atomic<float>& progress, uint64_t 
     return file.close() ? RunFile::Ok : RunFile::Failed;
 }
 
+// How the middle of a scene moved: from where it was before and after, or as its bodies did while nearly all is in them.
+void findDrift(std::vector<Snapshot>& moments) {
+    const size_t n = moments.size();
+    const auto pace = [&](size_t i) { return (moments[i + 1].outcome.middle - moments[i].outcome.middle) / (moments[i + 1].time - moments[i].time); };
+    for (size_t i = 1; i + 1 < n; ++i) {
+        const double before = moments[i].time - moments[i - 1].time, after = moments[i + 1].time - moments[i].time;
+        moments[i].outcome.drift = (pace(i - 1) * after + pace(i) * before) / (before + after);
+    }
+    if (n > 1) {
+        moments[0].outcome.drift = n > 2 ? pace(0) * 2.0 - moments[1].outcome.drift : pace(0);
+        moments[n - 1].outcome.drift = n > 2 ? pace(n - 2) * 2.0 - moments[n - 2].outcome.drift : pace(0);
+    }
+    for (Snapshot& s : moments) {
+        Outcome& o = s.outcome;
+        Vec3d push;
+        double mass = 0;
+        for (const Clump& c : s.clumps)
+            if (c.kind != ClumpKind::Hole) push += c.vel * c.mass, mass += c.mass;
+        const double whole = o.wholePercent / std::max(100.0 - o.swallowedPercent, 1e-9);
+        if (mass > 0) o.drift = lerp(o.drift, push / mass, double(smoothstep(0.9f, 1.0f, float(whole))));
+    }
+}
+
 }  // namespace
 
 RunFile writeRun(const std::string& path, SavedRun run, std::atomic<float>& progress, uint64_t most) {
@@ -309,6 +332,7 @@ RunFile readRun(const std::string& path, SavedRun& run) {
     if (!v.complete() || r.params.particleCount != h.particles || h.words != snapshotWords(r.params.small())) return RunFile::Unreadable;
     const auto* material = reinterpret_cast<const uint8_t*>(data.data()) + h.values * sizeof(double);
     r.materials.assign(material, material + h.particles);
+    findDrift(r.moments);
 
     // Private: nothing that happens to the moments from here on reaches the file.
     const size_t size = size_t(st.st_size);

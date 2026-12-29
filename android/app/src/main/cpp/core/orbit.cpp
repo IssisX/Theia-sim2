@@ -130,13 +130,18 @@ TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double conta
 
 void moveOn(std::vector<Mover>& bodies, double time) {
     constexpr double kMost = 400;  // steps, enough for what is told every few hours
-    const double step = std::abs(time) / kMost, least = step / kStep;
+    // Close to a black hole there are not enough of the finest steps. Then all are longer, and what would change within a few of
+    // them pulls more softly: one leap would throw a body anywhere.
+    const double step = std::abs(time) / kMost, least = 4 * step;
     std::vector<Vec3d> pull(bodies.size());
     double pace = pullAll(bodies, pull, least), left = std::abs(time);
     while (left > 0) {
         const double dt = std::min(std::max(kStep * pace, step), left);
         pace = advance(bodies, pull, std::copysign(dt, time), least);
         left -= dt;
+        for (const Mover& hole : bodies)
+            for (Mover& b : bodies)
+                if (b.horizon < hole.horizon && length(b.pos - hole.pos) < hole.horizon) b.pos = hole.pos, b.vel = hole.vel;
     }
 }
 

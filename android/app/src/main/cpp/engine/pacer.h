@@ -3,6 +3,8 @@
 // Pure logic.
 #pragma once
 
+#include <vector>
+
 namespace theia {
 
 class Pacer {
@@ -12,8 +14,8 @@ public:
     // Shows the latest finished cycle.
     void reset() { *this = Pacer{}; }
 
-    // Once per frame, before the solver runs. `asked`: the pace the user wants, in cycles per second.
-    void begin(double dt, double asked);
+    // Once per frame, before the solver runs. `way`: how far the picture should go in it at the pace the user wants, in cycles.
+    void begin(double dt, double way);
     // Whether the picture needs the cycle that has just been finished in this frame.
     bool wantsCycle() const { return clock_ + advance_ >= 1.0 - (bound_ ? kSlack : 0.0); }
     void handOver();
@@ -42,6 +44,25 @@ private:
     bool arrived_ = false;  // a cycle was handed over in this frame
     double since_ = 0;      // cycles shown since then
     double fresh_ = 1;
+};
+
+// When the cycles of a run ended. They are not equally long: where matter is torn or squeezed, one can last three times as
+// long as the next. How long one was is known when its results are back, a frame or two after it was finished. Until then it
+// counts as long as `guess`.
+class CycleEnds {
+public:
+    // A run begins at this time, or goes on from there. Before its first cycle time stands still.
+    void reset(double time) { known_ = {{0, time}}; }
+    // What the results say about the last finished cycle.
+    void learn(double cycle, double end, double length);
+    // The time after so many cycles.
+    double time(double cycles, double guess) const;
+    // How many cycles the picture passes from there on in so much time.
+    double way(double cycles, double time, double guess) const;
+
+private:
+    struct End { double cycle, time; };
+    std::vector<End> known_{{0, 0}};  // the latest, oldest first
 };
 
 }  // namespace theia

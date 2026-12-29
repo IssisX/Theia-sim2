@@ -47,7 +47,7 @@ struct Mover {
     double tornAt(const Mover& hole) const { return radius * std::cbrt(hole.mass / mass); }
 };
 
-// Lets them go their way for a while, or back.
+// Lets them go their way for a while, or back. What gets into a black hole stays there.
 void moveOn(std::vector<Mover>& bodies, double time);
 
 // Two bodies that meet: they touch, or one of them goes by a black hole where it is torn or nearly so.

@@ -368,6 +368,7 @@ private:
     gpu::SimState live_{};
     double liveTime_ = 0;                    // end of the last completed step
     Pacer pacer_;                            // shown moment inside the current step
+    CycleEnds ends_;
     double liveShown_ = 0;
     uint64_t easingRun_ = 0;                 // run whose live picture the last frame showed, 0 = none
     double baseEnergy_ = 0, energyScale_ = 1, angularScale_ = 1, shockScale_ = 1;

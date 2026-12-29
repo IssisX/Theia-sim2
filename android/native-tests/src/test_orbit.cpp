@@ -2,6 +2,7 @@
 #include <limits>
 
 #include "check.h"
+#include "core/orbit.h"
 #include "core/scenario.h"
 #include "core/units.h"
 
@@ -177,4 +178,34 @@ TEST("orbit/bad input is clamped, including NaN and infinity") {
         for (const ParticleInit& i : out) broken += !std::isfinite(length(i.pos));
         CHECK(broken == 0);
     }
+}
+
+TEST("orbit/what is moved on past a black hole is not thrown anywhere, and what gets into one stays there") {
+    // A star of one Sun and a hole of 100,000 that drifts. Lengths are Sun radii.
+    const Vec3d drift{3, -2, 1};
+    const double sun = 0.2557, heavy = 1e5 * sun, horizon = 0.4246;
+    const auto pair = [&](const Vec3d& from, const Vec3d& fast) {
+        return std::vector<Mover>{{{}, drift, heavy, 0, horizon}, {from, fast + drift, sun, 1}};
+    };
+    const auto apart = [](const std::vector<Mover>& b) { return length(b[1].pos - b[0].pos); };
+    for (const double beside : {0.0, 0.1, -0.1}) {
+        std::vector<Mover> b = pair({5, beside, 0}, {-250, 0, 0});
+        moveOn(b, 0.11);
+        CHECK(apart(b) == 0 && length(b[1].vel - b[0].vel) == 0);
+        CHECK_LT(length(b[0].pos - drift * 0.11), 0.01);
+    }
+    const auto energy = [&](const std::vector<Mover>& b) { return 0.5 * dot(b[1].vel - b[0].vel, b[1].vel - b[0].vel) - heavy / apart(b); };
+    for (const double beside : {5.0, 8.0, 20.0}) {
+        std::vector<Mover> b = pair({15, beside, 0}, {-250, 0, 0});
+        const double before = energy(b);
+        moveOn(b, 0.4);
+        CHECK_NEAR(energy(b) / before, 1.0, 0.03);
+        moveOn(b, -0.4);
+        CHECK_LT(length(b[1].pos - Vec3d{15, beside, 0}), 0.2);
+    }
+    // Far more turns than there are steps for the finest ones.
+    std::vector<Mover> b = pair({10, 0, 0}, {0, std::sqrt(heavy / 10), 0});
+    moveOn(b, 8);
+    std::printf("    circling 10 radii away: %.3f after 6 turns\n", apart(b));
+    CHECK_NEAR(apart(b) / 10, 1.0, 0.2);
 }
