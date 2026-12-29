@@ -182,7 +182,9 @@ struct SimState {
 // What the renderer consumes, whether it came from the live solver or from the recorder.
 struct RenderParticle {
     VEC4 posH;      // xyz, smoothing length
-    UVEC4 attr;     // x: half(T/1000), half(speed)  y: half(rho), last shock  z: material|phase|clump|surface|crust  w: normal
+    // x: half(T/1000), half(speed)  y: half(rho), last shock  z: material|phase|clump|surface|crust  w: normal
+    // Of the gas of stars, y: 1 = a black hole has swallowed it.
+    UVEC4 attr;
 };
 
 #ifdef __cplusplus

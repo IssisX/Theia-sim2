@@ -100,7 +100,10 @@ Air airAt(uint k, vec3 ray, float dots) {
     along = dot(to, ray);
     vec3 off = ray * along - to;
     if (whole_ <= 0.0 || along <= 0.0 || dot(off, off) > 160.0 * radius * radius) return air;
-    // Back to the straight way, as if no black hole had bent the light, and then to how the star was when it was round.
+    // Back to the straight way, as if no black hole had bent the light, and then to how the star was when it was round. Light
+    // is bent in the plane through it that is parallel to the picture, see gas.vert.
+    float depth = dot(to, fr.camForward.xyz);
+    off = ray * (depth / dot(ray, fr.camForward.xyz)) - to;
     vec2 flat_ = vec2(dot(off, fr.camRight.xyz), dot(off, fr.camUp.xyz));
     flat_ = vec2(dot(fit[o + 5u].xy, flat_), dot(fit[o + 5u].zw, flat_));
     off = fr.camRight.xyz * flat_.x + fr.camUp.xyz * flat_.y;
@@ -109,7 +112,7 @@ Air airAt(uint k, vec3 ray, float dots) {
     ray = ahead / far;
     along = -dot(eye, ray);
     off = eye + ray * along;
-    float b = length(off), high = max(b - rim, 0.0), size = dots * length(to) * fit[o + 1u].w * fit[o + 3u].w;
+    float b = length(off), high = max(b - rim, 0.0), size = dots * depth * fit[o + 1u].w * fit[o + 3u].w;
     if (b > 6.0) return air;
     air.calm = whole_ * (1.0 - smoothstep(1.2, 1.6, b));
     air.disc = 1.0 - smoothstep(-0.8, 0.8, (b - rim) / size);

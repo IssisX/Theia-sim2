@@ -26,7 +26,8 @@ namespace {
 // 6: the shock engine: whether it goes on with it, and at each moment which engines had calculated the run so far.
 //    Before it, there was only the usual one.
 // 7: whether rock and iron are the measured ones. Before it, they never were.
-// 8: scenes: their bodies, and at each moment the black holes, how many particles are left, how much is whole or swallowed.
+// 8: scenes: their bodies, how long their stars had boiled on the setup page, and at each moment the black holes, how many
+//    particles are left, how much is whole or swallowed.
 //    Before it, every run was a crash of two planets.
 // Moments of small worlds are longer, see core/snapshot.h. No version had them shorter, and the header says how long.
 constexpr uint32_t kVersion = 8;
@@ -132,6 +133,7 @@ void describe(Values& v, SavedRun& r) {
     describe(v, r.params);
     v.each(r.baseEnergy, r.energyScale, r.angularScale, r.shockScale, r.baseAngular, r.branchedAtHours, r.interval, r.playhead);
     if (v.version >= 5) v.each(r.turned[0], r.turned[1]);
+    if (v.version >= 8) v(r.boiled);
     v.size(r.bookmarks, 65536);
     for (ImpactEvent& e : r.bookmarks) v.each(e.type, e.time, e.power, e.massLunar, e.position);
     if (v.version >= 3) {

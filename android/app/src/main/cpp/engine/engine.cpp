@@ -43,7 +43,6 @@ constexpr double kBlastLife = 1.8;        // code time that a blast stays visibl
 constexpr double kTumble = 0.064, kTumbleMost = 0.0128;  // of what loose rocks turn in all, in an hour of the crash and at most in a second
 constexpr float kRaft = 0.17f;             // Earth radii across a raft of crust on a sea of lava
 constexpr double kRest = 0.25;            // seconds without a movement until the picture gets every pixel
-constexpr double kBoil = GRAIN_LIFE * GRAIN_TURNS;  // code time after which the grain of stars begins anew
 constexpr double kBlastSpeed = 1.5, kBlastBegins = 0.12;  // code units
 constexpr double kDazzled = 0.35;         // code time after a blast in which the eye gets used to the dark again
 constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
@@ -436,7 +435,7 @@ bool Engine::frame(double now, int64_t showAt) {
         const Staging& planets = builder_.staging();
         if (camera_.flight() <= 0) turned_[0] = std::remainder(turned_[0] + planets.target.spin * kPace * dt, 2 * kPi);
         turned_[1] = std::remainder(turned_[1] + planets.impactor.spin * kPace * dt, 2 * kPi);
-        boiled_ = std::remainder(boiled_ + kPace * dt, kBoil);
+        boiled_ += kPace * dt;
     }
     s.drawn = true;
     s.still = still_;
@@ -1289,6 +1288,7 @@ SavedRun Engine::capture(bool present) {
     run.interval = recorder_.interval();
     if (mode_ == RunMode::Replay) run.playhead = playhead_;
     std::copy_n(launched_, 2, run.turned);
+    run.boiled = boiled_;
     run.bookmarks = bookmarks_;
     run.blasts = blasts_;
     run.materials = materials_;
@@ -1307,7 +1307,8 @@ void Engine::open(SavedRun run) {
     sim_->configure(settingsFor(builder_.staging()));
     materials_ = std::move(run.materials);
     if (renderer_) renderer_->setMaterials(materials_, measuredRock());
-    turned_[0] = turned_[1] = boiled_ = 0;
+    turned_[0] = turned_[1] = 0;
+    boiled_ = run.boiled;
     std::copy_n(run.turned, 2, launched_);
     markPlanets(launched_[0], launched_[1], 0);
     stageDirty_ = rebuild_ = drifted_ = launchPending_ = launchNow_ = false;
@@ -1695,9 +1696,9 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u) const {
         u.starColor[stars] = {color.x, color.y, color.z, float(bright)};
         u.starFrom[stars++] = {first + was.particles - outside, outside, 0, 0};
     }
-    // Stars boil before the start as well. A run catches up with that within its first hours, so that it looks the same
-    // when it is played back later. At a pace that no eye can follow the cells run into each other.
-    const double t = shownTime(), age = t + boiled_ * (1 - smoothstep(0.0, 1.1 * kBoil, t));
+    // Stars boil before the start as well, and go on from there. At a pace that no eye can follow the cells run into each
+    // other.
+    const double age = shownTime() + boiled_;
     const bool goes = mode_ == RunMode::Running || playing_;
     u.space = {u.mode.x == VIEW_THERMAL ? 1.0f : 0.35f, float(age), float(stars), goes ? float(smoothstep(2.0, 10.0, hurry_)) : 0.0f};
     // The light meets them one after the other.

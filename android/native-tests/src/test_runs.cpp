@@ -48,6 +48,7 @@ SavedRun example(size_t moments, bool small = false) {
     r.playhead = 1.7;
     r.turned[0] = -2.5;
     r.turned[1] = 0.75;
+    r.boiled = 4.25;
     r.bookmarks = {{ImpactEvent::Type::PeakImpact, 0.5, v(), v(), {v(), v(), v()}},
                    {ImpactEvent::Type::Recollision, 1.5, v(), v(), {v(), v(), v()}}};
     for (int i = 0; i < 3; ++i) r.blasts.push_back({v(), v(), {v(), v(), v()}, v()});
@@ -132,7 +133,7 @@ TEST("runs/a file gives back every value and every particle, even after it was d
     CHECK(a.baseEnergy == b.baseEnergy && a.energyScale == b.energyScale && a.angularScale == b.angularScale);
     CHECK(a.shockScale == b.shockScale && same(a.baseAngular, b.baseAngular) && a.branchedAtHours == b.branchedAtHours);
     CHECK(a.interval == b.interval && a.playhead == b.playhead && a.materials == b.materials);
-    CHECK(a.turned[0] == b.turned[0] && a.turned[1] == b.turned[1]);
+    CHECK(a.turned[0] == b.turned[0] && a.turned[1] == b.turned[1] && a.boiled == b.boiled);
     CHECK(b.bookmarks.size() == 2 && b.moments.size() == 20);
     for (size_t i = 0; i < b.bookmarks.size(); ++i) {
         const ImpactEvent &e = a.bookmarks[i], &f = b.bookmarks[i];
@@ -304,6 +305,7 @@ std::string olderFile(std::string file, uint32_t version, const SavedRun& a) {
         if (it != values.end()) values.erase(it - before, it - before + ptrdiff_t(howMany));
     };
     drop(a.params.impactorSpin, -3, 1 + 9 * a.params.bodies.size());  // the scene, and what each moment says about it
+    drop(a.boiled, 0, 1);
     for (const Snapshot& s : a.moments) {
         drop(s.state.living, 0, 3 + 18 * MAX_HOLES);
         drop(s.outcome.wholePercent, 0, 5);
@@ -360,7 +362,7 @@ TEST("runs/files of every older version still open") {
         CHECK(b.params.seed == a.params.seed && same(b.params.customVel, a.params.customVel) && b.playhead == a.playhead);
         CHECK(b.materials == a.materials && b.moments.size() == 3 && sameWords(b.moments[2], a.moments[2]));
         CHECK(b.moments[2].outcome.peakTempK == a.moments[2].outcome.peakTempK && b.moments[2].clumps.size() == 3);
-        CHECK(b.params.bodies.empty() && b.moments[2].state.living == kParticles && b.moments[2].state.hole[0].mass == 0);  // 7: from before scenes
+        CHECK(b.params.bodies.empty() && b.moments[2].state.living == kParticles && b.moments[2].state.hole[0].mass == 0 && b.boiled == 0);  // 7: from before scenes
         CHECK(b.params.measuredRock == (version == 7));  // 6: from before there was any
         CHECK(b.params.shockEngine == (version >= 6) && b.moments[2].state.engines == (version < 6 ? ENGINE_USUAL : a.moments[2].state.engines));  // 5: from before there was another
         CHECK(b.turned[0] == (version < 5 ? 0 : a.turned[0]) && b.turned[1] == (version < 5 ? 0 : a.turned[1]));  // 4: from before the crust came along
