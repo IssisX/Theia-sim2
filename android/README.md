@@ -186,7 +186,7 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   your own. "Planet", "Star" and "Black hole" put another body in. A tap on a body, in the picture or in the list, opens how
   heavy it is and what it does about the one it goes by: falls in, circles, flies past, let go. It keeps doing that, however
   you drag it or change what it goes by, and whatever circles it comes along. Its arrow throws it. Dashed lines show the ways
-  until the first two meet, at which speed that is, and the ring in which a hole tears. Who only circles is shown once around.
+  until the first two meet, at which speed that is, and the ring in which a hole tears. Who only circles is shown once around. Of two that meet far later the last time around is shown too.
   Bodies cannot be put into each other.
   Every planet wears a surface with mountains and cracks, air and, once it is hit, a sea of lava of its own. Each shows another
   side of the two surfaces that are made, in rock of another color.
@@ -266,7 +266,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 238 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 240 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |

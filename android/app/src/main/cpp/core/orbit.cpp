@@ -223,12 +223,19 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
     return out;
 }
 
-std::vector<Vec3f> Forecast::way(size_t body, double until) const {
+std::vector<Vec3f> Forecast::way(size_t body, double until, double from) const {
     const std::vector<Vec3f>& at = paths[body];
     const std::vector<float>& when = times[body];
-    const size_t n = size_t(std::upper_bound(when.begin(), when.end(), float(until)) - when.begin());
-    std::vector<Vec3f> out(at.begin(), at.begin() + std::ptrdiff_t(n));
-    if (n > 0 && n < at.size() && float(until) > when[n - 1]) out.push_back(lerp(at[n - 1], at[n], (float(until) - when[n - 1]) / (when[n] - when[n - 1])));
+    std::vector<Vec3f> out;
+    const auto passed = [&](double t) { return size_t(std::upper_bound(when.begin(), when.end(), float(t)) - when.begin()); };
+    const auto cut = [&](size_t next, double t) {  // where it is between two of the points
+        if (next > 0 && next < at.size() && float(t) > when[next - 1])
+            out.push_back(lerp(at[next - 1], at[next], (float(t) - when[next - 1]) / (when[next] - when[next - 1])));
+    };
+    const size_t first = passed(from), end = passed(until);
+    cut(first, from);
+    for (size_t i = first - (first > 0 && out.empty()); i < end; ++i) out.push_back(at[i]);
+    cut(end, until);
     return out;
 }
 

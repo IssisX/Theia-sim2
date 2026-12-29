@@ -64,7 +64,7 @@ struct Forecast {
     std::vector<double> around;             // when it has gone around once and starts to lie on top of itself
     double duration = 0;
     Meeting first;                          // between two that matter, if there is one
-    std::vector<Vec3f> way(size_t body, double until) const;
+    std::vector<Vec3f> way(size_t body, double until, double from = 0) const;
 };
 Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints);
 

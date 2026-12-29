@@ -825,6 +825,135 @@ TEST("camera/the way of a planet that circles leads once around and ends beside 
     CHECK(nearest > 8);
 }
 
+// Two planets that miss each other three times before they touch, and one that nobody meets. All their rounds would be a scribble,
+// and without the last one the mark where they meet would be somewhere beside their ways.
+TEST("camera/of two planets that meet after many rounds the first and the last one are shown, right up to where they meet") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    ImpactParams params;
+    params.particleCount = 4000;
+    params.bodies = {{BodyType::Star, 1},
+                     {BodyType::Planet, 8, 0.3f, {1.4f, 0, 0}, {0, 0.42736621f, 0}},
+                     {BodyType::Planet, 8, 0.3f, {-1.01392956f, 1.39555432f, 0}, {-0.28716847f, -0.20864011f, 0}},
+                     {BodyType::Planet, 0.1f, 0.3f, {0, -3, 0}, {float(std::sqrt(units::kSunMass / 3)), 0, 0}}};
+    ScenarioBuilder builder;
+    const Staging& staging = builder.stage(params);
+    const Forecast& f = staging.forecast;
+    CHECK(std::min(f.first.a, f.first.b) == 1 && std::max(f.first.a, f.first.b) == 2);
+    CHECK(f.first.time > 3 * std::max(f.around[1], f.around[2]));
+    const Scene scene = mixedFromStaging(staging, 0);
+    ScenePaint paint{scene};
+    paint.staging = &staging;
+    Camera camera = cameraFor(kLayouts[10], 1.0);
+    camera.setMost(1e5);
+    camera.jumpTo({{}, camera.framingDistance(4, 1.0), 0.3, 1.2});
+    DrawList d;
+    d.begin(lines.data(), glyphs.data(), camera.matrices(), 3.1f);
+    paintScene(d, paint);
+    const Vec3f star = scene.bodies[0].pos, mark = toFloat(f.first.at);
+    double rounds = 0, aside[3] = {1e9, 1e9, 1e9};
+    std::vector<Vec3f> ends;
+    Vec3f last{1e9f, 0, 0};
+    for (uint32_t i = 0; i < d.lineCount(); ++i) {
+        const Vec3f a{lines[i].a.x, lines[i].a.y, lines[i].a.z}, b{lines[i].b.x, lines[i].b.y, lines[i].b.z};
+        if (lines[i].extra.x != 0 || length(a - star) < 1.1f || length(b - star) < 1.1f || (length(a - mark) < 0.02f && length(b - mark) < 0.02f)) continue;
+        rounds += std::acos(std::clamp(double(dot(normalize(a - star), normalize(b - star))), -1.0, 1.0)) / (2 * kPi);
+        if (length(a - last) > 1e-3f) ends.push_back(last);
+        last = b;
+    }
+    ends.push_back(last);
+    for (int i : {1, 2}) {
+        const Vec3f there = f.way(size_t(i), f.first.time).back();
+        for (const Vec3f& end : ends) aside[i] = std::min(aside[i], double(length(end - there)));
+    }
+    std::printf("    meet after %.1f and %.1f rounds, shown are %.2f of all three, their ends are %.4f and %.4f beside where they meet\n",
+                f.first.time / f.around[1], f.first.time / f.around[2], rounds, aside[1], aside[2]);
+    CHECK(rounds > 4.5 && rounds < 5.5);
+    CHECK(aside[1] < 0.01 && aside[2] < 0.01);
+}
+
+// Who rides along with a planet is as near as a few of its radii to an orbit of many thousand. The camera flies around it once.
+TEST("camera/the orbit of a followed planet leads right to it, and its name keeps off that and off the trail") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr double kInterval = 0.5, kFar = 40;
+    constexpr float kPx = 2.625f;
+    const double pace = std::sqrt(units::kSunMass / kFar) / kFar;
+    const auto at = [&](double time) {
+        std::vector<Clump> two(2);
+        two[0].id = 1, two[0].kind = ClumpKind::Star, two[0].radius = 1, two[0].mass = units::kSunMass;
+        Clump& c = two[1];
+        c.id = 2, c.kind = ClumpKind::Planet, c.radius = 0.0092, c.mass = units::kSunMass / units::kSunEarths;
+        c.pos = Vec3d{std::cos(pace * time), std::sin(pace * time), 0} * kFar;
+        c.vel = Vec3d{-std::sin(pace * time), std::cos(pace * time), 0} * (kFar * pace);
+        return two;
+    };
+    Recorder history;
+    history.reset(1, {4096, {}, 0}, kInterval);
+    const std::vector<uint32_t> words(SNAPSHOT_WORDS);
+    for (int i = 0; i <= 90; ++i) {
+        history.append(kInterval * i, {}, words.data());
+        Snapshot& s = *history.find(history.back().serial);
+        s.clumps = at(kInterval * i);
+        s.outcome.planetMass = units::kSunMass;
+        s.analyzed = true;
+    }
+    Camera camera = cameraFor(kLayouts[0], 1.0);
+    camera.setLeast(0.01);
+    std::array<uint8_t, 64> memory{};
+    int moves = 0, seen = 0, struck = 0, letters = 0;
+    double nearest = 1e9, farthest = 0;
+    for (int i = 0; i < 400; ++i) {
+        Scene scene = sceneFromRecording(history, 30.0 + 0.01 * i);
+        scene.mixed = true;
+        scene.unit = {units::kStarLength};
+        SceneBody& b = scene.bodies[1];
+        b.orbit = elementsFromState(toDouble(b.pos - scene.bodies[0].pos), toDouble(b.vel - scene.bodies[0].vel), units::kSunMass);
+        camera.jumpTo({toDouble(b.pos), 14.0 * b.radius, kPi / 200 * i, 0.4});
+        const CameraMatrices m = camera.matrices();
+        DrawList d;
+        d.begin(lines.data(), glyphs.data(), m, kPx);
+        ScenePaint paint{scene};
+        paint.overlays = OVERLAY_TRAILS | OVERLAY_LABELS;
+        paint.history = &history;
+        paint.trackId = 2;
+        paint.labelMemory = &memory;
+        const uint8_t was = memory[2];
+        paintScene(d, paint);
+        moves += i > 0 && memory[2] != was;
+        float x0, y0, depth, ax, ay, bx, by;
+        CHECK(m.project(b.pos, x0, y0, depth));
+        const float ball = b.radius / m.pixelSize(depth);
+        double close = 1e9;
+        for (uint32_t k = 0; k < d.lineCount(); ++k) {
+            const gpu::LineSegment& l = lines[k];
+            if (!m.project({l.a.x, l.a.y, l.a.z}, ax, ay, depth) || !m.project({l.b.x, l.b.y, l.b.z}, bx, by, depth)) continue;
+            const Vec3f to{bx - ax, by - ay, 0}, from{x0 - ax, y0 - ay, 0};
+            const float t = std::clamp(dot(from, to) / std::max(dot(to, to), 1e-6f), 0.0f, 1.0f);
+            if (l.b.w > 0) close = std::min(close, double(length(from - to * t) - ball) / kPx);
+            if (std::max(l.colorA.w, l.colorB.w) < 0.05f) continue;
+            for (uint32_t g = 0; g < d.glyphCount(); ++g) {
+                const gpu::Glyph& c = glyphs[g];
+                const float mx = c.rect.x + 0.5f * c.rect.z, my = c.rect.y + 0.5f * c.rect.w;
+                const Vec3f off{mx - ax, my - ay, 0};
+                const float u = std::clamp(dot(off, to) / std::max(dot(to, to), 1e-6f), 0.0f, 1.0f);
+                struck += l.extra.x == 0 && length(off - to * u) < 0.3f * c.rect.w;
+            }
+        }
+        letters += int(d.glyphCount());
+        if (close > 1e8) continue;
+        ++seen;
+        nearest = std::min(nearest, close);
+        farthest = std::max(farthest, close);
+    }
+    std::printf("    orbit seen in %d of 400 pictures, %.1f to %.1f dp from the planet, %d of %d letters on a line, the name moves %d times\n",
+                seen, nearest, farthest, struck, letters, moves);
+    CHECK(seen > 200);
+    CHECK(nearest > 1 && farthest < 12);
+    CHECK(struck == 0);
+    CHECK(moves > 0 && moves < 16);
+}
+
 // Two holes with discs around each other, and a star that comes by: the bright discs are no place for a name.
 TEST("camera/the names of black holes keep off their glowing discs") {
     std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);

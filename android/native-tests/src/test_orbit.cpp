@@ -243,6 +243,9 @@ TEST("orbit/a way ahead is round wherever it turns, however fast that is, and ea
             for (const double until : {0.31 * f.duration, 0.05 * f.duration, 0.013 * f.duration}) {
                 const Vec3d there = toDouble(forecast(bodies, until, 2).paths[i].back());
                 off = std::max(off, length(toDouble(f.way(i, until).back()) - there) / std::max(length(there), 1e-3));
+                off = std::max(off, length(toDouble(f.way(i, f.duration, until).front()) - there) / std::max(length(there), 1e-3));
+                CHECK(f.way(i, until).size() + f.way(i, f.duration, until).size() == f.paths[i].size() + 2);
+                CHECK(f.way(i, until * 1.0001, until).size() >= 2);
             }
             CHECK(f.way(i, 0).size() == 1 && f.way(i, f.duration).size() == f.paths[i].size());
         }
