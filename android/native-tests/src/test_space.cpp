@@ -343,6 +343,59 @@ TEST("space/each of eight stars has its own color where layers are told apart, l
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("space/a star looks the same whether or not there is another one behind it") {
+    // Seen from above. The first star is nearer to the eye, whichever of the two has the higher number.
+    for (const bool first : {true, false}) {
+        const auto pair = [&](float aside) {
+            // They fly apart, up and down in the picture: the ways ahead of them are drawn, and must not lie where it is looked at.
+            std::vector<PlacedBody> two = {{BodyType::Star, 1.0f, 0.3f, {0.45f, 0, 2.5f}, {0, 400, 0}}, {BodyType::Star, 1.0f, 0.3f, {-0.45f - aside, 0, -2.5f}, {0, -400, 0}}};
+            if (!first) std::swap(two[0], two[1]);
+            return two;
+        };
+        View v(8192, pair(0), 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        e.post([](Engine& g) { g.snap(CameraSnap::Top); });
+        v.frames(120);
+        const CameraPose pose = e.camera().pose();
+        std::array<float, 3> front{}, behind{};  // their middles, and how far from there it is looked at: well inside their rims
+        const auto seen = [&](float aside) {
+            ImpactParams p = e.staging().params;
+            p.bodies = pair(aside);
+            e.post([=](Engine& g) { g.setParams(p); g.snap(CameraSnap::Manual); });
+            v.frames(2);
+            const auto where = [&](bool near) { return e.staging().bodies[near == first ? 0 : 1].pos; };  // counted from the middle of all matter
+            const_cast<Camera&>(e.camera()).jumpTo({where(true), 9.0, pose.yaw, pose.pitch});
+            v.frames(20);
+            const CameraMatrices m = e.camera().matrices();
+            for (const bool near : {true, false}) {
+                float depth = 0;
+                std::array<float, 3>& o = near ? front : behind;
+                m.project(toFloat(where(near)), o[0], o[1], depth);
+                o[2] = 0.6f / m.pixelSize(depth);
+            }
+            return e.readPixels();
+        };
+        const std::vector<uint8_t> alone = seen(9), covers = seen(0);
+        // How much the two pictures of the star in front differ where the other one is behind it, and beside that: its gas boils.
+        double sum[2] = {};
+        int dots[2] = {};
+        for (uint32_t y = 0; y < kHigh; ++y)
+            for (uint32_t x = 0; x < kWide; ++x) {
+                const auto from = [&](const std::array<float, 3>& o) { return std::hypot(float(x) + 0.5f - o[0], float(y) + 0.5f - o[1]) / o[2]; };
+                if (from(front) > 1) continue;
+                const bool in = from(behind) < 1.5f;
+                ++dots[in];
+                sum[in] += std::abs(brightness(covers, x, y) - brightness(alone, x, y)) / 3.0;
+            }
+        const double there = sum[1] / dots[1], beside = sum[0] / dots[0];
+        std::printf("    the %s star: another one behind it changes %d dots by %.1f of 255, and %d beside that by %.1f\n", first ? "first" : "second", dots[1], there, dots[0], beside);
+        CHECK(dots[0] > 2000 && dots[1] > 2000);
+        CHECK(there < 1.5 * beside);
+        CHECK(e.device().validationErrors() == 0);
+    }
+}
+
 TEST("space/played back, matter is there until a black hole has it, and no longer") {
     // Each of them is swallowed whole in between two moments that are kept.
     const std::vector<PlacedBody> star = {{BodyType::Hole, 1e5f}, {BodyType::Star, 1.0f, 0.3f, {5.0f, 0, 0}, {-250.0f, 0, 0}}};
