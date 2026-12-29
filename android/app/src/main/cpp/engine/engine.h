@@ -286,6 +286,7 @@ private:
     double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
     double shownTime() const;
     const gpu::SimState& shownState() const;
+    const gpu::SimState& lastBooks() const;
     double energyDrift(const gpu::SimState& s) const;
     double angularDrift(const gpu::SimState& s) const;
     double frontStrength(double power) const;  // of shock fronts, 1 = a usual impact

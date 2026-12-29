@@ -19,7 +19,7 @@ constexpr double kOne = 0.3;          // bodies whose middles are this close, in
 constexpr double kAlike = 1.1;        // times as heavy, or less: as good as the same
 constexpr double kTouching = 0.9;     // of the sum of both radii
 constexpr double kStrongTide = 2.5;   // tearing distances: further out a black hole only bends the way of a body
-constexpr double kComesBy = 1.25;     // times as far away it has to have been, or else it only circles
+constexpr double kComesBy = 1.2;      // times as far away it has to have been, or else it only circles
 constexpr double kMostStays = 0.2;    // of the mass: with less than that left, those that leave are watched too
 constexpr double kNearlyAll = 0.98;   // of the matter: the cloud that a collision throws off reaches as far out as this
 constexpr double kCloud = 3.0;        // times as far out as what stays: up to there it is part of the picture
@@ -94,7 +94,8 @@ void SceneWatch::reset(const Staging& scene, std::span<const uint32_t> material,
         for (size_t i = 0; i < members_.size(); ++i)
             for (size_t k = 0; k < i; ++k) {
                 const Member &a = members_[k], &b = members_[i];
-                if ((b.hole < 0 || a.kind != b.kind) && (a.kind == ClumpKind::Hole || b.kind == ClumpKind::Hole) == holes) pairs_.push_back({a.id, b.id});
+                if (a.hole >= 0 && b.hole >= 0 && a.kind == ClumpKind::Planet && b.kind == ClumpKind::Planet) continue;  // two heavy points
+                if ((a.kind == ClumpKind::Hole || b.kind == ClumpKind::Hole) == holes) pairs_.push_back({a.id, b.id});
             }
     ready_.clear();
     have_ = active_ = met_ = false;
@@ -240,8 +241,6 @@ void SceneWatch::renameEaten() {
 // A planet beside stars does not come out of one again. So near to a black hole that this tears it apart, what is left of
 // it goes on as a cloud that stays small for long, compared to a star.
 void SceneWatch::look(Member& planet, std::span<const gpu::Hole> holes) const {
-    const gpu::Hole& p = holes[size_t(planet.hole)];
-    planet.at = {p.x, p.y, p.z};
     planet.gone |= std::any_of(live_.begin(), live_.end(), [&](const Live& l) { return double(length(l.pos - planet.at)) < l.well.most; });
     planet.torn |= std::any_of(holes.begin(), holes.end(), [&](const gpu::Hole& h) {
         return h.horizon > 0 && double(length(Vec3f{h.x, h.y, h.z} - planet.at)) < planet.radius * std::cbrt((double(h.mass) + h.swallowed) / planet.mass);
@@ -278,7 +277,11 @@ void SceneWatch::analyze(const ParticleFrame& f, std::span<const gpu::Hole> hole
         Member& b = members_[m];
         if (b.hole >= 0) {
             const bool there = size_t(b.hole) < holes.size() && holes[size_t(b.hole)].mass > 0;
-            if (there) swallowed += double(holes[size_t(b.hole)].swallowed);
+            if (there) {
+                const gpu::Hole& h = holes[size_t(b.hole)];
+                swallowed += double(h.swallowed);
+                b.at = {h.x, h.y, h.z};
+            }
             if (b.kind == ClumpKind::Hole || !there) b.gone = !there;
             else look(b, holes);
         }
@@ -420,11 +423,20 @@ void SceneWatch::track(double time, const Analysis& a, const Vec3f& shockCenter,
         active_ = true;
         pending_ = {met_ ? ImpactEvent::Type::Recollision : ImpactEvent::Type::PeakImpact, time, 0, mass / units::kLunarMass, shockCenter};
     };
-    uint32_t crashed = 0;  // bits: ids. What has just crashed into something else is not torn by a black hole
+    uint32_t crashed = 0;  // bits: ids. What has just crashed into something else is not torn by a black hole as well
     for (Pair& p : pairs_) {
         if (p.lost) continue;
         const Clump *x = find(p.a), *y = find(p.b);
         const Member &mx = member(p.a), &my = member(p.b);
+        if (mx.kind == ClumpKind::Hole && my.kind == ClumpKind::Hole) {
+            p.lost = !x || !y;
+            const Member& gone = x ? my : mx;
+            if (!p.lost || quietly || !have_ || crashed >> gone.id & 1u) continue;
+            crashed |= 1u << gone.id;  // which of the others has it does not matter
+            ready_.push_back({met_ ? ImpactEvent::Type::Recollision : ImpactEvent::Type::PeakImpact, time, 0, gone.mass / units::kLunarMass, gone.at});
+            met_ = true;
+            continue;
+        }
         const Member* hole = mx.kind == ClumpKind::Hole ? &mx : my.kind == ClumpKind::Hole ? &my : nullptr;
         const Member& other = hole == &mx ? my : mx;
         const double tide = hole ? kStrongTide * other.radius * std::cbrt(hole->mass / other.mass) : 0.0;

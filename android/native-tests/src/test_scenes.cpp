@@ -189,6 +189,46 @@ TEST("scenes/a giant black hole takes a star whole, keeps the books, and gives i
     v.done();
 }
 
+TEST("scenes/two black holes that meet are one from then on, and the books stay closed") {
+    // One after the other: head-on, around each other, and a small one that a giant takes. A star looks on from far away.
+    struct { PlacedBody a, b; double far, end; } tries[] = {
+        {hole(4.3e6f, {-250, 0, 0}, {30, 0, 0}), hole(4.3e6f, {250, 0, 0}, {-30, 0, 0}), 900, 1.2},
+        {hole(4.3e6f, {-150, 0, 0}, {0, -30, 0}), hole(4.3e6f, {150, 0, 0}, {0, 30, 0}), 900, 1.4},
+        {hole(4.3e6f), hole(1e3f, {200, 0, 0}, {-60, 25, 0}), 700, 0.7},
+    };
+    for (const auto& t : tries) {
+        Unseen v({t.a, t.b, star(1, {0, float(t.far), 0}, {40, 0, 0})});
+        if (!v.ok) return;
+        v.begin();
+        const double both = double(v.engine.liveState().hole[0].mass) + v.engine.liveState().hole[1].mass;
+        CHECK(v.runTo(t.end));
+        v.tell("one");
+        const gpu::SimState s = v.engine.liveState();
+        const gpu::Hole &one = s.hole[0].mass > 0 ? s.hole[0] : s.hole[1], &gone = s.hole[0].mass > 0 ? s.hole[1] : s.hole[0];
+        CHECK(one.mass > 0 && gone.mass == 0 && gone.horizon == 0);
+        CHECK_NEAR((double(one.mass) + one.swallowed) / both, 1.0, 1e-6);
+        CHECK_NEAR(double(one.horizon) / horizonOf(both, units::Unit{units::kStarLength}), 1.0, 1e-5);
+        CHECK_LT(std::hypot(one.vx, one.vy, one.vz), 0.05);  // all in all nothing moves
+        const Published p = v.engine.published();
+        CHECK_LT(std::abs(p.telemetry.energyDriftPct), 1.0);
+        CHECK_LT(std::abs(p.telemetry.angularMomentumDriftPct), 0.1);
+        CHECK(p.bodies.size() == 2 && p.bodies[0].kind == ClumpKind::Hole && p.bodies[1].kind == ClumpKind::Star);
+        // It is the one thing that happens, and it is marked where and when it does.
+        const std::vector<ImpactEvent>& marks = v.engine.bookmarks();
+        CHECK(marks.size() == 1 && marks[0].type == ImpactEvent::Type::PeakImpact);
+        if (!marks.empty()) std::printf("    after %.3f h, at %.1f Sun radii from the middle\n", units::hours(marks[0].time), length(marks[0].position));
+        v.done();
+    }
+    // They are never in one place to begin with.
+    ImpactParams p;
+    p.particleCount = kParticles;
+    p.bodies = {hole(4.3e6f), hole(1e3f), hole(20), star(1, {500, 0, 0})};
+    ScenarioBuilder builder;
+    const Staging& s = builder.stage(p);
+    for (size_t i = 0; i < 3; ++i)
+        for (size_t k = 0; k < i; ++k) CHECK(length(s.bodies[i].pos - s.bodies[k].pos) > 3 * (s.bodies[i].radius + s.bodies[k].radius));
+}
+
 TEST("scenes/a star is torn inside the ring and stays whole outside of it, when and where the forecast says") {
     struct { float vx, vy, x; bool torn; double end; } tries[] = {
         // Around a hole of 100,000 Suns, which tears the Sun within 46.4 of its radii: past it at a third of that, and at 1.6 times that.

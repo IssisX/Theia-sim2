@@ -42,6 +42,19 @@ TEST("orbit/integrated trajectory closes after one period") {
     CHECK(t.path.size() <= 256);
 }
 
+TEST("orbit/two black holes in one place are not thrown out of it") {
+    // Two of 4.3 million Suns a hair apart, a star next to them and one far off, for as long as the picture may have to
+    // tell by itself where they are.
+    for (const double off : {0.0, 0.03, 20.0}) {
+        std::vector<Mover> m = {{{0, 0, 0}, {}, 1.1e6, 0, 18.25}, {{off, 0, 0}, {}, 1.1e6, 0, 18.25}, {{25, 0, 0}, {}, 0.26, 1}, {{400, 0, 0}, {0, 74, 0}, 2.6, 3.7}};
+        moveOn(m, 0.4);
+        std::printf("    %g apart: then at %.3f, %.3f, star at %.2f, the other at %.2f\n", off, m[0].pos.x, m[1].pos.x, length(m[2].pos), length(m[3].pos));
+        for (int i : {0, 1}) CHECK(length(m[size_t(i)].pos - Vec3d{0.5 * off, 0, 0}) <= 0.5 * off + 1e-3);
+        CHECK(length(m[2].pos) < 60);
+        CHECK_NEAR(length(m[3].pos), 400, 2);
+    }
+}
+
 TEST("orbit/staged approach reaches the requested angle and speed") {
     double worstSpeed = 0, worstAngle = 0, worstMomentum = 0;
     ScenarioBuilder builder;

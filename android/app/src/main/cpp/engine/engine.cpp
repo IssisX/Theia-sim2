@@ -122,7 +122,7 @@ double energyAtPlay(const Staging& s) {
     if (m.a < 0) return most;
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
     if (a.type != BodyType::Hole && b.type != BodyType::Hole) return most;
-    return std::max(most, 0.5 * (a.type == BodyType::Hole ? b.mass : a.mass) * m.speed * m.speed);
+    return std::max(most, 0.5 * a.mass * b.mass / (a.mass + b.mass) * m.speed * m.speed);
 }
 
 // What a run is measured against: the angular momentum that there is to get wrong, and about what a usual impact of its
@@ -2281,6 +2281,9 @@ void Engine::touchUp(float vx, float vy, bool tapped) {
 
 // --- Telemetry ------------------------------------------------------------------------------------
 
+// The latest moment of a run at which all sums are complete. Within a cycle the black holes have swallowed more already than
+// the matter is short of in them.
+const gpu::SimState& Engine::lastBooks() const { return recorder_.empty() ? live_ : recorder_.back().state; }
 double Engine::energyDrift(const gpu::SimState& s) const { return (totalEnergy(s) - baseEnergy_) / energyScale_ * 100.0; }
 double Engine::angularDrift(const gpu::SimState& s) const {
     return length(angularMomentum(s) - baseAngular_) / angularScale_ * 100.0;
@@ -2369,7 +2372,7 @@ void Engine::logPace() {
                    units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
                    double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
                    beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_,
-                   100 * std::min(bestSortNs_ / passNs_[size_t(GpuSim::Pass::Sort)], 1.0), drawing.c_str(), thermalStatus_, energyDrift(live_), angularDrift(live_),
+                   100 * std::min(bestSortNs_ / passNs_[size_t(GpuSim::Pass::Sort)], 1.0), drawing.c_str(), thermalStatus_, energyDrift(lastBooks()), angularDrift(lastBooks()),
                    left, passes.c_str());
     }
     logAt_ = now_;
@@ -2441,8 +2444,9 @@ void Engine::publish() {
     } else {
         const gpu::SimState& st = shownState();
         const double mass = sim_->config().particleMass * double(sim_->particles());
-        t.energyDriftPct = energyDrift(st);
-        t.angularMomentumDriftPct = angularDrift(st);
+        const gpu::SimState& books = mode_ == RunMode::Replay ? st : lastBooks();
+        t.energyDriftPct = energyDrift(books);
+        t.angularMomentumDriftPct = angularDrift(books);
         t.angularMomentum = length(angularMomentum(st)) * unit.spin() / units::kEarthMoonAngMom;
         t.maxSpeedKms = units::kms(st.maxSpeed * unit.length);
         t.vaporPct = 100.0 * st.vaporMass / mass;
@@ -2463,8 +2467,8 @@ void Engine::publish() {
         for (const Clump& c : *bodies) p.bodies.push_back(inEarths(c, unit));
         p.ordinals = bodyOrdinals(*bodies, s);
         p.result.hours = t.endHours;  // the solver may be ahead of that, but only what is recorded can be saved
-        p.result.energyDriftPct = energyDrift(live_);
-        p.result.angularMomentumDriftPct = angularDrift(live_);
+        p.result.energyDriftPct = energyDrift(lastBooks());
+        p.result.angularMomentumDriftPct = angularDrift(lastBooks());
         p.result.outcome = inEarths(outcome_, unit);
         for (size_t i = 0; i < recorder_.size(); ++i)
             p.result.peakTempK = std::max(p.result.peakTempK, recorder_[i].outcome.peakTempK);

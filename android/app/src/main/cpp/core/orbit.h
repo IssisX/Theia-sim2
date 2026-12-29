@@ -35,6 +35,8 @@ struct TrajectoryPrediction {
 TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double contactDistance, double maxTime,
                                        int maxPoints);
 
+constexpr double kLastOrbit = 3.0;  // horizons: nearer than that nothing goes around a black hole
+
 // One of many bodies that all pull on each other, as if its mass were in its middle.
 struct Mover {
     Vec3d pos, vel;

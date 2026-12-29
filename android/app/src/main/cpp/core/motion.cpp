@@ -13,7 +13,6 @@ constexpr double kDeep = 0.5;        // as near to a black hole it comes, over w
 constexpr double kClear = 1.6;       // what flies past stays so far off, over where they touch or one is torn,
 constexpr double kClearHole = 6.0;   // and so many horizons
 constexpr double kFleeting = 1.15;   // and is so much faster than what never comes back
-constexpr double kLastOrbit = 3.0;   // horizons: nearer than that nothing goes around a black hole
 constexpr double kSame = 0.004;      // places and speeds are kept with seven digits, so a way is found again only nearly
 constexpr double kOutOfReach = 1.3;  // over where they touch or one is torn
 
@@ -87,7 +86,7 @@ public:
             }
             wide_ += far;
         }
-        inside_ = std::max(0.5 * (a_.radius + b_.radius), 1e-9);
+        inside_ = std::max(0.5 * std::max(a_.radius + b_.radius, kLastOrbit * (a_.horizon + b_.horizon)), 1e-9);
     }
 
     double circle(double d) const { return std::sqrt(pull(d) * d); }
@@ -110,15 +109,18 @@ private:
     double pull(double d) const {  // on one of them as seen from the other
         const double r = std::max(d, inside_);
         double sum = 0;
-        for (const Mover* m : all_) sum += m->mass * double(holeGrip(float(std::min(m->horizon / r, 0.9))));
+        for (const Mover* m : all_) sum += m->mass * double(holeGrip(float(horizon(*m) / r)));
         return sum * d / (r * r * r);
     }
     double depth(double d) const {  // energy of a unit of mass there, below 0
         const double r = std::max(d, inside_);
         double sum = 0;
-        for (const Mover* m : all_) sum += m->mass * double(holeDepth(float(std::min(m->horizon / r, 0.9))));
+        for (const Mover* m : all_) sum += m->mass * double(holeDepth(float(horizon(*m) / r)));
         return sum / r - (d < r ? 0.5 * pull(r) / r * (r * r - d * d) : 0.0);
     }
+
+    // Two holes pull each other like one that is as wide as both, see holes.glsl.
+    double horizon(const Mover& m) const { return &m == &a_ || &m == &b_ ? a_.horizon + b_.horizon : m.horizon; }
 
     const Mover &a_, &b_;
     std::vector<const Mover*> all_;
@@ -174,8 +176,8 @@ Vec3d settle(ImpactParams& p, const std::vector<Mover>& bodies) {
     return center / -mass;
 }
 
-// Two balls cannot be in one place, while a black hole may well be inside one. Those that were moved give way to the others
-// as one, and then what is still in the way gives way to what is heavier.
+// Neither two balls can be in one place nor two black holes, while a hole may well be inside a ball. Those that were moved
+// give way to the others as one, and then what is still in the way gives way to what is heavier.
 void makeRoom(std::vector<Mover>& bodies, const std::vector<char>& moved) {
     for (const bool together : {true, false})
         for (int round = 0; round < 40; ++round) {
@@ -183,7 +185,7 @@ void makeRoom(std::vector<Mover>& bodies, const std::vector<char>& moved) {
             for (size_t i = 0; i < bodies.size(); ++i)
                 for (size_t k = 0; k < bodies.size(); ++k) {
                     const Mover &a = bodies[i], &b = bodies[k];
-                    if (i == k || a.horizon > 0 || b.horizon > 0) continue;
+                    if (i == k || (a.horizon > 0) != (b.horizon > 0)) continue;
                     if (together ? !moved[i] || moved[k] : a.mass > b.mass || (a.mass == b.mass && i < k)) continue;
                     const Vec3d way = a.pos - b.pos;
                     const double d = length(way), least = 1.02 * kApart * reachOf(a, b);

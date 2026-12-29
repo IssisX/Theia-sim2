@@ -91,6 +91,28 @@ TEST("motion/what falls in hits, what circles stays, what passes gets away") {
     }
 }
 
+TEST("motion/two giant black holes circle, fall and pass as well as anything else") {
+    for (const Way way : kWays) {
+        ImpactParams p = sceneOf({{kHole, 4.3e6f}, {kHole, 3e6f, 0.3f, {500, 0, 0}}, {kStar, 1, 0.3f, {0, 1400, 0}}});
+        setWay(p, 1, way);
+        CHECK(motionsOf(p)[1].way == way && motionsOf(p)[1].host == 0);
+        std::vector<Mover> m = moversOf(p);
+        m.pop_back();
+        double least = 1e30, most = 0;
+        const double turn = 2 * kPi * std::sqrt(500.0 * 500 * 500 / (m[0].mass + m[1].mass));
+        for (int k = 0; k < 200; ++k) {
+            moveOn(m, turn / 200);
+            const double d = length(m[0].pos - m[1].pos);
+            least = std::min(least, d);
+            most = std::max(most, d);
+        }
+        std::printf("    %s: between %.1f and %.1f Sun radii apart, one at %.1f\n", nameOf(way), least, most, kLastOrbit * (m[0].horizon + m[1].horizon));
+        if (way == Way::Circles) CHECK(least > 495 && most < 505);
+        else if (way == Way::Passes) CHECK(least > 1.5 * kLastOrbit * (m[0].horizon + m[1].horizon) && most > 900);
+        else CHECK(least < kLastOrbit * (m[0].horizon + m[1].horizon));
+    }
+}
+
 TEST("motion/a planet takes its moon along, and the moon goes over to who it is brought to") {
     ImpactParams p = sceneOf({{kPlanet, 1}, {kPlanet, 0.9f, 0.3f, {60, 0, 0}}, {kPlanet, 0.02f, 0.3f, {0, 6, 0}}});
     setWay(p, 2, Way::Circles);
@@ -162,7 +184,8 @@ TEST("motion/scenes grow and shrink without two bodies in one place") {
                 CHECK(std::isfinite(length(m[i].pos)) && std::isfinite(length(m[i].vel)));
                 CHECK(length(toDouble(clean.bodies[i].pos) - toDouble(p.bodies[i].pos)) == 0 && length(toDouble(clean.bodies[i].vel) - toDouble(p.bodies[i].vel)) == 0);
                 for (size_t k = 0; k < i; ++k)
-                    if (m[i].horizon == 0 && m[k].horizon == 0) CHECK(length(m[i].pos - m[k].pos) > 1.04 * (m[i].radius + m[k].radius));
+                    if ((m[i].horizon == 0) == (m[k].horizon == 0))
+                        CHECK(length(m[i].pos - m[k].pos) > 1.04 * (m[i].radius + m[k].radius + kLastOrbit * (m[i].horizon + m[k].horizon)));
             }
         };
         for (int k = 0; k < 30; ++k) {

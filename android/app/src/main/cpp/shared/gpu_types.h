@@ -99,6 +99,7 @@ using uint = std::uint32_t;
 #define HOLE_PACE 0.25f    // steps are no longer than this share of the time in which a hole turns matter around
 #define HOLE_FINE 0.05f    // the same for the steps in which matter falls within those, and how many these can be
 #define HOLE_FALLS 16.0f
+#define HOLE_PAIR 0.02f    // the same for heavy points among themselves, which have no steps within the steps
 #define HOLE_LATELY 0.5f   // code time that `feeding` looks back
 
 struct SimConfig {

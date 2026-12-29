@@ -685,8 +685,11 @@ void addHoles(Scene& s, const Staging& staging, const Place& place) {
     size_t k = 0;
     for (const BodyState* b : staging.points()) {
         const std::optional<SceneHole> h = place(*b, k++);
-        if (!h) continue;
         const bool hole = b->type == BodyType::Hole;
+        if (!h) {  // swallowed since the bodies were told apart
+            std::erase_if(s.bodies, [&](const SceneBody& x) { return x.id == b->id && (x.kind == ClumpKind::Hole) == hole; });
+            continue;
+        }
         if (hole) s.holes.push_back(*h);
         for (SceneBody& x : s.bodies)
             if ((x.kind == ClumpKind::Hole) == hole && x.id == h->id) {
@@ -702,7 +705,8 @@ void addHoles(Scene& s, const Staging& staging, const Place& place) {
 void goOn(Scene& s, double time) {
     std::vector<Mover> movers;
     for (const SceneBody& b : s.bodies)
-        movers.push_back({toDouble(b.pos), toDouble(b.vel), b.massLunar * units::kLunarMass, b.kind == ClumpKind::Hole ? 0.0 : double(b.radius)});
+        movers.push_back({toDouble(b.pos), toDouble(b.vel), b.massLunar * units::kLunarMass, b.kind == ClumpKind::Hole ? 0.0 : double(b.radius),
+                          b.kind == ClumpKind::Hole ? double(b.radius) : 0.0});
     const auto away = [&](const SceneBody& b) { return length(b.pos - s.middle); };
     const auto near = std::min_element(s.bodies.begin(), s.bodies.end(), [&](const SceneBody& a, const SceneBody& b) { return away(a) < away(b); });
     const Vec3f from = near->pos;

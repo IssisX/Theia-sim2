@@ -65,12 +65,12 @@ void takeParticles(uint begin) {
     }
 }
 
-// Whether a hole takes in another once each lies within the other's reach, and a planet that lies within its own.
+// Whether a hole takes in another one, or a planet that comes within its reach.
 bool takes(uint k, uint other) {
     if (holeMass(other) == 0.0 || st.hole[k].horizon == 0.0) return false;
     bool planet = st.hole[other].horizon == 0.0;
     return (planet || holeMass(k) >= holeMass(other)) &&
-           distance(holeAt(k, 0.0), holeAt(other, 0.0)) < (planet ? st.hole[k].reach : min(st.hole[k].reach, st.hole[other].reach));
+           distance(holeAt(k, 0.0), holeAt(other, 0.0)) < (planet ? st.hole[k].reach : holeTouch(k, other));
 }
 
 void unite(uint k, uint other) {
@@ -132,7 +132,7 @@ void takeUp() {
         for (uint other = 0u; other < cfg.holes; ++other)
             if (other != k && takes(k, other)) unite(k, other);
     st.living -= min(gone, st.living);
-    if (quick > 0.0) st.dtCandidate = min(st.dtCandidate, floatBitsToUint(HOLE_PACE / sqrt(quick)));
+    if (quick > 0.0) st.dtCandidate = min(st.dtCandidate, floatBitsToUint(HOLE_PAIR / sqrt(quick)));
 }
 
 void main() {

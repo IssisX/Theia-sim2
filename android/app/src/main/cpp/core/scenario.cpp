@@ -81,7 +81,7 @@ constexpr double kForeseen = 60.0, kForeseenStars = 120.0;
 // there on: where a turn takes 2 pi times this long, or in any case at three horizons, inside of which no orbit lasts.
 constexpr double kFastest = 0.01, kFastestStars = 0.02;
 double reachOf(const BodyState& hole, bool stars) {
-    return std::max(3.0 * hole.radius, std::cbrt(hole.mass * std::pow(stars ? kFastestStars : kFastest, 2)));
+    return std::max(kLastOrbit * hole.radius, std::cbrt(hole.mass * std::pow(stars ? kFastestStars : kFastest, 2)));
 }
 
 }  // namespace
@@ -300,15 +300,16 @@ const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
         b.pos = toDouble(p.bodies[i].pos);
         b.vel = toDouble(p.bodies[i].vel);
     }
-    // Two balls cannot be in one place, whatever the user dragged. A black hole may well be inside one.
+    // Neither two balls can be in one place nor two black holes, whatever the user dragged. A hole may well be inside a ball.
     for (int round = 0; round < 60; ++round) {
         bool moved = false;
         for (size_t i = 0; i < n; ++i)
             for (size_t j = 0; j < i; ++j) {
                 BodyState &a = s.bodies[i], &b = s.bodies[j];
-                if (a.type == BodyType::Hole || b.type == BodyType::Hole) continue;
+                const bool hole = a.type == BodyType::Hole;
+                if (hole != (b.type == BodyType::Hole)) continue;
                 const Vec3d way = a.pos - b.pos;
-                const double d = length(way), least = kApart * (a.radius + b.radius);
+                const double d = length(way), least = kApart * (hole ? kLastOrbit : 1.0) * (a.radius + b.radius);
                 if (d >= least) continue;
                 const Vec3d out = (d > 1e-6 ? way / d : Vec3d{1, 0, 0}) * ((least - d) * 1.001 / (a.mass + b.mass));
                 a.pos += out * b.mass;

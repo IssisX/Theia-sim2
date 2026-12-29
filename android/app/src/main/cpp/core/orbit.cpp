@@ -14,30 +14,34 @@ constexpr double kStep = 0.01;       // of the shortest time in which anything c
 constexpr double kStepAhead = 0.1;   // the same for a quick look ahead, and how many steps that takes at most
 constexpr int kMostAhead = 200;
 
-// Pull on each body, and the shortest time in which anything changes.
-double pullAll(const std::vector<Mover>& bodies, std::vector<Vec3d>& pull) {
+// Pull on each body, and the shortest time in which anything changes. Those that are so close together that this would be
+// less than `least` pull each other as if they were inside of each other: that never throws anyone.
+double pullAll(const std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double least = 0) {
     double pace = std::numeric_limits<double>::infinity();
     std::fill(pull.begin(), pull.end(), Vec3d{});
     for (size_t i = 0; i < bodies.size(); ++i)
         for (size_t k = 0; k < i; ++k) {
             const Mover &a = bodies[i], &b = bodies[k];
             const Vec3d way = b.pos - a.pos;
-            // Inside each other they are no points any more.
-            const double d = std::max(length(way), std::max(0.5 * (a.radius + b.radius), 1e-9)), u = 1.0 / (d * d * d);
-            pull[i] += way * (u * b.mass * double(holeGrip(float(std::min(b.horizon / d, 0.9)))));
-            pull[k] -= way * (u * a.mass * double(holeGrip(float(std::min(a.horizon / d, 0.9)))));
-            pace = std::min({pace, std::sqrt(d * d * d / (a.mass + b.mass)), d / std::max(length(b.vel - a.vel), 1e-9)});
+            // Inside each other they are no points any more. Two holes pull like one as wide as both, see holes.glsl.
+            const double mass = a.mass + b.mass, horizon = a.horizon + b.horizon;
+            const double inside = 0.5 * std::max(a.radius + b.radius, kLastOrbit * horizon);
+            const double d = std::max({length(way), inside, std::cbrt(mass * least * least), 1e-9});
+            const double u = double(holeGrip(float(horizon / d))) / (d * d * d);
+            pull[i] += way * (u * b.mass);
+            pull[k] -= way * (u * a.mass);
+            pace = std::min({pace, std::sqrt(d * d * d / mass), d / std::max(length(b.vel - a.vel), 1e-9)});
         }
     return pace;
 }
 
 // `pull`: of where they are, and then of where they get. Returns the pace there.
-double advance(std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double dt) {
+double advance(std::vector<Mover>& bodies, std::vector<Vec3d>& pull, double dt, double least = 0) {
     for (size_t i = 0; i < bodies.size(); ++i) {
         bodies[i].vel += pull[i] * (0.5 * dt);
         bodies[i].pos += bodies[i].vel * dt;
     }
-    const double pace = pullAll(bodies, pull);
+    const double pace = pullAll(bodies, pull, least);
     for (size_t i = 0; i < bodies.size(); ++i) bodies[i].vel += pull[i] * (0.5 * dt);
     return pace;
 }
@@ -125,12 +129,13 @@ TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double conta
 }
 
 void moveOn(std::vector<Mover>& bodies, double time) {
-    constexpr int kMost = 400;  // enough for what is told every few hours
+    constexpr double kMost = 400;  // steps, enough for what is told every few hours
+    const double step = std::abs(time) / kMost, least = step / kStep;
     std::vector<Vec3d> pull(bodies.size());
-    double pace = pullAll(bodies, pull), left = std::abs(time);
-    for (int k = 0; k < kMost && left > 0; ++k) {
-        const double dt = k + 1 == kMost ? left : std::min(kStep * pace, left);
-        pace = advance(bodies, pull, std::copysign(dt, time));
+    double pace = pullAll(bodies, pull, least), left = std::abs(time);
+    while (left > 0) {
+        const double dt = std::min(std::max(kStep * pace, step), left);
+        pace = advance(bodies, pull, std::copysign(dt, time), least);
         left -= dt;
     }
 }
@@ -152,7 +157,7 @@ Forecast forecast(std::vector<Mover> bodies, double maxTime, int maxPoints) {
                 const Mover &a = bodies[i], &b = bodies[k];
                 const double d = length(a.pos - b.pos), was = std::exchange(apart[i * n + k], d);
                 const bool hole = a.horizon > 0 || b.horizon > 0;
-                const bool touch = d <= (hole ? 3 * (a.horizon + b.horizon) : a.radius + b.radius);
+                const bool touch = d <= (hole ? kLastOrbit * (a.horizon + b.horizon) : a.radius + b.radius);
                 const bool passed = closing[i * n + k] && d > was;
                 closing[i * n + k] = t > 0 ? d < was : dot(a.pos - b.pos, a.vel - b.vel) < 0;
                 // Two black holes have nothing to tear.
