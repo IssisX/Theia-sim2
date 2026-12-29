@@ -138,7 +138,7 @@ private fun TearMark(pass: Pass) {
 internal fun forecastText(preview: ApproachPreview): String? {
     if (preview.topSpeedKms <= 0) return null
     val meeting = preview.meeting ?: return "They never meet"
-    return "${if (meeting.touch) "Hit" else "Nearest"} after ${formatHours(meeting.hours)} h, at ${speedText(meeting.speedKms.toFloat())}"
+    return "${if (meeting.touch) "Hit" else "Nearest"} after ${formatHours(meeting.hours)} h, at ${short(meeting.speedKms * MPH_PER_KMS)} mph"
 }
 
 /** Says what a scene of the user's own is, in the few words that fit under its name. */

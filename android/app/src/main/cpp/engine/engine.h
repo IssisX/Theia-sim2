@@ -65,6 +65,7 @@ struct RunResult {
 // Masses are in M_earth or lunar masses here, lengths in R_earth and speeds in km/s, for small worlds too. Only `params`
 // keeps a launch by hand in the units that it is calculated in.
 struct Published {
+    uint64_t heard = 0;               // number of the last command that was done before this, see post()
     Telemetry telemetry;
     RunResult result;
     ImpactParams params;              // the slingshot edits these natively; particleCount 0 = automatic
@@ -113,7 +114,7 @@ public:
     const Renderer::Surfaces& surfaces() const { return renderer_->surfaces(); }
 
     // --- Any thread ---------------------------------------------------------------------------
-    void post(std::function<void(Engine&)> command);
+    uint64_t post(std::function<void(Engine&)> command);  // returns its number: 1 for the first, then counting on
     void setWake(std::function<void()> wake) { wake_ = std::move(wake); }  // before other threads exist
     Published published() const;
     FrameClock frameClock() const;
@@ -330,6 +331,7 @@ private:
 
     mutable std::mutex commandMutex_;
     std::vector<std::function<void(Engine&)>> commands_;
+    uint64_t posted_ = 0, heard_ = 0;  // commands so far, and those that are done
     std::function<void()> wake_;
 
     // Staging.

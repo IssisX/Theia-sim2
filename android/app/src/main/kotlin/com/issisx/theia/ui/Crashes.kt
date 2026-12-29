@@ -63,9 +63,9 @@ internal fun Crashes(screen: Screen) {
         Segments(3, Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
             for (it in Kind.entries) Segment(it.title, it == kind, { if (it != kind) take(screen.state.lastOf(it), it) })
         }
-        val pick: @Composable (Preset, Modifier) -> Unit = { preset, modifier ->
+        val pick: @Composable (Preset) -> Unit = { preset ->
             val next = preset.like(usual)
-            Pick(preset.name, preset.outcome(next.realRock), preset.fits(params), modifier, { take(next) }) { LeftPicture(preset.leaves) }
+            Pick(preset.name, preset.outcome(next.realRock), preset.fits(params), { take(next) }) { LeftPicture(preset.leaves) }
         }
         val (small, large) = kind.presets.partition { it.params.small }
         val picked = kind.presets.find { it.fits(params) }
@@ -76,20 +76,17 @@ internal fun Crashes(screen: Screen) {
                 Kind.SANDBOX -> "Pick a start"
             },
         )
-        ChoiceGrid(large + null, if (screen.low) columnsForWords(2) else 1, gap = 3.dp) { preset, modifier ->
-            if (preset != null) {
-                pick(preset, modifier)
-            } else {
-                val own = screen.state.own[kind]
-                val none = if (kind == Kind.SANDBOX) "Move or add a body" else "Move a slider"
-                Pick("My own", own?.let(::ownText) ?: none, own != null && picked == null, modifier, { own?.let { take(it.calculatedLike(usual)) } }) {
-                    if (params.scene) ScenePicture((own ?: params).bodies) else HitPicture(own ?: params)
-                }
+        FitGrid(if (screen.low) 2 else 1, Modifier.fillMaxWidth(), gap = 3.dp) {
+            for (preset in large) pick(preset)
+            val own = screen.state.own[kind]
+            val none = if (kind == Kind.SANDBOX) "Move or add a body" else "Move a slider"
+            Pick("My own", own?.let(::ownText) ?: none, own != null && picked == null, { own?.let { take(it.calculatedLike(usual)) } }) {
+                if (params.scene) ScenePicture((own ?: params).bodies) else HitPicture(own ?: params)
             }
         }
         if (small.isNotEmpty()) {
             Txt("Two small, cold worlds", size = 12.sp, color = Ink.soft, maxLines = 1, shadow = true)
-            ChoiceGrid(small, columnsForWords(2), gap = 3.dp) { preset, modifier -> pick(preset, modifier) }
+            FitGrid(2, Modifier.fillMaxWidth(), gap = 3.dp) { for (preset in small) pick(preset) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(if (picked != null) "In tests" else "My own", size = 11.sp, color = Ink.amber, maxLines = 1, shadow = true)
@@ -123,8 +120,8 @@ internal fun Title(text: String, modifier: Modifier = Modifier) =
 
 /** One of many to pick: its name and a [picture] in front. [detail] is for screen readers, the page shows that of the picked one. */
 @Composable
-private fun Pick(name: String, detail: String, picked: Boolean, modifier: Modifier, onClick: () -> Unit, picture: @Composable () -> Unit) =
-    Field(28.dp, "$name: $detail", picked, modifier, onClick) {
+private fun Pick(name: String, detail: String, picked: Boolean, onClick: () -> Unit, picture: @Composable () -> Unit) =
+    Field(28.dp, "$name: $detail", picked, Modifier, onClick) {
         picture()
         Txt(name, size = 14.sp, weight = FontWeight.SemiBold, maxLines = 1)
     }

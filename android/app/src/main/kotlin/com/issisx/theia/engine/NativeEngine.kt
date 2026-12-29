@@ -46,6 +46,7 @@ internal object NativeEngine {
     /** Shown hours, recorded hours, force of the shock fronts now, and for [Hits] their number and the last strengths. */
     external fun readClock(engine: Long, out: DoubleArray)
 
+    /** Returns the number of this command. The engine has the settings once [EngineState.heard] gets there. */
     external fun setParams(
         engine: Long,
         angle: Float, velocity: Float, massRatio: Float, coreFraction: Float, cooling: Float,
@@ -53,7 +54,7 @@ internal object NativeEngine {
         custom: Boolean, x: Float, y: Float, z: Float, vx: Float, vy: Float, vz: Float,
         earthSpin: Float, theiaSpin: Float, shockEngine: Boolean, realRock: Boolean, small: Boolean,
         bodies: FloatArray,
-    )
+    ): Long
 
     external fun command(engine: Long, code: Int, value: Double)
 

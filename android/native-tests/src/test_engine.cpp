@@ -109,6 +109,18 @@ TEST("engine/a run repeats bit for bit, however it was set up and however fast f
     b.done();
 }
 
+// The app keeps to the user's own choice until it hears that the engine has it: that can take seconds at the first start.
+TEST("engine/what it says about the settings tells how many commands were done by then") {
+    Rig r;
+    Engine& e = r.engine;
+    const uint64_t first = e.post([](Engine& g) { g.setParams(angled(12)); });
+    const uint64_t second = e.post([](Engine& g) { g.setParams(angled(70)); });
+    CHECK(second == first + 1 && e.published().heard < first);
+    r.frames(5);
+    CHECK(e.published().heard == second && e.published().params.angleDeg == 70);
+    r.done();
+}
+
 TEST("engine/the shock engine can take over in the middle of a run, and what is saved knows it") {
     Rig r;
     Engine& e = r.engine;
