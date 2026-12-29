@@ -2,7 +2,7 @@
 // Black holes, step by step, and planets beside stars, which are heavy points as well. pc.a says which part:
 // 0: they move on while the matter does.
 // 1: every run of 64 particles sums up how it pulls each of them and what of it came too near to a hole, see sim_kickdrift, and
-//    the gas that a planet flies through stops it. pc.first = 1: they have been sorted since they fell.
+//    the gas that a planet flies through stops it.
 // 2: sums of 64 such sums, pc.count of them from row pc.first on, to row pc.b on.
 // 3: the holes take up what is left to add, and with it the rest of their own kick.
 // What is swallowed lies far outside from then on, without mass: see sim_keys.comp. A hole gets all it had: mass, momentum,
@@ -12,7 +12,9 @@
 #include "sim_common.glsl"
 #include "holes.glsl"
 layout(local_size_x = 64) in;
-layout(std430, set = 1, binding = 0) readonly buffer FellBlock { vec4 fell[]; };  // see fall()
+// From sim_kickdrift: how many particles were swallowed in this step, and for every run of 64 what each heavy point still has to
+// get back of its pull, see fall().
+layout(std430, set = 1, binding = 0) buffer FellBlock { uint gone; vec4 fell[]; };
 
 // Rows of each hole: pull on all matter, mass swallowed | momentum and energy of that, seen from the hole
 // | its angular momentum | its place times mass | what of the pull went to it.
@@ -23,6 +25,8 @@ layout(std430, set = 1, binding = 0) readonly buffer FellBlock { vec4 fell[]; };
 vec4 sums[ROWS];
 
 void moveOn() {
+    st.living -= gone;
+    gone = 0u;
     st.holesAhead = st.dt;
     for (uint k = 0u; k < cfg.holes; ++k) {
         vec3 x = holeAt(k, st.dt);
@@ -53,21 +57,26 @@ void brake(uint k, uint i, vec3 from) {
     sums[o + 3u] += m * near * vec4(past, 1.0);
 }
 
-void takeParticles(uint begin) {
-    for (uint i = begin; i < min(begin + 64u, cfg.n); ++i) {
+void takeParticles(uint g) {
+    if (st.dt > 0.0)
+        for (uint k = 0u; k < cfg.holes; ++k) {
+            // Beyond the pull at either end, and in this step alone.
+            vec3 more = 2.0 / st.dt * fell[g * MAX_POINTS + k].xyz;
+            sums[HOLE_ROWS * k].xyz += more;
+            sums[HOLE_ROWS * k + 4u].xyz += more;
+        }
+    for (uint i = g * 64u; i < min(g * 64u + 64u, cfg.n); ++i) {
         vec4 p = pos[i];
         bool falls = p.w == 0.0;
         if (falls) {
             if (aux[i].w != ON_ITS_WAY) continue;  // has been part of a hole for long
             p = vec4(pred[i].xyz, cfg.particleMass);
         }
-        uint by = 0u, hardest = 0u;
-        float nearest = 1e30, quick = 0.0, none = 0.0;
+        uint by = 0u;
+        float nearest = 1e30, none = 0.0;
         for (uint k = 0u; k < cfg.holes; ++k) {
             vec3 from = p.xyz - holeAt(k, 0.0);
-            float before = quick;
-            sums[HOLE_ROWS * k].xyz += p.w * holePull(k, from, quick).xyz;
-            if (quick > before) hardest = k;
+            sums[HOLE_ROWS * k].xyz += p.w * holePull(k, from, none).xyz;
             if (st.hole[k].horizon == 0.0) {
                 if (!falls) brake(k, i, from);
                 continue;
@@ -77,12 +86,6 @@ void takeParticles(uint begin) {
                 nearest = near;
                 by = k;
             }
-        }
-        if (st.dt > 0.0) {
-            // What its fall gave it beyond that comes from the one that pulls it hardest, in this step alone.
-            vec3 more = 2.0 / st.dt * p.w * fell[pc.first == 1u ? order[i] : i].xyz;
-            sums[HOLE_ROWS * hardest].xyz += more;
-            sums[HOLE_ROWS * hardest + 4u].xyz += more;
         }
         if (!falls) continue;
         uint o = HOLE_ROWS * by;
@@ -223,7 +226,7 @@ void main() {
     if (pc.a == 1u ? begin >= cfg.n : begin >= pc.count || (pc.a == 3u && g > 0u)) return;
     for (uint r = 0u; r < rows; ++r) sums[r] = vec4(0.0);
     if (pc.a == 1u) {
-        takeParticles(begin);
+        takeParticles(g);
     } else {
         for (uint s = begin; s < min(begin + 64u, pc.count); ++s)
             for (uint r = 0u; r < rows; ++r) sums[r] += scratch[pc.first + s * rows + r];

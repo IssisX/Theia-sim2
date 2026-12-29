@@ -19,7 +19,7 @@ void main() {
         vec3 off = v.xyz - pred[i].xyz;
         v.w -= dot(off, off);
         float quick = 0.0;
-        holesPull(pos[i].xyz, 0.0, quick);
+        holesPull(pos[i].xyz, 0.0, 0.0, quick);
         uint limit = floatBitsToUint(clamp(HOLE_PACE / sqrt(max(quick, 1e-12)), 1e-7, 1.0));
         if (limit < st.dtCandidate) atomicMin(st.dtCandidate, limit);
     }

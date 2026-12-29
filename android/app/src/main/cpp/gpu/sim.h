@@ -162,7 +162,7 @@ private:
     void makeStress();
     void dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocations, const SimPush& push = {});
     uint32_t withWalkers(uint32_t count) const;
-    void recordHolePass(VkCommandBuffer cmd, bool drift, bool sorted);
+    void recordHolePass(VkCommandBuffer cmd, bool drift);
     void moveBodies(VkCommandBuffer cmd, std::span<const Vec3f> ways, bool shift);
     void updateState(VkCommandBuffer cmd, size_t offset, const void* data, size_t size);
     gpu::SimState beginning() const;

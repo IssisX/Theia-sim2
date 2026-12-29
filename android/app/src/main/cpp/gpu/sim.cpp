@@ -205,11 +205,11 @@ void GpuSim::configure(const SimSettings& s) {
         mates_ = particleBuffer(16);
         strain_ = particleBuffer(16);
         strainOf_ = particleBuffer(16);
-        fell_ = particleBuffer(16);
         meta_ = particleBuffer(8);
         metaTmp_ = particleBuffer(8);
         ledger_ = particleBuffer(4);
         ledgerTmp_ = particleBuffer(4);
+        fell_ = device_.createBuffer(16 * (1 + VkDeviceSize(n + 63) / 64 * MAX_POINTS), kStorage | kCopy, vk::Memory::Device);  // see sim_holes.comp
         paths_ = particleBuffer(16 * PATH_VEC4S);
         fronts_ = particleBuffer(16);
         scratch_ = particleBuffer(16 * kGatherArrays);
@@ -307,7 +307,7 @@ void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool 
     vkCmdUpdateBuffer(cmd, config_.handle, 0, sizeof cfg_, &cfg_);
     vkCmdFillBuffer(cmd, acc_.handle, 0, VK_WHOLE_SIZE, 0);
     for (const vk::Buffer* b : {&thermo_, &surf_}) vkCmdFillBuffer(cmd, b->handle, seen ? 16 * n : 0, VK_WHOLE_SIZE, 0);
-    for (const vk::Buffer* b : {&grav_, &ledger_, &listHead_, &mates_}) vkCmdFillBuffer(cmd, b->handle, 0, VK_WHOLE_SIZE, 0);
+    for (const vk::Buffer* b : {&grav_, &ledger_, &listHead_, &mates_, &fell_}) vkCmdFillBuffer(cmd, b->handle, 0, VK_WHOLE_SIZE, 0);
     strainKnown_ = false;
     stressKnown_ = stressTaken_ = stressed;
     if (stressed) {  // everybody's own, behind what neighbors see of it. The void has none
@@ -547,17 +547,15 @@ void GpuSim::dispatch(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t invocat
 }
 
 // See sim_holes.comp.
-void GpuSim::recordHolePass(VkCommandBuffer cmd, bool drift, bool sorted) {
+void GpuSim::recordHolePass(VkCommandBuffer cmd, bool drift) {
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &fellSet_, 0, nullptr);
     SimPush push;
     if (!drift) {
         const uint32_t rows = HOLE_ROWS * cfg_.holes, partials = (cfg_.n + 63) / 64, tops = (partials + 63) / 64;
         push.a = 1;
-        push.first = sorted;
         dispatch(cmd, holes_, partials, push);
         vk::computeBarrier(cmd);
         push.a = 2;
-        push.first = 0;
         push.count = partials;
         push.b = partials * rows;
         dispatch(cmd, holes_, tops, push);
@@ -651,7 +649,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &fellSet_, 0, nullptr);
             dispatch(cmd, kickdrift_, n, push);
             vk::computeBarrier(cmd);
-            if (cfg_.holes) recordHolePass(cmd, true, false);
+            if (cfg_.holes) recordHolePass(cmd, true);
             break;
         case Pass::Tree:
             dispatch(cmd, leaf_, cfg_.level[0].y);
@@ -743,7 +741,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
         case Pass::Kick:
             dispatch(cmd, settings_.stars ? kickGas_ : settings_.measuredRock ? kickRock_ : kick_, n, push);
             vk::computeBarrier(cmd);
-            if (cfg_.holes) recordHolePass(cmd, false, s.flag);  // scenes with holes sort in every last step
+            if (cfg_.holes) recordHolePass(cmd, false);
             break;
         case Pass::Clock:
             push.first = 0;
