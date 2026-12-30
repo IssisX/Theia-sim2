@@ -1418,29 +1418,31 @@ TEST("space/gas looks the same whether or not each of its clouds is worked out a
     CHECK(e.device().validationErrors() == 0);
 }
 
-// One of a recorded moment, see sim_snapshot.comp: at rest, with its outside toward +x.
-void place(uint32_t* w, const Vec3f& p, float size, float mass, float heat) {
-    const auto half = [](float v) {
-        int e;
-        const float m = std::frexp(v, &e);
-        return uint32_t(e + 14) << 10 | uint32_t(m * 2048 - 1024);
-    };
+uint32_t half(float v) {
+    int e;
+    const float m = std::frexp(v, &e);
+    return uint32_t(e + 14) << 10 | uint32_t(m * 2048 - 1024);
+}
+
+// Where one of a recorded moment is, see sim_snapshot.comp.
+void put(uint32_t* w, const Vec3f& p) {
     const auto at = [](float x) { return uint32_t(std::lround((std::asinh(x / POS_COMPAND_A) / POS_COMPAND_K(256.0f) * 0.5f + 0.5f) * 2097151.0f)); };
     const uint32_t x = at(p.x), y = at(p.y), z = at(p.z);
     w[0] = x | y << 21;
     w[1] = y >> 11 | z << 10;
+}
+
+// All of one: at rest, with its outside toward +x.
+void place(uint32_t* w, const Vec3f& p, float size, float mass, float heat) {
+    put(w, p);
     w[2] = 0;
     w[3] = half(heat) << 16;
     w[4] = half(256.0f * mass * std::pow(float(kSmoothing) / size, 3.0f));
     w[5] = 255u | 128u << 8 | 255u << 16;
 }
 
-// Threads of gas side by side in the picture that lie far behind each other, and a wide cloud between them. No single depth is right for
-// the cloud there: from dot to dot it is behind the threads that are nearer and before the others.
-TEST("space/a wide cloud is behind the near ones and before the far ones of threads of gas right beside each other") {
-    constexpr uint32_t kCount = 8192;
-    View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-2.0f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {2.0f, 0, 0}}}, 0.68f, 0.36f);
-    if (!v.ok) return;
+// The first moments of a scene that waits for its start.
+SavedRun begun(View& v) {
     Engine& e = v.engine;
     e.post([](Engine& g) { g.start(); });
     for (int i = 0; i < 400 && e.recorder().size() < 3; ++i) v.frames(1);
@@ -1451,6 +1453,33 @@ TEST("space/a wide cloud is behind the near ones and before the far ones of thre
     e.post([&](Engine& g) { run = g.capture(); });
     v.frames(1);
     CHECK(run.moments.size() >= 3);
+    return run;
+}
+
+// What a run looks like from there: as a phone draws it, and with each cloud of gas worked out at every dot.
+std::array<std::vector<uint8_t>, 2> bothWays(View& v, const SavedRun& run, const CameraPose& from) {
+    Engine& e = v.engine;
+    e.post([&](Engine& g) { g.open(run); });
+    v.frames(3);
+    e.post([](Engine& g) { g.pinch(1, 0, 0); });  // a camera held by hand
+    v.frames(1);
+    const_cast<Camera&>(e.camera()).jumpTo(from);
+    std::array<std::vector<uint8_t>, 2> px;
+    for (const bool plain : {false, true}) {
+        e.post([=](Engine& g) { g.setOverlays(plain ? LOOK_PLAIN : 0); });
+        v.frames(4);
+        px[plain] = e.readPixels();
+    }
+    return px;
+}
+
+// Threads of gas side by side in the picture that lie far behind each other, and a wide cloud between them. No single depth is right for
+// the cloud there: from dot to dot it is behind the threads that are nearer and before the others.
+TEST("space/a wide cloud is behind the near ones and before the far ones of threads of gas right beside each other") {
+    constexpr uint32_t kCount = 8192;
+    View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-2.0f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {2.0f, 0, 0}}}, 0.68f, 0.36f);
+    if (!v.ok) return;
+    SavedRun run = begun(v);
     const float mass = float(2 * 0.2557 / kCount), dot = 0.0045f;  // one of the picture of the gas, as an angle
     for (const std::vector<float>& threads : {std::vector<float>{6.0f, 24.0f}, {6.0f, 15.0f, 24.0f}}) {
         std::mt19937 random(7);
@@ -1467,23 +1496,74 @@ TEST("space/a wide cloud is behind the near ones and before the far ones of thre
             }
             m.words = std::move(words);
         }
-        e.post([&](Engine& g) { g.open(run); });
-        v.frames(3);
-        e.post([](Engine& g) { g.pinch(1, 0, 0); });  // a camera held by hand
-        v.frames(1);
-        const_cast<Camera&>(e.camera()).jumpTo({{0, 0, 0}, 15, 0, 0});
-        std::vector<uint8_t> px[2];
-        for (const bool plain : {false, true}) {
-            e.post([=](Engine& g) { g.setOverlays(plain ? LOOK_PLAIN : 0); });
-            v.frames(4);
-            px[plain] = e.readPixels();
-        }
+        const auto px = bothWays(v, run, {{0, 0, 0}, 15, 0, 0});
         const Gap gap = between(px[0], px[1]);
         std::printf("    %d threads: %.2f of 255 apart on average, a square by %.1f at most, %.2f %% of all dots by more than 16\n", kinds, gap.mean, gap.square, 100 * gap.dots);
         CHECK(gap.mean > 0);  // it is drawn in two ways
         CHECK(gap.mean < 3 && gap.square < 12 && gap.dots < 0.005);
     }
-    CHECK(e.device().validationErrors() == 0);
+    CHECK(v.engine.device().validationErrors() == 0);
+}
+
+// How plain a line around the middle of the picture is at most, 1 if there is none: by how much more the light bends across one ring of
+// dots than across the others, `from` to `to` dots away.
+double lineAround(const std::vector<uint8_t>& px, int from, int to) {
+    constexpr int kTurns = 720;
+    const auto light = [&](double r, int k) {
+        const double turn = k * 2 * kPi / kTurns, x = kWide * 0.5 - 0.5 + r * std::cos(turn), y = kHigh * 0.5 - 0.5 + r * std::sin(turn);
+        const uint32_t i = uint32_t(x), j = uint32_t(y);
+        return std::lerp(std::lerp(brightness(px, i, j), brightness(px, i + 1, j), x - i), std::lerp(brightness(px, i, j + 1), brightness(px, i + 1, j + 1), x - i), y - j);
+    };
+    std::vector<double> bends;
+    for (int r = from; r < to; ++r) {
+        bends.push_back(0);
+        for (int k = 0; k < kTurns; ++k) bends.back() += std::abs(light(r - 1, k) - 2 * light(r, k) + light(r + 1, k));
+    }
+    std::ranges::sort(bends);
+    return bends.back() / bends[bends.size() / 2];
+}
+
+// The gas of a star that is whole ends at a sharp rim. Before that there may be other gas, which has none there. And while a star is torn
+// up its gas goes on beyond where its rim was.
+TEST("space/there is no line where the rim of a star is hidden, or is no more") {
+    constexpr uint32_t kCount = 4096;
+    constexpr float kAside = 2, kGrown = 1.9f;
+    constexpr double kAway = 5;
+    View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-kAside, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {kAside, 0, 0}}}, 1, 1);
+    if (!v.ok) return;
+    const SavedRun begin = begun(v);
+    for (const bool hidden : {true, false}) {
+        SavedRun run = begin;
+        for (Snapshot& m : run.moments) {
+            std::shared_ptr<uint32_t[]> words(new uint32_t[kCount * SNAPSHOT_WORDS]);
+            std::copy_n(m.words.get(), kCount * SNAPSHOT_WORDS, words.get());
+            std::mt19937 random(7);
+            for (uint32_t i = 0; i < kCount; ++i) {
+                uint32_t* w = &words[i * SNAPSHOT_WORDS];
+                // The other star is a cloud between the eye and the first one, or a quarter of that is blown away to all sides.
+                const bool other = i >= kCount / 2;
+                if (other != hidden || (!hidden && random() % 4 != 0)) continue;
+                const Vec3f p = decodePosition(w[0], w[1], 256.0f);
+                const float flat = hidden ? 0.5f : 1.0f, x = p.x + (other ? -kAside : kAside);
+                put(w, {x * kGrown - kAside, p.y * kGrown * flat - (hidden ? 1.2f : 0.0f), p.z * kGrown});
+                w[4] = (w[4] & 0xFFFF0000u) | half(halfToFloat(w[4] & 0xFFFFu) / (kGrown * kGrown * kGrown * flat));
+            }
+            m.words = std::move(words);
+        }
+        const auto px = bothWays(v, run, {{-kAside, 0, 0}, kAway, -kPi / 2, 0});
+        const CameraMatrices m = v.engine.camera().matrices();
+        float x, y, depth;
+        m.project({-kAside, 0, 0}, x, y, depth);
+        CHECK_NEAR(x, kWide * 0.5, 1.0);
+        CHECK_NEAR(y, kHigh * 0.5, 1.0);
+        const float radius = 1 / m.pixelSize(depth);
+        for (const bool plain : {false, true}) {
+            const double line = lineAround(px[plain], int(0.65f * radius), int(1.1f * radius));
+            std::printf("    its rim is %s, %s: a line %.2f times as plain as any other\n", hidden ? "hidden" : "no more", plain ? "each cloud at every dot" : "as a phone draws it", line);
+            CHECK(line < 2);
+        }
+    }
+    CHECK(v.engine.device().validationErrors() == 0);
 }
 
 // Where matter was at first changes so slowly over gas that is drawn out far that from close by it differs by less from dot to dot

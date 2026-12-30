@@ -88,7 +88,7 @@ void main() {
     // Where gas came from is known only as finely as there are particles. As long as that agrees with a star that is whole,
     // it is where that says. How deep one looks into the star does not matter.
     float aside = length(home - star.home * clamp(dot(home, star.home) / max(dot(star.home, star.home), 1e-6), 0.7, 1.1));
-    float whole = smoothstep(0.0, 0.3, star.calm) * (1.0 - smoothstep(0.10, 0.28, aside));
+    float whole = smoothstep(0.4, 0.8, star.calm) * (1.0 - smoothstep(0.10, 0.28, aside));
     home = mix(home, star.home, whole);
     vec3 right = dFdx(home), down = dFdy(home);
     if (!much) return;

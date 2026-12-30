@@ -20,8 +20,8 @@ layout(location = 3) out vec2 vShade;        // from the middle of a black hole'
 layout(location = 4) flat out vec4 vMore;    // how much more light that is in the middle of its disc, and see behindStar()
 layout(location = 5) out vec4 vRay;          // see lookPast()
 layout(location = 6) flat out vec4 vRim;     // see discOf(), and how green and blue fall off toward its rim
-layout(location = 7) flat out vec4 vCalm;    // how far this gas belongs to it, how large it is, the bit of that star, see gas_where.frag, and how
-                                             // far that shows its outside there
+layout(location = 7) flat out vec4 vCalm;    // how far this gas ends at its rim, how large it is, the bit of that star, see gas_where.frag, and
+                                             // how far that shows its outside there
 
 void main() {
     uint id = order[uint(gl_VertexIndex) >> 2];
@@ -39,7 +39,8 @@ void main() {
     vMore = vec4(vec3(0.0), behindStar(z));
     vRay = vec4(0.0, 0.0, 1.0, 0.0);
     vRim = vec4(0.0);
-    vCalm = vec4(calm.x, size, fit[o + 11u].z, calm.x * calm.y);
+    // While a star is torn or melts into another one its gas goes on beyond a rim that is no more.
+    vCalm = vec4(smoothstep(0.5, 1.0, calm.x), size, fit[o + 11u].z, calm.x * calm.y);
     if (calm.x > 0.0) {
         float hot = clamp(1.7 * s.light.b / max(s.light.r, 1e-6) - 0.6, 0.0, 1.0);
         vMore.rgb = s.light * mix(vec3(0.84, 0.95, 0.99), vec3(0.85), hot) * (calm.x * calm.y);
