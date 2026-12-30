@@ -1,0 +1,24 @@
+#version 460
+// Lists the stars that the picture of galaxies shows: for each one its particle and which of its stars it is. When there would be
+// more than the GPU can draw in time, all particles get fewer of them, and each is so much brighter.
+#include "particle.glsl"
+#include "galaxy_light.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
+layout(std430, set = 0, binding = 4) writeonly buffer StarBlock { uint star[]; };
+layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= fr.mode.z) return;
+    vec2 all_ = starsOf(outp[i]);
+    if (all_.x + all_.y <= 0.0) return;
+    float share = min(float(fr.sorts.z) / float(max(drawArgs[GALAXY_ARGS + 4u], 1u)), 1.0);
+    vec2 shown = min(all_, float(mostStars())) * share, bright = min(all_ / max(shown, 1e-6), 6e4);
+    uvec2 n = uvec2(ceil(shown));
+    // The picture asks either for how fast it is or for its glowing gas.
+    outp[i].attr.x = packHalf2x16(vec2(bright.x, data() ? unpackHalf2x16(outp[i].attr.x).x : bright.y));
+    outp[i].attr.w = packHalf2x16(shown);
+    uint first = atomicAdd(drawArgs[GALAXY_ARGS], n.x + n.y), room = uint(star.length());
+    for (uint k = 0u; k < n.x + n.y && first + k < room; ++k) star[first + k] = i | (k < n.x ? k : GLOWING + k - n.x) << STAR_BITS;
+}

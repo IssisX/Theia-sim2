@@ -209,6 +209,18 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   Bodies cannot be put into each other.
   Every planet wears a surface with mountains and cracks, air and, once it is hit, a sea of lava of its own. Each shows another
   side of the two surfaces that are made, in rock of another color.
+- **Galaxies:** the name after that. The Milky Way meets Andromeda: a disc of stars, a disc of gas, a ball of old stars in the
+  middle and dark matter around each of them, with the masses that are measured for ours (McMillan 2017) and for its neighbor.
+  Nothing of what follows is drawn by hand. They pull tails out of each other, the gas runs into itself and lights new stars
+  where it gets dense (Schmidt's law), they come back and sink into one. How near, how fast and how heavy they are, are
+  sliders. An hour of the solver is 50 million years here, and the clock counts in these. A galaxy is built with exactly the
+  soft pull that the solver has, or it would swell by itself. Every star in the picture is a point of its own: its color goes
+  by how old it is and where it was born, and what is dark is dust in front of stars, worked out from the gas on the way to
+  the eye, until so many stars were born in it that their light blows it away. Pink clouds are gas around stars just born.
+  The camera button **Night sky** stands on Earth, which goes with one star of the Milky Way's disc: 27,000 light-years from
+  its middle, as ours. Both galaxies there are those of the simulation. The mountains, the lake and the few thousand nearest
+  stars are painted, and Earth picks the hour of the night at which Andromeda is high. They start 310,000 light-years apart. The real ones are 2.5 million
+  light-years apart, and it is about even odds whether they meet within ten billion years (Sawala and others 2025).
 - **Synestia:** one of the ready-made crashes, two halves that hit fast and nearly head-on while both turn as fast as they
   can. They part, meet again, and what is left is no planet any more but a spinning, glowing doughnut of rock vapor (Lock &
   Stewart 2017, doi:10.1002/2016JE005239). It takes real rock: with the simple one the vapor falls back within two hours. So
@@ -285,7 +297,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 312 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 323 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, galaxies, engine | pass |
 | 140 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |

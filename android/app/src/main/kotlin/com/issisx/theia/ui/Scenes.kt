@@ -25,10 +25,12 @@ import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.ApproachPreview
 import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.Encounter
+import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Leaves
 import com.issisx.theia.model.Pass
 import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.SUN_IN_EARTHS
+import com.issisx.theia.model.Swing
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
@@ -40,6 +42,7 @@ internal fun sceneSettings(screen: Screen): List<Setting> {
     fun put(bodies: List<PlacedBody>) = screen.actions.setParams(params.copy(bodies = bodies))
     Pass.of(params.bodies)?.let { return passSettings(it, ::put) }
     Encounter.of(params.bodies)?.let { return hitSettings(it, screen.state.preview, ::put) }
+    Swing.of(params.bodies)?.let { return galaxySettings(screen, it, ::put) }
     return emptyList()
 }
 
@@ -101,7 +104,7 @@ internal fun Meet(screen: Screen) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.padding(top = if (screen.low) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Title("Change it", Modifier.weight(1f))
-            Button("Add bodies", { screen.actions.setUp(screen.state.params, sandbox = true) }, height = 28.dp)
+            if (!screen.state.params.galaxies) Button("Add bodies", { screen.actions.setUp(screen.state.params, sandbox = true) }, height = 28.dp)
         }
         for ((setting, zone) in listOf(first to tearing, second to if (tearing == null) null else tearingHoles(pass, second.scale))) {
             // Beside its slider there is no room for all of "Black hole 100,000 Suns".
@@ -135,15 +138,16 @@ private fun TearMark(pass: Pass) {
 }
 
 /** When and how the first two of a scene meet, or null while the engine has not worked it out. */
-internal fun forecastText(preview: ApproachPreview): String? {
+internal fun forecastText(preview: ApproachPreview, params: ImpactParams): String? {
     if (preview.topSpeedKms <= 0) return null
+    if (params.galaxies) return galaxyForecast(preview, params)
     val meeting = preview.meeting ?: return "They never meet"
     return "${if (meeting.touch) "Hit" else "Nearest"} after ${formatHours(meeting.hours)} h, at ${short(meeting.speedKms * MPH_PER_KMS)} mph"
 }
 
 /** Says what a scene of the user's own is, in the few words that fit under its name. */
 internal fun ownSceneText(bodies: List<PlacedBody>): String =
-    Pass.of(bodies)?.let(::endText) ?: Encounter.of(bodies)?.let { "${sceneText(bodies)}, ${angleText(it.angleDeg)}" } ?: sceneText(bodies)
+    Swing.of(bodies)?.let(::swingText) ?: Pass.of(bodies)?.let(::endText) ?: Encounter.of(bodies)?.let { "${sceneText(bodies)}, ${angleText(it.angleDeg)}" } ?: sceneText(bodies)
 
 /** The bodies of a scene in one line, black holes with their glowing edge. Not to scale. */
 @Composable
@@ -165,6 +169,7 @@ internal fun DrawScope.body(type: BodyType, at: Offset, r: Float) = when (type) 
     BodyType.HOLE -> hole(at, r)
     BodyType.STAR -> drawCircle(SUN, r, at)
     BodyType.PLANET -> drawCircle(PLANET, r, at)
+    BodyType.GALAXY -> galaxy(at, r * 1.25f, if (at.x < size.width / 2) -25f else 35f)
 }
 
 private fun DrawScope.hole(at: Offset, r: Float) {
@@ -288,6 +293,7 @@ internal fun DrawScope.sceneLeaves(leaves: Leaves) {
                 away(earth, angle, r * near, r * near + 1f, GAS, r * 0.55f)
             }
         }
+        Leaves.GALAXIES -> galaxyLeaves()
         else -> {}
     }
 }

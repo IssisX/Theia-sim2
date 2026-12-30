@@ -9,6 +9,7 @@ struct Walk { int lvl; uint parent, open; };
 Walk fromTheRoot() { return Walk(int(cfg.levels) - 2, 0u, 0u); }
 uint firstChild(Walk w) { return cfg.level[w.lvl].x + TREE_ARITY * w.parent; }
 uint children(Walk w) { return 255u >> (TREE_ARITY - min(cfg.level[w.lvl].y - TREE_ARITY * w.parent, TREE_ARITY)); }
+uint childrenListed(Walk w) { return 255u >> (TREE_ARITY - min(cfg.level[w.lvl].z - TREE_ARITY * w.parent, TREE_ARITY)); }  // that hold particles with neighbors
 
 // On to the next node, after its siblings' and children's bits in `open`. False: that was all.
 bool next(inout Walk w, uint open) {
@@ -38,5 +39,5 @@ uint childrenNear(Walk w, vec4 lo, vec3 hi) {
         vec4 dz = max(max(a[2] - hi.z, lo.z - b[2]), 0.0), reach = 2.0 * cfg.listReach * max(a[3], lo.w);
         near |= bitsOf(lessThan(dx * dx + dy * dy + dz * dz, reach * reach)) << s;
     }
-    return near & children(w);
+    return near & childrenListed(w);
 }

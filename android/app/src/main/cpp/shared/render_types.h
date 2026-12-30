@@ -31,6 +31,7 @@ namespace theia::gpu {
 #define LOOK_SUN 8192u         // one sun that stands still: day, night, shadows and air
 #define LOOK_SPACE 16384u      // a scene with stars: glowing gas, black holes and the sky, see gas.vert and space.frag
 #define LOOK_PLAIN 32768u      // all gas of stars is worked out at every dot, also what is hidden: tests compare with that
+#define LOOK_GALAXIES 65536u   // a scene of galaxies: stars and dust, see galaxy_star.vert
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
@@ -116,6 +117,19 @@ namespace theia::gpu {
 #define WIDE_PARTS 3             // of the picture with those, see gas_wide.frag
 #define RIM_NEAR 256.0f          // see gas_where.frag
 
+// Galaxies, see galaxy_stars.comp. No star gas is in such a scene, so its draw commands stand in the same place.
+#define GALAXY_ARGS GAS_ARGS     // the stars, then how many there would be if the GPU had all the time
+#define GALAXY_ARGS_WORDS 5u
+#define GALAXY_CLOUDS 4u         // of dust in a particle of gas
+#define GALAXY_DUST_DOTS 3       // how many times as large the dots for dust are along each side
+#define GALAXY_FAR 1600u         // others far behind all of it
+#define GALAXY_NEIGHBORS 6000u   // stars that the eye sees on Earth by themselves
+#define LIGHT_OF_GIANTS 0        // colors of its stars: old ones that have grown, those like the Sun, hot ones, those born lately
+#define LIGHT_OF_SUNS 1
+#define LIGHT_OF_HOT 2
+#define LIGHT_OF_NEW 3
+#define LIGHT_OF_GAS 4           // and the gas around the youngest
+
 #define SHADOW_SIZE 1024
 #define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
 #define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
@@ -162,11 +176,13 @@ struct FrameUniforms {
     VEC4 quality;       // x: fraction of buried splats drawn (each then carries 1/x of the opacity)
                         // y: share of the soft glow in the picture, the rest is hard balls
                         // z: share of the bloom, w: how much of the iron core shines through rock
-    VEC4 ground;        // up from Earth's center to the eye, radius of the column looked at (0 = not on the ground)
+    VEC4 ground;        // up from Earth's center to the eye, radius of the column looked at (0 = not on the ground). In a scene of
+                        // galaxies: up on Earth, how much of the eye's way there is behind it, 0 to 1
     VEC4 groundLook;    // x: height of one bin, y: 1 = sun and hot matter light the scene as they would, not evenly
                         // z: what is left of the even light then, w: how much rock lies over the eye, in Earth radii
+                        // In a scene of galaxies: what is ahead on Earth
     VEC4 sunRight;      // the plane that the sun shines at
-    VEC4 sunUp;
+    VEC4 sunUp;         // In a scene of galaxies: where Earth is as far as the CPU knows, and which particle that goes with
     VEC4 shock;         // x: 1 = what is in a shock shines and throws sparks
                         // y: how fast rock swallows the light of a front, per Earth radius (0 = fronts are not drawn)
                         // z: how far they bend the picture behind them, w: light left for all that is not in a shock
@@ -178,7 +194,7 @@ struct FrameUniforms {
     VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused). Negative: a blast, strength and axis instead of rgb
     VEC4 flash[2];                // of each blast
     VEC4 materialColor[FITS];     // rock and iron of each body
-    VEC4 phaseColor[5];
+    VEC4 phaseColor[5];           // of galaxies: the colors of their stars, by LIGHT_OF_*
     VEC4 turned[WORLDS];               // before the start: where each planet's axis stands, sine and cosine of its turn
     VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, w: 1 = lava
                                   // lights up the canyons it runs in
@@ -217,6 +233,13 @@ struct FrameUniforms {
     VEC4 arcWay[STAR_ARCS];
     VEC4 sea;                     // x: 1 = there is a sea of lava, y: share of its particles that carry a raft of crust,
                                   // z: how wide a raft is, w: -
+    VEC4 galaxy[4];               // the middle of each
+    VEC4 starlight;               // of galaxies: x: stars that the picture shows per mass where the unit is one dot long, y: how sharp
+                                  // each is: dots from its middle to where it is 0.6 times as bright, z: how opaque dust is, w: dots
+                                  // that the GPU draws as one point at most
+    UVEC4 sorts;                  // of galaxies: the particles are gas up to x, stars up to y, z: how many stars the GPU can draw in
+                                  // time, w: how many dots the picture of the dust is high
+    VEC4 sortMass;                // of one particle of gas, of the stars, of dark matter, w: how bright a star is on average
 };
 
 // What a knot of a net has found out.

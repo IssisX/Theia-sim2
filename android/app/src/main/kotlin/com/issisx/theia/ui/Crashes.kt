@@ -60,7 +60,7 @@ internal fun Crashes(screen: Screen) {
         screen.actions.setUp(it, sandbox = to == Kind.SANDBOX)
     }
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Segments(3, Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
+        Segments(if (screen.low) Kind.entries.size else 2, Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
             for (it in Kind.entries) Segment(it.title, it == kind, { if (it != kind) take(screen.state.lastOf(it), it) })
         }
         val pick: @Composable (Preset) -> Unit = { preset ->
@@ -72,7 +72,7 @@ internal fun Crashes(screen: Screen) {
         Title(
             when (kind) {
                 Kind.PLANETS -> "Pick what comes out"
-                Kind.STARS -> "Pick what happens"
+                Kind.STARS, Kind.GALAXIES -> "Pick what happens"
                 Kind.SANDBOX -> "Pick a start"
             },
         )
@@ -93,7 +93,7 @@ internal fun Crashes(screen: Screen) {
             Txt(picked?.outcome(params.realRock) ?: ownText(params), size = 11.sp, color = Ink.text, shadow = true)
         }
         if (picked != null) {
-            Txt("There after about ${if (picked.hour == 1) "an hour" else "${picked.hour} hours"} on the clock", size = 11.sp, color = Ink.soft, shadow = true)
+            Txt("There after about ${spanText(picked.hour, params)} on the clock", size = 11.sp, color = Ink.soft, shadow = true)
         }
     }
 }
@@ -111,6 +111,7 @@ internal val Kind.title: String
     get() = when (this) {
         Kind.PLANETS -> "Planets"
         Kind.STARS -> "Stars, black holes"
+        Kind.GALAXIES -> "Galaxies"
         Kind.SANDBOX -> "Sandbox"
     }
 

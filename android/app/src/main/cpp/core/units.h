@@ -25,13 +25,22 @@ constexpr double kStarLength = 6.957e8 / kEarthRadiusM;
 constexpr double kSunEarths = 1.98841e30 / kEarthMassKg;
 constexpr double kSunMass = kSunEarths / (kStarLength * kStarLength * kStarLength);  // in the unit of stars
 constexpr double kLightSpeed = 299792458.0 / kVelocityMs;  // in the usual unit, see Unit::light()
+// Galaxies: ten thousand parsecs, and what takes an hour for planets takes 50 million years for them.
+constexpr double kGalaxyLength = 3.0856775814913673e20 / kEarthRadiusM;
+constexpr double kMillionYearsPerHour = 50;
+constexpr double kGalaxySlow = kMillionYearsPerHour * 1e6 * 365.25 * 24;
+constexpr double kLightYear = 9.4607304725808e15 / kEarthRadiusM;  // in R_earth
 struct Unit {
-    double length = 1;                                           // R_earth, and times kVelocityMs
-    constexpr double mass() const { return length * length * length; }  // M_earth
-    constexpr double energy() const { return length * length; }  // per mass, times kEnergyJkg. Pressures go with it
-    constexpr double spin() const { return mass() * energy(); }  // angular momentum
-    constexpr double light() const { return kLightSpeed / length; }
+    double length = 1;  // R_earth
+    double slow = 1;    // code times of planets
+    constexpr double speed() const { return length / slow; }     // times kVelocityMs
+    constexpr double mass() const { return length * speed() * speed(); }  // M_earth
+    constexpr double energy() const { return speed() * speed(); }  // per mass, times kEnergyJkg
+    constexpr double spin() const { return mass() * speed() * length; }  // angular momentum
+    constexpr double light() const { return kLightSpeed / speed(); }
+    constexpr bool galaxies() const { return slow != 1; }
 };
+constexpr Unit kGalaxies{kGalaxyLength, kGalaxySlow};
 
 constexpr double hours(double t) { return t * kTimeS / 3600.0; }
 constexpr double fromHours(double h) { return h * 3600.0 / kTimeS; }

@@ -1,0 +1,21 @@
+#version 460
+// Live solver state of a scene of galaxies -> renderer, see publish_live.comp.
+#include "galaxy_publish.glsl"
+#include "path.glsl"
+layout(local_size_x = 64) in;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= fr.mode.z) return;
+    vec3 v, p = pathOf(i, v);
+    // Where Earth is the CPU can only tell from what is recorded. By how much that is off everything moves here, or the stars around
+    // it would tremble.
+    if (fr.ground.w > 0.0) {
+        vec3 fast;
+        p += (fr.sunUp.xyz - pathOf(uint(fr.sunUp.w), fast)) * fr.ground.w;
+    }
+    uint o = PATH_VEC4S * i;
+    float h = path[o + 6u].w;
+    if (fr.replay.x < 1.0) h = mix(outp[i].posH.w, h, fr.replay.x);  // eases on to what the last cycle has found
+    publishGalaxy(i, p, h, v, uint(path[o + 7u].w) & 15u, uint(path[o + 5u].w));
+}

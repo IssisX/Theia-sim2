@@ -46,6 +46,7 @@ void main() {
     float open = r * cfg.invTheta;
     node[2u * k] = floatBitsToUint(vec4(com, open * open));
     nodeB(k) = packMoments(m, open * open, vec3(qxx, qxy, qxz), vec3(qyy, qyz, qzz));
+    nodeB(k).x = markDark(nodeB(k).x, begin + TREE_ARITY);
     boxMin(k) = vec4(lo, 0.0);
     boxMax(k) = vec4(hi, 0.0);
 }

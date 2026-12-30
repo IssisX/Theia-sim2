@@ -122,13 +122,19 @@ std::vector<Waypoint> Staging::coast(const Vec3d& r, const Vec3d& v, double most
                         kCoastUntil * contactDistance + 1.25 * reach, most, kCoastLeg);
 }
 
-double massOf(const PlacedBody& b, const units::Unit& unit) { return double(b.mass) * (b.type == BodyType::Planet ? 1.0 : units::kSunEarths) / unit.mass(); }
+double massOf(const PlacedBody& b, const units::Unit& unit) {
+    return double(b.mass) * (b.type == BodyType::Planet ? 1.0 : b.type == BodyType::Galaxy ? 1e9 * units::kSunEarths : units::kSunEarths) / unit.mass();
+}
 double planetRadius(double earths) { return 1.033 * std::pow(earths, 0.27); }
 double horizonOf(double mass, const units::Unit& unit) { return 2.0 * mass / (unit.light() * unit.light()); }
 
 ImpactParams sanitized(ImpactParams p) {
     auto fix = [](float v, float lo, float hi, float def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
-    const bool stars = p.stars();
+    if (p.galaxies()) {
+        std::erase_if(p.bodies, [](const PlacedBody& b) { return b.type != BodyType::Galaxy; });
+        if (p.bodies.size() > kMostGalaxies) p.bodies.resize(kMostGalaxies);
+    }
+    const bool stars = p.stars(), galaxies = p.galaxies();
     const size_t given = p.bodies.size();
     uint32_t holes = 0;
     std::erase_if(p.bodies, [&](const PlacedBody& b) { return b.type == BodyType::Hole && ++holes > MAX_HOLES; });
@@ -139,9 +145,11 @@ ImpactParams sanitized(ImpactParams p) {
         if (p.bodies.size() != given) b.told = 0;  // about bodies that have other numbers now
         b.mass = b.type == BodyType::Planet ? fix(b.mass, kLightestPlanet, kHeaviestPlanet, 1.0f)
                : b.type == BodyType::Star   ? fix(b.mass, kLightestStar, kHeaviestStar, 1.0f)
+               : b.type == BodyType::Galaxy ? fix(b.mass, kLightestGalaxy, kHeaviestGalaxy, 1000.0f)
                                             : fix(b.mass, kLightestHole, stars ? kHeaviestHole : kHeaviestNearPlanets, 1.0f);
         b.coreFraction = fix(b.coreFraction, kMinCoreFraction, kMaxCoreFraction, 0.30f);
-        for (float* v : {&b.pos.x, &b.pos.y, &b.pos.z}) *v = fix(*v, -kSceneReach, kSceneReach, 0.0f);
+        const float reach = galaxies ? kGalaxyReach : kSceneReach;
+        for (float* v : {&b.pos.x, &b.pos.y, &b.pos.z}) *v = fix(*v, -reach, reach, 0.0f);
         const float light = float(p.unit().light());
         for (float* v : {&b.vel.x, &b.vel.y, &b.vel.z}) *v = fix(*v, -light, light, 0.0f);
     }
@@ -158,6 +166,7 @@ ImpactParams sanitized(ImpactParams p) {
 }
 
 uint32_t fewestFor(const ImpactParams& p) {
+    if (p.galaxies()) return kFewestInGalaxies;
     double all = 0, lightest = 0;
     for (const PlacedBody& b : p.bodies) {
         if (b.type != (p.stars() ? BodyType::Star : BodyType::Planet)) continue;
@@ -172,6 +181,7 @@ uint32_t fewestFor(const ImpactParams& p) {
 
 const Staging& ScenarioBuilder::stage(const ImpactParams& raw) {
     const ImpactParams p = sanitized(raw);
+    if (p.galaxies()) return stageGalaxies(p);
     if (p.scene()) return stageScene(p);
     const bool bodies = p.massRatio != builtRatio_ || p.coreFraction != builtCore_ || p.totalMass != builtMass_ ||
                         p.measured() != builtMeasured_;
@@ -380,6 +390,10 @@ const Staging& ScenarioBuilder::stageScene(const ImpactParams& p) {
 }
 
 void ScenarioBuilder::particles(std::vector<ParticleInit>& out) {
+    if (staging_.params.galaxies()) {
+        out = stars_;
+        return put(out, galaxiesOf(staging_));
+    }
     out.clear();
     out.reserve(staging_.params.particleCount);
     auto append = [&out](const std::vector<ParticleInit>& src, const BodyState& b) {
@@ -401,6 +415,7 @@ void ScenarioBuilder::particles(std::vector<ParticleInit>& out) {
 }
 
 std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impactorTurned) const {
+    if (staging_.params.galaxies()) return galaxyHomes(stars_, staging_);
     std::vector<uint32_t> out;
     out.reserve(2 * size_t(staging_.params.particleCount));
     const auto snorm = [](double v) { return uint32_t(int32_t(std::lround(std::clamp(v / double(HOME_REACH), -1.0, 1.0) * 32767.0))) & 0xFFFFu; };

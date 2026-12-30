@@ -110,7 +110,7 @@ struct SimConfig {
     uint levels;          // number of tree levels
     uint nodeCount;
     uint seed;
-    UVEC4 level[MAX_LEVELS];  // x: first node, y: node count
+    UVEC4 level[MAX_LEVELS];  // x: first node, y: node count, z: how many of them hold particles that have neighbors
     float eps2;
     float invTheta;
     float eta;            // h = eta (m / rho)^(1/3)
@@ -134,8 +134,13 @@ struct SimConfig {
     uint holes;           // heavy points: black holes, and planets beside stars
     float horizonPerMass; // of a black hole
     float wideSteps;      // 1: how far a step may go is up to the wider kernel of a pair, 0: to each one's own
-    float rhoScale;       // recorded densities are this many times the true ones. Above 1 in scenes with stars or black
-                          // holes: there one of 0 is a swallowed particle, and places are recorded out to further away
+    float rhoScale;       // recorded densities are this many times the true ones. Above 1 in scenes with stars, black holes or
+                          // galaxies: there one of 0 is a swallowed particle, and places are recorded out to further away
+    uint listed;          // particles that have neighbors, the first ones in the order of the tree: all of them, or a galaxy's gas
+    uint starsEnd;        // of galaxies: stars come behind the gas, and dark matter from here on. 0 = no galaxies
+    float totalMass;      // of all particles
+    float darkEps2;       // dark matter is softer than the rest, for its particles are much heavier
+    VEC4 sortMass;        // of galaxies: of one particle of gas, of the stars, of dark matter
     Material mat[2];
 };
 
@@ -206,7 +211,7 @@ struct RenderParticle {
 
 #ifdef __cplusplus
 static_assert(sizeof(Material) == 64);
-static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 96 + 128);
+static_assert(sizeof(SimConfig) == 16 + 16 * MAX_LEVELS + 128 + 128);
 static_assert(sizeof(Hole) == 76);
 static_assert(sizeof(SimState) == 196 + 16 * MAX_TOUCHES + 76 * MAX_POINTS);
 static_assert(sizeof(RenderParticle) == 32);

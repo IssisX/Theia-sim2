@@ -28,7 +28,19 @@ void main() {
 
     uint mat = meta[i].y & 1u;
     float rho = thermo[i].x;
-#if defined(STAR_GAS)
+#if defined(GALAXIES)
+    // Whatever heat it got beyond what it keeps has left it as light, see galaxy.h. Stars and dark matter have none.
+    float keeps = i < cfg.listed ? galaxyEnergy(rho) : 0.0;
+    ledger[i] += v.w - keeps;
+    v.w = keeps;
+    vel[i] = v;
+    // Those that circle in the middle of a galaxy take the least time for that.
+    if (pc.a == 1u) {
+        float soft = i >= cfg.starsEnd ? cfg.darkEps2 : cfg.eps2;
+        uint limit = floatBitsToUint(clamp(GALAXY_PACE / cfg.substeps * sqrt(sqrt(soft) / max(length(grav[i].xyz), 1e-12)), 1e-7, 1.0));
+        if (limit < st.dtCandidate) atomicMin(st.dtCandidate, limit);
+    }
+#elif defined(STAR_GAS)
     // It loses no heat: light takes far longer to get out of that much gas than any of this lasts.
     float added = max(gasEnergy(rho, GAS_COLDEST) - v.w, 0.0);
     v.w += added;

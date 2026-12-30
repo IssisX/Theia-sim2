@@ -3,6 +3,7 @@ package com.issisx.theia.ui
 import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CustomLaunch
 import com.issisx.theia.model.Encounter
+import com.issisx.theia.model.GALAXIES
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.SCENES
@@ -27,10 +28,11 @@ class FormatTest {
 
     @Test
     fun aSlowRunShowsItsSeconds() {
-        assertEquals("running", runningText(1.5, 0.2))
-        assertEquals("running", runningText(0.0, 0.0))
-        assertEquals("and 36 seconds", runningText(0.51, 0.003))
-        assertEquals("and 0 seconds", runningText(0.5, 0.003))
+        val p = ImpactParams()
+        assertEquals("running", runningText(1.5, 0.2, p))
+        assertEquals("running", runningText(0.0, 0.0, p))
+        assertEquals("and 36 seconds", runningText(0.51, 0.003, p))
+        assertEquals("and 0 seconds", runningText(0.5, 0.003, p))
     }
 
     @Test
@@ -54,12 +56,13 @@ class FormatTest {
 
     @Test
     fun aPausedRunSaysHowFarContinueGoes() {
-        assertEquals("Paused at 48 hours", pausedTitle(48.02))
-        assertEquals("Continue goes on to 96 hours.", pausedText(48.02, 48))
-        assertEquals("Continue goes on to 96 hours.", pausedText(47.99, 48))
-        assertEquals("Continue goes on to 72 hours.", pausedText(48.0, 24))
-        assertEquals("Continue lets it go on.", pausedText(48.0, 0))
-        assertEquals(listOf("24 h", "48 h", "never"), SimUiState.PAUSE_CHOICES.map(::pauseText))
+        val p = ImpactParams()
+        assertEquals("Paused at 48 hours", pausedTitle(48.02, p))
+        assertEquals("Continue goes on to 96 hours.", pausedText(48.02, 48, p))
+        assertEquals("Continue goes on to 96 hours.", pausedText(47.99, 48, p))
+        assertEquals("Continue goes on to 72 hours.", pausedText(48.0, 24, p))
+        assertEquals("Continue lets it go on.", pausedText(48.0, 0, p))
+        assertEquals(listOf("24 h", "48 h", "never"), SimUiState.PAUSE_CHOICES.map { pauseText(it, p) })
     }
 
     @Test
@@ -172,6 +175,23 @@ class FormatTest {
         assertEquals("Close shave", defaultRunName(scene.params.copy(seed = 8), emptyList()))
         assertEquals("Close shave (2)", defaultRunName(scene.params, listOf("Close shave")))
         assertEquals("Two stars", defaultRunName(ImpactParams(bodies = Encounter(BodyType.STAR, 1f, 2f, 33f, 1f).bodies()), emptyList()))
+    }
+
+    @Test
+    fun galaxiesAreToldInMillionYearsAndLightYears() {
+        val p = GALAXIES[0].params
+        assertEquals(listOf("0", "170", "1,075", "—"), listOf(0.0, 3.4, 21.51, Double.NaN).map { clockText(it, p) })
+        assertEquals("3:24", clockText(3.4, ImpactParams()))
+        assertEquals(listOf("201 million years", "4:01 h"), listOf(p, ImpactParams()).map { clockWithUnit(4.03, it) })
+        assertEquals(listOf("running", "and 370,000 years"), listOf(0.2, 0.01).map { runningText(3.4074, it, p) })
+        assertEquals(listOf("50 million years", "750 million years", "1.2 billion years", "2 billion years"), listOf(1, 15, 24, 40).map { spanText(it, p) })
+        assertEquals("Paused at 2.4 billion years", pausedTitle(48.02, p))
+        assertEquals("Continue goes on to 4.8 billion years.", pausedText(48.02, 48, p))
+        assertEquals("170 million years simulated", awayText(SimUiState(params = p, telemetry = Telemetry(hours = 3.4))))
+        assertEquals("130,000 light-years", distanceText(1.93046e14, p))
+        assertEquals(listOf("1.4 trillion Suns", "1.0 trillion Suns", "500 billion Suns"), listOf(1400.0, 1010.0, 500.0).map(::galaxyWeight))
+        assertEquals("Two galaxies", sceneText(p.bodies))
+        assertEquals("Two galaxies collide", defaultRunName(p, emptyList()))
     }
 
     private fun numbers(text: String) = numberRanges(text).map { text.substring(it.first, it.last + 1) }

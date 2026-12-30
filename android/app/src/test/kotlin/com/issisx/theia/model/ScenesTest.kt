@@ -27,6 +27,7 @@ class ScenesTest {
                 BodyType.PLANET -> 0.01..8.0
                 BodyType.STAR -> 0.1..60.0
                 BodyType.HOLE -> if (stars) 1e-6..2e7 else 1e-6..10.0
+                BodyType.GALAXY -> 1.0..1e5
             }
             assertTrue("$what: $b", b.mass.toDouble() in most)
             assertTrue("$what: $b", listOf(b.x, b.y, b.z).all { abs(it) <= 1500f } && listOf(b.vx, b.vy, b.vz).all { abs(it) <= 300f })
@@ -153,7 +154,7 @@ class ScenesTest {
         assertEquals("the night lab goes on with planets", mine, shaved.labWorld)
         val sandbox = shaved.pick(Kind.SANDBOX)
         assertEquals(SANDBOXES[0].params, sandbox.params)
-        assertEquals("all three stay", listOf(mine, SCENES[1].params, SANDBOXES[0].params), Kind.entries.map { sandbox.pick(it).params })
+        assertEquals("all of them stay", listOf(mine, SCENES[1].params, GALAXIES[0].params, SANDBOXES[0].params), Kind.entries.map { sandbox.pick(it).params })
     }
 
     @Test fun `seed, particles and engine stay the user's own from one kind to the other`() {
@@ -164,11 +165,12 @@ class ScenesTest {
         assertEquals(usual.copy(seed = 5), back.params)
     }
 
-    @Test fun `how fast stars meet is not said of planets, nor the other way around`() {
+    @Test fun `how fast stars meet is not said of planets or galaxies, nor the other way around`() {
         val stars = SimUiState(params = SCENES[0].params, preview = ApproachPreview(impactSpeedKms = 222_932f))
         val planets = SimUiState(params = PRESETS[0].params, preview = ApproachPreview(impactSpeedKms = 9.5f))
-        assertEquals(ApproachPreview(), stars.withCrash(planets.params).preview)
-        assertEquals(ApproachPreview(), planets.withCrash(stars.params).preview)
+        val galaxies = SimUiState(params = GALAXIES[0].params, preview = ApproachPreview(impactSpeedKms = 640f))
+        val all = listOf(stars, planets, galaxies)
+        for (one in all) for (other in all) if (one != other) assertEquals(ApproachPreview(), one.withCrash(other.params).preview)
         assertEquals("a slider keeps its number", stars.preview, stars.withCrash(SCENES[1].params).preview)
     }
 

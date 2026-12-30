@@ -5,6 +5,7 @@ enum class Leaves {
     MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM, CLOUD, STUCK, TORN,
     SHREDDED, SHAVED, STREAK, GULP, PULLED, MERGED, DANCE, EATEN, BLOWN,
     GIANTS, ARCS, HEAD_ON, ROGUE, HEART, SEVEN, GATHERED, HAIL,
+    GALAXIES,
 }
 
 /**
@@ -52,6 +53,8 @@ enum class Kind {
     PLANETS,
     /** A black hole and what goes by it, or two stars that meet. */
     STARS,
+    /** Two of them on their way past each other. */
+    GALAXIES,
     /** Anything, placed by the user. */
     SANDBOX,
 }
@@ -61,16 +64,18 @@ val Kind.presets: List<Preset>
     get() = when (this) {
         Kind.PLANETS -> PRESETS
         Kind.STARS -> SCENES
+        Kind.GALAXIES -> GALAXIES
         Kind.SANDBOX -> SANDBOXES
     }
 
 /** The ready-made crash or scene that these settings are. */
-val ImpactParams.ready: Preset? get() = (if (scene) SCENES + SANDBOXES else PRESETS).find { it.fits(this) }
+val ImpactParams.ready: Preset? get() = (if (galaxies) GALAXIES else if (scene) SCENES + SANDBOXES else PRESETS).find { it.fits(this) }
 
 /** The kind at hand. What the two sliders for [Kind.STARS] cannot tell belongs into the sandbox, and there is anything the user has taken there. */
 val SimUiState.kind: Kind
     get() = when {
         !params.scene -> Kind.PLANETS
+        params.galaxies -> Kind.GALAXIES
         sandbox || !params.bodies.areTwoThatMeet -> Kind.SANDBOX
         else -> Kind.STARS
     }
@@ -80,8 +85,9 @@ val SimUiState.kind: Kind
  * does the kind of rock.
  */
 fun SimUiState.withCrash(params: ImpactParams): SimUiState {
-    // How stars meet says nothing about planets, nor the other way around. The engine has not looked at the new ones yet.
-    val next = copy(params = params, preview = if (params.scene == this.params.scene) preview else ApproachPreview())
+    // How stars meet says nothing about planets or galaxies, nor the other way around. The engine has not looked at the new ones yet.
+    val alike = params.scene == this.params.scene && params.galaxies == this.params.galaxies
+    val next = copy(params = params, preview = if (alike) preview else ApproachPreview())
     val ready = next.kind.presets.find { it.fits(params) }
     return next.copy(
         own = if (ready == null) own + (next.kind to params) else own,

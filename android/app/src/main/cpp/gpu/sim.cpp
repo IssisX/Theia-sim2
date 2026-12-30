@@ -10,6 +10,7 @@
 #include "core/snapshot.h"
 #include "core/strength.h"
 #include "core/units.h"
+#include "shared/galaxy.h"
 #include "shared/hole.h"
 
 namespace theia {
@@ -25,6 +26,7 @@ static_assert(kMaxParticles <= 1u << 18);  // a group's walk remembers four leve
 constexpr double kContactStep = 0.15;     // kernel supports two bodies may close in per step before they touch
 constexpr float kListReach = 1.10f;        // room for what moves within a cycle
 constexpr float kSettleKeep = 0.90f;
+constexpr double kGalaxySmoothing = 1.1;  // fewer neighbors than usual, about 45: clouds between stars are fine and thin
 
 Vec4f spinOf(const BodySpin& s) { return {s.center.x, s.center.y, s.center.z, s.rate}; }
 
@@ -102,12 +104,17 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     launch_ = device.createCompute("sim_launch.comp", layout_);
     flight_ = device.createCompute("sim_flight.comp", layout_);
     path_ = device.createCompute("sim_path.comp", layout_);
+    galaxy_ = {device.createCompute("galaxy_keys.comp", layout_), device.createCompute("galaxy_groups.comp", layout_),
+               device.createCompute("galaxy_leaves.comp", layout_), device.createCompute("galaxy_density.comp", layout_),
+               device.createCompute("galaxy_gravity.comp", layout_), device.createCompute("galaxy_kick.comp", layout_),
+               device.createCompute("galaxy_diag.comp", layout_), device.createCompute("galaxy_shine.comp", layout_)};
 }
 
 GpuSim::~GpuSim() {
     release();
     for (VkPipeline p : {kickdrift_, kickdriftHoles_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, densityGas_, gravity_,
-                         hydro_, hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, flight_, path_})
+                         hydro_, hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, flight_, path_,
+                         galaxy_.keys, galaxy_.groups, galaxy_.leaves, galaxy_.density, galaxy_.gravity, galaxy_.kick, galaxy_.diag, galaxy_.shine})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
     vkDestroyDescriptorSetLayout(device_.handle(), setLayout_, nullptr);
@@ -183,6 +190,28 @@ void GpuSim::configure(const SimSettings& s) {
     }
     c.wideSteps = s.stars || c.holes ? 1.0f : 0.0f;
     c.rhoScale = s.stars || c.holes ? 256.0f : 1.0f;  // half floats hold no gas as thin as there is in torn stars
+    c.listed = n;
+    c.totalMass = float(s.totalMass);
+    if (const GalaxySorts& g = s.galaxies; g.gas) {
+        c.listed = g.gas;
+        c.starsEnd = g.starsEnd;
+        c.totalMass = float(g.totalMass(n));
+        c.sortMass = {float(g.mass[0]), float(g.mass[1]), float(g.mass[2]), 0};
+        c.particleMass = float(g.mass[0]);
+        c.eps2 = float(g.softness * g.softness);
+        c.darkEps2 = float(g.darkSoftness * g.darkSoftness);
+        c.eta = float(kGalaxySmoothing);
+        c.hFloor = float(0.5 * g.softness);
+        c.hMax = 0.5f;
+        c.alphaVisc = 1.0f;
+        c.betaVisc = 2.0f;
+        c.dtMax = 0.05f;
+        c.dtMin = 2.0e-3f;
+        c.wideSteps = 1.0f;
+        c.rhoScale = 256.0f;
+        c.walkerRoom = (g.gas / WALKER_SHARE + 63) / 64 * 64;
+    }
+    for (uint32_t l = 0, holds = c.listed; l < c.levels; ++l) c.level[l].z = holds = (holds + TREE_ARITY - 1) / TREE_ARITY;
 
     if (renew) {
         release();
@@ -218,7 +247,7 @@ void GpuSim::configure(const SimSettings& s) {
         nodes_ = device_.createBuffer(VkDeviceSize(c.nodeCount + 1) * 32, kStorage | kCopy, vk::Memory::Device);
         boxes_ = device_.createBuffer(VkDeviceSize(c.nodeCount) * 32, kStorage, vk::Memory::Device);
         list_ = device_.createBuffer(VkDeviceSize((n + 63) / 64) * 64 * LIST_ROWS * 16, kStorage | kCopy, vk::Memory::Device);
-        listHead_ = device_.createBuffer(VkDeviceSize(2 * n + c.walkerRoom + 2) * 8, kStorage | kCopy, vk::Memory::Device);  // see queueSlot() in sim_common.glsl
+        listHead_ = device_.createBuffer(VkDeviceSize(2 * n + (n / WALKER_SHARE + 63) / 64 * 64 + 2) * 8, kStorage | kCopy, vk::Memory::Device);  // see queueSlot() in sim_common.glsl
         group_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * GROUP_ROWS * 16, kStorage | kCopy,
                                       vk::Memory::Device);
         leafLists_ = device_.createBuffer(VkDeviceSize(c.level[GROUP_LEVEL].y) * TREE_ARITY * LEAF_ROWS * 16, kStorage | kCopy,
@@ -379,6 +408,7 @@ void GpuSim::recordHoles(VkCommandBuffer cmd, const std::vector<gpu::Hole>& hole
 
 void GpuSim::recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const std::vector<ParticleInit>& p) {
     const size_t n = cfg_.n;
+    const bool galaxies = settings_.galaxies.gas > 0;
     char* base = staging.as<char>();
     auto* pos = reinterpret_cast<Vec4f*>(base);
     auto* vel = reinterpret_cast<Vec4f*>(base + 16 * n);
@@ -389,18 +419,21 @@ void GpuSim::recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const 
     auto* surf = reinterpret_cast<Vec4f*>(base + 88 * n);
     for (size_t i = 0; i < n; ++i) {
         const ParticleInit& q = p[i];
-        const float h = cfg_.eta * std::cbrt(cfg_.particleMass / q.rho);
-        pos[i] = {q.pos.x, q.pos.y, q.pos.z, cfg_.particleMass};
-        vel[i] = {0, 0, 0, q.u};
-        pred[i] = {0, 0, 0, h};
+        const float mass = galaxies ? float(settings_.galaxies.massOf(uint32_t(i))) : cfg_.particleMass;
+        const float h = std::min(cfg_.eta * std::cbrt(mass / q.rho), cfg_.hMax);
+        pos[i] = {q.pos.x, q.pos.y, q.pos.z, mass};
+        vel[i] = {q.vel.x, q.vel.y, q.vel.z, q.u};
+        pred[i] = {q.vel.x, q.vel.y, q.vel.z, h};
         aux[i] = {q.u, q.tempK, 0, 0};
         meta[2 * i] = uint32_t(i);
-        meta[2 * i + 1] = q.material | (q.phase << 8);
+        meta[2 * i + 1] = q.material | (q.phase << 8) | (i < settings_.galaxies.gas ? calmShine(q.foundRho) << 16 : 0u);
         thermo[i] = {q.foundRho, 0, 0, 0};
         surf[i] = {q.surface.x, q.surface.y, q.surface.z, length(q.surface)};
     }
     copyParticles(cmd, staging, true);
+    // Planets and stars come to rest first. In a galaxy everything is on its way already, but nothing is recorded yet.
     resetState(cmd, beginning(), 0.0, kSettleKeep);
+    if (const float keep = 1.0f; galaxies) updateState(cmd, offsetof(gpu::SimState, velocityKeep), &keep, 4);
     recordPath(cmd, true);
 }
 
@@ -576,6 +609,13 @@ void GpuSim::recordHolePass(VkCommandBuffer cmd, bool drift) {
 // Invocations for the last `count` particles and, in workgroups behind them, the queue of walkers.
 uint32_t GpuSim::withWalkers(uint32_t count) const { return (count + 63) / 64 * 64 + cfg_.walkerRoom; }
 
+uint32_t GpuSim::sizeOf(Pass p) const {
+    switch (p) {
+        case Pass::Search: case Pass::Density: case Pass::Hydro: case Pass::Lists: case Pass::Fit: return cfg_.listed;
+        default: return cfg_.n;
+    }
+}
+
 void GpuSim::fly(std::vector<FlightPoint> legs) {
     if (settings_.small && legs.size() > 1) legs_ = std::move(legs);
 }
@@ -587,7 +627,7 @@ void GpuSim::planCycle() {
     cursor_ = 0;
     offset_ = 0;
     plan_.clear();
-    auto add = [&](Pass p, bool flag = false) { plan_.push_back({p, 0, cfg_.n, flag}); };
+    auto add = [&](Pass p, bool flag = false) { plan_.push_back({p, 0, sizeOf(p), flag}); };
     // What a hole swallows has to leave the order of the tree before the next tree is made.
     const bool flies = flying(), lands = flies && cycles_ + 1 == legs_.size();
     if (flies && !lands) return add(Pass::Flight);
@@ -632,7 +672,8 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
     push.first = s.first;
     push.count = s.count;
     push.a = s.flag;
-    const bool last = s.first + s.count == n;  // the slices of a pass are independent of each other
+    const bool last = s.first + s.count == sizeOf(s.pass);  // the slices of a pass are independent of each other
+    const bool galaxies = settings_.galaxies.gas > 0;
     switch (s.pass) {
         case Pass::Sort: {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &keySet_, 0, nullptr);
@@ -640,7 +681,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
                 dispatch(cmd, axes_, push.a == 0 ? AXIS_ROWS : push.a == 1 ? n : 64, push);
                 vk::computeBarrier(cmd);
             }
-            dispatch(cmd, keys_, n);
+            dispatch(cmd, galaxies ? galaxy_.keys : keys_, n);
             vk::computeBarrier(cmd);
             sort_->record(cmd, n);
             const VkDescriptorSet sets[] = {set_, metaSet_};
@@ -689,13 +730,13 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
         case Pass::Groups:
             push.first = s.first >> GROUP_SHIFT;
             push.count = (s.count + 63) >> GROUP_SHIFT;
-            dispatch(cmd, groups_, push.count, push);
+            dispatch(cmd, galaxies ? galaxy_.groups : groups_, push.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Leaves:
             push.first = s.first >> LEAF_SHIFT;
             push.count = (s.count + TREE_ARITY - 1) >> LEAF_SHIFT;
-            dispatch(cmd, leaves_, push.count, push);
+            dispatch(cmd, galaxies ? galaxy_.leaves : leaves_, push.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Lists:
@@ -710,7 +751,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Fit: {  // over places in the queue, not over particles: see waits() in sim_common.glsl
-            const uint32_t groups = (n + 63) / 64, all = std::bit_ceil(std::max(groups, 2u));
+            const uint32_t groups = (cfg_.listed + 63) / 64, all = std::bit_ceil(std::max(groups, 2u));
             auto place = [&](uint32_t i) { return uint32_t(uint64_t((i + 63) / 64) * all / groups) * 64; };
             push.first = place(s.first);
             push.count = place(s.first + s.count) - push.first;
@@ -727,7 +768,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             push.a = s.pass == Pass::Search;
             push.b = push.a || s.flag;
             if (settings_.small) push.v0.x = rockStrength({units::kSmallLength}).shearModulus;
-            dispatch(cmd, settings_.stars ? densityGas_ : settings_.measuredRock ? densityRock_ : density_, last && s.pass == Pass::Density ? withWalkers(s.count) : s.count, push);
+            dispatch(cmd, galaxies ? galaxy_.density : settings_.stars ? densityGas_ : settings_.measuredRock ? densityRock_ : density_, last && s.pass == Pass::Density ? withWalkers(s.count) : s.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Reach:
@@ -740,7 +781,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
         case Pass::Gravity:
             push.v2 = spinOf(settings_.target);
             push.v3 = spinOf(settings_.impactor);
-            dispatch(cmd, gravity_, s.count, push);
+            dispatch(cmd, galaxies ? galaxy_.gravity : gravity_, s.count, push);
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Hydro:
@@ -774,7 +815,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             if (last) vk::computeBarrier(cmd);
             break;
         case Pass::Kick:
-            dispatch(cmd, settings_.stars ? kickGas_ : settings_.measuredRock ? kickRock_ : kick_, n, push);
+            dispatch(cmd, galaxies ? galaxy_.kick : settings_.stars ? kickGas_ : settings_.measuredRock ? kickRock_ : kick_, n, push);
             vk::computeBarrier(cmd);
             if (cfg_.holes) recordHolePass(cmd, false);
             break;
@@ -785,7 +826,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             break;
         case Pass::Finish: {
             // Sums of 64 particles, then of 64 sums; `advance` folds the remainder.
-            const VkPipeline diag = settings_.stars ? diagGas_ : settings_.measuredRock ? diagRock_ : diag_;
+            const VkPipeline diag = galaxies ? galaxy_.diag : settings_.stars ? diagGas_ : settings_.measuredRock ? diagRock_ : diag_;
             const uint32_t partials = (n + 63) / 64;
             SimPush d;
             d.first = 0;
@@ -811,7 +852,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
                         VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
             if (!settings_.small) {  // nothing there is hit faster than sound, and the room for it says how broken rock is
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &frontSet_, 0, nullptr);
-                dispatch(cmd, front_, n);
+                dispatch(cmd, galaxies ? galaxy_.shine : front_, n);
                 vk::computeBarrier(cmd);
             }
             recordDueSnapshot(cmd);
@@ -862,7 +903,7 @@ bool GpuSim::recordCycle(VkCommandBuffer cmd, const Admit& admit, const Mark& ma
             }
         }
         if (cursor_ == 0 && offset_ == 0) {  // one engine for all of a cycle
-            shockEngine_ = settings_.shockEngine && !settings_.small && !settings_.stars;
+            shockEngine_ = settings_.shockEngine && !settings_.small && !settings_.stars && !settings_.galaxies.gas;
             if (!shockEngine_) strainKnown_ = false;
         }
         recordSlice(cmd, s);

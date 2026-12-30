@@ -202,6 +202,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     vapor_ = std::make_unique<Vapor>(device, publishLayout_, frameLayout_, depthLayout_, ramps_, sampler_, kHdr);
     space_ = std::make_unique<Space>(device, frameLayout_, sampler_, Space::Formats{kHdr, kPair, kCores, kLdr, outputFormat});
     sea_ = std::make_unique<Sea>(device, publishLayout_, frameLayout_, worldLayout_, coreLayout_, ballFormat_, kBallDepth);
+    galaxies_ = std::make_unique<Galaxies>(device, publishLayout_, liveLayout_, replayLayout_, frameLayout_, sampler_, outputFormat);
     drawArgs_ = device.createBuffer(4 * (GAS_ARGS + GAS_ARGS_WORDS),
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -252,6 +253,7 @@ Renderer::~Renderer() {
     vapor_.reset();
     space_.reset();
     sea_.reset();
+    galaxies_.reset();
     const VkDevice d = device_.handle();
     for (Slot& s : slots_)
         for (vk::Buffer* b : {&s.uniforms, &s.lines, &s.glyphs, &s.ground}) device_.destroy(*b);
@@ -373,7 +375,7 @@ void Renderer::releaseTargets() {
     device_.destroy(ldr_);
 }
 
-void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale, bool liquid, bool worlds, bool space) {
+void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale, bool liquid, bool worlds, bool space, bool galaxies) {
     auto sized = [](uint32_t full, float s) { return std::max(16u, uint32_t(float(full) * s)); };
     const uint32_t bw = sized(outW, scale), bh = sized(outH, scale);
     // A planet can fill the picture, and one side of the box then covers most of it.
@@ -381,7 +383,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
     const float soft = std::min(glowScale, kSoftScale);
     const uint32_t w = sized(outW, soft), h = sized(outH, soft);
     if (bw == width_ && bh == height_ && w == scene_.width && h == scene_.height && liquid == liquid_ && worlds == tiled_ &&
-        space == bool(near_.handle)) return;
+        space == bool(near_.handle) && galaxies == galaxies_->ready()) return;
     releaseTargets();
     tiled_ = worlds;
     width_ = bw;
@@ -494,6 +496,8 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
     ldrSet_ = bindSource(ldr_);
     const auto orElse = [&](const vk::Image& im) { return space ? &im : &scene_; };
     space_->bind({&scene_, &depth_, &normal_, &bloom_[0], orElse(near_), orElse(gasOwn_), orElse(gasWhere_), {orElse(gasWide_[0]), orElse(gasWide_[1]), orElse(gasWide_[2])}});
+    if (galaxies) galaxies_->resize(bw, bh, bloom_[0]);
+    else galaxies_->release();
 }
 
 Renderer::SlotInputs Renderer::inputs(uint32_t slot) {
@@ -508,6 +512,7 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     const VkPipelineLayout layout = live ? publishLivePL_ : publishReplayPL_;
     const VkDescriptorSet sets[] = {s.publish, live ? s.live : s.replay};
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
+    if (u->mode.y & LOOK_GALAXIES) return galaxies_->list(cmd, s.publish, live ? s.live : s.replay, live, drawArgs_, particles_);
     const gpu::Vec4f quality = u->quality;
     const bool listing = quality.y < 1 || frontsDrawn(*u), probing = u->ground.w > 0, lit = u->lamps.x > 0, clouds = u->vapor.x > 0, sea = u->sea.x > 0;
     const bool space = u->mode.y & LOOK_SPACE;
@@ -877,7 +882,8 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
 
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
-    const bool balls = u->quality.y < 1, volume = u->quality.y > 0, front = frontsDrawn(*u), bloom = u->quality.z > 0 || front;
+    const bool galaxies = u->mode.y & LOOK_GALAXIES, night = galaxies && u->ground.w > 0;  // all glow, and no other part of the picture
+    const bool balls = u->quality.y < 1, volume = u->quality.y > 0, front = frontsDrawn(*u), bloom = u->quality.z > 0 || front || night;
     const bool clouds = u->vapor.x > 0 && counts.particles, space = u->mode.y & LOOK_SPACE;
     if (clouds) vapor_->gather(cmd, s.publish, drawArgs_);
     done(Part::Cells);
@@ -894,7 +900,9 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     done(Part::Skin);
 
     // 2. Emission-absorption volume.
-    if (volume && space && counts.particles) {
+    if (galaxies) {
+        galaxies_->drawDust(cmd, s.frame, u->sorts.x);
+    } else if (volume && space && counts.particles) {
         drawGas(cmd, s);
     } else if (volume) {
         toAttachment(cmd, scene_, false);
@@ -915,6 +923,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     }
 
     done(Part::Glow);
+    if (galaxies) galaxies_->drawStars(cmd, s.frame, drawArgs_, night);
     if (space) {
         toAttachment(cmd, near_, false);
         beginPass(cmd, {&near_.view, 1}, width_, height_, true);
@@ -943,12 +952,14 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         toSampled(cmd, dst);
     };
     if (bloom) {
-        const bool summed = balls || front || space;  // more shines than the glow alone
+        const bool summed = balls || front || space || galaxies;  // more shines than the glow alone
         if (summed) {
             toAttachment(cmd, bloom_[0], false);
             beginPass(cmd, {&bloom_[0].view, 1}, bloom_[0].width, bloom_[0].height, true);
             const VkDescriptorSet sets[] = {s.frame, overlaySet_};
-            if (space) {
+            if (galaxies) {
+                galaxies_->drawGlow(cmd, s.frame);
+            } else if (space) {
                 space_->drawShine(cmd, s.frame);
             } else {
                 vkCmdBindPipeline(cmd, GFX, bloomSource_);
@@ -993,6 +1004,8 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         vkCmdBindDescriptorSets(cmd, GFX, bloomPL_, 0, 1, &ldrSet_, 0, nullptr);
         vkCmdPushConstants(cmd, bloomPL_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
+    } else if (galaxies) {
+        galaxies_->draw(cmd, s.frame, night);
     } else if (space) {
         space_->draw(cmd, s.frame, *u, width_, height_, false);
     } else {

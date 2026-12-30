@@ -278,6 +278,7 @@ private:
     void updateScene(double dt);
     void updateCamera(double dt);
     void updateGround();
+    void updateNight(bool first);  // the same in a galaxy
     void readGround(uint32_t index);
     void stand();
     Vec3d overhead() const;
@@ -309,7 +310,7 @@ private:
     double softHit(const ImpactEvent& e) const;
     float escapeRadius() const;
     bool aimPoint(float x, float y, Vec3f& out) const;
-    bool building() const { return bench_.open && mode_ == RunMode::Staged && params_.scene() && !launchPending_; }
+    bool building() const { return bench_.open && mode_ == RunMode::Staged && params_.scene() && !params_.galaxies() && !launchPending_; }
     void edited(const Vec3d& shift);  // a body of the scene, with which all went that far
     void otherUnit();                 // the scene has its first star, or lost its last
     void follow(uint32_t id);
@@ -436,7 +437,9 @@ private:
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
-    bool fullSharpness_ = false, liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true, worlds_ = true, sunlight_ = true, vapor_ = true, sea_ = true, tiled_ = false, starry_ = false;
+    float skylight_ = 1;  // see night.h
+    Vec3f earth_{};       // among the stars of a galaxy
+    bool fullSharpness_ = false, liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true, worlds_ = true, sunlight_ = true, vapor_ = true, sea_ = true, tiled_ = false, starry_ = false, galactic_ = false;
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known
     uint32_t landing_ = 0;   // counts them, and worlds. What a picture saw before is no news for a later one

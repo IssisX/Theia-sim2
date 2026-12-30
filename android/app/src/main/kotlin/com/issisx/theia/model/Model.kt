@@ -7,8 +7,8 @@ enum class RunMode { STAGED, RUNNING, PAUSED, REPLAY }
 enum class ViewMode { THERMAL, VELOCITY, MATERIAL, PHASE }
 /** MANUAL: only fingers move the camera. */
 enum class CameraSnap { AUTO, MANUAL, TOP, EDGE, TILT, IMPACT, DISK, TRACK, GROUND }
-/** The last three are the bodies of a scene, see Scenes.kt. */
-enum class BodyKind { EARTH, IMPACTOR, CLUMP, MOON_SEED, ESCAPING, PLANET, STAR, HOLE }
+/** The last four are the bodies of a scene, see Scenes.kt. */
+enum class BodyKind { EARTH, IMPACTOR, CLUMP, MOON_SEED, ESCAPING, PLANET, STAR, HOLE, GALAXY }
 
 /** The same names as the labels in the picture (bodyName() in scene.cpp). */
 internal fun bodyName(kind: BodyKind, ordinal: Int, small: Boolean = false): String = when (kind) {
@@ -20,6 +20,7 @@ internal fun bodyName(kind: BodyKind, ordinal: Int, small: Boolean = false): Str
     BodyKind.PLANET -> if (ordinal == IS_EARTH) "EARTH" else counted("PLANET", ordinal)
     BodyKind.STAR -> counted("STAR", ordinal)
     BodyKind.HOLE -> counted("BLACK HOLE", ordinal)
+    BodyKind.GALAXY -> listOf("GALAXY", "MILKY WAY", "ANDROMEDA", "MILKOMEDA").getOrNull(ordinal) ?: "GALAXY ${ordinal - 3}"
 }
 
 /** Bodies of a scene: 0 is the only one of its kind. */
@@ -27,7 +28,7 @@ private fun counted(name: String, ordinal: Int) = if (ordinal == 0) name else "$
 
 /** kIsEarth in scenario.h: the only planet of a scene that weighs one Earth. */
 private const val IS_EARTH = 99
-/** FLYBY: past a black hole. */
+/** FLYBY: past a black hole, or two galaxies past each other. */
 enum class EventKind { PEAK_IMPACT, RECOLLISION, FLYBY }
 
 /** Slingshot: pull back to set the launch velocity, or move the impactor itself. */
@@ -71,12 +72,16 @@ data class ImpactParams(
     val realRock: Boolean = false,
     /** Two cold worlds about as big as Pluto instead of Earth and Theia: their rock is stronger than their own pull. */
     val small: Boolean = false,
-    /** A scene of planets, stars and black holes. Then all above that is about Earth and Theia counts for nothing. */
+    /** A scene of planets, stars and black holes, or one of galaxies. Then all above that is about Earth and Theia counts for nothing. */
     val bodies: List<PlacedBody> = emptyList(),
 ) {
     val scene: Boolean get() = bodies.isNotEmpty()
     /** There all is measured by the Sun, and nothing is made of rock. */
     val stars: Boolean get() = bodies.any { it.type == BodyType.STAR }
+    /** There time goes by millions of years, and all is made of stars, gas and dark matter. */
+    val galaxies: Boolean get() = bodies.any { it.type == BodyType.GALAXY }
+    /** Whether anything is made of rock and iron. */
+    val rocky: Boolean get() = !stars && !galaxies
 
     /** What the two are called. */
     val target: String get() = if (small) "Big world" else "Earth"
@@ -155,7 +160,7 @@ data class Telemetry(
     val angularMomentum: Double = 0.0,
     val peakTempK: Double = 0.0,
     val maxSpeedKms: Double = 0.0,
-    /** Shares of the total mass. */
+    /** Shares of the total mass. In galaxies the first one is something else: how many Suns are born there in a year. */
     val vaporPct: Double = 0.0,
     val meltPct: Double = 0.0,
     val escapingPct: Double = 0.0,

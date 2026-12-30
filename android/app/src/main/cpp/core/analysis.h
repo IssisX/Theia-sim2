@@ -23,8 +23,8 @@ struct ParticleFrame {
     size_t size() const { return pos.size(); }
 };
 
-// Earth to Escaping: in the crash of two planets. Planet to Hole: in scenes, see core/bodies.h.
-enum class ClumpKind : uint8_t { Earth, Impactor, Clump, MoonSeed, Escaping, Planet, Star, Hole };
+// Earth to Escaping: in the crash of two planets. Planet to Hole: in scenes, see core/bodies.h. Galaxy: see core/galaxy_watch.h.
+enum class ClumpKind : uint8_t { Earth, Impactor, Clump, MoonSeed, Escaping, Planet, Star, Hole, Galaxy };
 
 struct Clump {
     uint32_t id = 0;        // persistent across snapshots; 1 = Earth
@@ -101,7 +101,7 @@ private:
 };
 
 struct ImpactEvent {
-    enum class Type : uint8_t { PeakImpact, Recollision, Flyby } type = Type::PeakImpact;  // Flyby: past a black hole
+    enum class Type : uint8_t { PeakImpact, Recollision, Flyby } type = Type::PeakImpact;  // Flyby: past a black hole, or two galaxies
     double time = 0;
     double power = 0;       // dissipation rate, code units
     double massLunar = 0;   // of the merging body

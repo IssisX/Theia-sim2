@@ -19,17 +19,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CameraSnap
+import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Overlay
 import com.issisx.theia.model.ViewMode
 import kotlin.math.roundToInt
 
-internal val ViewMode.title: String
-    get() = when (this) {
-        ViewMode.THERMAL -> "Thermal"
-        ViewMode.VELOCITY -> "Velocity"
-        ViewMode.MATERIAL -> "Material"
-        ViewMode.PHASE -> "Phase"
-    }
+private fun ViewMode.titleIn(p: ImpactParams): String = when (this) {
+    ViewMode.THERMAL -> if (p.galaxies) "Starlight" else "Thermal"
+    ViewMode.VELOCITY -> "Velocity"
+    ViewMode.MATERIAL -> "Material"
+    ViewMode.PHASE -> "Phase"
+}
+
+/** Among galaxies the ground is Earth's, at night. */
+internal fun CameraSnap.titleIn(p: ImpactParams): String = if (this == CameraSnap.GROUND && p.galaxies) "Night sky" else title
 
 internal val Overlay.title: String
     get() = when (this) {
@@ -54,6 +57,8 @@ internal fun LookPage(screen: Screen) {
         // All but the last two are about rock.
         val stars = state.params.stars
         if (!stars) Fuzziness(screen)
+        // Every star of a galaxy is a point of its own, with nothing inside, and never coarser than that.
+        if (state.params.galaxies) return@Group
         Ticks(screen) {
             if (!stars) Tick("Real planets", state.realPlanets, { screen.actions.setRealPlanets(!state.realPlanets) })
             if (!stars) Tick("Sunlight", state.sunlight, { screen.actions.setSunlight(!state.sunlight) })
@@ -63,7 +68,7 @@ internal fun LookPage(screen: Screen) {
         }
         Txt("Full sharpness: heavy moments may turn choppy", size = 11.sp, color = Ink.soft, shadow = true)
     }
-    Group("When it hits") { Effects(screen) }
+    if (!state.params.galaxies) Group("When it hits") { Effects(screen) }  // that takes millions of years
     Group("Drawn on top") { Extras(screen) }
 }
 
@@ -77,19 +82,20 @@ private fun Group(name: String, content: @Composable () -> Unit) = Column(vertic
 @Composable
 private fun Cameras(screen: Screen, columns: Int, modifier: Modifier) = Segments(columns, modifier.fillMaxWidth()) {
     for (snap in CameraSnap.values()) {
-        if (snap == CameraSnap.GROUND && screen.state.params.scene) continue  // nobody could stand there for long
-        Segment(snap.title, snap == screen.state.camera, { screen.actions.snapCamera(snap) }, role = Role.Button)
+        val params = screen.state.params
+        if (snap == CameraSnap.GROUND && params.scene && !params.galaxies) continue  // nobody could stand there for long
+        Segment(snap.titleIn(params), snap == screen.state.camera, { screen.actions.snapCamera(snap) }, role = Role.Button)
     }
 }
 
-/** The gas of a star is neither solid nor liquid nor vapor: there the picture shows its heat instead. */
+/** The gas of a star is neither solid nor liquid nor vapor: there the picture shows its heat instead. Nor has a galaxy any rock. */
 @Composable
 private fun Colors(screen: Screen, modifier: Modifier) {
-    val stars = screen.state.params.stars
-    val shown = screen.state.viewMode.let { if (stars && it == ViewMode.PHASE) ViewMode.THERMAL else it }
-    val modes = ViewMode.entries.filter { it != ViewMode.PHASE || !stars }
-    Segments(if (screen.low || stars) modes.size else 2, modifier.fillMaxWidth()) {
-        for (mode in modes) Segment(mode.title, mode == shown, { screen.actions.setViewMode(mode) })
+    val params = screen.state.params
+    val shown = screen.state.viewMode.let { if (!params.rocky && it == ViewMode.PHASE) ViewMode.THERMAL else it }
+    val modes = ViewMode.entries.filter { it != ViewMode.PHASE || params.rocky }
+    Segments(if (screen.low || !params.rocky) modes.size else 2, modifier.fillMaxWidth()) {
+        for (mode in modes) Segment(mode.titleIn(params), mode == shown, { screen.actions.setViewMode(mode) })
     }
 }
 

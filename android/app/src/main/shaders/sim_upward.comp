@@ -48,6 +48,7 @@ void main() {
     uint at = cfg.level[l].x + k;
     node[2u * at] = floatBitsToUint(vec4(com, open * open));
     nodeB(at) = packMoments(m, open * open, qb, qc);
+    nodeB(at).x = markDark(nodeB(at).x, (k + 1u) * TREE_ARITY << (3u * l));
     boxMin(at) = vec4(lo, 0.0);
     boxMax(at) = vec4(hi, 0.0);
 }

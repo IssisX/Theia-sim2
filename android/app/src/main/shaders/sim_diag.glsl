@@ -15,7 +15,12 @@ void main() {
             vec4 v = vel[i];
             float m = q.w, none = 0.0;
             if (m == 0.0) continue;
-            float heat = m * max(aux[i].w, 0.0), front = m * frontPower(i);
+#if defined(GALAXIES)
+            const float front = 0.0;  // there is no rock that would ring
+#else
+            float front = m * frontPower(i);
+#endif
+            float heat = m * max(aux[i].w, 0.0);
             e += m * vec4(0.5 * dot(v.xyz, v.xyz), v.w, 0.5 * grav[i].w, ledger[i]);
             if (holesAct()) e.z += m * holesPull(q.xyz, 0.0, 0.0, none).w;
             l += vec4(m * cross(q.xyz, v.xyz), heat);
@@ -30,6 +35,8 @@ void main() {
             float vapor = rockState(mat, row, thermo[i].x, v.w).vapor;
             x.y += m * vapor;
             x.z += m * max(rockMelted(row, v.w) - vapor, 0.0);
+#elif defined(GALAXIES)
+            if (i < cfg.listed) x.y += m * galaxyBirths(thermo[i].x);
 #elif !defined(STAR_GAS)
             uint phase = (meta[i].y >> 8) & 0xFFu;
             x.y += phase >= PHASE_VAPOR && thermo[i].x < cfg.mat[meta[i].y & 1u].rho0 ? m : 0.0;

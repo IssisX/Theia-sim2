@@ -1,0 +1,26 @@
+#version 460
+// Recorded snapshots of a scene of galaxies -> renderer, see recorded.glsl.
+#include "galaxy_publish.glsl"
+#include "quantize.glsl"
+layout(local_size_x = 64) in;
+layout(std140, set = 1, binding = 0) uniform ConfigBlock { SimConfig cfg; };
+layout(std430, set = 1, binding = 1) readonly buffer SnapA { uint snapA[]; };
+layout(std430, set = 1, binding = 2) readonly buffer SnapB { uint snapB[]; };
+layout(std430, set = 1, binding = 3) readonly buffer MaterialBlock { uint materialOf[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= fr.mode.z) return;
+    uint o = i * SNAPSHOT_WORDS;
+    float t = fr.replay.x, dt = fr.replay.y, t2 = t * t, t3 = t2 * t;
+    vec3 pa = decodePosition(uvec2(snapA[o], snapA[o + 1u]), cfg.rhoScale), pb = decodePosition(uvec2(snapB[o], snapB[o + 1u]), cfg.rhoScale);
+    vec3 va = vec3(unpackHalf2x16(snapA[o + 2u]), unpackHalf2x16(snapA[o + 3u]).x), vb = vec3(unpackHalf2x16(snapB[o + 2u]), unpackHalf2x16(snapB[o + 3u]).x);
+    vec3 p = (2.0 * t3 - 3.0 * t2 + 1.0) * pa + (t3 - 2.0 * t2 + t) * dt * va + (3.0 * t2 - 2.0 * t3) * pb + (t3 - t2) * dt * vb;
+    float ra = max(lowerHalf(snapA[o + 4u]), 1e-6) / cfg.rhoScale, rb = max(lowerHalf(snapB[o + 4u]), 1e-6) / cfg.rhoScale;
+    uint mat = (materialOf[i >> 2] >> ((i & 3u) * 8u)) & 15u, part_ = mat & 3u;
+    // A density tells how wide a particle is, that of a star how far it is spread, see galaxy_shine.comp.
+    float mass = part_ == GALAXY_GAS ? cfg.sortMass.x : part_ == GALAXY_DARK ? cfg.sortMass.z : cfg.sortMass.y, third = 1.0 / 3.0;
+    float h = clamp(cfg.eta * mix(pow(mass / ra, third), pow(mass / rb, third), t), cfg.hFloor, cfg.hMax);
+    vec2 shine = mix(unpackShine(snapA[o + 4u] >> 16), unpackShine(snapB[o + 4u] >> 16), t);
+    publishGalaxy(i, p, h, mix(va, vb, t), mat, packShine(shine.x, shine.y));
+}

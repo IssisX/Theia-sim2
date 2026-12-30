@@ -6,6 +6,7 @@
 #include <span>
 
 #include "gpu/device.h"
+#include "gpu/galaxies.h"
 #include "gpu/radix_sort.h"
 #include "gpu/sim.h"
 #include "gpu/sea.h"
@@ -40,7 +41,7 @@ public:
     void bindSim(const GpuSim& sim);  // after every change of the particle count
     // Before the first replay of a run. `measuredRock` as in SimSettings.
     void setMaterials(std::span<const uint32_t> materialById, bool measuredRock);
-    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, float glowScale, bool liquid, bool worlds, bool space);
+    void resize(uint32_t outputWidth, uint32_t outputHeight, float scale, float glowScale, bool liquid, bool worlds, bool space, bool galaxies);
     // The surfaces of Earth and Theia, for a pair of planets each. Whether they are not there yet, and makes them.
     bool wantsWorlds(uint32_t seed) const { return worldSeed_ != seed || worldSize_ != wantedWorld_; }
     void makeWorlds(uint32_t seed);
@@ -82,6 +83,7 @@ public:
     uint32_t sceneHeight() const { return height_; }
     const vk::Image& soft() const { return scene_; }  // the picture of all that is blurry
     const vk::Buffer& particles() const { return particlesOut_; }  // as recordPrepare() has left them, for tests
+    uint32_t dustHeight() const { return galaxies_->dustHeight(); }  // of the picture of what is between the stars of galaxies
 
 private:
     struct Slot;
@@ -120,6 +122,7 @@ private:
     std::unique_ptr<Vapor> vapor_;
     std::unique_ptr<Space> space_;
     std::unique_ptr<Sea> sea_;
+    std::unique_ptr<Galaxies> galaxies_;
 
     vk::Image worlds_[4];  // paint and slopes of Earth, then of Theia
     uint32_t worldSeed_ = 0, worldSize_ = 0, wantedWorld_ = 0;  // size 0: none yet

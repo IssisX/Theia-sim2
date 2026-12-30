@@ -148,6 +148,8 @@ bool Device::init(const std::vector<const char*>& instanceExtensions, bool prese
     VkPhysicalDeviceFeatures can{}, use{};
     vkGetPhysicalDeviceFeatures(physical_, &can);
     use.samplerAnisotropy = can.samplerAnisotropy;
+    use.largePoints = can.largePoints;
+    pointMost_ = can.largePoints ? props_.limits.pointSizeRange[1] : 1.0f;
     anisotropy_ = can.samplerAnisotropy ? props_.limits.maxSamplerAnisotropy : 1.0f;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &f13;

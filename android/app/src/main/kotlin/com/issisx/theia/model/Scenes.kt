@@ -12,7 +12,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** What can stand in a scene. Enum order is part of the native contract. */
-enum class BodyType { PLANET, STAR, HOLE }
+enum class BodyType { PLANET, STAR, HOLE, GALAXY }
 
 /** So many bodies a scene can have, and so many black holes among them, as in scenario.h. */
 const val MOST_BODIES = 8
@@ -25,8 +25,9 @@ enum class Way { BY_HAND, FALLS, CIRCLES, PASSES, RESTS }
 data class Part(val ordinal: Int, val host: Int, val way: Way)
 
 /**
- * A body of a scene as it is placed. The mass of a planet counts in Earths, that of a star or a black hole in Suns. Places are
- * in Earth radii and speeds in units of 7.91 km/s, but where there is a star, in radii of the Sun and units of 864 km/s.
+ * A body of a scene as it is placed. The mass of a planet counts in Earths, that of a star or a black hole in Suns, that of a
+ * galaxy in billions of them. Places are in Earth radii and speeds in units of 7.91 km/s, but where there is a star, in radii of
+ * the Sun and units of 864 km/s, and for galaxies in units of 32,616 light-years and 874 km/s.
  */
 data class PlacedBody(
     val type: BodyType, val mass: Float,
@@ -34,7 +35,7 @@ data class PlacedBody(
     val vx: Float = 0f, val vy: Float = 0f, val vz: Float = 0f,
     /** Share of iron in a planet. */
     val iron: Float = 0.3f,
-    /** What it was told to do about which other one, for the engine alone: scenario.h. It goes wherever the scene is kept. */
+    /** What it was told to do about which other one, or how a galaxy lies, for the engine alone: scenario.h. It goes wherever the scene is kept. */
     val told: Int = 0,
 ) {
     val numbers: List<Float> get() = listOf(mass, iron, x, y, z, vx, vy, vz, told.toFloat())
@@ -82,7 +83,7 @@ private fun radius(type: BodyType, mass: Float) = if (type == BodyType.STAR) sta
 private fun weight(type: BodyType, mass: Float, stars: Boolean) =
     if (type == BodyType.PLANET) mass.toDouble() else mass * if (stars) SUN else SUN_IN_EARTHS
 
-private class Between(a: PlacedBody, b: PlacedBody) {
+internal class Between(a: PlacedBody, b: PlacedBody) {
     private val x = (b.x - a.x).toDouble()
     private val y = (b.y - a.y).toDouble()
     private val z = (b.z - a.z).toDouble()
@@ -235,7 +236,7 @@ data class Encounter(
 
         /** Null when [bodies] are something else than two of a kind that have a surface. */
         fun of(bodies: List<PlacedBody>): Encounter? {
-            val (a, b) = bodies.takeIf { it.size == 2 && it[0].type == it[1].type && it[0].type != BodyType.HOLE } ?: return null
+            val (a, b) = bodies.takeIf { it.size == 2 && it[0].type == it[1].type && (it[0].type == BodyType.STAR || it[0].type == BodyType.PLANET) } ?: return null
             val way = Between(a, b)
             return Encounter(a.type, a.mass, b.mass, 0f, 1f).run {
                 val v = sqrt(max(0.0, way.speed * way.speed + 2 * all * (1 / contact - 1 / max(way.distance, contact))))

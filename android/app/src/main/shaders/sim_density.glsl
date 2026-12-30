@@ -64,7 +64,7 @@ void main() {
                     gather(leafRow(idx, 0u));
                     gather(leafRow(idx, 1u));
                 }
-                if (!treeNext(lvl, idx)) break;
+                if (!treeNextNear(lvl, idx)) break;
             }
         } else {
             for (uint r = 0u; r < rows; ++r) gather(list[listRow(i, r)]);
@@ -83,7 +83,12 @@ void main() {
     if (h >= 0.999 * hMost) omega = 1.0;
 
     uint mat = meta[i].y & 1u;
-#if defined(STAR_GAS)
+#if defined(GALAXIES)
+    float u = galaxyEnergy(rho), tempK = 1e4;
+    EosResult e = EosResult(galaxyPressure(rho), galaxySoundSpeed(rho));
+    uint phase = PHASE_VAPOR;
+    mat = 0u;
+#elif defined(STAR_GAS)
     float u = max(aux[i].x, gasEnergy(rho, GAS_COLDEST));
     GasState e = gasState(rho, u);
     float tempK = 1e6 * e.temperature;

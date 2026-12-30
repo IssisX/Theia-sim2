@@ -170,7 +170,7 @@ class RunService : Service() {
 
     /** The run is at an hour where the user wants to be asked. */
     private fun pausedNotice(state: SimUiState) = notice(
-        pausedTitle(state.telemetry.hours), pausedText(state.telemetry.hours, state.pauseEvery),
+        pausedTitle(state.telemetry.hours, state.params), pausedText(state.telemetry.hours, state.pauseEvery, state.params),
         going = false, "Continue" to CONTINUE, ASKING,
     )
 

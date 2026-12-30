@@ -6,6 +6,7 @@ import com.issisx.theia.model.Experiment
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Pass
 import com.issisx.theia.model.SUN_IN_EARTHS
+import com.issisx.theia.model.Swing
 
 /** One line of the comparison of two saved runs. */
 internal data class CompareRow(
@@ -54,9 +55,11 @@ internal fun inputRows(a: Experiment, b: Experiment): List<CompareRow> {
 private fun runRows(a: Experiment, b: Experiment) = listOf(
     row("Seed", a.params.seed.toString(), b.params.seed.toString()),
     row("Particles", formatCount(a.particles.toLong()), formatCount(b.particles.toLong())),
-    row("Simulated time", formatHours(a.hours), formatHours(b.hours)),
-    row("Branched at", a.branchedAtHours?.let(::formatHours) ?: "no", b.branchedAtHours?.let(::formatHours) ?: "no"),
+    row("Simulated time", timeText(a, a.hours), timeText(b, b.hours)),
+    row("Branched at", a.branchedAtHours?.let { timeText(a, it) } ?: "no", b.branchedAtHours?.let { timeText(b, it) } ?: "no"),
 )
+
+private fun timeText(run: Experiment, hours: Double) = if (run.params.galaxies) clockWithUnit(hours, run.params) else formatHours(hours)
 
 private fun whatText(p: ImpactParams) = if (p.scene) sceneText(p.bodies) else if (p.small) "Small worlds" else "Earth and Theia"
 
@@ -76,6 +79,13 @@ private fun sceneRows(p: ImpactParams, q: ImpactParams): List<CompareRow> {
         row("Impact angle", angleText(u.angleDeg), angleText(v.angleDeg)),
         row("Speed vs escape", "${fixed(u.speed, 2)}×", "${fixed(v.speed, 2)}×"),
     )
+    val (m, n) = Swing.of(p.bodies) to Swing.of(q.bodies)
+    if (m != null && n != null) return listOf(
+        row("First", weightText(p.bodies[0]), weightText(q.bodies[0])),
+        row("Second", weightText(p.bodies[1]), weightText(q.bodies[1])),
+        row("Closest", nearText(m), nearText(n)),
+        row("Start speed", "${fixed(m.speed, 2)}×", "${fixed(n.speed, 2)}×"),
+    )
     return emptyList()
 }
 
@@ -89,6 +99,12 @@ internal fun outcomeRows(a: Experiment, b: Experiment): List<CompareRow> {
         if (!a.params.small && !b.params.small) amount("$label, Moon masses", u, v, ::formatMass, tint)
         else row(label, massWithUnit(u, a.params), massWithUnit(v, b.params), barFractions(u / a.params.bothLunar, v / b.params.bothLunar), tint)
     }
+    if (a.params.galaxies && b.params.galaxies) return listOf(
+        amount("In galaxies", x.wholePct, y.wholePct, ::formatPercent),
+        amount("Flying off", x.escapingPct, y.escapingPct, ::formatPercent, Tint.ESCAPING),
+        drift("Energy drift", x.energyDriftPct, y.energyDriftPct),
+        drift("Momentum drift", x.angularMomentumDriftPct, y.angularMomentumDriftPct),
+    )
     if (a.params.scene || b.params.scene) return listOfNotNull(
         if (a.params.scene && b.params.scene) amount("Still whole", x.wholePct, y.wholePct, ::formatPercent) else null,
         if (a.params.scene && b.params.scene) amount("Swallowed", x.swallowedPct, y.swallowedPct, ::formatPercent) else null,

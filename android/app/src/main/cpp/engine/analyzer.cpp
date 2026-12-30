@@ -30,6 +30,8 @@ void Analyzer::reset(std::vector<uint32_t> material, const gpu::SimConfig& solve
     clear(lock);
     particles_ = material.size();
     rhoScale_ = solver.rhoScale;
+    galaxies_ = staging.params.galaxies();
+    if (galaxies_) return galaxyWatch_.reset(staging, material);
     scene_ = staging.params.scene();
     if (scene_) return watch_.reset(staging, material, solver.particleMass);
     finder_.reset(material, solver.particleMass, staging.params.measured(), staging.params.small());
@@ -44,6 +46,7 @@ void Analyzer::resume(std::vector<uint32_t> material, const gpu::SimConfig& solv
     Analysis a;
     a.clumps = from.clumps;
     a.outcome = from.outcome;
+    if (galaxies_) return galaxyWatch_.restore(from.time, membership, a);
     if (scene_) return watch_.restore(from.time, dissipated(from.state), membership, a);
     finder_.restore(membership, from.clumps);
     detector_.restore(from.time, dissipated(from.state), a);
@@ -89,12 +92,14 @@ void Analyzer::run() {
         r.serial = job.serial;
         r.time = job.time;
         decodeSnapshot({job.words.get(), particles_ * SNAPSHOT_WORDS}, frame_, rhoScale_);
-        if (scene_) watch_.analyze(frame_, job.state.hole, r.analysis);
+        if (galaxies_) galaxyWatch_.analyze(job.time, frame_, r.analysis);
+        else if (scene_) watch_.analyze(frame_, job.state.hole, r.analysis);
         else finder_.analyze(frame_, r.analysis);
         const Vec3f shock{job.state.shockX, job.state.shockY, job.state.shockZ};
         ImpactEvent event;
-        if (scene_ ? watch_.feed(job.time, dissipated(job.state), shock, r.analysis, event)
-                   : detector_.feed(job.time, dissipated(job.state), shock, r.analysis, event)) r.event = event;
+        if (galaxies_  ? galaxyWatch_.feed(job.time, r.analysis, event)
+            : scene_   ? watch_.feed(job.time, dissipated(job.state), shock, r.analysis, event)
+                       : detector_.feed(job.time, dissipated(job.state), shock, r.analysis, event)) r.event = event;
 
         lock.lock();
         results_.push_back(std::move(r));

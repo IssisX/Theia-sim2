@@ -19,7 +19,7 @@ void main() {
     float h = 0.0;
     if (l == 0u) {
         uint end = min(begin + TREE_ARITY, st.living);
-        for (uint i = begin; i < end; ++i) h = max(h, pred[i].w);
+        for (uint i = begin; i < min(end, cfg.listed); ++i) h = max(h, pred[i].w);
         vec3 corner = boxMin(k).xyz;
         uint bits = packSize(vec4(boxMax(k).xyz - corner, h));
         vec4 size = packedSize(bits);
