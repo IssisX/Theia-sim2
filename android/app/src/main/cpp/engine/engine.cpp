@@ -2003,6 +2003,8 @@ void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
         const double turned = k > 1 ? 0 : mode_ == RunMode::Staged ? turned_[k] : launched_[k] + b.spin * shownTime();
         u.world[k] = {float(b.radius), float(b.coreRadius), float(b.radius * std::cbrt(4.19 / std::max(double(b.particles), 1.0))),
                       float(std::remainder(turned, 2 * kPi))};
+        const double wide = b.equator() / b.radius;
+        u.bulge[k] = {float(wide), float(1 / (wide * wide)), 0, 0};
         // The outer part of either layer says how a planet lies in space, or all of it if that is little.
         const auto outer = [](uint32_t n) { return std::max(n * 2 / 5, std::min(n, 64u)); };
         const uint32_t iron = b.coreParticles, rock = b.particles - iron, outerIron = outer(iron), outerRock = outer(rock);

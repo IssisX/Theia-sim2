@@ -129,6 +129,11 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   the gas has. Of hot gas one sees the tops of its clouds, where rock condenses, at 2300 K and more the denser it is. Above
   the critical point of rock, about 6200 K, nothing has a surface, so there it is cloud at any density, unless the planets
   are cut open. The sun shines into it, a planet throws its shadow through it, and its light falls on the rocks around.
+- **Crust that cracks:** part of "Real planets". The other one's pull stretches a planet before they touch, Theia by up to a
+  quarter, and cold crust cannot stretch: it breaks into plates, and lava glows in the gaps. Where they open, how wide and
+  which way comes from the simulated shape: the plates keep their size, so the gaps take up all that the ground has gained,
+  across the pull. Below 5 % nothing breaks, so Earth hardly does, and small worlds never. The bulge of a planet that turns
+  fast is as old as its crust and breaks nothing. Plates and gaps are finer than a particle, so their pattern is drawn.
 - **Magma ocean:** a box to tick on the Look page, on at first. After the hit, Earth is a closed sea of lava instead of a
   heap of balls. A net of up to 64 x 64 cells for each side of a cube around the planet lies on its uppermost rock, a cell
   about as wide as a particle, and takes height, heat and motion from the particles there. Hot, the sea turns over in
@@ -280,7 +285,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 311 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 312 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 140 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -337,6 +342,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | What they cost, 250,000 particles, 1856 x 2160, software GPU | 11 to 22 % more time per picture during the hit, 4 to 8 % hours later, not measured on the phone yet |
 | Softness 0, 0.5 and 1, live and in replay, all views and overlays | 0 validation errors; softness 1 matches the earlier soft picture pixel for pixel at half resolution |
 | Liquid skin and cut open, alone and together, at softness 0, 0.5 and 1 in all four views | 0 validation errors; switched off, the picture is the same as before, but for dots where two balls lie at exactly the same depth |
+| Crust that cracks, against pictures without it, 60,000 and 250,000 particles | 0 of 60,000 dots differ at the start, 1 on an Earth that turns nine times a day, 0 on small worlds; close to the hit twice to five times as many dots of Theia glow |
 | A whole crust with liquid skin on and off, thermal and material view | the same picture; before, the core was painted over the crust a second time, a big blue disc in every hit |
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
