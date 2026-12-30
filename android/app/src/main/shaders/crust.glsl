@@ -23,6 +23,11 @@ float edge;    // radius of the layer
 vec3 middle;   // of the ball that the ground lies on
 float amp;     // how high the ground goes, for a height of 1
 float torn;    // how far cracks have opened, 0 to 1
+vec3 dyed;     // the color that a data view gives the rock, see painted()
+// That of whole crust: made of its own planet, and solid until it melts.
+vec3 crustPaint(uint kind, float kelvin) {
+    return fr.mode.x == VIEW_MATERIAL ? fr.materialColor[kind].rgb : mix(fr.phaseColor[0].rgb, fr.phaseColor[1].rgb, smoothstep(2000.0, 2300.0, kelvin));
+}
 
 // Every other planet wears the same surface, but each has another side of it up, so that no two look alike from anywhere.
 vec3 mapWay(vec3 q) { return whose < 2u ? q : whose < 4u ? q.yzx : whose < 6u ? q.zxy : -q.zxy; }
@@ -118,7 +123,7 @@ vec3 overCore(vec3 c, vec4 map, float loose, float depth) {
     float core = texelFetch(coreDepthTex, ivec2(gl_FragCoord.xy), 0).r;
     if (core <= 0.0 || core >= depth) return c;
     float cover = fr.range.x / core - fr.range.x / depth, through = exp(-0.35 * cover);
-    if (fr.mode.x == VIEW_THERMAL) {
+    if (filmed()) {
         float thick = max(edge - fr.world[whose].y, 0.05);
         float closed = min(2.6 * exp(-1.55 * cover / thick), 1.0) * mix(1.0, 0.55, map.r) * (1.0 - 0.9 * smoothstep(0.05, 0.45, map.g * map.g));
         through = mix(closed, through, loose);
@@ -128,11 +133,11 @@ vec3 overCore(vec3 c, vec4 map, float loose, float depth) {
 
 // All of it in its light. `here`: the place, `n`: which way it leans, `flat_`: without mountains, `open_`: share of the sun
 // that they leave, `own`: Kelvin and that as a share of what it was at home, or the paint of a data view, `below`: how far
-// it is under the crust, `shine`: light of a shock in it, `lamps`: of hot matter around.
+// it is under the crust, `shine`: light of a shock in it, `lamps`: of hot matter around. In painted(): `dyed` as well.
 vec3 groundLight(uint who, vec3 here, vec3 ray, vec3 n, vec3 flat_, vec4 map, vec4 around, float hue, float open_, vec4 own, float below, vec3 shine, vec3 lamps, float depth) {
     float up = dot(flat_, fr.sun.xyz), day = max(dot(n, fr.sun.xyz), 0.0) * smoothstep(-0.08, 0.10, up) * open_;
     float sunk = max(around.b - map.b, 0.0) * (RELIEF_HIGH - RELIEF_LOW), sky = iron ? 1.0 : 1.0 / (1.0 + 90.0 * sunk);
-    if (fr.mode.x != VIEW_THERMAL)
+    if (!filmed())
         return overCore(own.rgb * (0.34 + 0.72 * day) * (0.75 + 0.5 * map.r) * mix(1.0, sky, 0.6), map, 1.0, depth);
     vec3 sun = vec3(fr.light.x * day);
     if ((fr.mode.y & LOOK_SUN) != 0u && day > 0.0) sun *= otherShade(who, here) * sunThrough(who, up);
@@ -142,6 +147,7 @@ vec3 groundLight(uint who, vec3 here, vec3 ray, vec3 n, vec3 flat_, vec4 map, ve
         vec4 g = sampleRamp(RAMP_IRON, own.x / RAMP_MAX_KELVIN);
         glow = g.rgb * g.w;
     } else groundLook(map, hue, around.g, own.x, melted, rock, glow);
+    if (painted()) dye(dyed, rock, glow);
     glow += shine;
     glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));
     if (iron) glow *= 0.10 + 1.25 * pow(max(-dot(n, ray), 0.0), 2.6);

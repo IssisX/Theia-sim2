@@ -53,9 +53,9 @@ void main() {
     // Column density through the kernel center: 0.557 m / h^2 for the Wendland C2 kernel.
     float column = 0.557 * mass / (h * h);
     vec3 emission = vec3(0.0), albedo = vec3(0.0);
-    float kappa;
+    float kappa = 0.0;
     uint mode = fr.mode.x;
-    if (mode == VIEW_THERMAL) {
+    if (filmed()) {
         vec4 glow = thermalGlow(l);
         emission = glow.rgb * crustLight(l).x;
         if (l.iron) {
@@ -69,13 +69,21 @@ void main() {
         }
         albedo = vec3(0.0015);
         kappa = l.iron ? 42.0 : mix(24.0, 6.5, condensed);
+        if (painted()) {
+            vec3 paint = paintOf(p, l);
+            dye(paint, albedo, emission);
+            albedo += 0.05 * paint;
+        }
         if (fr.shock.x > 0.0) emission += shockGlow(l);
-    } else {
-        // Layers and phases are drawn see-through; the gain gives back the brightness that costs.
-        emission = dataColor(p, l) * (mode == VIEW_VELOCITY ? 1.0 : l.iron ? 1.6 : 1.45);
-        albedo = vec3(0.0);
+    }
+    if (mode != VIEW_THERMAL) {
+        // Layers and phases are drawn see-through; the gain gives back the brightness that costs. Worlds of rock turn into that
+        // where nothing is left of them but their glow.
+        float data = painted() ? smoothstep(0.7, 1.0, fr.quality.y) : 1.0;
+        emission = mix(emission, dataColor(p, l) * (mode == VIEW_VELOCITY ? 1.0 : l.iron ? 1.6 : 1.45), data);
+        albedo *= 1.0 - data;
         // Speed is read off the surface; layers and phases are worth seeing through the mantle.
-        kappa = l.iron ? 42.0 : mode == VIEW_VELOCITY ? 20.0 : mix(20.0, 3.5, condensed);
+        kappa = mix(kappa, l.iron ? 42.0 : mode == VIEW_VELOCITY ? 20.0 : mix(20.0, 3.5, condensed), data);
     }
     emission = markColor(emission, l);
 
@@ -90,6 +98,7 @@ void main() {
         radius *= pow(ball / radius, loose);
         tau *= pow(4.0 / (tau * wide * sqrt(wide)), loose);
         if (mode == VIEW_THERMAL) albedo = mix(albedo, vec3(0.034, 0.027, 0.023), loose);  // cold slag stays visible
+        else if (painted()) albedo += (0.10 * loose * (1.0 - smoothstep(0.7, 1.0, fr.quality.y))) * paintOf(p, l);
     }
 
     // Sub-pixel particles keep their total light by growing to one pixel and thinning out.

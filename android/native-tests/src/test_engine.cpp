@@ -2075,8 +2075,11 @@ TEST("engine/liquid skin and cut open change the picture, in every view and soft
             });
             const auto plain = shows(false, false), liquid = shows(true, false), cut = shows(false, true), both = shows(true, true);
             CHECK(backAgain(plain, [&] { return shows(false, false); }));
-            CHECK(samePicture(liquid, plain) == (softness == 1.0f));  // where only glow is left, there are no balls to close
-            CHECK(samePicture(both, cut) == (softness == 1.0f));
+            // Only what is torn is made of balls that a skin can close. Where nothing but glow is left, there are none.
+            const size_t closed = dotsApart(liquid, plain, 0), inCut = dotsApart(both, cut, 0);
+            std::printf("    view %u, fuzziness %.1f: the skin changes %zu dots, of a cut %zu\n", view, softness, closed, inCut);
+            CHECK(softness == 1.0f ? samePicture(liquid, plain) : closed > plain.size() / 4 / 200);
+            CHECK(softness == 1.0f ? samePicture(both, cut) : inCut > plain.size() / 4 / 50);
             // The skin closes the gaps between the balls and stays where they are.
             CHECK(closes(covered(liquid) / covered(plain)));
             CHECK(covered(cut) < covered(plain));
@@ -2119,33 +2122,157 @@ TEST("engine/real planets and sunlight change the picture each by itself, before
         r.frames(400);  // the last thousandths of the camera's way there
         for (uint32_t view : {VIEW_THERMAL, VIEW_MATERIAL})
             for (int look = 0; look < 4; ++look) {
+                // Colors of material are painted onto real planets as onto a film. So glow differs there too, and thin cloud fades.
+                const bool film = view == VIEW_THERMAL;
                 e.post([=](Engine& g) {
                     g.setViewMode(view);
+                    g.setVapor(film);
                     g.setLiquidSkin(look == 1);
                     g.setCutOpen(look == 2);
                     g.setSoftness(look == 3 ? 1.0f : 0.0f);
                 });
-                if (look == 3) {  // the vapor cloud ends at what lies in it, seen or not
+                if (look == 3 && film) {  // the vapor cloud ends at what lies in it, seen or not
                     const double off = meanDifference(shows(true, false), shows(false, false));
                     std::printf("    %.2f h, view %u: %.3f of 255 between planets and balls at full softness, with the vapor\n", hour, view, off);
                     CHECK(off < 1);
                 }
-                e.post([=](Engine& g) { g.setVapor(look != 3); });
+                e.post([=](Engine& g) { g.setVapor(film && look != 3); });
                 const auto balls = shows(false, false), real = shows(true, false), lit = shows(true, true), dayBalls = shows(false, true);
                 CHECK(same(shows(false, false), balls));
                 CHECK(same(shows(true, true), lit));
-                CHECK(same(real, balls) == (look == 3));  // only glow: nothing solid is left to draw
+                CHECK(same(real, balls) == (look == 3 && film));  // only glow: nothing solid is left to draw
                 CHECK(!same(lit, real));
                 CHECK(!same(dayBalls, balls));
                 // The crust lies where the balls are, without holes. Balls made liquid reach past the surface.
                 const double more = covered(real) / covered(balls);
                 std::printf("    %.2f h, view %u, look %d: %.3f times what the balls cover\n", hour, view, look, more);
-                CHECK(more > (look == 1 ? 0.75 : 0.9) && more < 1.2);
+                CHECK((look == 3 && !film) || (more > (look == 1 ? 0.75 : 0.9) && more < 1.2));
             }
     }
     const Renderer::Surfaces& made = e.surfaces();
     std::printf("    %u of %u places of the surfaces looked at, %u wrong, %u empty\n", made.looked, made.places, made.wrong, made.empty);
     CHECK(made.places > 1000 && made.looked == made.places && made.wrong == 0 && made.empty == 0);
+    r.done();
+}
+
+// What the Look page offers has to show, whatever the colors are: a switch without an effect is a broken one to whoever taps it.
+TEST("engine/every switch and each step of fuzziness shows in all four color views of a crash") {
+    struct Look {
+        uint32_t overlays = OVERLAY_GRID | OVERLAY_ROCHE | OVERLAY_ESCAPE | OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
+        float softness = 0.42f;
+        bool worlds = true, sun = true, skin = true, cut = false, inside = true, rain = true, vapor = true, sea = true;
+    };
+    struct Switch {
+        const char* name;
+        void (*flip)(Look&);
+    };
+    const Switch switches[] = {{"Real planets", [](Look& l) { l.worlds = false; }}, {"Sunlight", [](Look& l) { l.sun = false; }},
+                               {"Liquid skin", [](Look& l) { l.skin = false; }}, {"Cut open", [](Look& l) { l.cut = true; }},
+                               {"Shock inside", [](Look& l) { l.inside = false; }}, {"Vapor cloud", [](Look& l) { l.vapor = false; }},
+                               {"Magma ocean", [](Look& l) { l.sea = false; }}, {"Grid", [](Look& l) { l.overlays ^= OVERLAY_GRID; }},
+                               {"Roche limit", [](Look& l) { l.overlays ^= OVERLAY_ROCHE; }}, {"Escape speed", [](Look& l) { l.overlays ^= OVERLAY_ESCAPE; }},
+                               {"Labels", [](Look& l) { l.overlays ^= OVERLAY_LABELS; }}, {"Trails", [](Look& l) { l.overlays ^= OVERLAY_TRAILS; }},
+                               {"Shock waves", [](Look& l) { l.overlays ^= OVERLAY_SHOCKS; }}};
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.7));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    e.waitForAnalysis();
+    auto shows = [&](const Look& l) {
+        e.post([=](Engine& g) {
+            g.setOverlays(l.overlays);
+            g.setSoftness(l.softness);
+            g.setWorlds(l.worlds);
+            g.setSunlight(l.sun);
+            g.setLiquidSkin(l.skin);
+            g.setCutOpen(l.cut);
+            g.setShockInside(l.inside);
+            g.setDebrisRain(l.rain);
+            g.setVapor(l.vapor);
+            g.setSea(l.sea);
+        });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    const auto shown = [&](const char* name, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        const size_t n = dotsApart(a, b, 8);
+        std::printf("  %s %zu%s", name, n, n > 12 ? "," : " IS TOO LITTLE,");
+        CHECK(n > 12);
+    };
+    e.post([](Engine& g) { g.scrubTo(0.95); });
+    r.arrive();
+    for (uint32_t view : {VIEW_THERMAL, VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
+        e.post([=](Engine& g) { g.setViewMode(view); });
+        std::printf("    view %u, dots changed:", view);
+        const auto all = shows({});
+        for (const Switch& s : switches) {
+            Look l;
+            s.flip(l);
+            shown(s.name, all, shows(l));
+        }
+        std::vector<uint8_t> before;
+        for (float softness : {0.0f, 0.2f, 0.42f, 0.6f, 0.8f, 1.0f}) {
+            Look l;
+            l.softness = softness;
+            auto px = shows(l);
+            if (!before.empty()) shown("Fuzziness", before, px);
+            before = std::move(px);
+        }
+        std::printf("\n");
+    }
+    // Rock takes a while to come back down.
+    e.post([](Engine& g) { g.scrubTo(1.6); });
+    r.frames(400);
+    std::printf("    later:");
+    Look dry;
+    dry.rain = false;
+    shown("Debris rain", shows({}), shows(dry));
+    std::printf("\n");
+    r.done();
+}
+
+// In Material and Phase colors planets are the same rock under the same light as in Thermal, only of another color.
+TEST("engine/real planets are as real in material and phase colors as in thermal, before and in a hit") {
+    Rig r;
+    Engine& e = r.engine;
+    r.launch();
+    CHECK(r.runTo(1.0));
+    e.post([](Engine& g) {
+        g.pause();
+        g.setOverlays(0);
+        g.setSoftness(0.42f);
+    });
+    r.frames(3);
+    e.waitForAnalysis();
+    auto light = [&](uint32_t view) {  // of each dot, with next to none for empty space
+        e.post([=](Engine& g) { g.setViewMode(view); });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}
+        const auto px = e.readPixels();
+        std::vector<double> l(px.size() / 4);
+        for (size_t i = 0; i < l.size(); ++i) l[i] = 0.2126 * px[4 * i] + 0.7152 * px[4 * i + 1] + 0.0722 * px[4 * i + 2];
+        return l;
+    };
+    auto alike = [](const std::vector<double>& a, const std::vector<double>& b) {  // correlation where there is matter
+        double n = 0, sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (a[i] > 4 || b[i] > 4) ++n, sa += a[i], sb += b[i], saa += a[i] * a[i], sbb += b[i] * b[i], sab += a[i] * b[i];
+        return (n * sab - sa * sb) / std::sqrt((n * saa - sa * sa) * (n * sbb - sb * sb));
+    };
+    for (double hour : {0.1, 0.95}) {
+        e.post([=](Engine& g) {
+            g.snap(CameraSnap::Auto);
+            g.scrubTo(hour);
+        });
+        r.arrive();
+        const auto thermal = light(VIEW_THERMAL);
+        for (uint32_t view : {VIEW_MATERIAL, VIEW_PHASE, VIEW_VELOCITY}) {
+            const double same = alike(thermal, light(view));
+            std::printf("    %.2f h, view %u: light and shadow are %.2f as in Thermal\n", hour, view, same);
+            if (view != VIEW_VELOCITY) CHECK(same > 0.93);
+        }
+    }
     r.done();
 }
 
@@ -2191,6 +2318,56 @@ TEST("engine/the crust of Theia cracks open where the tides stretch it, not befo
     }
 }
 
+// Loose pieces are what liquid skin closes. So what it changes is what has come off the crust.
+TEST("engine/a planet that a black hole draws out keeps a closed crust and is no heap of sand") {
+    Engine::Options o = Rig::options(1e6);
+    o.renderScale = 1;
+    o.autoParticles = 12000;
+    Rig r(o, 320, 240);
+    Engine& e = r.engine;
+    ImpactParams p;
+    p.particleCount = 0;
+    p.bodies = {{BodyType::Hole, 9.55e-4f, 0.3f, {}, {}}, {BodyType::Planet, 1, 0.3f, {14.1f, 0, 0}, {-5.825f, 3.363f, 0}}};
+    e.post([=](Engine& g) {
+        g.setParams(p);
+        g.setOverlays(0);
+        g.setSoftness(0.42f);
+    });
+    r.launch();
+    CHECK(r.runTo(0.62));
+    e.post([](Engine& g) { g.pause(); });
+    r.frames(3);
+    auto shows = [&](bool skin) {
+        e.post([=](Engine& g) { g.setLiquidSkin(skin); });
+        for (int i = 0; i < 2000 && r.step(); ++i) {}  // until the picture rests
+        return e.readPixels();
+    };
+    for (double hour : {0.36, 0.6}) {
+        e.post([=](Engine& g) { g.scrubTo(hour); });
+        r.frames(20);
+        e.waitForAnalysis();
+        r.frames(3);
+        const SceneBody* planet = nullptr;
+        for (const SceneBody& b : e.scene().bodies)
+            if (b.kind == ClumpKind::Planet) planet = &b;
+        CHECK(planet);
+        if (!planet) return;
+        const uint32_t id = planet->id;
+        e.post([=](Engine& g) { g.track(id); });
+        r.frames(100);
+        e.post([](Engine& g) { g.pinch(2.0f, 0, 0); });
+        r.frames(200);
+        const auto bare = shows(false), closed = shows(true);
+        size_t covered = 0;
+        for (size_t i = 0; i < bare.size(); i += 4) covered += bare[i] + bare[i + 1] + bare[i + 2] > 30;
+        const double loose = double(dotsApart(bare, closed, 8)) / double(std::max<size_t>(covered, 1));
+        std::printf("    %.2f h: of %zu dots %.1f %% are loose pieces\n", hour, covered, 100 * loose);
+        CHECK(covered > bare.size() / 4 / 20);
+        CHECK(loose < 0.25);
+    }
+    r.done();
+}
+
 TEST("engine/a whole crust stays as it is with liquid skin on, and a little fuzziness does not blur it") {
     Rig r;
     Engine& e = r.engine;
@@ -2220,9 +2397,9 @@ TEST("engine/a whole crust stays as it is with liquid skin on, and a little fuzz
         CHECK(blur > 0.95);
         // What a cut lays bare is no crust: it dissolves as it does without a crust.
         e.post([](Engine& g) { g.setCutOpen(true); });
-        const auto face = shows(false, 0.2f), melting = shows(false, 0.4f);
+        const auto face = shows(false, 0.4f), melting = shows(false, 0.8f);
         e.post([](Engine& g) { g.setWorlds(false); });
-        const auto balls = shows(false, 0.2f), meltingBalls = shows(false, 0.4f);
+        const auto balls = shows(false, 0.4f), meltingBalls = shows(false, 0.8f);
         e.post([](Engine& g) {
             g.setWorlds(true);
             g.setCutOpen(false);
@@ -2325,7 +2502,7 @@ TEST("engine/each of eight planets in a scene wears a crust and colors of its ow
     };
     const auto balls = shows(false), crust = shows(true);
     CHECK(samePicture(balls, shows(false), 1) && samePicture(crust, shows(true), 1));
-    // Each lies in an eighth of the picture, as seen from its middle.
+    // Each lies in an eighth of the picture, as seen from its middle. The core shines blue through the middle of all of them.
     double color[WORLDS][3]{}, change[WORLDS]{}, dots[WORLDS]{};
     for (int y = 0; y < kHeight; ++y)
         for (int x = 0; x < kWidth; ++x) {
@@ -2333,6 +2510,10 @@ TEST("engine/each of eight planets in a scene wears a crust and colors of its ow
             if (crust[i] + crust[i + 1] + crust[i + 2] < 60) continue;
             const double angle = std::atan2(0.5 * kHeight - y, x - 0.5 * kWidth);
             const int k = int(std::lround(angle / 0.7853982) + WORLDS) % WORLDS;
+            const SceneBody& body = e.scene().bodies[size_t(k)];
+            float cx = 0, cy = 0, away = 1;
+            if (!e.camera().matrices().project(body.pos, cx, cy, away)) continue;
+            if (std::hypot(float(x) - cx, float(y) - cy) < 0.65f * body.radius / e.camera().matrices().pixelSize(away)) continue;
             ++dots[k];
             for (size_t c = 0; c < 3; ++c) color[k][c] += crust[i + c], change[k] += std::abs(int(crust[i + c]) - int(balls[i + c])) / 3.0;
         }
@@ -2537,10 +2718,16 @@ TEST("engine/the vapor cloud shines where rock boils, live as in the replay, and
         CHECK(backAgain(cloud, [&] { return shows(true); }));
         CHECK(samePicture(balls, cloud) == (hours < 0.5));  // before the impact nothing boils
     }
-    // Data colors belong to particles.
+    // It is there in every color view, in the colors of that view: of Theia and Earth, or of how fast it goes.
+    const auto thermal = shows(true);
     for (uint32_t view : {VIEW_VELOCITY, VIEW_MATERIAL, VIEW_PHASE}) {
         e.post([=](Engine& g) { g.setViewMode(view); });
-        CHECK(samePicture(shows(false), shows(true), 1));
+        const auto balls = shows(false), cloud = shows(true);
+        const size_t changed = dotsApart(balls, cloud, 8), other = dotsApart(thermal, cloud, 8);
+        std::printf("    view %u: the cloud changes %zu dots, %zu are not as in Thermal\n", view, changed, other);
+        CHECK(changed > balls.size() / 4 / 50);
+        CHECK(other > balls.size() / 4 / 50);
+        CHECK(backAgain(balls, [&] { return shows(false); }));
     }
     e.post([](Engine& g) {
         g.setViewMode(VIEW_THERMAL);
@@ -2638,13 +2825,13 @@ TEST("engine/what a hit leaves is a sea of lava that grows a crust as it cools, 
     }
     open(r, thin);
     e.post([](Engine& g) {
-        g.setViewMode(VIEW_MATERIAL);  // with the sea on, hot balls look like its lava
+        g.setViewMode(VIEW_VELOCITY);  // in colors of rock and heat hot balls look like its lava with the sea on
         g.scrubTo(2.9);
     });
     r.frames(400);
     const auto bare = shows(false);
     size_t seen = 0;
-    for (size_t i = 0; i < bare.size(); i += 4) seen += bare[i] > 40;
+    for (size_t i = 0; i < bare.size(); i += 4) seen += std::max({bare[i], bare[i + 1], bare[i + 2]}) > 40;
     std::printf("    %zu dots of thin matter\n", seen);
     CHECK(seen > 200);
     CHECK(samePicture(bare, shows(true), 1));

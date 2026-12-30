@@ -41,5 +41,5 @@ void main() {
         outColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
-    outColor = vec4(shownAs(color, fr.mode.x != VIEW_THERMAL, gl_FragCoord.xy), 1.0);
+    outColor = vec4(shownAs(color, vec3(0.0), fr.mode.x != VIEW_THERMAL, gl_FragCoord.xy), 1.0);
 }

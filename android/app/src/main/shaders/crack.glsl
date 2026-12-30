@@ -121,5 +121,7 @@ vec3 cracked(vec3 c, vec3 q, vec3 ray, float fine, mat3 out_, float grown, float
     melt *= melt;
     vec4 g = sampleRamp(RAMP_BLACKBODY, kelvin * mix(mix(0.50, 1.0, red), 1.58, melt) / RAMP_MAX_KELVIN);
     c += rockTint() * vec3(1.0, 0.30, 0.06) * (0.4 * (0.2 + tone) * r.light);
-    return mix(c, g.rgb * g.w * mix(0.9 * red, 3.2, melt) + rockTint() * (0.02 * (1.0 - melt)), r.open_);
+    vec3 lava = g.rgb * g.w, wall = vec3(0.0);
+    if (painted()) dye(dyed, wall, lava);
+    return mix(c, lava * mix(0.9 * red, 3.2, melt) + rockTint() * (0.02 * (1.0 - melt)), r.open_);
 }

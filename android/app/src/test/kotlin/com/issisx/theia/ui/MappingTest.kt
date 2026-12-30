@@ -1,6 +1,8 @@
 package com.issisx.theia.ui
 
 import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.SimActions
+import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -156,6 +158,23 @@ class MappingTest {
         assertEquals(Page.RUNS, memory.page)
         memory.open(Page.RUNS)
         assertEquals(Page.HOME, memory.page)
+    }
+
+    @Test
+    fun aReplayAtRestWaitsForThePlayButtonWhateverIsChosen() {
+        val asked = mutableListOf<String>()
+        val actions = Proxy.newProxyInstance(SimActions::class.java.classLoader, arrayOf(SimActions::class.java)) { _, what, with ->
+            asked += what.name + with.orEmpty().toList()
+            null
+        } as SimActions
+        val memory = UiMemory()
+        memory.chooseReplay(-1, 1f, playing = false, actions)
+        memory.chooseReplay(1, 2f, playing = false, actions)
+        memory.chooseReplay(-1, 0.5f, playing = false, actions)
+        assertEquals("nothing plays by itself", emptyList<String>(), asked)
+        assertEquals("and the play button knows", -1 to 0.5f, memory.replayDirection to memory.replaySpeed)
+        memory.chooseReplay(1, 0.5f, playing = true, actions)
+        assertEquals("one that plays turns around", listOf("replay[0.5]"), asked)
     }
 
     @Test

@@ -91,7 +91,7 @@ void main() {
     vec4 map = textureLod(earthPaint, q, lod);
     vec3 lean = textureLod(earthSlopes, q, lod).xyz * 2.0 - 1.0;
 
-    vec4 fine = textureLod(earthPaint, q.zxy * 1.0 + (ea * mine.at.y - eb * mine.at.x) * (5.0 / edge), lod + 1.6);
+    vec4 fine = textureLod(earthPaint, q.zxy * 1.0 + (ea * mine.at.y - eb * mine.at.x) * (5.0 / edge), lod + 0.8);
     float grain = 0.65 * map.r + 0.35 * fine.r;
 
     float kelvin = vNormal.w;
@@ -105,12 +105,14 @@ void main() {
     // fast to be seen much hotter than 3500 K.
     float mid = smoothstep(0.0, 0.5 * fr.sea.z, shore);
     float top = kelvin / sqrt(1.0 + (kelvin * kelvin) / (3700.0 * 3700.0));
-    float turned = top * (mix(0.62, 1.0, mid) + 0.42 * (grain - 0.5));
+    // Between its bright threads a dull skin forms and is torn again, or it would look like fog.
+    float thread = 1.0 - abs(2.0 * smoothstep(0.2, 0.8, grain) - 1.0);
+    float turned = top * (mix(0.62, 1.0, mid) * mix(0.50, 0.92, smoothstep(0.3, 0.7, map.r)) + 0.34 * pow(thread, 6.0));
     // Crust spreads over a cell from its middle, where it is left in peace the longest.
     float skin = smoothstep(0.0, 0.35, crusted - 0.65 * (1.0 - mid) * (1.0 - crusted));
     float surface = mix(turned, max(cold, 700.0 * (1.0 - smoothstep(0.0, 0.02, shore))), skin);
 
-    bool hot = fr.mode.x == VIEW_THERMAL;
+    bool hot = filmed();
     vec3 a, b;
     alongGround(own, a, b);
     float rough = mix(0.25, 1.0, skin);
@@ -127,7 +129,8 @@ void main() {
     vec3 sun = vec3(fr.light.x * day);
     if ((fr.mode.y & LOOK_SUN) != 0u && day > 0.0) sun *= otherShade(vBody, vAt.xyz) * sunThrough(vBody, up);
     vec3 rock = mix(vec3(0.030, 0.026, 0.025), vec3(0.150, 0.125, 0.108), map.r);
-    vec3 c = glow + rock * (fr.light.y + sun + vLight.rgb);
+    if (painted()) dye(vLight.rgb, rock, glow);
+    vec3 c = glow + rock * (fr.light.y + sun + (painted() ? vec3(0.0) : vLight.rgb));
     // Next to nothing of the core gets through molten rock.
     float core = fr.quality.w > 0.0 ? texelFetch(coreDepthTex, ivec2(gl_FragCoord.xy), 0).r : 0.0;
     if (core > 0.0 && core < gl_FragCoord.z) {

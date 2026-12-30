@@ -17,7 +17,7 @@ layout(location = 2) flat out vec2 vHow;    // how many rocks there are, and how
 layout(location = 3) flat out uint vWho;
 #else
 layout(location = 2) flat out vec4 vTurn;   // how they lie, a unit quaternion
-layout(location = 3) flat out vec4 vOwn;    // Kelvin, or the paint of a data view; dimmed, below the size of a pixel
+layout(location = 3) flat out vec4 vOwn;    // Kelvin and its paint in painted(), or the color of a data view; dimmed, below the size of a pixel
 layout(location = 4) flat out vec4 vShock;  // light of a shock in it; how far it flies free
 layout(location = 5) flat out vec4 vLamps;  // light of the hot matter around, and how much it is part of a body
 layout(location = 6) flat out vec4 vBody;   // which way the surface of that body looks; radius in pixels
@@ -40,6 +40,19 @@ void main() {
     float real = ballRadius(l.rho, l.iron), r = max(real, 0.8 * pixel);
 
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
+    if (drawnOut(l.material >> 1)) {
+        // What fills a hole in the skin does not stand out from it, and is not to be seen anywhere else. Farther away from the
+        // eye and larger by as much it looks the same, but the skin hides it.
+        float sound, there;
+        underSkin(id, p, sound, there);
+        vec3 off = p.posH.xyz - n * (r * there * smoothstep(0.12, 0.32, l.surface)) - fr.camPos.xyz;
+        float back = 1.0 + 1.5 * r / max(dot(off, fr.camForward.xyz), r);
+        p.posH.xyz = fr.camPos.xyz + off * back;
+        real *= back;
+        r *= back;
+        pixel *= back;
+        z = dot(p.posH.xyz - fr.camPos.xyz, fr.camForward.xyz);
+    }
     float body = condensedShare(l.rho) * smoothstep(0.12, 0.32, l.surface), free = 1.0 - condensedShare(l.rho);
     bool cell = free < 0.5 && onCut(p.posH.xyz, r);
 #ifndef FIND
@@ -49,9 +62,9 @@ void main() {
         // that is now, not the particle: some have strayed by themselves.
         uvec2 w = home[id];
         vec3 h = homeOf(w);
-        float closed, usual, edge = l.iron ? fr.world[l.material >> 1].y : fr.world[l.material >> 1].x;
+        float closed, over, usual, edge = l.iron ? fr.world[l.material >> 1].y : fr.world[l.material >> 1].x;
         float missing = missingHeat(l.material, w, length(h) / edge, usual);
-        vec3 away = turnedBack(fitOf(l.material), strayed(l.material, p.posH.xyz, h, closed));
+        vec3 away = turnedBack(fitOf(l.material), strayed(l.material, p.posH.xyz, h, closed, over));
         float hotter = (l.tempK + missing) / usual;
         float sound = (1.0 - smoothstep(1.12, 1.7, hotter)) * smoothstep(0.12, 0.30, wholeShare(fitOf(l.material)));
         vCell = vec4(h + away * smoothstep(0.5, 0.72, closed), r);
@@ -74,12 +87,12 @@ void main() {
     vWay = turn(q, at - fr.camPos.xyz) / r;
     vEye = vec4(turn(q, fr.camPos.xyz - p.posH.xyz) / r, z);
 #ifdef FIND
-    float molten = fr.mode.x == VIEW_THERMAL ? smoothstep(2155.0, 3800.0, l.tempK) : 0.0;
+    float molten = filmed() ? smoothstep(2155.0, 3800.0, l.tempK) : 0.0;
     vHow = vec2(free > 0.5 && r / pixel > 2.5 ? 4.0 : 1.0, molten);
     vWho = id;
 #else
     vTurn = q;
-    vOwn = vec4(fr.mode.x == VIEW_THERMAL ? vec3(l.tempK, 0.0, 0.0) : markColor(dataColor(p, l), l), real / r);
+    vOwn = vec4(filmed() ? vec3(l.tempK, painted() ? packPaint(markColor(paintOf(p, l), l)) : 0.0, 0.0) : markColor(dataColor(p, l), l), real / r);
     vShock = vec4(fr.shock.x > 0.0 || l.rain ? shockGlow(l) : vec3(0.0), free);
     vLamps = vec4(fr.lamps.x > 0.0 && (gl_VertexIndex & 1) == 0 && !cell ? lampsAt(p.posH.xyz, n, body) : vec3(0.0), body);
     vBody = vec4(n, r / pixel);  // on a cut: how much it still lies where its planet had it, -, -

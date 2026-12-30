@@ -26,7 +26,9 @@ void main() {
     float column = fr.replay.z / (radius * radius);
     // A drop that passes close to the eye, seen from the ground, would draw a beam across the picture.
     float near = loose * smoothstep(0.03, 0.10, radius * fr.camPos.w / max(z, 1e-3));
-    vLight = vec4(shockColor(l.shock, loose) * ((l.rain ? 1000.0 : 400.0) * column * light * (1.0 - near)), z - ball);
+    // What shines below the crust of a planet has to find its way out of the rock first, see composite.frag.
+    float below = frontsBelow() && !l.rain ? (1.0 - loose) * smoothstep(0.55, 0.95, fr.shock.w) : 0.0;
+    vLight = vec4(shockColor(l.shock, loose) * ((l.rain ? 1000.0 : 400.0) * column * light * (1.0 - near) * (1.0 - below)), z - ball);
 
     float since = l.rain ? TRAIL : fr.shock.x * min(max(shownTime(l.shock), 0.0), STREAK);
     vec3 back = unpackMotion(visible[k + 1u]) * (-since * loose);

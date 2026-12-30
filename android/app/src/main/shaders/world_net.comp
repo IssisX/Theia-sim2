@@ -25,6 +25,9 @@ void main() {
 
     // How far the matter around has moved away from where the whole planet would have it. Only what is still cool counts.
     vec4 moved[NET_NEAR];
+    vec2 aside[NET_NEAR];
+    bool drawn = drawnOut(who);
+    vec3 east = normalize(cross(abs(way.z) < 0.8 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), way)), north = cross(way, east), up = vec3(0.0);
     vec4 sum = vec4(0.0);
     for (uint j = 0u; j < NET_NEAR; ++j) {
         moved[j] = vec4(0.0);
@@ -32,14 +35,45 @@ void main() {
         if (n == ~0u) continue;
         RenderParticle p = part[i];
         uvec2 w = home[i];
-        vec3 d = turnedBack(f, p.posH.xyz - fit[f].xyz) - homeOf(w);
+        vec3 h = homeOf(w), d = turnedBack(f, p.posH.xyz - fit[f].xyz) - h;
         float hotter = unpackHalf2x16(p.attr.x).x * 1000.0 / max(homeHeat(w), 1.0);
-        float sound = (1.0 - smoothstep(1.12, 1.7, hotter)) * condensedShare(lowerHalf(p.attr.y)) *
-                      (1.0 - smoothstep(0.30, 0.36, length(d) / edge));
+        float rho = lowerHalf(p.attr.y), sound = (1.0 - holdsUntil(who, hotter)) *
+                      (drawn ? smoothstep(0.012, 0.045, rho) : condensedShare(rho) * (1.0 - smoothstep(0.30, 0.36, length(d) / edge)));
         moved[j] = vec4(d, sound);
+        aside[j] = vec2(dot(h, east), dot(h, north));
         sum += vec4(d, 1.0) * (sound * float(n >> 24));
+        up += octDecodeN(unpackSnorm2x16(p.attr.w)) * (sound * float(n >> 24));
     }
-    vec3 all = sum.xyz / max(sum.w, 1e-3);
+    vec3 all = sum.xyz / max(sum.w, 1e-3), eastward = vec3(0.0), northward = vec3(0.0);
+    if (drawn && sum.w > 0.0) {
+        // Drawn out, neighbors move apart. What has gone its own way is what does not fit in with how the others do.
+        for (int round = 0; round < 2; ++round) {
+            vec3 at_ = vec3(0.0), wide = vec3(0.0), much = vec3(0.0), alongX = vec3(0.0), alongY = vec3(0.0);
+            for (uint j = 0u; j < NET_NEAR; ++j) {
+                uint n = net[o + 8u + j];
+                if (n == ~0u) continue;
+                vec2 x = aside[j];
+                vec3 d = moved[j].xyz;
+                float say = moved[j].w * float(n >> 24);
+                if (round > 0) say *= 1.0 - smoothstep(0.9, 1.6, length(d - all - eastward * x.x - northward * x.y) / (apart * (1.0 + max(length(eastward), length(northward)))));
+                at_ += vec3(x, 1.0) * say;
+                much += d * say;
+                wide += vec3(x.x * x.x, x.x * x.y, x.y * x.y) * say;
+                alongX += d * (x.x * say);
+                alongY += d * (x.y * say);
+            }
+            if (at_.z <= 1e-3) break;
+            vec2 mid = at_.xy / at_.z;
+            much /= at_.z;
+            wide = wide / at_.z - vec3(mid.x * mid.x, mid.x * mid.y, mid.y * mid.y) + vec3(1.0, 0.0, 1.0) * (0.01 * apart * apart);
+            alongX = alongX / at_.z - much * mid.x;
+            alongY = alongY / at_.z - much * mid.y;
+            float det = wide.x * wide.z - wide.y * wide.y;
+            eastward = (alongX * wide.z - alongY * wide.y) / det;
+            northward = (alongY * wide.x - alongX * wide.y) / det;
+            all = much - eastward * mid.x - northward * mid.y;
+        }
+    }
 
     // Then without any that has gone its own way.
     float weight = 1e-3, whole = 0.0, felt = 0.0;
@@ -48,7 +82,10 @@ void main() {
     for (uint j = 0u; j < NET_NEAR; ++j) {
         uint n = net[o + 8u + j], i = n & 0xFFFFFFu;
         if (n == ~0u) continue;
-        float say = float(n >> 24), sound = moved[j].w * (1.0 - smoothstep(0.9, 1.6, length(moved[j].xyz - all) / apart));
+        vec3 off = moved[j].xyz - all - eastward * aside[j].x - northward * aside[j].y;
+        // Around a sharp edge not even neighbors fit in with each other.
+        float say = float(n >> 24), far = length(off) / (apart * (1.0 + max(length(eastward), length(northward))));
+        float sound = moved[j].w * (1.0 - (drawn ? smoothstep(1.6, 3.2, far) : smoothstep(0.9, 1.6, far)));
         RenderParticle p = part[i];
         Look l = unpackLook(p);
         weight += say;
@@ -56,21 +93,24 @@ void main() {
         shift += moved[j].xyz * (say * sound);
         float counts = say * (sound + 0.01);
         heat.xy += vec2(l.tempK, l.tempK / max(homeHeat(home[i]), 1.0)) * counts;
-        light += counts * (fr.mode.x == VIEW_THERMAL ? vec3(0.0) : markColor(dataColor(p, l), l));
+        light += counts * (filmed() ? vec3(0.0) : markColor(dataColor(p, l), l));
         if (l.shock >= 256u && (fr.shock.x > 0.0 || l.rain)) {
             heat.zw += vec2(shownTime(l.shock), shockEnergy(l.shock)) * counts;
             felt += counts;
         }
     }
     float counts = whole + 0.01 * (weight - 1e-3) + 1e-6;
-    shift = whole > 0.0 ? shift / whole : all;
+    shift = whole > 0.0 && !drawn ? shift / whole : all;
     vec3 at = fit[f].xyz + turnedBy(f, way * edge + shift);
     float share = felt / counts;
     heat = vec4(heat.xy / counts, felt > 0.0 ? heat.zw / felt : vec2(FRONT_LONGEST, -20.0));
     // Ahead of a front its time runs on into the matter that has not felt it yet, so that it ends in a sharp line.
     heat.z = mix(heat.z, mix(NOT_YET, heat.z, share), 1.0 - smoothstep(0.05, 0.15, heat.z));
-    if (fr.mode.x == VIEW_THERMAL)
+    if (filmed())
         light = fr.lamps.x > 0.0 ? lampsAt(at, normalize(squareTo(f, way)), 1.0) : vec3(0.0);
     else light /= counts;
-    knot[me] = NetKnot(vec4(at, whole / weight * smoothstep(0.12, 0.30, wholeShare(f))), heat, vec4(light, share));
+    // Bent as it may be, the skin has to look the way that the matter below it says is out. In a sharp edge there is no such way.
+    float sane = drawn ? 1.0 - smoothstep(0.6, 0.8, length(up) / max(sum.w, 1e-3)) * (1.0 - smoothstep(0.0, 0.3, dot(normalize(cross(turnedBy(f, east + eastward), turnedBy(f, north + northward)) + 1e-9), normalize(up + 1e-9))))
+                       : smoothstep(0.12, 0.30, wholeShare(f));
+    knot[me] = NetKnot(vec4(at, whole / weight * sane), heat, vec4(light, share));
 }

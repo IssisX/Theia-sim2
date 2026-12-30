@@ -19,6 +19,12 @@ vec4 ballLayers(vec2 uv) {
 // What the balls still add where a share `glow` of the picture is glow. That covers them only by its own opacity, so whole
 // crust stays sharp. Towards the end they go altogether.
 float hardShare(float glow, float opacity) { return mix(1.0 - glow * opacity, 1.0 - glow, smoothstep(0.5, 1.0, glow)); }
+// A sheet of light in a planet adds up without end where it is seen flat on, and would whiten all that lies there. It gets as
+// bright as glowing rock and no more, but in the moment of the blow, when all else is dimmed for it.
+vec3 frontShown(vec3 light) {
+    float most = 1.1 / max(fr.shock.w * fr.shock.w, 0.1);
+    return light * (most / (most + max(light.r, max(light.g, light.b))));
+}
 float ballDepth(vec2 uv) {
     float d = textureLod(rockDepthTex, uv, 0.0).r;
     return fr.quality.w > 0.0 ? max(d, textureLod(ironDepthTex, uv, 0.0).r) : d;

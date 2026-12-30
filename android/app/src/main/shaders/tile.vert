@@ -15,7 +15,7 @@ layout(location = 2) flat out vec4 vAxis;   // from the planet's center to the p
                                             // of the piece is
 layout(location = 3) flat out vec4 vForm;   // how far along it the center of that ball is, how far the piece reaches from
                                             // its middle, what kind of matter this is, view depth of the frame
-layout(location = 4) flat out vec4 vOwn;    // Kelvin and that as a share of what it was, or the paint of a data view
+layout(location = 4) flat out vec4 vOwn;    // Kelvin, that as a share of what it was, its paint in painted(); or the color of a data view
 layout(location = 5) flat out vec3 vShock;  // light of a shock in it
 layout(location = 6) flat out vec3 vLamps;  // light of the hot matter around
 
@@ -41,7 +41,7 @@ void main() {
     vEye = vec4(axis * (middle - top + edge) + turnedBack(f, fr.camPos.xyz - at), edge);
     vAxis = vec4(axis, middle);
     vForm = vec4(top - edge, 1.2 * r, float(l.material), z);
-    vOwn = fr.mode.x == VIEW_THERMAL ? vec4(l.tempK, l.tempK / max(homeHeat(w), 1.0), 0.0, 0.0) : vec4(markColor(dataColor(p, l), l), 0.0);
+    vOwn = filmed() ? vec4(l.tempK, l.tempK / max(homeHeat(w), 1.0), painted() ? packPaint(markColor(paintOf(p, l), l)) : 0.0, 0.0) : vec4(markColor(dataColor(p, l), l), 0.0);
     vShock = fr.shock.x > 0.0 || l.rain ? shockGlow(l) : vec3(0.0);
     vLamps = fr.lamps.x > 0.0 && (gl_VertexIndex & 1) == 0 ? lampsAt(p.posH.xyz, normalize(squareTo(f, axis)), 1.0) : vec3(0.0);
 

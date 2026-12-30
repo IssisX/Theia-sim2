@@ -23,7 +23,7 @@ vec3 fetch(vec2 uv) {
         float l = max(c.r, max(c.g, c.b));
         c *= l * l / (l * l + 1.21) / (1.0 + 0.35 * max(l - 4.0, 0.0)) * fr.quality.z;
     }
-    if (frontsDrawn()) c += 3.0 * textureLod(frontTex, uv, 0.0).rgb;
+    if (frontsDrawn()) c += 1.5 * frontShown(textureLod(frontTex, uv, 0.0).rgb);
     return whole(c);
 }
 void main() {

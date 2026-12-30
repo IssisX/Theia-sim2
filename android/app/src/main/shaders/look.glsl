@@ -35,6 +35,25 @@ vec2 crustLight(Look l) {
     return vec2(1.0 + 0.72 * min(c, 0.0) + 2.6 * smoothstep(0.3, 1.0, c), 1.0 + (c < 0.0 ? 0.68 : 0.55) * c);
 }
 
+// Rock and what it glows with in the color of a data view, as light and as bright as they were. What solid rock glows with is no
+// phase of its own and stays red.
+void dye(vec3 paint, inout vec3 rock, inout vec3 glow) {
+    const vec3 EYE = vec3(0.2126, 0.7152, 0.0722);
+    rock = mix(rock, paint * (dot(rock, EYE) / max(dot(paint, EYE), 0.02)), 0.85);
+    float solid = fr.mode.x == VIEW_PHASE ? 1.0 - smoothstep(0.02, 0.10, distance(paint, fr.phaseColor[0].rgb)) : 0.0;
+    glow = mix(paint * (max(glow.r, max(glow.g, glow.b)) / max(max(paint.r, max(paint.g, paint.b)), 0.02)), glow, solid);
+}
+// A color in a float, eight bits for each root.
+float packPaint(vec3 c) {
+    uvec3 q = uvec3(sqrt(clamp(c, 0.0, 1.0)) * 255.0 + 0.5);
+    return float(q.r | q.g << 8 | q.b << 16);
+}
+vec3 unpackPaint(float w) {
+    uint q = uint(w + 0.5);
+    vec3 c = vec3(q & 255u, (q >> 8) & 255u, q >> 16) / 255.0;
+    return c * c;
+}
+
 // Thermal glow; w is the ramp's display intensity on its own.
 vec4 thermalGlow(Look l) {
     vec4 bb = sampleRamp(l.iron ? RAMP_IRON : RAMP_BLACKBODY, l.tempK / RAMP_MAX_KELVIN);

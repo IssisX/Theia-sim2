@@ -8,15 +8,17 @@ vec3 aces(vec3 c) {
 }
 
 // Radiance -> what the display gets. Data colors have to match the legend, so of them only what would clip is rolled off.
-vec3 shownAs(vec3 color, bool data, vec2 pixel) {
+// `marks`: what is drawn over it, as it is.
+vec3 shownAs(vec3 color, vec3 marks, bool data, vec2 pixel) {
     if (data) {
+        color += marks;
         color = mix(color, 1.0 - 0.2 * exp(-(color - 0.8) / 0.2), step(0.8, color));
         color = max(color - 0.0016, 0.0);  // hides the rim where a faint splat is cut off
     } else {
         float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
         color = max(mix(vec3(luma), color, 1.18), 0.0);  // offset the desaturation of the filmic curve
         color = aces(color * fr.sun.w);
-        color = max(color - 0.0012, 0.0);  // the filmic toe never quite reaches zero; OLED black must
+        color = max(color - 0.0012, 0.0) + max(marks - 0.0016, 0.0);  // the filmic toe never quite reaches zero; OLED black must
     }
     vec3 display_ = toDisplay(color);
     float noise = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));

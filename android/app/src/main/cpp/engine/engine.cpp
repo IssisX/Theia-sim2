@@ -1809,7 +1809,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     const bool wide = scene_.gridStep > 0;  // then they are drawn as lines, see paintScene()
     u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 && !wide ? OVERLAY_GRID : 0u) |
                              (rocheFade_ > 0 && !wide ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
-                             (cutOpen_ ? LOOK_CUT : 0u) | (tiled_ ? LOOK_WORLDS : 0u) | (sunlight_ ? LOOK_SUN : 0u),
+                             (cutOpen_ ? LOOK_CUT : 0u) | (tiled_ ? LOOK_WORLDS : 0u) | (sunlight_ ? LOOK_SUN : 0u) |
+                             (tiled_ && (viewMode_ == VIEW_MATERIAL || viewMode_ == VIEW_PHASE) ? LOOK_PAINTED : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
     u.range = {near, far, 1.0f / std::log(far / near), float(pacer_.shown())};
     u.replay = {0, 0, sim_->config().particleMass, sim_->config().eta};
@@ -1838,7 +1839,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     // A cut shows the core as it is. The skin still needs it as a layer of its own, or rock and iron would run together.
     const float shine = cutOpen_ ? (skinReady_ ? 1e-3f : 0.0f) : viewMode_ == VIEW_VELOCITY || ground >= 1 ? 0.0f : kCoreShine * (1 - ground);  // from the ground rock is rock
     u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), glow(),
-                 std::min(softness_ * 2.0f, 1.0f), shine};
+                 softness_ * 2.0f, shine};
 
     // Nothing before the first blast is a front.
     const bool hit = mode_ != RunMode::Staged && !blasts_.empty() && blasts_.front().time < shownTime(), stars = sim_->settings().stars;
@@ -1867,9 +1868,9 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sun = {sun.from.x, sun.from.y, sun.from.z, 1.0f};
     u.sunRight = {sun.right.x, sun.right.y, sun.right.z, 0};
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
-    // Data views color every single particle. On small worlds nothing ever boils.
+    // On small worlds nothing ever boils.
     const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
-    const bool clouds = vapor_ && !untouched && !sim_->settings().small && !stars && viewMode_ == VIEW_THERMAL;
+    const bool clouds = vapor_ && !untouched && !sim_->settings().small && !stars;
     // Cells in the face of a cut lie side by side.
     u.worlds.y = !untouched && !cutOpen_;
     // The way through the cloud ends at the balls, so they are drawn even where nothing of them is left to see.
@@ -2004,7 +2005,7 @@ void Engine::lookAtPlanets(gpu::FrameUniforms& u) const {
         u.world[k] = {float(b.radius), float(b.coreRadius), float(b.radius * std::cbrt(4.19 / std::max(double(b.particles), 1.0))),
                       float(std::remainder(turned, 2 * kPi))};
         const double wide = b.equator() / b.radius;
-        u.bulge[k] = {float(wide), float(1 / (wide * wide)), 0, 0};
+        u.bulge[k] = {float(wide), float(1 / (wide * wide)), sim_->settings().holes.empty() ? 0.0f : 1.0f, 0};
         // The outer part of either layer says how a planet lies in space, or all of it if that is little.
         const auto outer = [](uint32_t n) { return std::max(n * 2 / 5, std::min(n, 64u)); };
         const uint32_t iron = b.coreParticles, rock = b.particles - iron, outerIron = outer(iron), outerRock = outer(rock);

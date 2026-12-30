@@ -278,27 +278,16 @@ private fun LivePace(screen: Screen, modifier: Modifier) {
 private fun ReplaySpeeds(screen: Screen, modifier: Modifier) {
     val t = screen.state.telemetry
     val memory = screen.memory
-    val direction = if (!t.playing) 0 else if (t.speed < 0f) -1 else 1
-    fun play(dir: Int) {
-        memory.replayDirection = dir
-        screen.actions.replay(dir * memory.replaySpeed)
-    }
+    val direction = if (!t.playing) memory.replayDirection else if (t.speed < 0f) -1 else 1
     Column(modifier) {
         Segments(4, Modifier.fillMaxWidth()) {
             for (speed in REPLAY_SPEEDS) {
-                Segment(
-                    paceText(speed), memory.replaySpeed == speed,
-                    {
-                        memory.replaySpeed = speed
-                        if (direction != 0) screen.actions.replay(direction * speed)
-                    },
-                    mono = true,
-                )
+                Segment(paceText(speed), memory.replaySpeed == speed, { memory.chooseReplay(direction, speed, t.playing, screen.actions) }, mono = true)
             }
         }
         Segments(2, Modifier.fillMaxWidth().padding(top = 2.dp)) {
-            Segment("Backward", direction < 0, { play(-1) })
-            Segment("Forward", direction > 0, { play(1) })
+            Segment("Backward", direction < 0, { memory.chooseReplay(-1, memory.replaySpeed, t.playing, screen.actions) })
+            Segment("Forward", direction > 0, { memory.chooseReplay(1, memory.replaySpeed, t.playing, screen.actions) })
         }
     }
 }

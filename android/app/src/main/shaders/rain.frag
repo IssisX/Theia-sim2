@@ -13,6 +13,14 @@ layout(location = 2) flat in vec4 vColor;
 layout(location = 3) flat in vec4 vRing;
 layout(location = 0) out vec4 outColor;
 
+// Hot where fire wells up, nothing between. Where a whole slope comes down, hundreds of fireballs stand before each other. All of
+// them billow as one, for the sum of many patterns of their own is plain fog.
+float billows(vec3 away) {
+    vec3 p = (fr.camPos.xyz + away - fr.planet.xyz) / (2.4 * fr.world[0].z) - vec3(0.0, 0.0, 4.0 * fr.rain.y);
+    float w = smoothstep(0.30, 0.72, 0.5 * noise(p) + 0.3 * noise(p * 2.3 + 17.0) + 0.2 * noise(p * 5.1 - 9.0));
+    return w * w;
+}
+
 void main() {
     vec3 ray = viewRay(vUv * 2.0 - 1.0), sum = vec3(0.0);
     float wall = 1e6;  // along the ray, where matter begins
@@ -31,18 +39,17 @@ void main() {
     vec2 way = throughBall(o, ray, vFire.w);
     if (way.x > 0.0) {
         float s = way.x, from = way.y - s, open_ = clamp((wall - from) / (0.8 * s), 0.0, 1.0);
-        // Billows: hot where it wells up, darker between.
-        vec3 out_ = (o + ray * from) / vFire.w, seed = (vFire.xyz - fr.planet.xyz) * 9.0;
-        float wells = 0.65 * noise(out_ * 2.6 + seed) + 0.35 * noise(out_ * 6.1 - seed);
-        sum += vColor.rgb * (150.0 * wells * wells * wells * smoothstep(0.0, 0.55, s / vFire.w) * open_);
+        sum += vColor.rgb * (60.0 * billows(ray * min(from, wall)) * smoothstep(0.0, 0.55, s / vFire.w) * open_);
     }
     if (wall < 1e5) {
         vec3 at = fr.camPos.xyz + ray * wall, to = vFire.xyz - at, up = normalize(at - fr.planet.xyz);
         float q = length(to), edge = 1.0 - min(q / vColor.w, 1.0);
-        float lit = max(dot(up, to) / max(q, 1e-4) + 0.1, 0.0) * vFire.w * vFire.w / (q * q + 0.25 * vFire.w * vFire.w);
-        sum += vec3(0.105, 0.074, 0.058) * vColor.rgb * (260.0 * lit * edge * edge);
+        if ((fr.mode.y & LOOK_WORLDS) == 0u) {  // a crust is lit by it as it lies, see lamps.comp
+            float lit = max(dot(up, to) / max(q, 1e-4) + 0.1, 0.0) * vFire.w * vFire.w / (q * q + 0.25 * vFire.w * vFire.w);
+            sum += vec3(0.105, 0.074, 0.058) * vColor.rgb * (260.0 * lit * edge * edge);
+        }
         float off = (q - vRing.w) / (0.05 * vRing.w + 0.12 * vFire.w);
-        sum += vRing.rgb * (9.0 * exp(-off * off) * edge);
+        sum += vRing.rgb * (18.0 * billows(ray * wall) * exp(-off * off) * edge);
     }
     outColor = vec4(sum, 0.0);
 }

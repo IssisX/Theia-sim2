@@ -31,6 +31,7 @@ namespace theia::gpu {
 #define LOOK_SUN 8192u         // one sun that stands still: day, night, shadows and air
 #define LOOK_SPACE 16384u      // a scene with stars: glowing gas, black holes and the sky, see gas.vert and space.frag
 #define LOOK_PLAIN 32768u      // all gas of stars is worked out at every dot, also what is hidden: tests compare with that
+#define LOOK_PAINTED 65536u    // planets are drawn as worlds of rock in a view of layers or phases: rock, lava and light as ever, but dyed
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
@@ -81,7 +82,7 @@ namespace theia::gpu {
 #define VAPOR_HIGH 40            // and across it
 #define VAPOR_CELL 0.083f        // of the finest box, in Earth radii
 #define VAPOR_FLOW 4             // cells along each side of a larger one, for how the cloud moves there
-#define VAPOR_FLOW_WORDS 4u      // how much of the cloud is in there, and that times its speed
+#define VAPOR_FLOW_WORDS 7u      // how much of the cloud is in there, and that times its speed (3) and its paint in a data view (3)
 #define VAPOR_FLOW_CELLS (VAPOR_BOXES * (VAPOR_SIDE / VAPOR_FLOW) * (VAPOR_SIDE / VAPOR_FLOW) * (VAPOR_HIGH / VAPOR_FLOW))
 #define VAPOR_HEAD (6u + VAPOR_FLOW_CELLS * VAPOR_FLOW_WORDS)  // words before the cells: how far the cloud reaches, both
                                  // ways along each axis, then the larger cells
@@ -186,7 +187,8 @@ struct FrameUniforms {
                                   // loose that the picture first finds out which one is in front, see shard_find.frag
     VEC4 world[WORLDS];           // each as it was built: radius, that of the core, spacing of the particles, how far it has
                                   // turned since the run began
-    VEC4 bulge[WORLDS];           // by how much its own turning makes each wider at its equator (x) and lower at its poles (y)
+    VEC4 bulge[WORLDS];           // by how much its own turning makes each wider at its equator (x) and lower at its poles (y),
+                                  // z: 1 = a black hole may draw it out, see drawnOut()
     UVEC4 fitFrom[WORLDS];             // particles near the surface: first of the core, how many, first of the rock, how many
     UVEC4 net[FITS];              // over rock and iron of each: first knot, how many, first corner, cells
     VEC4 homeHeat[FITS];          // Kelvin in the same as they were built: a + b r^2 + c r^4, r from 0 to 1

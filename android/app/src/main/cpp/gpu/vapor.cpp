@@ -37,9 +37,9 @@ Vapor::Vapor(vk::Device& device, VkDescriptorSetLayout particles, VkDescriptorSe
     sums_ = device.createBuffer(4ull * (VAPOR_HEAD + kAll), KEPT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Device);
     cloud_ = device.createBuffer(4ull * kAll, KEPT, vk::Memory::Device);
     lit_ = device.createBuffer(8ull * kAll, KEPT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Device);
-    moves_ = device.createBuffer(8ull * VAPOR_FLOW_CELLS, KEPT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Device);
+    moves_ = device.createBuffer(2 * 8ull * VAPOR_FLOW_CELLS, KEPT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Device);
     block_ = device.createBlock(VAPOR_SIDE, VAPOR_SIDE, VAPOR_HIGH * VAPOR_BOXES, VK_FORMAT_R16G16B16A16_SFLOAT);
-    moving_ = device.createBlock(VAPOR_SIDE / VAPOR_FLOW, VAPOR_SIDE / VAPOR_FLOW, VAPOR_HIGH / VAPOR_FLOW * VAPOR_BOXES, VK_FORMAT_R16G16B16A16_SFLOAT);
+    moving_ = device.createBlock(VAPOR_SIDE / VAPOR_FLOW, VAPOR_SIDE / VAPOR_FLOW, 2 * VAPOR_HIGH / VAPOR_FLOW * VAPOR_BOXES, VK_FORMAT_R16G16B16A16_SFLOAT);  // above it the paint
     swirls_ = device.createBlock(VAPOR_NOISE, VAPOR_NOISE, VAPOR_NOISE, VK_FORMAT_R8G8B8A8_UNORM, VAPOR_NOISE_LEVELS);
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;

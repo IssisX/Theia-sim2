@@ -43,7 +43,7 @@ vec3 litVolume(vec4 scene, vec3 ray, float cosView) {
         // Glints only survive where the surface is smooth at pixel scale; spray stays matte.
         float smooth_ = exp(-14.0 * max(bend.x, max(bend.y, bend.z))) * solid * solid;
         float sheen = (pow(nh, 70.0) * 0.40 + pow(nh, 14.0) * 0.06) * smooth_ * smoothstep(0.0, 0.2, nl);
-        if (fr.mode.x == VIEW_THERMAL) {
+        if (filmed()) {
             color *= mix(1.0, 0.42 + 0.70 * nv, solid);
             color += solid * (fr.surface.rgb * (nl * fr.surface.w) + sheen * vec3(1.0, 0.96, 0.9));
         } else {  // data colors are painted on: light may shade them but never tint them
@@ -88,7 +88,7 @@ Layer skinLayer(sampler2D shapes, sampler2D glows, sampler2D colors, sampler2D d
         lit *= 1.0 + 0.8 * fr.groundLook.y;  // the eye is used to the dark sky
     }
     vec3 c;
-    if (fr.mode.x == VIEW_THERMAL) {
+    if (filmed()) {
         vec3 crust = crustColor(iron) * CRUST_DARKEST;
         float nh = max(dot(n, normalize(sun + vec3(0.0, 0.0, 1.0))), 0.0);
         float sheen = pow(nh, 60.0) * 0.55 + pow(nh, 12.0) * 0.08;
@@ -156,13 +156,15 @@ vec3 vaporOver(vec3 color) {
     return color * sum.a + sum.rgb;
 }
 
-// On the ground the air goes with the crust under the eye, while the planet as a whole may still have most of its own.
-float airHere() {
+// The hit that throws out crust takes the air over it along, while the planet as a whole may still have most of its own.
+// Else haze would lie in the hollow. `way`: from the middle of the planet to that place, 1 long.
+float airLeft(uint who, vec3 way) {
+    uvec4 part_ = fr.net[2u * who];
+    if (part_.w == 0u) return 1.0;
     vec2 x;
-    uint c = cellOf(normalize(turnedBack(0u, fr.camPos.xyz - fit[0].xyz)), fr.net[0], x);
-    uvec4 k = fr.net[0].x + uvec4(corner[c], corner[c + 2u], corner[c + 1u], corner[c + 5u]);
-    float whole = mix(mix(knot[k.x].at.w, knot[k.y].at.w, x.x), mix(knot[k.z].at.w, knot[k.w].at.w, x.x), x.y);
-    return mix(1.0, smoothstep(0.25, 0.9, whole), fr.groundLook.y);
+    uint c = cellOf(way, part_, x);
+    uvec4 k = part_.x + uvec4(corner[c], corner[c + 2u], corner[c + 1u], corner[c + 5u]);
+    return smoothstep(0.25, 0.9, mix(mix(knot[k.x].at.w, knot[k.y].at.w, x.x), mix(knot[k.z].at.w, knot[k.w].at.w, x.x), x.y));
 }
 
 // The air of a planet that is still whole, over what the picture shows so far. `far`: how far away that is.
@@ -172,7 +174,6 @@ vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
     vec3 to = fit[f].xyz - fr.camPos.xyz, beside = cross(to, ray);
     if (dot(beside, beside) > 4.0 * size * size) return color;  // most of the picture: far beside it, however much tides stretch it
     float much = airOf(who);
-    if (who == 0u && grounded() && fr.quality.y < 1.0) much *= airHere();
     if (much <= 0.0) return color;
     vec3 o = turnedBack(f, fr.camPos.xyz - fit[f].xyz) / size, way = turnedBack(f, ray) / size;
     float scale = 1.0 / length(way);
@@ -200,7 +201,12 @@ vec3 airOver(vec3 color, uint who, vec3 ray, float far) {
         dense = 2.0 * airAbove(past, 0.0, max(deep, 0.5)) - mine - its;
         most = p;
     }
-    dense = max(dense, 0.0);
+    if (dense <= 0.0) return color;
+    if (fr.quality.y < 1.0) {  // on the ground it goes by the crust under the eye
+        float left = airLeft(who, dot(most, most) > 1e-6 ? normalize(most) : -way);
+        if (who == 0u && grounded()) left = mix(left, airLeft(0u, normalize(turnedBack(0u, fr.camPos.xyz - fit[0].xyz))), fr.groundLook.y);
+        much *= left;
+    }
     vec3 entry = fr.camPos.xyz + ray * (dot(most - o, way) * scale), sun = normalize(turnedBack(f, fr.sun.xyz));
     float up = dot(most, sun) / max(length(most), 1e-3), toward = dot(ray, fr.sun.xyz);
     if (cutOpen())  // neither over the half that is gone nor over the face
@@ -220,9 +226,9 @@ float rockOver() {
         for (uint who = 1u; who < fr.worlds.x; ++who) {
             uint kind = 2u * who;
             if (distance(fr.camPos.xyz, fit[fitOf(kind)].xyz) >= 1.5 * fr.world[who].x) continue;
-            float closed;
+            float closed, over;
             vec3 h = homeAt(kind, fr.camPos.xyz);
-            strayed(kind, fr.camPos.xyz, h, closed);
+            strayed(kind, fr.camPos.xyz, h, closed, over);
             // net.vert draws nothing for an eye below that, and closer than range.x there are holes in it.
             if (closed > 0.1) most = max(most, fr.world[who].x * (1.0 + RELIEF_HIGH) + 1.4 * fr.range.x - length(h));
         }
@@ -236,8 +242,11 @@ void main() {
     float soft = fr.quality.y;  // 0 = only balls, 1 = only glow
     at = vUv;
     vec3 front = vec3(0.0);
+    float below = 0.0;  // light of fronts in a planet
     if (frontsDrawn()) {
-        front = textureLod(frontTex, vUv, 0.0).rgb;
+        vec4 met = textureLod(frontTex, vUv, 0.0);
+        front = frontShown(met.rgb);
+        below = 400.0 * met.a;
         vec2 e = 4.0 * fr.target.zw;
         vec2 slope = vec2(textureLod(frontTex, vUv + vec2(e.x, 0.0), 0.0).a - textureLod(frontTex, vUv - vec2(e.x, 0.0), 0.0).a,
                           textureLod(frontTex, vUv + vec2(0.0, e.y), 0.0).a - textureLod(frontTex, vUv - vec2(0.0, e.y), 0.0).a);
@@ -256,13 +265,18 @@ void main() {
         vec4 balls = (fr.mode.y & LOOK_LIQUID) != 0u ? skinLayers() : ballLayers(at);
         color = balls.rgb;
         if (balls.a > 0.0) ballZ = fr.range.x / balls.a;
+        // Rock is no glass: the light of a front below it gets out where the crust glows by itself, at seams and cracks, and
+        // lies on the rest as any other light does. Laid over all of it, it would be fog before the planet.
+        if (frontsBelow()) front += color * vec3(1.0, 0.80, 0.55) * (2.4 * below / (1.0 + below) * smoothstep(0.55, 0.95, fr.shock.w));
     }
     if (soft > 0.0) {
         vec4 scene = textureLod(sceneTex, at, 0.0);
         float opacity = scene.a;
         if (opacity > 1e-3) volumeZ = textureLod(depthTex, at, 0.0).r / opacity;
-        // From the ground no glow comes through the rock, until the balls are nearly gone.
-        float through = grounded() && opacity > 1e-3 ? smoothstep(0.1, 0.3, volumeZ - ballZ) * (1.0 - smoothstep(0.7, 1.0, soft)) : 0.0;
+        // No glow comes through the ground of a planet, until the balls are nearly gone: a body is as sharp as the rocks around
+        // it, and as they do it gets a soft edge first.
+        bool worlds = (fr.mode.y & LOOK_WORLDS) != 0u;
+        float through = (worlds || grounded()) && opacity > 1e-3 ? (worlds ? smoothstep(0.02, 0.10, volumeZ - ballZ) : smoothstep(0.1, 0.3, volumeZ - ballZ)) * (1.0 - smoothstep(worlds ? 0.42 : 0.7, 1.0, soft)) : 0.0;
         soft *= 1.0 - through;
         hard = hardShare(soft, opacity);
         veil = soft * opacity;
@@ -272,17 +286,18 @@ void main() {
     float buried = soft < 1.0 ? rockOver() : -1.0, rock = smoothstep(-0.005, 0.005, buried);
     if (rock > 0.0) {  // the eye has been run over, and there is nothing but rock, the hotter the deeper
         vec3 inside = vec3(0.0);
-        if (fr.mode.x == VIEW_THERMAL) {  // from 1300 K below the crust to 3000 K far down, brighter toward the middle
+        if (filmed()) {  // from 1300 K below the crust to 3000 K far down, brighter toward the middle
             float hot = smoothstep(-0.05, 0.35, buried + 0.08 * dot(ray, fr.ground.xyz));
             inside = mix(vec3(0.07, 0.006, 0.001), vec3(1.7, 0.52, 0.10), hot * hot);
         }
         color = mix(color, inside, rock);
         ballZ = mix(ballZ, fr.range.x, rock);
     }
-    if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && fr.mode.x == VIEW_THERMAL)
+    if ((fr.mode.y & (LOOK_SUN | LOOK_WORLDS)) == (LOOK_SUN | LOOK_WORLDS) && filmed())
         for (uint who = 0u; who < fr.worlds.x; ++who) color = airOver(color, who, ray, min(ballZ, volumeZ) / cosView);
     color = color * fr.shock.w + front;
     if (fr.quality.z > 0.0 || frontsDrawn()) color += textureLod(bloomTex, vUv, 0.0).rgb * fr.output_.w;
+    vec3 marks = vec3(0.0);  // no light, so film does not change them
     for (int k = 0; k < MAX_SHELLS; ++k) {
         float rim = fr.shellColor[k].w;
         if (rim <= 0.0) continue;
@@ -299,14 +314,14 @@ void main() {
             float glow = pow(max(1.0 - facing, 0.0), rim);
             float z = t * cosView;
             float hidden = (z > ballZ ? hard : 0.0) + (z > volumeZ ? veil : 0.0);
-            color += fr.shellColor[k].rgb * glow * (1.0 - 0.96 * hidden);
+            marks += fr.shellColor[k].rgb * glow * (1.0 - 0.96 * hidden);
         }
     }
 
-    if (color == vec3(0.0)) {  // most of the picture is empty space
+    if (color + marks == vec3(0.0)) {  // most of the picture is empty space
         outColor = vec4(0.0, 0.0, 0.0, soft < 1.0 ? 0.0 : 1.0);
         return;
     }
-    vec3 display_ = shownAs(color, fr.mode.x != VIEW_THERMAL, gl_FragCoord.xy);
+    vec3 display_ = shownAs(color, marks, !filmed(), gl_FragCoord.xy);
     outColor = vec4(display_, soft < 1.0 ? dot(display_, vec3(0.299, 0.587, 0.114)) : 1.0);  // see smooth.frag
 }

@@ -60,7 +60,7 @@ void cellFace() {
         glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));
         c = glow + rock * grain * (fr.light.y + 0.5 * fr.light.x * day);
     } else {
-        c = vOwn.rgb * (0.62 + 0.40 * day) * grain;
+        c = (painted() ? 1.4 * unpackPaint(vOwn.y) : vOwn.rgb) * (0.62 + 0.40 * day) * grain;
     }
     outColor = vec4(c * vOwn.w, 1.0);
     outGlow = vec4(max(outColor.rgb, vec3(1e-3)), 1.0);
@@ -81,7 +81,7 @@ void main() {
         return;
     }
 #endif
-    float free = vShock.w, thermal = fr.mode.x == VIEW_THERMAL ? 1.0 : 0.0;
+    float free = vShock.w, thermal = filmed() ? 1.0 : 0.0;
     // Below 2155 K rock is solid without pressure on it. Hotter, it still takes a while until the last lumps have gone.
     float molten = thermal * smoothstep(2155.0, 3800.0, vOwn.x);
     float best, vary;
@@ -115,10 +115,12 @@ void main() {
         float seam = max(smoothstep(0.10, 0.55, map.g * map.g), 0.85 * smoothstep(0.40, 0.95, map.a));
         float skin = kelvin * mix(1.0, mix(0.50, 1.12, seam), plates) * (0.88 + 0.24 * map.r);
         vec4 g = sampleRamp(iron ? RAMP_IRON : RAMP_BLACKBODY, (iron ? kelvin : skin) / RAMP_MAX_KELVIN);
-        vec3 glow = g.rgb * g.w * (iron ? 0.7 + 0.6 * map.r : 1.0) + vShock.rgb;
+        vec3 glow = g.rgb * g.w * (iron ? 0.7 + 0.6 * map.r : 1.0);
+        if (painted()) dye(unpackPaint(vOwn.y), rock, glow);
+        glow += vShock.rgb;
         glow /= 1.0 + 0.25 * max(glow.r, max(glow.g, glow.b));
         c = glow * (0.34 + 0.78 * facing * facing) + rock * (fr.light.y + fr.light.x * day + vLamps.rgb);
-        c = overCore(c, map, 1.0, depth);
+        c = overCore(c, map, free, depth);
     } else {
         c = vOwn.rgb * (0.34 + 0.72 * day) * (0.80 + 0.40 * map.r);
         c = overCore(c, map, 1.0, depth);

@@ -19,6 +19,13 @@ float missingHeat(uint material, uvec2 w, float deep, out float usual) {  // `de
     return usual - homeHeat(w);
 }
 
+// Whether a black hole may draw that planet out. It bends it as well, so no one map fits all of it then. But what lies side by
+// side stays so, and the skin goes along for as long as that is true.
+bool drawnOut(uint who) { return fr.bulge[who].z > 0.0; }
+// How far heat has undone the crust of a planet, 0 to 1. `share`: of the heat it had at first. A blow warms what it breaks. The
+// pull of a black hole squeezes a planet, which warms all of it a little without breaking anything.
+float holdsUntil(uint who, float share) { return drawnOut(who) ? smoothstep(1.5, 2.4, share) : smoothstep(1.12, 1.7, share); }
+
 // Which of the maps: rock and iron of Earth, then of Theia or the next planet of a scene.
 uint fitOf(uint material) { return material * FIT_VECS; }
 float wholeShare(uint f) { return fit[f].w; }  // of the matter that the map is for

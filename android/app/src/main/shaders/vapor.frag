@@ -6,7 +6,7 @@
 layout(set = 2, binding = 0) uniform sampler3D cloudTex;  // the boxes on top of each other, see vapor_light.comp
 layout(std430, set = 2, binding = 1) readonly buffer SumBlock { int reach[6]; };
 layout(set = 2, binding = 2) uniform sampler3D swirlTex;  // see vapor_noise.comp
-layout(set = 2, binding = 3) uniform sampler3D flowTex;   // see vapor_flow.comp
+layout(set = 2, binding = 3) uniform sampler3D flowTex;   // see vapor_flow.comp: how it moves, and above that its paint
 layout(std430, set = 2, binding = 4) readonly buffer RampBlock { vec4 ramp[]; };
 #include "look.glsl"
 layout(location = 0) in vec2 vUv;
@@ -14,6 +14,8 @@ layout(location = 0) out vec4 outColor;
 
 const int STEPS = 64;
 const float SUNLIT = 0.10;  // of the light that falls on it, the cloud gives back
+// How torn the cloud is, from smooth fog to threads with an edge.
+float crisp() { return 1.0 - 0.5 * fr.quality.z; }
 
 // Swirls go with the gas: around Earth's axis, and away from Earth or toward it. Where it turns faster inside than outside
 // they are drawn out into streaks. Before that goes too far others take over. x: 0 to 1, a half on average, y: how much of
@@ -32,7 +34,7 @@ vec2 swirl(vec3 p, vec3 v, float way, float dot_, inout vec3 before[2]) {
         vec4 n = textureLod(swirlTex, q + fr.swirl[j].w * vec3(1.0, 3.7, 7.3), level);
         sum += vec2(dot(n, vec4(0.55, 0.25, 0.13, 0.07)), 1.0 / (1.0 + 0.7 * level)) * fr.swirl[j].y;
     }
-    return vec2(clamp(0.5 + (sum.x - 0.48) * 2.2 / length(vec2(fr.swirl[0].y, fr.swirl[1].y)), 0.0, 1.0), sum.y);
+    return vec2(clamp(0.5 + (sum.x - 0.48) * mix(1.3, 3.6, crisp()) / length(vec2(fr.swirl[0].y, fr.swirl[1].y)), 0.0, 1.0), sum.y);
 }
 
 void main() {
@@ -77,15 +79,27 @@ void main() {
             continue;
         }
         in_ = clamp(at / float(VAPOR_FLOW), vec3(0.5), vec3(FLOW_BOX) - 0.5);
-        vec4 v = textureLod(flowTex, vec3(in_.xy, in_.z + float(FLOW_BOX.z * k)) / vec3(FLOW_BOX.xy, FLOW_BOX.z * VAPOR_BOXES), 0.0);
+        vec3 cell_ = vec3(in_.xy, in_.z + float(FLOW_BOX.z * k)) / vec3(FLOW_BOX.xy, 2 * FLOW_BOX.z * VAPOR_BOXES);
+        vec4 v = textureLod(flowTex, cell_, 0.0);
         vec2 s = swirl(p, v.xyz / max(v.w, 1e-6), way, 4.0 * t / (fr.camPos.w * fr.target.y), before);
         float heat = c.r / c.a, sun = c.g / c.a;
         // Thin places tear into wisps. Where the cloud is dense it is also cooler, and in the gaps it shines from below.
-        float dense = max(c.a * (0.35 + 1.3 * s.x) - 0.9 * s.y * (1.0 - s.x), 0.0);
-        heat *= 1.0 + 0.9 * (0.5 - s.x);
+        float dense = max(c.a * (0.35 + 1.3 * s.x) - mix(0.2, 2.0, crisp()) * s.y * (1.0 - s.x), 0.0);
+        heat *= 1.0 + mix(0.5, 1.3, crisp()) * (0.5 - s.x);
         vec4 glow = sampleRamp(RAMP_BLACKBODY, heat * 1000.0 / RAMP_MAX_KELVIN);
         vec3 shine = glow.rgb * (glow.w / (1.0 + 0.25 * glow.w));
-        shine += sun * SUNLIT / (1.0 + 6.0 * glow.w) * vec3(1.0, 0.93, 0.86);  // next to a glow of its own the sun does not count
+        vec3 lit = vec3(sun * SUNLIT / (1.0 + 6.0 * glow.w)) * vec3(1.0, 0.93, 0.86);  // next to a glow of its own the sun does not count
+        if (fr.mode.x != VIEW_THERMAL) {
+            vec4 q = textureLod(flowTex, cell_ + vec3(0.0, 0.0, 0.5), 0.0);
+            vec3 paint = fr.mode.x == VIEW_VELOCITY ? sampleRamp(RAMP_VELOCITY, length(v.xyz + fr.planetVel.xyz * v.w) / max(v.w, 1e-6) / (fr.gas.z > 0.0 ? fr.gas.z : RAMP_MAX_SPEED)).rgb : q.rgb / max(q.w, 1e-6);
+            if (painted()) {
+                dye(paint, lit, shine);
+            } else {  // as the balls: light shades a data color, and never tints it
+                shine = paint * (0.45 + 0.9 * s.x);
+                lit = vec3(0.0);
+            }
+        }
+        shine += lit;
         float left = exp(-dense * way);
         light += shine * (open_ * (1.0 - left));
         open_ *= left;

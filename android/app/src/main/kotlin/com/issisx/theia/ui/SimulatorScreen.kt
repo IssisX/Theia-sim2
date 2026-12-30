@@ -156,6 +156,13 @@ internal class UiMemory {
         page = Page.HOME
     }
 
+    /** Which way a replay runs and how fast. One that is playing goes by it at once, one at rest waits for the play button. */
+    fun chooseReplay(direction: Int, speed: Float, playing: Boolean, actions: SimActions) {
+        replayDirection = direction
+        replaySpeed = speed
+        if (playing) actions.replay(direction * speed)
+    }
+
     fun pick(id: Long) {
         picked = if (id in picked) picked - id else (picked + id).takeLast(2)
     }

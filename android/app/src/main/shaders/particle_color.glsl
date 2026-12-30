@@ -17,6 +17,11 @@ vec3 dataColor(RenderParticle p, Look l) {
     return fr.phaseColor[min((p.attr.z >> 4) & 15u, 4u)].rgb * (0.62 + 0.38 * smoothstep(300.0, 9000.0, l.tempK)) * crust;
 }
 
+// What a data view paints it with, plain.
+vec3 paintOf(RenderParticle p, Look l) {
+    return fr.mode.x == VIEW_MATERIAL ? fr.materialColor[l.material].rgb : fr.phaseColor[min((p.attr.z >> 4) & 15u, 4u)].rgb;
+}
+
 vec3 markColor(vec3 c, Look l) {
     if (l.escaping && (fr.mode.y & OVERLAY_ESCAPE) != 0u) c = c * 0.5 + vec3(0.10, 0.42, 0.62);
     if (fr.mode.w != 0u && l.clump == fr.mode.w) c = c * 1.25 + vec3(0.03, 0.05, 0.05);

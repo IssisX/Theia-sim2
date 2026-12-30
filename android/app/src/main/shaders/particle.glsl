@@ -42,8 +42,12 @@ bool onCut(vec3 p, float r) { return cutOpen() && aboveCut(p) > -2.2 * r; }
 const float CELL_REACH = 2.0;  // of the piece of that face which is nearest to such a ball, in its radii
 
 bool grounded() { return fr.groundLook.y > 0.0; }
+// Planets of rock in the colors of a data view, and whether what is drawn is light, as an eye or a camera would take it in.
+bool painted() { return (fr.mode.y & LOOK_PAINTED) != 0u; }
+bool filmed() { return fr.mode.x == VIEW_THERMAL || painted(); }
 // Shocks, or rock that falls back, are in a picture of their own.
 bool frontsDrawn() { return fr.shock.y > 0.0 || fr.rain.x > 0.0; }
+bool frontsBelow() { return (fr.mode.y & LOOK_WORLDS) != 0u && fr.quality.y < 1.0; }  // there is a crust that they are under
 float nightLight() { return 1.0 - 0.7 * fr.rain.z; }  // what is left of the light that comes from everywhere
 // On the ground the balls of a body lie flat in its surface, `flat_` times thinner than wide, and a little wider.
 float plateSize(float r, float flat_) { return r * mix(1.0, 1.2, min(flat_ - 1.0, 1.0)); }

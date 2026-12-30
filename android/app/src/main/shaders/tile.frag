@@ -23,7 +23,8 @@ void main() {
     edge = vEye.w;
     middle = vAxis.xyz * vForm.x;
     amp = iron ? 0.0 : edge;
-    torn = fr.mode.x == VIEW_THERMAL ? smoothstep(1.02, 1.14, vOwn.y) : 0.0;
+    torn = filmed() ? smoothstep(1.02, 1.14, vOwn.y) : 0.0;
+    if (painted()) dyed = unpackPaint(vOwn.z);
 
     // The point of the ray that comes nearest to the center, and from there back to the height of the highest mountain.
     float a = dot(vWay, vWay), along = -dot(vEye.xyz, vWay) / a;

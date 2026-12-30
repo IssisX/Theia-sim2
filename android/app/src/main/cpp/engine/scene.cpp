@@ -806,10 +806,20 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
         const double next = end + 1 < h.size() ? h[end + 1].time - h[end].time : h.interval();
         oldest = std::lerp(oldest, h[begin + 1].time, std::clamp((p.scene.time - h[end].time) / next, 0.0, 1.0));
     }
+    // What has merged since leaves the way it came, which fades with age.
+    std::vector<SceneBody> bodies = p.scene.bodies;
+    const size_t there = bodies.size();
+    if (!mixed) {
+        for (size_t i = end + 1; i-- > begin;)
+            for (const Clump& c : h[i].clumps)
+                if (std::none_of(bodies.begin(), bodies.end(), [&](const SceneBody& b) { return b.id == c.id; })) bodies.push_back(bodyFrom(c, 0, 0));
+        std::sort(bodies.begin() + std::ptrdiff_t(there), bodies.end(), [](const SceneBody& a, const SceneBody& b) { return a.massLunar > b.massLunar; });
+    }
     struct Point { double time; Vec3f pos, vel; };
     std::vector<Point> path;
     int drawn = 0;
-    for (const SceneBody& b : p.scene.bodies) {
+    for (const SceneBody& b : bodies) {
+        const bool gone = size_t(&b - bodies.data()) >= there;
         if (b.kind == ClumpKind::Earth || (mixed && b.kind == ClumpKind::Clump && p.scene.unit.length <= 1)) continue;
         if (++drawn > 6 + 2 * mixed) break;
         path.clear();
@@ -819,10 +829,18 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
                 if (c.id == b.id && s.time < p.scene.time)
                     path.push_back({s.time, toFloat(mixed ? c.pos : c.pos - s.clumps[0].pos), toFloat(mixed ? c.vel : c.vel - s.clumps[0].vel)});
         }
-        path.push_back({p.scene.time, b.pos - from0, b.vel - fast0});
+        if (!gone) path.push_back({p.scene.time, b.pos - from0, b.vel - fast0});
+        if (path.empty()) continue;
+        if (gone) {  // on to where it struck Earth, or passed it the closest
+            const Point z = path.back();
+            const float fast2 = dot(z.vel, z.vel), toward = -dot(z.pos, z.vel);
+            const float in = toward * toward - fast2 * (dot(z.pos, z.pos) - p.scene.planetRadius * p.scene.planetRadius);
+            const float left = fast2 > 0 ? std::min((toward - std::sqrt(std::max(in, 0.0f))) / fast2, float(p.scene.time - z.time)) : 0;
+            if (left > 0) path.push_back({z.time + left, z.pos + z.vel * left, z.vel});
+        }
         const Color c = bodyColor(b.kind);
         const bool hole = b.kind == ClumpKind::Hole;
-        const float hidden = hole ? b.radius : 2 * b.radius;  // so near the body is in the way for good
+        const float hidden = gone ? 0 : hole ? b.radius : 2 * b.radius;  // so near the body is in the way for good
         const bool alone = mixed && p.scene.unit.length > 1 && b.planetary();  // without particles: see globe.glsl
         // The way of a hole is gone by the time it gets to its glowing disc, and that of a star or a planet when it gets to that,
         // or from close by it would be a stick in a ball: how much of it is left at a place. From afar a star is the glare around it.
@@ -830,11 +848,12 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
         const std::optional<Oval> disc = ovalOf(d.camera(), p.scene, b);
         float x0, y0, away;
         const bool large = mixed && !hole && p.scene.unit.length > 1 && d.camera().project(b.pos, x0, y0, away);
-        const double start = std::max(oldest, path[0].time), span = std::max(p.scene.time - start, 1e-9);
+        const double last = gone ? path.back().time : p.scene.time, start = std::max(oldest, path[0].time), span = std::max(last - start, 1e-9);
         const float glare = large ? std::min(d.dp(4) * d.camera().pixelSize(away), 0.03f * float(span) * length(b.vel - fast0)) : 0;
         const float ball = !mixed || hole ? 0 : alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : std::max(b.radius, glare);
         // Beside a star or a planet that is seen large a trail as wide as from afar would be a bar.
-        const float fine = large ? smoothstep(d.dp(8), d.dp(40), ball / d.camera().pixelSize(away)) : 0, most = std::lerp(0.55f, 0.35f, fine);
+        const float fine = large ? smoothstep(d.dp(8), d.dp(40), ball / d.camera().pixelSize(away)) : 0;
+        const float most = mixed ? std::lerp(0.55f, 0.35f, fine) : 0.9f * float(std::clamp(1 - (p.scene.time - last) / (kWindow * h.interval()), 0.0, 1.0));
         const auto left = [&](const Vec3f& at) {
             float x, y, depth;
             if (ball > 0) return std::clamp((length(at - path.back().pos) / ball - kGone) / (kWhole - kGone), 0.0f, 1.0f);

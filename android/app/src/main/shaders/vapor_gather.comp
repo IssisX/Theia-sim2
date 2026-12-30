@@ -35,4 +35,8 @@ void main() {
     vec4 flow_ = vec4(1.0, unpackMotion(visible[n + 1u])) * much;
     uint o = 6u + flowIndex(k, ivec3(floor(d / (float(VAPOR_FLOW) * side) + 0.5 * vec3(FLOW_BOX)))) * VAPOR_FLOW_WORDS;
     for (int j = 0; j < 4; ++j) atomicAdd(sum[o + uint(j)], int(flow_[j]));
+    if (fr.mode.x >= VIEW_MATERIAL) {
+        vec3 paint = paintOf(p, l) * much;
+        for (int j = 0; j < 3; ++j) atomicAdd(sum[o + 4u + uint(j)], int(paint[j]));
+    }
 }

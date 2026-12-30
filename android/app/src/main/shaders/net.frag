@@ -27,7 +27,8 @@ void main() {
     edge = iron ? fr.world[who].y : fr.world[who].x;
     middle = vec3(0.0);
     amp = iron ? 0.0 : edge;
-    torn = fr.mode.x == VIEW_THERMAL ? smoothstep(1.02, 1.14, vHeat.y) : 0.0;
+    torn = filmed() ? smoothstep(1.02, 1.14, vHeat.y) : 0.0;
+    if (painted()) dyed = crustPaint(vPart, vHeat.x);
 
     vec3 way = vWay.xyz, eye = vHome - way;
     float a = dot(way, way), along = -dot(eye, way) / a;
@@ -46,7 +47,7 @@ void main() {
     vec3 n = normalize(vOut * normalize(plain + lean)), flat_ = normalize(vOut * plain);
     vec3 ray = viewRay(gl_FragCoord.xy * fr.target.zw * 2.0 - 1.0);
     float open_ = dot(flat_, fr.sun.xyz) > -0.08 && amp > 0.0 ? openTo(normalize(fr.sun.xyz * vOut), r, outer, lod) : 1.0;
-    bool hot = fr.mode.x == VIEW_THERMAL;
+    bool hot = filmed();
     vec3 shine = hot && vLight.a > 0.0 ? shockColor(vHeat.z, vHeat.w, 0.0) * (16.0 * vLight.a * frontLight(vHeat.z, vHeat.w, 0.0)) : vec3(0.0);
     vec4 own = hot ? vec4(vHeat.xy, 0.0, 0.0) : vec4(vLight.rgb, 0.0);
     vec3 c = groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, own, 0.0, shine, hot ? vLight.rgb : vec3(0.0), gl_FragDepth);
