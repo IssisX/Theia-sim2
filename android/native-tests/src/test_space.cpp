@@ -1609,6 +1609,58 @@ TEST("space/there is no line where the rim of a star is hidden, or is no more") 
     CHECK(v.engine.device().validationErrors() == 0);
 }
 
+// The picture of the gas has larger dots than what is shown. The rim of a star is a smooth line all the same, before other gas as well.
+TEST("space/the rim of a star before hot gas is a smooth line and has no stairs") {
+    constexpr uint32_t kCount = 8192;
+    constexpr float kAside = 4, kGrown = 2.5f;
+    View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-kAside, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {kAside, 0, 0}}}, 1, 0.36f);
+    if (!v.ok) return;
+    const auto px = bothWays(v, laid(begun(v), [&](uint32_t i, uint32_t* w) {
+        if (i < kCount / 2) return;
+        const Vec3f p = decodePosition(w[0], w[1], 256.0f);
+        put(w, {(p.x - kAside) * kGrown - kAside, p.y * kGrown + 4, p.z * kGrown});  // a cloud behind the other one
+        pack(w, 1 / (kGrown * kGrown * kGrown), 10);
+    }), {{-kAside, 0, 0}, 5, -kPi / 2, 0})[0];
+    // The gas is blue, the star in the middle of the picture is not. In each direction: how far out the one takes over from the other.
+    const auto blue = [&](double r, double turn) {
+        const double x = kWide * 0.5 - 0.5 + r * std::cos(turn), y = kHigh * 0.5 - 0.5 + r * std::sin(turn);
+        const uint32_t i = uint32_t(x), j = uint32_t(y);
+        const auto at = [&](uint32_t column, uint32_t row) { return double(px[4 * (size_t(row) * kWide + column) + 2]); };
+        return std::lerp(std::lerp(at(i, j), at(i + 1, j), x - i), std::lerp(at(i, j + 1), at(i + 1, j + 1), x - i), y - j);
+    };
+    int radius = 0;
+    double steepest = 0;
+    for (int r = 50; r < 200; ++r) {
+        double rise = 0;
+        for (int k = 0; k < 360; ++k) rise += blue(r + 1, k * kPi / 180) - blue(r - 1, k * kPi / 180);
+        if (rise > steepest) steepest = rise, radius = r;
+    }
+    constexpr double kPast = 5, kStep = 0.25;
+    constexpr int kSteps = int(2 * kPast / kStep), kEnd = 8, kNear = 6;
+    const int turns = int(2 * kPi * radius);  // one to a dot
+    std::vector<double> rim;
+    for (int k = 0; k < turns; ++k) {
+        double sum = 0, in = 0, out = 0;
+        for (int n = 0; n < kSteps; ++n) {
+            const double light = blue(radius - kPast + n * kStep, k * 2 * kPi / turns);
+            sum += light / kSteps;
+            in += n < kEnd ? light / kEnd : 0;
+            out += n >= kSteps - kEnd ? light / kEnd : 0;
+        }
+        CHECK(out - in > 50);
+        rim.push_back((out - sum) / (out - in) * 2 * kPast);
+    }
+    double off = 0;
+    for (int k = 0; k < turns; ++k) {
+        double around = 0;
+        for (int j = -kNear; j <= kNear; ++j) around += rim[size_t((k + j + turns) % turns)] / (2 * kNear + 1);
+        off += std::abs(rim[size_t(k)] - around) / turns;
+    }
+    std::printf("    its rim, %d dots from its middle, is off a smooth line by %.2f of them on average\n", radius, off);
+    CHECK(off < 0.2);
+    CHECK(v.engine.device().validationErrors() == 0);
+}
+
 // Where another star strikes, gas piles up. The far side of a star does not know of that yet.
 TEST("space/a star that is struck on one side keeps its face and its rim on the other") {
     constexpr uint32_t kCount = 8192;

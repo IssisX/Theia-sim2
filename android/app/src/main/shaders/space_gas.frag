@@ -26,11 +26,11 @@ struct Disc {
     float far;    // how far ahead that is
     float size;   // radius of the star
     float hides;  // how much of what is behind it one does not see, as far as the star is whole
-    vec2 wall;    // which way to the rim that its gas ends at
+    vec2 wall;    // which way to the rim that its gas ends at, as long as there is room on this side of it: 1 for mixedUpTo()
     float away;   // how many dots away that is
 };
-// So wide is a dot of the pictures of the gas, in dots of this one.
-float gasDot() { return fr.target.y * fr.soft.w; }
+// So far from a rim, in dots, the pictures of the gas hold some of both sides: one and a half of their own.
+float mixedUpTo() { return 1.5 * fr.target.y * fr.soft.w; }
 Disc discOf(uint o, vec2 at, vec3 home, float z, out float fits) {
     vec4 eye = fit[o + 7u], ahead = fit[o + 8u] + fit[o + 9u] * at.x + fit[o + 10u] * at.y, more = fit[o + 11u];
     Past p = pastStar(eye.xyz, ahead.xyz);
@@ -44,7 +44,8 @@ Disc discOf(uint o, vec2 at, vec3 home, float z, out float fits) {
     float ends = smoothstep(-0.5, -0.3, dot(p.off, fit[o + 12u].xyz) / max(p.b, 1.0) - fit[o + 12u].w) * smoothstep(0.7, 0.95, fit[o].w);
     ends *= smoothstep(-0.40, -0.25, (1.005 * z - to / p.far) / d.size);
     d.away = ends > 0.0 ? abs(p.b - rim) / (eye.w * dotAngle()) + 0.05 * (1.0 - ends) / pc.texel.y : 1e6;
-    d.wall = vec2(dot(p.off, fit[o + 9u].xyz), dot(p.off, fit[o + 10u].xyz)) * sign(rim - p.b);
+    vec2 way = vec2(dot(p.off, fit[o + 9u].xyz), dot(p.off, fit[o + 10u].xyz)) * pc.texel;
+    d.wall = way / max(length(way), 1e-9) * (p.b < rim ? min(0.5 * rim / (eye.w * dotAngle() * mixedUpTo()), 1.0) : -1.0);
     if (cutOpen()) {
         // How high above the plane of the cut the ray begins, and how much it falls on its way.
         float top = aboveCut(fr.camPos.xyz), fall = -ahead.w / p.far;
@@ -97,41 +98,63 @@ void main() {
     }
 
     vec3 home = textureLod(homeTex, uv, 0.0).xyz / max(g.a, 1e-4);
-    vec2 at = fromMiddle(uv);
-    Disc star = Disc(0.0, 0.0, vec3(0.0), 0.0, 0.0, 1.0, 0.0, vec2(0.0), 1e6);
-    float most = 0.0, doubt = 0.0, away = 1e6, next = 1e6;  // to the nearest rim, and to the one after that
-    vec2 wall = vec2(0.0);
-    for (uint k = 0u; k < uint(fr.space.z); ++k) {
-        float far = starDepth(k), reach = STAR_REACH * fit[k * STAR_VECS + 11u].y, fits;
-        if (far + reach <= pc.from || far - reach > pc.to || fit[k * STAR_VECS].w <= 0.0) continue;
-        Disc one = discOf(k * STAR_VECS, at, home, z, fits);
-        next = min(next, max(away, one.away));
-        wall = one.away < away ? one.wall : wall;
-        away = min(away, one.away);
-        if (fits < 0.0) continue;
-        // Of two stars one sees the one that is met first. Its gas may by chance come from the same part of its star as that of the
-        // other one would. Only close to where they cut each other the gas tells whose it is, and what neither of them is sure of
-        // looks stirred.
-        float first = star.disc < 0.5 ? 1.0 : one.disc < 0.5 ? 0.0 : smoothstep(-0.1, 0.1, (star.far - one.far) / min(star.size, one.size));
-        float ours = fits * (1.0 - star.hides * (1.0 - first)), theirs = most * (1.0 - one.hides * first);
-        float close = min(ours, theirs) / max(max(ours, theirs), 1e-9), share = close * close / (1.0 + close * close);
-        Disc won = star, lost = one;
-        if (ours > theirs) {
-            won = one;
-            lost = star;
-            most = fits;
-            doubt = 0.0;
+    vec2 at = fromMiddle(uv), wall;
+    Disc star;
+    float most, doubt, away, next, mixed = mixedUpTo();  // how far it is to the nearest rim, and to the one after that
+    for (int look = 0; look < 2; ++look) {
+        star = Disc(0.0, 0.0, vec3(0.0), 0.0, 0.0, 1.0, 0.0, vec2(0.0), 1e6);
+        most = doubt = 0.0;
+        away = next = 1e6;
+        wall = vec2(0.0);
+        for (uint k = 0u; k < uint(fr.space.z); ++k) {
+            float far = starDepth(k), reach = STAR_REACH * fit[k * STAR_VECS + 11u].y, fits;
+            if (far + reach <= pc.from || far - reach > pc.to || fit[k * STAR_VECS].w <= 0.0) continue;
+            Disc one = discOf(k * STAR_VECS, at, home, z, fits);
+            next = min(next, max(away, one.away));
+            wall = one.away < away ? one.wall : wall;
+            away = min(away, one.away);
+            if (fits < 0.0) continue;
+            // Of two stars one sees the one that is met first. Its gas may by chance come from the same part of its star as that of the
+            // other one would. Only close to where they cut each other the gas tells whose it is, and what neither of them is sure of
+            // looks stirred.
+            float first = star.disc < 0.5 ? 1.0 : one.disc < 0.5 ? 0.0 : smoothstep(-0.1, 0.1, (star.far - one.far) / min(star.size, one.size));
+            float ours = fits * (1.0 - star.hides * (1.0 - first)), theirs = most * (1.0 - one.hides * first);
+            float close = min(ours, theirs) / max(max(ours, theirs), 1e-9), share = close * close / (1.0 + close * close);
+            Disc won = star, lost = one;
+            if (ours > theirs) {
+                won = one;
+                lost = star;
+                most = fits;
+                doubt = 0.0;
+            }
+            star = won;
+            star.calm = mix(won.calm, lost.calm, share);
+            star.disc = mix(won.disc, lost.disc, share);
+            doubt = max(doubt, close);
         }
-        star = won;
-        star.calm = mix(won.calm, lost.calm, share);
-        star.disc = mix(won.disc, lost.disc, share);
-        doubt = max(doubt, close);
+        float room = min(mixed * length(wall), 0.5 * (away + next));
+        wall /= max(length(wall), 1e-9);
+        if (look > 0 || !much || away >= room || cutOpen()) break;
+        // A dot of the gas picture right at the rim of a star holds some of both sides, and where there is gas on both that rim would
+        // show in steps as large as those. So each side is taken from a little farther away from it. Within the one dot where they meet
+        // they pass into each other.
+        vec2 dot_ = wall * pc.texel;
+        float both = min(textureLod(gasTex, uv - dot_ * (room - away), 0.0).a, textureLod(gasTex, uv + dot_ * (room + away), 0.0).a);
+        if (both < 0.3) break;
+        vec2 beside = uv - dot_ * smoothstep(0.3, 0.8, both) * max(room * min(away, 1.0) - away, 0.0);
+        vec4 there = textureLod(gasTex, beside, 0.0);
+        float deep = textureLod(depthTex, beside, 0.0).r / max(there.a, 1e-3);
+        if (there.a < 0.002 || deep <= pc.from || deep > pc.to) break;  // a gap in it, or that belongs to the other side of a black hole
+        g = there;
+        z = deep;
+        home = textureLod(homeTex, beside, 0.0).xyz / g.a;
     }
     // Where gas came from is known only as finely as there are particles. As long as that agrees with a star that is whole,
     // it is where that says. How deep one looks into the star does not matter.
     float aside = star.deep > 0.5 ? 0.0 : length(home - star.home * clamp(dot(home, star.home) / max(dot(star.home, star.home), 1e-6), 0.7, 1.1));
     float whole = star.disc * smoothstep(0.4, 0.8, star.calm) * (1.0 - smoothstep(0.10, 0.28, aside)) * (1.0 - smoothstep(0.3, 0.9, doubt));
     vec2 apart = apartIn(dFdx(star.home), dFdy(star.home));
+    outColor = some ? g : vec4(0.0);
     if (!much) return;
 
     // Where there is enough of it gas looks as if it had a surface. That of a star ends in a sharp rim, and the few particles
@@ -154,10 +177,8 @@ void main() {
         // dots than this picture can hold. So it is told from about as far away as half a particle.
         // At the rim of a star other gas begins, from another place: up to there at most. A dot of the gas picture right there holds
         // some of both. So one goes on from what is a little farther away from it.
-        float far = max(min(0.5 * sqrt(fr.gas.y * fr.replay.z) / (z * dotAngle()), 0.05 / pc.texel.y), 4.0), mixed = 1.5 * gasDot();
+        float far = max(min(0.5 * sqrt(fr.gas.y * fr.replay.z) / (z * dotAngle()), 0.05 / pc.texel.y), 4.0);
         far = min(far, max(next - mixed, 0.25));
-        wall *= pc.texel;
-        wall /= max(length(wall), 1e-9);
         vec4 up_to = 1.0 / max(vec4(wall, -wall) / max(away - mixed, 0.25), 1.0 / far);
         vec2 off = wall * -max(mixed - away, 0.0), from = uv + off * pc.texel;
         vec3 there = homeBeside(from, home);
