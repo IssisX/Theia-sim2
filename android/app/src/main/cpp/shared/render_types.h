@@ -45,7 +45,7 @@ namespace theia::gpu {
 #define MAX_STARS 8
 #define STAR_SPOTS 14
 #define STAR_ARCS 11
-#define STAR_VECS 12u             // what star_fit.comp finds out about each, see fit.glsl
+#define STAR_VECS 13u             // what star_fit.comp finds out about each, see fit.glsl
 #define SPACE_SKY 1024           // dots along each side of a box around the eye that holds the light of the Milky Way
 #define SPACE_GRAIN 128          // and of a block of patterns for the gas of stars, see space_grain.comp
 #define SPACE_GRAIN_LEVELS 6     // that and coarser ones
@@ -125,6 +125,8 @@ namespace theia::gpu {
 // Where a particle was when its planet was built, from the planet's center: 16 bits for each way, and 16 for how hot it
 // was there.
 #define HOME_REACH 2.0f          // Earth radii
+#define HOME_ENTROPY 64.0f       // of the gas of a star it is the entropy instead, see gas.h: so far up from there
+#define HOME_ENTROPY_FROM (-8.0f)
 #define FITS (2 * WORLDS)        // rock and iron of the first planet, then of the next one
 #define FIT_VECS 8u              // center and how much of it is whole, the way from home to here, the way back, -
 #define FIT_SAMPLES 2048u

@@ -81,6 +81,7 @@ public:
     uint32_t sceneWidth() const { return width_; }
     uint32_t sceneHeight() const { return height_; }
     const vk::Image& soft() const { return scene_; }  // the picture of all that is blurry
+    const vk::Buffer& particles() const { return particlesOut_; }  // as recordPrepare() has left them, for tests
 
 private:
     struct Slot;

@@ -8,11 +8,18 @@
 //         scene. In its radii, turned its own way
 // 11      where its disc ends, its radius, if all of its gas is drawn in larger dots 2 to the power of k, else 0, see
 //         gas_wide.frag
+// 12      the side of it that no other star has struck yet: which way from its middle, turned its own way, and from how far along that
 #ifndef FIT_BINDING
 #define FIT_BINDING 8
 #endif
 layout(std430, set = 0, binding = FIT_BINDING) readonly buffer FitBlock { vec4 fit[]; };
 float starDepth(uint k) { return fit[k * STAR_VECS + 2u].w; }
+const float STAR_REACH = 2.5;  // radii from its middle within which all of a star is that is drawn out, but still whole
+// How much of its air and its arcs a star still has. While it melts or is torn its gas lets go of its rim early, see gas.vert, and
+// where that has gone the air would be a bare ring.
+float airLeft(uint o) { return smoothstep(0.5, 1.0, fit[o].w); }
+// The same one way from its middle, `side` being that number 12. Where another star has struck there is no rim that air could lie on.
+float airLeft(vec4 side, vec3 way) { return smoothstep(-0.4, 0.0, dot(way, side.xyz) - side.w); }
 // How far behind the first star such a depth is, in the distance of that. A small number near by: squares and cubes of it still tell in 16
 // bits how the depths in one dot differ.
 float starFar() { return max(abs(starDepth(0u)), 1e-3); }

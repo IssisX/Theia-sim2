@@ -13,6 +13,7 @@
 
 #ifdef __cplusplus
 namespace theia {
+using std::log;
 #endif
 
 #define GAS_R 1.857469e-2f      // per million kelvin
@@ -50,6 +51,11 @@ EOS_FN GasState gasState(float rho, float u) {
     float stiff = share + 2.0f / 3.0f * rest * rest / (8.0f - 7.0f * share);
     s.soundSpeed = sqrt(stiff * s.pressure / rho);
     return s;
+}
+
+// Entropy, over R. Gas that is squeezed or spreads out keeps it. Only a shock raises that, and never does it fall again.
+EOS_FN float gasEntropy(float rho, float temperature) {
+    return 1.5f * log(temperature) - log(rho) + 4.0f / 3.0f * GAS_LIGHT / GAS_R * temperature * temperature * temperature / rho;
 }
 
 #ifdef __cplusplus

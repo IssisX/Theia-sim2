@@ -90,7 +90,7 @@ Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, 
     eachAtop_ = device.createGraphics({"fullscreen.vert", "gas_lay_each.frag", drawPL_, gas, Blend::Atop});
     eachBehind_ = device.createGraphics({"fullscreen.vert", "gas_lay_each.frag", drawPL_, gas, Blend::Behind});
     const auto near = [&](const char* vertex, const char* fragment) { return device.createGraphics({vertex, fragment, drawPL_, {f.glow}, Blend::Behind}); };
-    gas_ = near("space_gas.vert", "space_gas.frag");
+    gas_ = near("fullscreen.vert", "space_gas.frag");
     air_ = near("space_air.vert", "space_air.frag");
     arc_ = near("space_arc.vert", "space_arc.frag");
     globe_ = near("space_globe.vert", "space_globe.frag");

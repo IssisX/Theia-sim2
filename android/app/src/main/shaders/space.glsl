@@ -22,10 +22,15 @@ vec2 placeOf(vec2 pixel) { return pixel * pc.texel; }
 // The angle between two dots.
 float dotAngle() { return 2.0 * pc.texel.y / fr.camPos.w; }
 
-// How opaque the gas of this layer is at a dot, and how far away. x = 0: there is none.
+// How opaque the gas is at a dot, and how far away.
+vec2 gasAt(vec2 uv) {
+    float a = textureLod(gasTex, uv, 0.0).a;
+    return vec2(a, a > 1e-3 ? textureLod(depthTex, uv, 0.0).r / a : 1e6);
+}
+// The same of that of this layer. x = 0: there is none.
 vec2 gasHere(vec2 uv) {
-    float a = textureLod(gasTex, uv, 0.0).a, z = a > 1e-3 ? textureLod(depthTex, uv, 0.0).r / a : 1e6;
-    return vec2(a >= 0.002 && z > pc.from && z <= pc.to ? a : 0.0, z);
+    vec2 gas = gasAt(uv);
+    return vec2(gas.x >= 0.002 && gas.y > pc.from && gas.y <= pc.to ? gas.x : 0.0, gas.y);
 }
 
 // `lod`: log2 of how far apart two dots of the picture are there.

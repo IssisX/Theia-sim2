@@ -200,7 +200,7 @@ struct SimState {
 struct RenderParticle {
     VEC4 posH;      // xyz, smoothing length
     // x: half(T/1000), half(speed)  y: half(rho), last shock  z: material|phase|clump|surface|crust  w: normal
-    // Of the gas of stars, y: 1 = a black hole has swallowed it.
+    // Of the gas of stars, y: 1 = a black hole has swallowed it, and in z how much of it is calm instead of the crust.
     UVEC4 attr;
 };
 
