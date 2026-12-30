@@ -83,7 +83,7 @@ data class Swing(
 /** Ready-made ones. What is said of each is what a run of 75,000 particles came to. */
 val GALAXIES = listOf(
     Preset(
-        "Two galaxies collide", Leaves.GALAXIES, "Long tails, then one galaxy", 22,
+        "Two galaxies collide", Leaves.GALAXIES, "Long tails, then one galaxy", 19,
         ImpactParams(bodies = Swing(MILKY_WAY, ANDROMEDA, closest = 48f, speed = 1.06f).bodies()),
     ),
 )

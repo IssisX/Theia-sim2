@@ -25,6 +25,9 @@ void lookAtGalaxies(gpu::FrameUniforms& u, const GalaxyLook& look) {
     u.mode.y |= LOOK_GALAXIES;
     u.gas.z = float(look.topSpeed);
     u.quality.z = look.softness;
+    u.ground = {look.up.x, look.up.y, look.up.z, look.night};
+    u.groundLook = {look.ahead.x, look.ahead.y, look.ahead.z, look.skylight};
+    u.sunUp = {look.earth.x, look.earth.y, look.earth.z, float(s.sun.particle)};
     u.space.x = u.mode.x == VIEW_THERMAL ? 1.0f : 0.35f;
     // Dust is laid out from the middle of its galaxy. Once that has become part of another one, any place in there will do.
     for (size_t k = 0; k < std::min(s.bodies.size(), std::size(u.galaxy)); ++k) {

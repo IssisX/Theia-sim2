@@ -52,6 +52,9 @@ struct GalaxyParticles {
 };
 // Each around the origin, at rest and with its disc in the plane.
 GalaxyParticles makeGalaxies(std::span<const GalaxyModel> models, uint32_t count, uint64_t seed);
+// The one star among these that lies in the first of the galaxies as ours does in the Milky Way: 26,000 light-years from its middle, on
+// the side where the other one comes by.
+uint32_t sunAmong(std::span<const ParticleInit> made, const GalaxyModel& home);
 // Moves them to their places.
 void put(std::span<ParticleInit> particles, std::span<const GalaxyPlace> places);
 

@@ -21,10 +21,10 @@ public:
     void list(VkCommandBuffer cmd, VkDescriptorSet particles, VkDescriptorSet source, bool live, const vk::Buffer& counts, uint32_t many) const;
     // `gas`: so many of the particles are that.
     void drawDust(VkCommandBuffer cmd, VkDescriptorSet frame, uint32_t gas) const;
-    void drawStars(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& counts) const;
-    // Inside of a pass each: the first level of the glow, and the picture in the end.
+    void drawStars(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& counts, bool night) const;
+    // Inside of a pass each: the first level of the glow, and the picture in the end. night: as seen from Earth.
     void drawGlow(VkCommandBuffer cmd, VkDescriptorSet frame) const;
-    void draw(VkCommandBuffer cmd, VkDescriptorSet frame) const;
+    void draw(VkCommandBuffer cmd, VkDescriptorSet frame, bool night) const;
 
 private:
     void begin(VkCommandBuffer cmd, std::span<const vk::Image> into) const;
@@ -35,7 +35,7 @@ private:
     VkSampler smooth_;
     VkDescriptorSetLayout imagesLayout_;
     VkPipelineLayout livePL_, replayPL_, drawPL_;
-    VkPipeline live_, replay_, list_, dustDraw_, far_, star_, glow_, picture_;
+    VkPipeline live_, replay_, list_, dustDraw_, far_, star_, glow_, picture_, night_;
     vk::Image dust_[2], light_;
     VkDescriptorPool pool_;
     VkDescriptorSet images_;

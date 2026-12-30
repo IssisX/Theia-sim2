@@ -11,6 +11,7 @@
 #include "core/snapshot.h"
 #include "core/units.h"
 #include "engine/galaxy_look.h"
+#include "engine/night.h"
 
 namespace theia {
 namespace {
@@ -1697,7 +1698,24 @@ void Engine::readGround(uint32_t index) {
     camera_.ground().setGround(double(top) / double(GROUND_HEIGHT), v / count);
 }
 
+void Engine::updateNight(bool first) {
+    const Staging& s = builder_.staging();
+    const Vec3d sun = sunAt(s, recorder_, shownTime()).pos;
+    camera_.setPlanet(sun);
+    earth_ = toFloat(sun);
+    if (!camera_.grounded() && !first) return;
+    skylight_ = skylight(s, scene_, sun);
+    // The other galaxy, and once both have become one the middle of that.
+    const SceneBody* other = s.bodies.size() > 1 ? scene_.find(s.bodies[1].id) : nullptr;
+    if (!other) other = &scene_.earth();
+    const Stand now = standUnder(toDouble(other->pos) - sun);
+    if (first) camera_.landAmongStars(now.up, now.ahead);
+    else camera_.ground().turn(now.up, now.ahead);
+    camera_.ground().watch(now.up * std::sin(kOtherAbove) + now.ahead * std::cos(kOtherAbove));
+}
+
 void Engine::updateGround() {
+    if (scene_.unit.galaxies()) return updateNight(false);
     camera_.setPlanet(toDouble(scene_.earth().pos));
     if (!camera_.grounded()) return;
     const double t = shownTime(), passed = t - std::exchange(groundTime_, t);
@@ -1934,7 +1952,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
     if (scene_.mixed) u.gas.z = float(topSpeed());
     if (stars) lookIntoSpace(u, m);
-    if (galactic_) lookAtGalaxies(u, {builder_.staging(), scene_, pxPerDp_, device_.pointMost(), renderer_->dustHeight(), topSpeed(), softness_});
+    if (galactic_) lookAtGalaxies(u, {builder_.staging(), scene_, pxPerDp_, device_.pointMost(), renderer_->dustHeight(), topSpeed(), softness_, float(camera_.flight()),
+                                       toFloat(camera_.ground().place()), toFloat(camera_.ground().ahead()), skylight_, earth_});
     *renderer_->inputs(index).uniforms = u;
 }
 
@@ -2066,6 +2085,15 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m, 
     p.trackId = trackId_;
     p.escapeRadius = escapeRadius();
     p.grounded = camera_.flight() >= 1;
+    if (galactic_ && camera_.flight() > 0) {  // lines from here to there would lie across mountains
+        p.overlays &= OVERLAY_LABELS;
+        p.grid = p.ring = 0;
+        p.staging = nullptr;
+        p.building = p.pulling = false;
+        p.arrow.reset();
+        p.up = toFloat(camera_.ground().place());
+        p.home = scene_.bodies.size() > 1 ? builder_.staging().bodies[0].id : 0;
+    }
     p.labelMemory = &labelMemory_;
     p.labelGlide = &labelGlide_;
     p.seconds = float(dt);
@@ -2333,7 +2361,7 @@ void Engine::snap(CameraSnap s) {
         return;
     }
     if (s == CameraSnap::Manual) return takeOver();
-    if (s == CameraSnap::Ground && scene_.mixed) return;  // on which of them?
+    if (s == CameraSnap::Ground && scene_.mixed && !scene_.unit.galaxies()) return;  // on which of them?
     if (s == CameraSnap::Track) {
         uint32_t id = trackId_;
         if (!scene_.find(id) || id <= 1) {
@@ -2350,6 +2378,7 @@ void Engine::snap(CameraSnap s) {
     autoFrame_ = s == CameraSnap::Auto || s == CameraSnap::Top || s == CameraSnap::Edge || s == CameraSnap::Tilt;
     follow(1);
     if (s == CameraSnap::Ground) {
+        if (scene_.unit.galaxies()) return updateNight(true);
         stand();
         looking_ = true;
         ++landing_;

@@ -238,6 +238,19 @@ uint32_t liesAs(double lean, double toward) {
 double leanOf(uint32_t lies) { return (lies & 4095) * kPi / kSteps; }
 double towardOf(uint32_t lies) { return (lies >> 12 & 4095) * 2 * kPi / kSteps; }
 
+uint32_t sunAmong(std::span<const ParticleInit> made, const GalaxyModel& home) {
+    constexpr double kFar = 0.8 / 0.3, kSide = 90 * kPi / 180;  // lengths of the disc, and where from its own axes
+    const Vec3d place = Vec3d{std::cos(kSide), std::sin(kSide), 0} * (kFar * home.disc.length);
+    uint32_t best = 0;
+    double least = 1e30;
+    for (uint32_t i = 0; i < made.size(); ++i) {
+        if (made[i].material != GALAXY_DISC) continue;
+        const Vec3d off = toDouble(made[i].pos) - place;
+        if (const double d = dot(off, off); d < least) least = d, best = i;
+    }
+    return best;
+}
+
 void put(std::span<ParticleInit> particles, std::span<const GalaxyPlace> places) {
     for (ParticleInit& q : particles) {
         const GalaxyPlace& g = places[q.material >> GALAXY_WHICH];

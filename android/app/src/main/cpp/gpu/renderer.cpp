@@ -882,8 +882,8 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
 
     const auto* u = s.uniforms.as<gpu::FrameUniforms>();
-    const bool galaxies = u->mode.y & LOOK_GALAXIES;  // all glow, and no other part of the picture
-    const bool balls = u->quality.y < 1, volume = u->quality.y > 0, front = frontsDrawn(*u), bloom = u->quality.z > 0 || front;
+    const bool galaxies = u->mode.y & LOOK_GALAXIES, night = galaxies && u->ground.w > 0;  // all glow, and no other part of the picture
+    const bool balls = u->quality.y < 1, volume = u->quality.y > 0, front = frontsDrawn(*u), bloom = u->quality.z > 0 || front || night;
     const bool clouds = u->vapor.x > 0 && counts.particles, space = u->mode.y & LOOK_SPACE;
     if (clouds) vapor_->gather(cmd, s.publish, drawArgs_);
     done(Part::Cells);
@@ -923,7 +923,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
     }
 
     done(Part::Glow);
-    if (galaxies) galaxies_->drawStars(cmd, s.frame, drawArgs_);
+    if (galaxies) galaxies_->drawStars(cmd, s.frame, drawArgs_, night);
     if (space) {
         toAttachment(cmd, near_, false);
         beginPass(cmd, {&near_.view, 1}, width_, height_, true);
@@ -1005,7 +1005,7 @@ void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTarget
         vkCmdPushConstants(cmd, bloomPL_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     } else if (galaxies) {
-        galaxies_->draw(cmd, s.frame);
+        galaxies_->draw(cmd, s.frame, night);
     } else if (space) {
         space_->draw(cmd, s.frame, *u, width_, height_, false);
     } else {

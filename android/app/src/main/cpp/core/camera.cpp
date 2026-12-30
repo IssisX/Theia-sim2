@@ -7,6 +7,8 @@ namespace {
 constexpr double kHalfFov = 17.0 * kPi / 180.0;  // half angle across the smaller free dimension
 constexpr double kMaxPitch = 89.5 * kPi / 180.0;
 constexpr double kFlight = 1.3;  // seconds from orbit to the ground
+constexpr double kFlightToStars = 3.2;  // and from outside a galaxy to one of its stars
+constexpr double kNearStar = 0.25;      // from there on the last of that way is flown evenly
 constexpr float kNear = 0.05f, kNearOnGround = 0.012f;
 constexpr float kShadow = 2.598f;  // horizons, see lens.glsl
 
@@ -282,6 +284,12 @@ void Camera::land(const Vec3d& place, const Vec3d& ahead) {
     grounded_ = true;
 }
 
+void Camera::landAmongStars(const Vec3d& up, const Vec3d& ahead) {
+    stop();
+    ground_.standAmongStars(up, ahead);
+    grounded_ = true;
+}
+
 void Camera::leaveGround() {
     ground_.fling(0, 0);
     grounded_ = false;
@@ -295,7 +303,7 @@ void Camera::setPlanet(const Vec3d& center) {
 void Camera::update(double dt) {
     dt = std::clamp(dt, 0.0, 0.1);
     if (grounded_ || flight_ > 0) ground_.update(dt);
-    flight_ = std::clamp(flight_ + (grounded_ ? dt : -dt) / kFlight, 0.0, 1.0);
+    flight_ = std::clamp(flight_ + (grounded_ ? dt : -dt) / (ground_.amongStars() ? kFlightToStars : kFlight), 0.0, 1.0);
     goal_.yaw += flingYaw_ * dt;
     goal_.pitch = std::clamp(goal_.pitch + flingPitch_ * dt, -kMaxPitch, kMaxPitch);
     const double decay = std::exp(-dt * 4.0);
@@ -343,14 +351,15 @@ GroundView::Eye Camera::presentEye() const {
     const double t = flight();
     // Around the planet: the way from its center turns while the distance shrinks.
     const Vec3d from = high.pos - planet_, to = down.pos - planet_;
-    const double a = std::max(length(from), 1e-6), b = std::max(length(to), 1e-6);
-    const Vec3d fromWay = from / a, toWay = to / b;
+    const bool stars = ground_.amongStars();
+    const double a = std::max(length(from), 1e-6), b = stars ? std::min(kNearStar, a) : std::max(length(to), 1e-6);
+    const Vec3d fromWay = from / a, toWay = stars ? fromWay : to / b;
     const double angle = std::acos(std::clamp(dot(fromWay, toWay), -1.0, 1.0));
     Vec3d side = toWay - fromWay * dot(fromWay, toWay);
     if (length(side) < 1e-6) side = high.right;
     const Vec3d way = fromWay * std::cos(angle * t) + normalize(side) * std::sin(angle * t);
     GroundView::Eye e;
-    e.pos = planet_ + way * (a * std::pow(b / a, t));
+    e.pos = planet_ + way * (a * std::pow(b / a, t) - (stars ? b * t : 0.0));
     // Turns about one axis: two nearly opposite views have no straight way between them.
     Vec3d forward = lerp(high.forward, down.forward, t);
     forward = length(forward) > 0.1 ? normalize(forward) : normalize(forward + high.up * 0.2);

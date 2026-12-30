@@ -74,6 +74,7 @@ const Staging& ScenarioBuilder::stageGalaxies(const ImpactParams& p) {
         GalaxyParticles made = makeGalaxies(models, p.particleCount, p.seed);
         stars_ = std::move(made.all);
         split_ = made.split;
+        sun_ = sunAmong(stars_, models[0]);
         builtWeights_ = weights;
         builtSeed_ = p.seed;
         builtCount_ = p.particleCount;
@@ -119,6 +120,8 @@ const Staging& ScenarioBuilder::stageGalaxies(const ImpactParams& p) {
         movers.push_back({b.pos, b.vel, b.mass, b.radius});
     }
     s.angularMomentum = length(spin);
+    const GalaxyPlace home = galaxiesOf(s)[0];
+    s.sun = {sun_, home.pos + home.turned(toDouble(stars_[sun_].pos)), home.vel + home.turned(toDouble(stars_[sun_].vel))};
     s.target = s.bodies[0];
     s.impactor = s.bodies[n > 1 ? 1 : 0];
     s.contactDistance = s.target.radius + s.impactor.radius;

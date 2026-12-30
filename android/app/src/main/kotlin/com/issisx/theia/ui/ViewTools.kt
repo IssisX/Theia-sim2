@@ -31,6 +31,9 @@ private fun ViewMode.titleIn(p: ImpactParams): String = when (this) {
     ViewMode.PHASE -> "Phase"
 }
 
+/** Among galaxies the ground is Earth's, at night. */
+internal fun CameraSnap.titleIn(p: ImpactParams): String = if (this == CameraSnap.GROUND && p.galaxies) "Night sky" else title
+
 internal val Overlay.title: String
     get() = when (this) {
         Overlay.GRID -> "Grid"
@@ -79,8 +82,9 @@ private fun Group(name: String, content: @Composable () -> Unit) = Column(vertic
 @Composable
 private fun Cameras(screen: Screen, columns: Int, modifier: Modifier) = Segments(columns, modifier.fillMaxWidth()) {
     for (snap in CameraSnap.values()) {
-        if (snap == CameraSnap.GROUND && screen.state.params.scene) continue  // nobody could stand there for long
-        Segment(snap.title, snap == screen.state.camera, { screen.actions.snapCamera(snap) }, role = Role.Button)
+        val params = screen.state.params
+        if (snap == CameraSnap.GROUND && params.scene && !params.galaxies) continue  // nobody could stand there for long
+        Segment(snap.titleIn(params), snap == screen.state.camera, { screen.actions.snapCamera(snap) }, role = Role.Button)
     }
 }
 

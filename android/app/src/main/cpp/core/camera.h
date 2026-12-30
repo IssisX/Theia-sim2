@@ -74,6 +74,7 @@ public:
     // On the ground the same gestures look around, walk and change the angle of view. The way there and back is a flight
     // around Earth, not through it.
     void land(const Vec3d& place, const Vec3d& ahead);
+    void landAmongStars(const Vec3d& up, const Vec3d& ahead);  // the way there is a flight into their galaxy
     void leaveGround();
     bool grounded() const { return grounded_; }
     double flight() const { return flight_ * flight_ * (3 - 2 * flight_); }  // 0 = in orbit .. 1 = on the ground

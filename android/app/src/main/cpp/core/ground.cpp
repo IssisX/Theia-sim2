@@ -14,6 +14,21 @@ void GroundView::stand(const Vec3d& place, const Vec3d& ahead) {
     halfFov_ = goalHalfFov_ = kStartHalfFov;
     velocity_ = {};
     watching_ = true;
+    amongStars_ = false;
+}
+
+void GroundView::standAmongStars(const Vec3d& up, const Vec3d& ahead) {
+    stand(up, ahead);
+    amongStars_ = true;
+    height_ = goalHeight_ = eyeHeight_ = 0;
+    halfFov_ = goalHalfFov_ = kStarsHalfFov;
+    goalUp_ = up_;
+    goalAhead_ = ahead_;
+}
+
+void GroundView::turn(const Vec3d& up, const Vec3d& ahead) {
+    goalUp_ = up;
+    goalAhead_ = ahead;
 }
 
 void GroundView::watch(const Vec3d& what) {
@@ -90,13 +105,21 @@ void GroundView::update(double dt) {
     yaw_ += (goalYaw_ - yaw_) * k;
     pitch_ += (goalPitch_ - pitch_) * k;
     halfFov_ += (goalHalfFov_ - halfFov_) * (1.0 - std::exp(-dt * 13.0));
+    if (amongStars_) {
+        const double turned = 1.0 - std::exp(-dt * 6.0);
+        const Vec3d to = lerp(ahead_, goalAhead_, turned);  // both never lie so far apart that there is no way between them
+        turnTo(lerp(up_, goalUp_, turned));
+        ahead_ = normalize(to - up_ * dot(to, up_));
+        return;
+    }
     // Up quickly, before the rock is over the eye, and down gently.
     height_ += (goalHeight_ - height_) * (1.0 - std::exp(-dt * (goalHeight_ > height_ ? 9.0 : 3.0)));
 }
 
 bool GroundView::settled() const {
     return flingYaw_ == 0 && flingPitch_ == 0 && std::abs(goalYaw_ - yaw_) < 5e-4 && std::abs(goalPitch_ - pitch_) < 5e-4 &&
-           std::abs(goalHalfFov_ - halfFov_) < 5e-4 && std::abs(goalHeight_ - height_) < 2e-4;
+           std::abs(goalHalfFov_ - halfFov_) < 5e-4 && std::abs(goalHeight_ - height_) < 2e-4 &&
+           (!amongStars_ || length(goalUp_ - up_) + length(goalAhead_ - ahead_) < 2e-5);
 }
 
 GroundView::Eye GroundView::eye() const {

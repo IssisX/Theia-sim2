@@ -23,8 +23,8 @@ uvec3 mixed(uvec3 v) {  // three numbers with nothing in common any more (pcg3d 
 void main() {
     uint entry = star[gl_VertexIndex], i = entry & ((1u << STAR_BITS) - 1u), k = entry >> STAR_BITS;
     RenderParticle p = part[i];
-    bool glows = k >= MOST_STARS;  // gas around newborn stars
-    if (glows) k -= MOST_STARS;
+    bool glows = k >= GLOWING;  // gas around newborn stars
+    if (glows) k -= GLOWING;
     vec2 shown = unpackHalf2x16(p.attr.w), more = unpackHalf2x16(p.attr.x);
     uint part_ = partOf(p);
     uvec3 bits = mixed(uvec3(i, k, glows ? 5u : 3u));
@@ -57,6 +57,7 @@ void main() {
         color *= throughDust(at, z);
     }
     if (z < fr.range.x) bright = 0.0;
+    bright *= farEnough(at - fr.camPos.xyz);
     float size = fr.starlight.y * (1.0 + 0.16 * log2(max(bright, 1.0)));  // half as wide as that it has 0.6 of its light
     float fades = 0.5 / (size * size);
     vLight = vec4(color * (bright * fades / 3.1415927), fades);

@@ -1570,6 +1570,7 @@ static void names(DrawList& d, Tags& tags, const ScenePaint& p) {
     // From the ground only what is above the horizon has a name to show.
     auto hidden = [&](const SceneBody& b) {
         if (!p.grounded) return false;
+        if (s.unit.galaxies()) return b.id == p.home || dot(normalize(b.pos - d.camera().eye), p.up) < 0.12f;
         const Vec3f eye = d.camera().eye - s.earth().pos, way = normalize(b.pos - d.camera().eye);
         const float along = dot(eye, way), limit = 0.97f * s.planetRadius;
         return b.kind == ClumpKind::Earth || (along < 0 && dot(eye, eye) - along * along < limit * limit);

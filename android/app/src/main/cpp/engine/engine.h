@@ -278,6 +278,7 @@ private:
     void updateScene(double dt);
     void updateCamera(double dt);
     void updateGround();
+    void updateNight(bool first);  // the same in a galaxy
     void readGround(uint32_t index);
     void stand();
     Vec3d overhead() const;
@@ -436,6 +437,8 @@ private:
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
     float softness_ = 0;
+    float skylight_ = 1;  // see night.h
+    Vec3f earth_{};       // among the stars of a galaxy
     bool fullSharpness_ = false, liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true, worlds_ = true, sunlight_ = true, vapor_ = true, sea_ = true, tiled_ = false, starry_ = false, galactic_ = false;
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known

@@ -12,7 +12,7 @@ void publishGalaxy(uint i, vec3 p, float h, vec3 v, uint mat, uint shine) {
     q.posH = vec4(p, h);
     q.attr = uvec4(packHalf2x16(vec2(length(v), 0.0)), shine | (home[i].x << 16), mat, 0u);
     outp[i] = q;
-    vec2 wanted = min(starsOf(q), float(MOST_STARS));
+    vec2 wanted = min(starsOf(q), float(mostStars()));
     uint sum = uint(ceil(wanted.x)) + uint(ceil(wanted.y));
     if (sum > 0u) atomicAdd(drawArgs[GALAXY_ARGS + 4u], sum);
 }

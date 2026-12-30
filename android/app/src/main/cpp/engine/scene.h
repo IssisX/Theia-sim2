@@ -115,6 +115,8 @@ struct ScenePaint {
     uint32_t trackId = 0;
     float escapeRadius = 0;
     bool grounded = false;             // the eye stands on Earth, which hides half of the sky
+    Vec3f up{};                        // there, in a scene of galaxies,
+    uint32_t home = 0;                 // and the one around that Earth, which has no place in the sky
     std::array<uint8_t, 64>* labelMemory = nullptr;  // where each tag sat in the previous frame
     std::array<TagGlide, 64>* labelGlide = nullptr;
     float seconds = 0;                 // since then

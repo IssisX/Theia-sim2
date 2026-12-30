@@ -121,6 +121,7 @@ struct Staging {
     Forecast forecast;
     double mass = 0;               // of all particles
     GalaxySplit split;             // of the particles of galaxies
+    struct { uint32_t particle = 0; Vec3d pos, vel; } sun;  // the one of them that stands for ours, and where it starts
     const BodyState* find(uint32_t id) const;
     // Small worlds: their way until shortly before they touch, that of the impactor as the target sees it. That far apart they
     // pull on each other as points do and are too stiff to give way, so nothing about them has to be calculated but where they
@@ -183,6 +184,7 @@ private:
     // Galaxies, each around the origin and at rest, and what they were made for.
     std::vector<ParticleInit> stars_;
     GalaxySplit split_;
+    uint32_t sun_ = 0;  // among them
     std::vector<float> builtWeights_;
 };
 

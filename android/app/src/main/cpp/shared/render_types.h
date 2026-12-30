@@ -123,6 +123,7 @@ namespace theia::gpu {
 #define GALAXY_CLOUDS 4u         // of dust in a particle of gas
 #define GALAXY_DUST_DOTS 3       // how many times as large the dots for dust are along each side
 #define GALAXY_FAR 1600u         // others far behind all of it
+#define GALAXY_NEIGHBORS 6000u   // stars that the eye sees on Earth by themselves
 #define LIGHT_OF_GIANTS 0        // colors of its stars: old ones that have grown, those like the Sun, hot ones, those born lately
 #define LIGHT_OF_SUNS 1
 #define LIGHT_OF_HOT 2
@@ -175,11 +176,13 @@ struct FrameUniforms {
     VEC4 quality;       // x: fraction of buried splats drawn (each then carries 1/x of the opacity)
                         // y: share of the soft glow in the picture, the rest is hard balls
                         // z: share of the bloom, w: how much of the iron core shines through rock
-    VEC4 ground;        // up from Earth's center to the eye, radius of the column looked at (0 = not on the ground)
+    VEC4 ground;        // up from Earth's center to the eye, radius of the column looked at (0 = not on the ground). In a scene of
+                        // galaxies: up on Earth, how much of the eye's way there is behind it, 0 to 1
     VEC4 groundLook;    // x: height of one bin, y: 1 = sun and hot matter light the scene as they would, not evenly
                         // z: what is left of the even light then, w: how much rock lies over the eye, in Earth radii
+                        // In a scene of galaxies: what is ahead on Earth
     VEC4 sunRight;      // the plane that the sun shines at
-    VEC4 sunUp;
+    VEC4 sunUp;         // In a scene of galaxies: where Earth is as far as the CPU knows, and which particle that goes with
     VEC4 shock;         // x: 1 = what is in a shock shines and throws sparks
                         // y: how fast rock swallows the light of a front, per Earth radius (0 = fronts are not drawn)
                         // z: how far they bend the picture behind them, w: light left for all that is not in a shock

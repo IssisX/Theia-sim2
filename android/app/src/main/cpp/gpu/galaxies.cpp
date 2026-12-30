@@ -36,6 +36,7 @@ Galaxies::Galaxies(vk::Device& device, VkDescriptorSetLayout particles, VkDescri
     star_ = device.createGraphics({"galaxy_star.vert", "galaxy_star.frag", drawPL_, {kLight}, Blend::Additive, POINTS});
     glow_ = device.createGraphics({"fullscreen.vert", "galaxy_glow.frag", drawPL_, {kLight}, Blend::None});
     picture_ = device.createGraphics({"fullscreen.vert", "galaxy.frag", drawPL_, {output}, Blend::None});
+    night_ = device.createGraphics({"fullscreen.vert", "galaxy_night.frag", drawPL_, {output}, Blend::None});
     pool_ = device.createPool(1, 0, 0, kImages);
     images_ = device.allocateSet(pool_, imagesLayout_);
 }
@@ -44,7 +45,7 @@ Galaxies::~Galaxies() {
     release();
     const VkDevice d = device_.handle();
     vkDestroyDescriptorPool(d, pool_, nullptr);
-    for (VkPipeline p : {live_, replay_, list_, dustDraw_, far_, star_, glow_, picture_}) vkDestroyPipeline(d, p, nullptr);
+    for (VkPipeline p : {live_, replay_, list_, dustDraw_, far_, star_, glow_, picture_, night_}) vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {livePL_, replayPL_, drawPL_}) vkDestroyPipelineLayout(d, l, nullptr);
     vkDestroyDescriptorSetLayout(d, imagesLayout_, nullptr);
 }
@@ -134,12 +135,12 @@ void Galaxies::drawDust(VkCommandBuffer cmd, VkDescriptorSet frame, uint32_t gas
     end(cmd, dust_);
 }
 
-void Galaxies::drawStars(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& counts) const {
+void Galaxies::drawStars(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& counts, bool night) const {
     begin(cmd, {&light_, 1});
     const VkDescriptorSet sets[] = {frame, images_};
     vkCmdBindDescriptorSets(cmd, GFX, drawPL_, 0, 2, sets, 0, nullptr);
     vkCmdBindPipeline(cmd, GFX, far_);
-    vkCmdDraw(cmd, GALAXY_FAR, 1, 0, 0);
+    vkCmdDraw(cmd, GALAXY_FAR + (night ? GALAXY_NEIGHBORS : 0), 1, 0, 0);
     vkCmdBindPipeline(cmd, GFX, star_);
     vkCmdDrawIndirect(cmd, counts.handle, 4 * GALAXY_ARGS, 1, sizeof(VkDrawIndirectCommand));
     end(cmd, {&light_, 1});
@@ -152,6 +153,6 @@ void Galaxies::whole(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet f
     vkCmdDraw(cmd, 3, 1, 0, 0);
 }
 void Galaxies::drawGlow(VkCommandBuffer cmd, VkDescriptorSet frame) const { whole(cmd, glow_, frame); }
-void Galaxies::draw(VkCommandBuffer cmd, VkDescriptorSet frame) const { whole(cmd, picture_, frame); }
+void Galaxies::draw(VkCommandBuffer cmd, VkDescriptorSet frame, bool night) const { whole(cmd, night ? night_ : picture_, frame); }
 
 }  // namespace theia

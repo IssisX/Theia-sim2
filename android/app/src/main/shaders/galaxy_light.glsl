@@ -4,12 +4,15 @@
 // about as bright. So the light of a particle decides how many of them it gets, and the nearer the eye comes, the more there are.
 #include "galaxy.h"
 #include "galaxy_shine.glsl"
+#include "galaxy_night.glsl"
 
 const uint STAR_BITS = 18u;       // of a word for the particle, the rest says which of its stars
-const uint MOST_STARS = 64u;      // of one particle
+const uint GLOWING = 8192u;       // from there on they are gas that glows
 const float BULGE_LIGHT = 0.75;   // the oldest ones have burnt out
 const vec2 KNOTS = vec2(4.0, 30.0);  // newborn stars and the gas that glows around them stand closely together: so many times fewer points, each brighter by that
 
+// Most stars of one particle. On Earth the eye is in the middle of them, and has to do with fewer particles.
+uint mostStars() { return uint(mix(64.0, 512.0, fr.ground.w)); }
 bool data() { return fr.mode.x != VIEW_THERMAL; }
 uint partOf(RenderParticle p) { return p.attr.z & 3u; }
 uint galaxyOf(RenderParticle p) { return (p.attr.z >> GALAXY_WHICH) & 3u; }
@@ -25,7 +28,7 @@ vec2 starsOf(RenderParticle p) {
     vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;  // tangent of the half angles
     vec2 at = vec2(dot(rel, fr.camRight.xyz), -dot(rel, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * z;
     if (any(greaterThan(abs(at), half_ * z + far * sqrt(1.0 + half_ * half_)))) return vec2(0.0);
-    float dots = dotsAt(z), light = fr.starlight.x * dots * dots;
+    float dots = dotsAt(z), light = fr.starlight.x * dots * dots * farEnough(rel);
     uint part_ = partOf(p);
     if (data()) return vec2(part_ == GALAXY_DARK ? (fr.mode.x == VIEW_MATERIAL ? 1.0 : 0.0) : 0.5 * light * (part_ == GALAXY_GAS ? fr.sortMass.x : fr.sortMass.y), 0.0);
     if (part_ == GALAXY_DARK) return vec2(0.0);

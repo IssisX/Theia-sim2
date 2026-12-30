@@ -13,6 +13,7 @@
 #include "core/snapshot.h"
 #include "core/units.h"
 #include "engine/engine.h"
+#include "engine/night.h"
 #include "shared/galaxy.h"
 
 using namespace theia;
@@ -78,9 +79,10 @@ public:
         engine.post([](Engine& e) { e.goLive(); e.resume(); });
         for (int i = 0; i < 20000 && hours() < end; ++i) frames(1);
         CHECK(hours() >= end);
-        // So fast, the clock is ahead of the picture, because it cannot know yet how long the newest steps were.
-        engine.post([](Engine& e) { e.setSpeed(1); });
-        frames(12);
+        // So fast, the clock is ahead of the picture, because it cannot know yet how long the newest steps were. Within a few seconds
+        // both agree again.
+        engine.post([](Engine& e) { e.setSpeed(0.1f); });
+        frames(100);
         engine.waitForAnalysis();
         engine.post([](Engine& e) { e.pause(); e.setSpeed(1000); });
         frames(8);  // published ten times a second
@@ -309,6 +311,87 @@ TEST("galaxies/one by itself keeps its disc and its books") {
     CHECK_LT(std::abs(t.energyDriftPct), 0.1);
     CHECK_LT(std::abs(t.angularMomentumDriftPct), 0.1);
     CHECK(t.outcome.wholePercent > 98);
+    r.done();
+}
+
+// Earth goes with one of the stars. What is up and what is ahead there follows from where the other galaxy is.
+TEST("galaxies/Earth lies in the disc of the first one, and the other one stands high in its night") {
+    ScenarioBuilder builder;
+    const Staging s = builder.stage(of(meeting()));
+    std::vector<ParticleInit> made;
+    builder.particles(made);
+    CHECK(made[s.sun.particle].material == GALAXY_DISC);
+    const Vec3d out = s.sun.pos - s.bodies[0].pos;
+    std::printf("    Earth is %.3f from the middle\n", length(out));
+    CHECK_NEAR(length(out), 0.8, 0.05);
+    CHECK_NEAR(skylight(s, sceneFromStaging(s), s.sun.pos), 1, 0.35);
+    for (const Vec3d& way : {Vec3d{3, 1, 0.2}, Vec3d{-2, 0.1, 0}, Vec3d{0, 0, 5}, Vec3d{0.01, 0, -1}}) {
+        const Stand is = standUnder(way);
+        CHECK_NEAR(length(is.up), 1, 1e-9);
+        CHECK_NEAR(length(is.ahead), 1, 1e-9);
+        CHECK_NEAR(dot(is.up, is.ahead), 0, 1e-9);
+        CHECK_NEAR(std::asin(dot(normalize(way), is.up)), kOtherAbove, 1e-9);
+        CHECK_NEAR(dot(normalize(way), cross(is.up, is.ahead)), 0, 1e-9);
+    }
+}
+
+TEST("galaxies/the night sky is the same live and played back, and the way out of it ends where it began") {
+    Flight r(meeting());
+    if (!r.ok) return;
+    const auto night = [&] {
+        r.engine.post([](Engine& e) { e.snap(CameraSnap::Ground); });
+        r.frames(100);
+    };
+    const auto stands = [&] {  // on Earth, under the other galaxy
+        const Staging& s = r.engine.staging();
+        const CameraMatrices eye = r.engine.camera().matrices();
+        const SceneBody* other = r.engine.scene().find(s.bodies[1].id);
+        CHECK(other);
+        CHECK_LT(length(toDouble(eye.eye) - sunAt(s, r.engine.recorder(), units::fromHours(r.engine.frameClock().hours)).pos), 2e-3);
+        float x = 0, y = 0, depth = 0;
+        CHECK(other && eye.project(other->pos, x, y, depth));
+        std::printf("    it is seen at %.0f, %.0f of %u x %u\n", double(x), double(y), kWide, kHigh);
+        CHECK_NEAR(x / float(kWide), 0.5, 0.02);
+        CHECK_NEAR(y / float(kHigh), 0.28, 0.08);
+    };
+    night();
+    CHECK(r.engine.published().camera == CameraSnap::Ground);
+    stands();
+    // Below are land and water, neither black nor full of points.
+    const std::vector<uint8_t> sky = r.rested();
+    const auto light = [&](uint32_t from, uint32_t to) {
+        double sum = 0;
+        for (size_t i = size_t(from) * kWide * 4; i < size_t(to) * kWide * 4; ++i) sum += i % 4 < 3 ? sky[i] : 0;
+        return sum / (3.0 * kWide * (to - from));
+    };
+    std::printf("    of 255, %.1f in the sky, %.1f in the mountains, %.1f in the water\n", light(0, 200), light(256, 276), light(300, 340));
+    CHECK(light(256, 276) > 8 && light(300, 340) > 2 && light(300, 340) < 60);
+
+    r.start();
+    r.runTo(0.3);
+    r.frames(60);
+    stands();
+    const std::vector<uint8_t> live = r.rested();
+    const double here = r.engine.frameClock().hours;
+    r.runTo(0.5);
+    r.engine.post([=](Engine& e) { e.scrubTo(here); });
+    r.frames(60);
+    stands();
+    const std::vector<uint8_t> played = r.rested();
+    const Gap gap = between(live, played);
+    std::printf("    live and played back %.2f of 255 apart, at most %.1f in one place\n", gap.mean, gap.square);
+    CHECK_LT(gap.mean, 2.5);
+    CHECK_LT(gap.square, 5);
+
+    r.arrive();
+    const std::vector<uint8_t> outside = r.rested();
+    CHECK(r.engine.camera().flight() == 0 && between(outside, played).mean > 3);
+    night();
+    CHECK(between(played, r.rested()).mean < 0.5);
+    r.arrive();
+    const Gap back = between(outside, r.rested());
+    std::printf("    out there again %.2f of 255 apart, at most %.1f in one place\n", back.mean, back.square);
+    CHECK_LT(back.mean, 0.5);
     r.done();
 }
 
