@@ -395,6 +395,69 @@ TEST("galaxies/the night sky is the same live and played back, and the way out o
     r.done();
 }
 
+// A picture is made for the scene it shows, also the very first one of it, when all before were of a scene that is drawn in another way.
+TEST("galaxies/the first picture of another scene is one of that scene, on the way in and on the way out") {
+    Flight r(meeting());
+    if (!r.ok) return;
+    ImpactParams planets;
+    planets.particleCount = 8192;
+    r.engine.post([](Engine& e) { e.snap(CameraSnap::Manual); });  // it is where it should be at once
+    r.frames(10);
+    const auto change = [&](const char* to, const ImpactParams& p) {
+        r.engine.post([=](Engine& e) { e.setParams(p, true); });
+        r.frames(1);
+        const std::vector<uint8_t> first = r.engine.readPixels();
+        r.frames(2);
+        const std::vector<uint8_t> later = r.engine.readPixels();
+        const Gap gap = between(first, later);
+        double light = 0;
+        for (size_t i = 0; i < later.size(); ++i) light += i % 4 < 3 ? later[i] / (3.0 * kWide * kHigh) : 0;
+        std::printf("    to %s: the first picture %.2f of 255 off, at most %.1f in one place, all light is %.2f\n", to, gap.mean, gap.square, light);
+        CHECK(light > 1);
+        CHECK_LT(gap.mean, 0.15 * light);
+    };
+    change("planets", planets);
+    change("galaxies", of(meeting()));
+    change("stars", of({{BodyType::Star, 1.0f, 0.3f, {-1, 0, 0}, {0.6f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1, 0, 0}, {-0.6f, 0, 0}}}));
+    change("galaxies", of(meeting()));
+    r.done();
+}
+
+// The ground of a planet and Earth at night are two places to stand on that know nothing of each other.
+TEST("galaxies/from the ground of a planet into the night and back, no picture is taken from inside a planet") {
+    Flight r;
+    if (!r.ok) return;
+    ImpactParams planets;
+    planets.particleCount = 8192;
+    const auto change = [&](const ImpactParams& p) {
+        r.engine.post([=](Engine& e) { e.setParams(p, true); });
+        r.frames(1);
+        CHECK(r.engine.camera().flight() == 0);
+        r.frames(20);
+    };
+    const auto down = [&](bool planet) {  // and there everything comes to rest, or the display would never sleep
+        r.engine.post([](Engine& e) { e.snap(CameraSnap::Ground); });
+        const double land = r.engine.staging().target.radius;
+        int pictures = 0;
+        while (++pictures < 300 && r.engine.frame(r.now += 0.05)) {
+            if (!planet) continue;
+            CHECK(length(r.engine.camera().matrices().eye - r.engine.scene().earth().pos) > 0.97 * land);
+            CHECK(r.engine.camera().ground().buried() < 0.02);
+        }
+        CHECK(pictures < 300 && r.engine.camera().flight() == 1);
+        return length(toDouble(r.engine.camera().matrices().eye - r.engine.scene().earth().pos));
+    };
+    change(planets);
+    const double before = down(true);
+    change(of(meeting()));
+    down(false);
+    change(planets);
+    const double after = down(true);
+    std::printf("    the eye is %.4f from the middle of the planet, and %.4f after the night\n", before, after);
+    CHECK_NEAR(after, before, 2e-3);
+    r.done();
+}
+
 TEST("galaxies/two pass each other as foretold, look the same live, played back and out of a file, and go on from a branch") {
     Flight r(meeting());
     if (!r.ok) return;
@@ -440,7 +503,12 @@ TEST("galaxies/two pass each other as foretold, look the same live, played back 
     r.engine.post([](Engine& e) { e.setViewMode(VIEW_THERMAL); });
     CHECK(between(played, r.rested()).mean < 0.02);
 
-    r.at(0.5);
+    // At a moment that was recorded the camera stands in exactly the same place again. In between, the file knows a little less about how
+    // the middle of it all moves, and the camera is off by a hundredth of a dot or two, enough to put some stars into the next one.
+    size_t kept = 0;
+    while (kept + 1 < r.engine.recorder().size() && r.engine.recorder()[kept].time < units::fromHours(0.5)) ++kept;
+    const double then = units::hours(r.engine.recorder()[kept].time);
+    r.at(then);
     r.arrive();
     const std::vector<uint8_t> before = r.rested();
     const SavedRun run = throughFile(r);
@@ -449,12 +517,12 @@ TEST("galaxies/two pass each other as foretold, look the same live, played back 
     Flight other;
     if (!other.ok) return;
     other.engine.post([=](Engine& e) { e.open(run); });
-    other.at(0.5);
+    other.at(then);
     other.arrive();
     const Gap opened = between(before, other.rested());
-    std::printf("    out of the file %.2f of 255 apart, at most %.1f in one place\n", opened.mean, opened.square);
-    CHECK_LT(opened.mean, 1);
-    CHECK_LT(opened.square, 2);
+    std::printf("    out of the file %.4f of 255 apart, at most %.3f in one place\n", opened.mean, opened.square);
+    CHECK_LT(opened.mean, 0.1);
+    CHECK_LT(opened.square, 1);
 
     // From a branch it goes on as it did.
     other.engine.post([](Engine& e) { e.branchHere(); });

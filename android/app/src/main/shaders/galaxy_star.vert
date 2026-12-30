@@ -7,6 +7,7 @@ layout(std430, set = 0, binding = 4) readonly buffer StarBlock { uint star[]; };
 #include "look.glsl"
 #include "galaxy_light.glsl"
 #include "galaxy_dust.glsl"
+#include "galaxy_point.glsl"
 layout(location = 0) out flat vec4 vLight;  // of the middle of the point, and how fast it fades from there, per square of a dot
 layout(location = 1) out flat float vSize;
 
@@ -61,7 +62,7 @@ void main() {
     float size = fr.starlight.y * (1.0 + 0.16 * log2(max(bright, 1.0)));  // half as wide as that it has 0.6 of its light
     float fades = 0.5 / (size * size);
     vLight = vec4(color * (bright * fades / 3.1415927), fades);
-    vSize = clamp(ceil(4.4 * size), 2.0, fr.starlight.w);
+    vSize = pointOf(max(ceil(4.4 * size), 2.0));
     gl_PointSize = vSize;
     gl_Position = bright > 0.0 ? fr.viewProj * vec4(at, 1.0) : vec4(2.0, 2.0, 0.5, 1.0);
 }

@@ -376,8 +376,7 @@ bool Engine::prepareTargets() {
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
     // Nor do stars have one.
     const bool worlds = worlds_ && renderer_->surfaces().good() && !stars && !galaxies;
-    const bool space = stars || params_.stars() || sim_->settings().stars;  // the scene can still change before this picture is drawn
-    if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_ && space == starry_ && galaxies == galactic_)
+    if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_ && stars == starry_ && galaxies == galactic_)
         return true;
     drain();
     if (device_.lost()) return false;
@@ -391,9 +390,9 @@ bool Engine::prepareTargets() {
     glowScale_ = glow;
     skinReady_ = liquid;
     tiled_ = worlds;
-    starry_ = space;
+    starry_ = stars;
     galactic_ = galaxies;
-    renderer_->resize(width_, height_, scale, glow, liquid, worlds, space, galaxies);
+    renderer_->resize(width_, height_, scale, glow, liquid, worlds, stars, galaxies);
     camera_.setViewport(float(width_), float(height_));
     return true;
 }
@@ -470,8 +469,8 @@ bool Engine::frame(double now, std::span<const Refresh> offers) {
     untidy_ |= !calm;
     restTime_ = shownTime();
     restSoftness_ = softness_;
+    prepareSolver();  // first, so that the picture is made for the scene that it is going to show
     const bool ready = prepareTargets();
-    prepareSolver();
     if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && !params_.stars() && !params_.galaxies() && renderer_->wantsWorlds(seed)) {
         drain();
         renderer_->makeWorlds(seed);
@@ -567,7 +566,7 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
         s.crust = crustVersion_;
     }
     fillUniforms(index, view);
-    s.probed = camera_.grounded() ? landing_ : 0;
+    s.probed = camera_.grounded() && !galactic_ ? landing_ : 0;  // among stars there is no rock to look for
     const Renderer::Counts counts = paintOverlays(index, view, dt);
     renderer_->recordPrepare(s.draw, index, replaying ? Renderer::Source::Replay : Renderer::Source::Live);
     RenderTargetInfo target;
@@ -1709,8 +1708,13 @@ void Engine::updateNight(bool first) {
     const SceneBody* other = s.bodies.size() > 1 ? scene_.find(s.bodies[1].id) : nullptr;
     if (!other) other = &scene_.earth();
     const Stand now = standUnder(toDouble(other->pos) - sun);
-    if (first) camera_.landAmongStars(now.up, now.ahead);
-    else camera_.ground().turn(now.up, now.ahead);
+    if (first) {
+        camera_.landAmongStars(now.up, now.ahead);
+        looking_ = false;
+        ++landing_;
+    } else {
+        camera_.ground().turn(now.up, now.ahead);
+    }
     camera_.ground().watch(now.up * std::sin(kOtherAbove) + now.ahead * std::cos(kOtherAbove));
 }
 
@@ -1749,6 +1753,8 @@ void Engine::updateCamera(double dt) {
         camera_.setLeast(least);
         const std::optional<CameraSnap> asked = std::exchange(firstSnap_, std::nullopt);
         if (asked && asked != CameraSnap::Manual) snap(*asked);
+        // Between the ground of a planet and a night among the stars of a galaxy there is no way that could be flown.
+        if (camera_.ground().amongStars() != scene_.unit.galaxies()) camera_.cutFromGround();
         updateGround();
         const double t = shownTime(), passed = t - std::exchange(followTime_, t);
         const SceneBody& earth = scene_.earth();

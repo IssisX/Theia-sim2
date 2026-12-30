@@ -3,6 +3,7 @@
 #include "particle.glsl"
 #include "galaxy.h"
 #include "galaxy_night.glsl"
+#include "galaxy_point.glsl"
 layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
 layout(location = 0) out flat vec4 vDust;  // how much in the middle, how far away, which galaxy, size
 const uint CLOUDS = GALAXY_CLOUDS;
@@ -26,6 +27,6 @@ void main() {
     float born = shineOf(p.attr.y) / BLOWN_AWAY;
     much *= exp(-born * born) * farEnough(at - fr.camPos.xyz);
     vDust = vec4(much * 3.0 / (3.1415927 * wide * wide), z - dot(fr.galaxy[which & 1u].xyz - fr.camPos.xyz, fr.camForward.xyz), float(which & 1u), 0.0);
-    gl_PointSize = min(2.0 * wide, 64.0);
+    gl_PointSize = pointOf(min(2.0 * wide, 64.0));
     gl_Position = z > fr.range.x && much > 0.0 ? fr.viewProj * vec4(at, 1.0) : vec4(2.0, 2.0, 0.5, 1.0);
 }

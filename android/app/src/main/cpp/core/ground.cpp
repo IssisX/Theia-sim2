@@ -20,7 +20,6 @@ void GroundView::stand(const Vec3d& place, const Vec3d& ahead) {
 void GroundView::standAmongStars(const Vec3d& up, const Vec3d& ahead) {
     stand(up, ahead);
     amongStars_ = true;
-    height_ = goalHeight_ = eyeHeight_ = 0;
     halfFov_ = goalHalfFov_ = kStarsHalfFov;
     goalUp_ = up_;
     goalAhead_ = ahead_;
@@ -33,7 +32,7 @@ void GroundView::turn(const Vec3d& up, const Vec3d& ahead) {
 
 void GroundView::watch(const Vec3d& what) {
     if (!watching_) return;
-    const Vec3d to = what - up_ * (height_ + eyeHeight_);
+    const Vec3d to = what - up_ * eyeAt();
     const double up = dot(to, up_), ahead = dot(to, ahead_), left = dot(to, cross(up_, ahead_));
     const double flat = std::hypot(ahead, left);
     // Right overhead there is no direction to face.
@@ -118,15 +117,15 @@ void GroundView::update(double dt) {
 
 bool GroundView::settled() const {
     return flingYaw_ == 0 && flingPitch_ == 0 && std::abs(goalYaw_ - yaw_) < 5e-4 && std::abs(goalPitch_ - pitch_) < 5e-4 &&
-           std::abs(goalHalfFov_ - halfFov_) < 5e-4 && std::abs(goalHeight_ - height_) < 2e-4 &&
-           (!amongStars_ || length(goalUp_ - up_) + length(goalAhead_ - ahead_) < 2e-5);
+           std::abs(goalHalfFov_ - halfFov_) < 5e-4 &&
+           (amongStars_ ? length(goalUp_ - up_) + length(goalAhead_ - ahead_) < 2e-5 : std::abs(goalHeight_ - height_) < 2e-4);
 }
 
 GroundView::Eye GroundView::eye() const {
     const Vec3d left = cross(up_, ahead_);
     const Vec3d way = ahead_ * std::cos(yaw_) + left * std::sin(yaw_);
     Eye e;
-    e.pos = center_ + up_ * (height_ + eyeHeight_);
+    e.pos = center_ + up_ * eyeAt();
     e.forward = way * std::cos(pitch_) + up_ * std::sin(pitch_);
     e.right = cross(way, up_);
     e.up = cross(e.right, e.forward);

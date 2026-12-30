@@ -360,6 +360,26 @@ TEST("camera/the way to the ground and back leads around Earth, and nothing tilt
     }
 }
 
+TEST("camera/a night among the stars leaves nothing behind for the next ground") {
+    const Vec3d center{0.4, -0.2, 0}, place{0.3, -0.8, 0.5};
+    Camera c = onGround(place, {0, 0, 1});
+    for (int i = 0; i < 400; ++i) c.update(1.0 / 60);
+    const Vec3f stood = c.matrices().eye;
+    c.landAmongStars({0, 0, 1}, {1, 0, 0});
+    CHECK(c.ground().amongStars() && c.ground().buried() == 0);
+    for (int i = 0; i < 400; ++i) c.update(1.0 / 60);
+    CHECK(c.settled());
+    CHECK_NEAR(length(toDouble(c.matrices().eye) - center), 0, 1e-6);  // Earth is a point there
+    c.cutFromGround();
+    CHECK(c.flight() == 0 && !c.grounded());
+    CHECK(length(toDouble(c.matrices().eye) - center) > 1.5);
+    c.land(place, {0, 0, 1});
+    CHECK(c.ground().buried() == 0);
+    for (int i = 0; i < 400; ++i) c.update(1.0 / 60);
+    CHECK(c.settled());
+    CHECK_NEAR(length(c.matrices().eye - stood), 0, 1e-5);
+}
+
 TEST("camera/shadows fall away from the sun that lights the picture") {
     Camera c = onGround({0.3, -0.8, 0.5}, {0, 0, 1});
     c.leaveGround();

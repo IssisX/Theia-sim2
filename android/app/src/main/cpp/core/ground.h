@@ -41,10 +41,11 @@ public:
     Eye eye() const;
     const Vec3d& place() const { return up_; }
     double height() const { return height_; }
-    double buried() const { return std::max(goalHeight_ - height_ - eyeHeight_, 0.0); }  // how much rock lies over the eye right now
+    double buried() const { return amongStars_ ? 0.0 : std::max(goalHeight_ - height_ - eyeHeight_, 0.0); }  // how much rock lies over the eye right now
 
 private:
     void turnTo(const Vec3d& up);
+    double eyeAt() const { return amongStars_ ? 0.0 : height_ + eyeHeight_; }  // from the center
     Vec3d center_{}, up_{0, 0, 1}, ahead_{1, 0, 0}, velocity_{};
     Vec3d goalUp_{0, 0, 1}, goalAhead_{1, 0, 0};  // among the stars
     bool amongStars_ = false;
