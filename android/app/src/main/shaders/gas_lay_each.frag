@@ -52,6 +52,28 @@ vec3 dimmed(float left, vec3 light, float falls) {
     vec3 more = mix(vec3(0.84, 0.95, 0.99), vec3(0.85), hot) * falls;
     return 1.0 - more + more * pow(vec3(clamp(left, 1e-4, 1.0)), vec3(0.5, mix(vec2(0.75, 1.25), vec2(0.5), hot)));
 }
+// How far what the nine larger dots show ends at the rim of a star, 0 to 1. `in_`: which of them are inside of it. The rim may be hidden behind
+// other gas, or gas of that star that is stirred up goes on beyond it. Then what lies there changes across the rim no faster than beside it.
+float endsAt(ivec2 first, mat3 in_) {
+    vec3 across = in_[0] + in_[1] + in_[2];
+    vec2 lie = vec2(across.z - across.x, dot(in_[2] - in_[0], vec3(1.0)));  // the places of those inside, added up
+    float many = dot(across, vec3(1.0));
+    if (many < 0.5 || many > 8.5) return 1.0;
+    vec4 all_ = vec4(0.0), inside = vec4(0.0), right = vec4(0.0), down = vec4(0.0);
+    for (int n = 0; n < 9; ++n) {
+        ivec2 at = ivec2(n % 3, n / 3);
+        vec4 home = texelFetch(wideHome, first + at, 0);
+        all_ += home;
+        inside += in_[at.y][at.x] * home;
+        right += float(at.x - 1) * home;
+        down += float(at.y - 1) * home;
+    }
+    // Two planes that lean alike, one through those inside and one through the others: how far they are apart, and how much they lean.
+    vec4 apart = (6.0 * inside - many / 1.5 * all_ - lie.x * right - lie.y * down) / (many * (9.0 - many) / 1.5 - dot(lie, lie));
+    right = (right - lie.x * apart) / 6.0;
+    down = (down - lie.y * apart) / 6.0;
+    return smoothstep(0.1, 0.8, sqrt(dot(apart, apart) / (dot(right, right) + dot(down, down) + 1e-5)));
+}
 
 void main() {
     vec2 at = gl_FragCoord.xy / float(WIDE_DOTS) + 1.0, f = fract(at) - 0.5, here = fromMiddle(gl_FragCoord.xy * fr.soft.zw);
@@ -76,7 +98,7 @@ void main() {
         mat3 in_ = mat3(step(one, mod(discs[0], 2.0 * one)), step(one, mod(discs[1], 2.0 * one)), step(one, mod(discs[2], 2.0 * one)));
         float within = dot(share[0], in_[0]) + dot(share[1], in_[1]) + dot(share[2], in_[2]);
         float beside = (1.0 - covered) / max(1.0 - within, 1e-3), inside = covered / max(within, 1e-3);
-        counts = matrixCompMult(counts, in_ * (inside - beside) + beside);
+        counts = matrixCompMult(counts, (in_ * (inside - beside) + beside - 1.0) * endsAt(first, in_) + 1.0);
         if (covered > 0.5 && starDepth(k) < front) {
             front = starDepth(k);
             its = k;
