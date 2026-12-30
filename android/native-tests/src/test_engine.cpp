@@ -2149,6 +2149,48 @@ TEST("engine/real planets and sunlight change the picture each by itself, before
     r.done();
 }
 
+TEST("engine/the crust of Theia cracks open where the tides stretch it, not before, and that of a small world never") {
+    // Glowing dots of Theia, close up on its night side as well.
+    auto glows = [](Rig& r, double hour) {
+        Engine& e = r.engine;
+        e.post([=](Engine& g) { g.scrubTo(hour); });
+        r.frames(30);
+        e.waitForAnalysis();
+        r.frames(3);
+        const auto bodies = e.published().bodies;
+        CHECK(bodies.size() == 2);
+        if (bodies.size() != 2) return 0.0;
+        const uint32_t theia = bodies[1].id;
+        e.post([=](Engine& g) { g.track(theia); });
+        r.frames(100);
+        e.post([](Engine& g) { g.pinch(1.8f, 0, 0); });
+        r.frames(200);
+        const auto px = e.readPixels();
+        size_t n = 0;
+        for (size_t i = 0; i < px.size(); i += 4) n += px[i] > 150 && px[i + 1] > 0.3 * px[i] && px[i + 1] < 0.8 * px[i] && px[i + 2] < 0.35 * px[i];
+        return double(n);
+    };
+    for (bool small : {false, true}) {
+        Engine::Options o = Rig::options(1e6);
+        o.renderScale = 1;
+        o.autoParticles = 20000;
+        Rig r(o, 640, 480);
+        Engine& e = r.engine;
+        ImpactParams p = angled(45);
+        if (small) p.totalMass = kSmallMass;
+        e.post([=](Engine& g) { g.setParams(p); });
+        e.post([](Engine& g) { g.setOverlays(0); });
+        r.launch();
+        CHECK(r.runTo(small ? 0.7 : 0.6));
+        e.post([](Engine& g) { g.pause(); });
+        r.frames(3);
+        const double before = glows(r, 0.05), near = glows(r, small ? 0.7 : 0.6);
+        std::printf("    %s: %.0f dots of it glow at first, %.0f close to the hit\n", small ? "small" : "usual", before, near);
+        CHECK(small ? near < 1.3 * before + 20 : near > 3 * before + 100);
+        r.done();
+    }
+}
+
 TEST("engine/a whole crust stays as it is with liquid skin on, and a little fuzziness does not blur it") {
     Rig r;
     Engine& e = r.engine;

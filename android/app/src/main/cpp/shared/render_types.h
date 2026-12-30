@@ -199,6 +199,7 @@ struct FrameUniforms {
                                   // loose that the picture first finds out which one is in front, see shard_find.frag
     VEC4 world[WORLDS];           // each as it was built: radius, that of the core, spacing of the particles, how far it has
                                   // turned since the run began
+    VEC4 bulge[WORLDS];           // by how much its own turning makes each wider at its equator (x) and lower at its poles (y)
     UVEC4 fitFrom[WORLDS];             // particles near the surface: first of the core, how many, first of the rock, how many
     UVEC4 net[FITS];              // over rock and iron of each: first knot, how many, first corner, cells
     VEC4 homeHeat[FITS];          // Kelvin in the same as they were built: a + b r^2 + c r^4, r from 0 to 1

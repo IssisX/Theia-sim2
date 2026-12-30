@@ -1,4 +1,5 @@
 #version 460
+#extension GL_EXT_control_flow_attributes : require
 // The ground below the skin of a planet, see net.vert.
 #include "particle.glsl"
 #include "light.glsl"
@@ -6,6 +7,7 @@
 #include "world.glsl"
 #include "crust.glsl"
 #include "shock.glsl"
+#include "crack.glsl"
 
 layout(location = 0) in vec3 vHome;
 layout(location = 1) in vec4 vWay;
@@ -47,6 +49,13 @@ void main() {
     bool hot = fr.mode.x == VIEW_THERMAL;
     vec3 shine = hot && vLight.a > 0.0 ? shockColor(vHeat.z, vHeat.w, 0.0) * (16.0 * vLight.a * frontLight(vHeat.z, vHeat.w, 0.0)) : vec3(0.0);
     vec4 own = hot ? vec4(vHeat.xy, 0.0, 0.0) : vec4(vLight.rgb, 0.0);
-    outColor = vec4(groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, own, 0.0, shine, hot ? vLight.rgb : vec3(0.0), gl_FragDepth), 1.0);
+    vec3 c = groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, own, 0.0, shine, hot ? vLight.rgb : vec3(0.0), gl_FragDepth);
+    float fine = 1.2 * max(length(fwidth(r)) / edge, 1e-5);
+    if (hot && amp > 0.0) {
+        mat3 out_ = calmed(vOut);
+        float grown = grownMost(out_, plain);
+        if (grown > crustBears()) c = cracked(c, r / edge, normalize(way), fine, out_, grown, vHeat.x, map.r);
+    }
+    outColor = vec4(c, 1.0);
     outGlow = vec4(0.0);  // no liquid: this is closed already
 }
