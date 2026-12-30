@@ -14,7 +14,7 @@ public:
     struct Input {
         double dt = 0;           // seconds since the previous frame
         double drawMs = 0;       // smoothed GPU cost of drawing one frame
-        double drawShare = 1;    // share of that cost that scales with scene resolution
+        double drawShare = 1;    // share of the cost of one with every dot that goes by its dots
         // How much of the picture is glow, from 0 to 1. Its cost comes with the pixels, and it is blurry by nature. That
         // of planets and balls comes with each of them: a coarse picture would hardly save any.
         float glow = 1;
@@ -50,6 +50,7 @@ public:
     const Plan& plan() const { return plan_; }
 
     static constexpr float kScales[] = {0.36f, 0.45f, 0.55f, 0.68f, 0.84f, 1.0f};  // of the display's resolution
+    static constexpr double kWait = 4, kWaitMost = 60;  // seconds
     static constexpr int kSharp = 4;  // the coarsest of them for planets and balls
     static constexpr int kSoft = 1;   // and for a scene with stars
 
@@ -57,7 +58,12 @@ private:
     Plan plan_;
     int scale_ = 5;
     double heavy_ = 0, light_ = 0;  // seconds for which pictures took too long / the next finer ones would not
+    double most_ = 0;               // milliseconds of the slowest picture in that time
+    double need_ = 30;              // pictures per second that what moves needs to look even
     double sinceChange_ = 0;
+    double sinceFiner_ = 1e9;       // seconds since they last got finer
+    bool grown_ = false;            // that was their last change
+    double wait_ = kWait;           // before they may again: longer each time that did not last
     float rate_ = 60;    // pictures per second that leave physics its share
     double fewer_ = 0;   // seconds for which fewer would have done
     bool calm_ = false;  // physics lags behind and things move so slowly that few pictures do

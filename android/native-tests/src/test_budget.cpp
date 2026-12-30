@@ -228,7 +228,7 @@ TEST("budget/pictures of stars come often enough to look like motion, whatever o
         char what[96];
         std::snprintf(what, sizeof what, "%4.1f ms a picture", drawMs);
         print(what, s);
-        CHECK(s.pictures > (drawMs < 60 ? 19 : 14));
+        CHECK(s.pictures > 14);  // a movement of less than a dot from one to the next
         CHECK(s.physics > 320);
         CHECK(s.idle < 0.03);
         CHECK(s.wrong < 0.03);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <utility>
 
 namespace theia {
 namespace {
@@ -11,6 +12,8 @@ constexpr double kGpuUtilization = 0.95;  // of the time, where nobody waits for
 constexpr double kDotsPerPicture = 2;     // a movement this small from one picture to the next looks even
 constexpr double kStaysCalm = 1.7;        // times that before it needs more of them again: physics with more time is up to half as fast again
 constexpr double kFewerAfter = 1;         // seconds
+constexpr double kFewest = 15;            // pictures per second, however slow things are
+constexpr double kSettles = 2;            // seconds until what moves is believed to have become slow
 constexpr double kRoom = 1.1;             // times what more pictures need has to be there before they come
 constexpr double kLongest = 150;          // milliseconds for a picture with every dot where one follows another: a finger may have to wait for it
 constexpr float kRates[] = {60, 40, 30, 20, 15, 12, 10, 7.5f, 6, 5};  // pictures per second that suit displays of 60 and 120 Hz
@@ -95,23 +98,35 @@ const Governor::Plan& Governor::update(const Input& in) {
     plan_.solverMs = plan_.halt ? 0.0 : std::max(both - in.drawMs, std::max(both * 0.25, in.drawMs / 3.0 * plan_.duty));
 
     // Pictures get every dot, and physics gives way to them, as long as 30 of them a second fit into two thirds of the time.
-    // Only where they would stutter are they coarser, one notch at a time and never flapping.
-    const double longest = 1000.0 / (30 * kRoom) * part * (in.simulating ? 2.0 / 3.0 : 1.0);
-    const int coarsest = in.every ? int(std::size(kScales)) - 1 : in.stars ? kSoft : in.glow > 0 ? 0 : kSharp;
-    const bool canGrow = scale_ + 1 < int(std::size(kScales));
-    const double finer = canGrow ? in.drawMs * (1.0 + in.drawShare * (std::pow(kScales[scale_ + 1] / kScales[scale_], 2) - 1.0)) : 0;
+    // Only where they would stutter are they coarser. What hardly moves needs fewer, so slow motion stays sharp whatever it costs.
+    const double needs = std::clamp(in.stir / kDotsPerPicture, kFewest, 30.0);
+    need_ = in.simulating ? std::max(needs, need_ + (needs - need_) * std::min(in.dt / kSettles, 1.0)) : 30;
+    const double longest = 1000.0 / (need_ * kRoom) * part * (in.simulating ? 2.0 / 3.0 : 1.0);
+    const int finest = int(std::size(kScales)) - 1, coarsest = in.every ? finest : in.stars ? kSoft : in.glow > 0 ? 0 : kSharp;
+    const auto cost = [&](int s) { return 1.0 - in.drawShare * (1.0 - double(kScales[s]) * kScales[s]); };  // of one with every dot
+    const auto fits = [&](int s, double ms) { return ms * cost(s) / cost(scale_) < longest * 0.8; };
     sinceChange_ += in.dt;
+    sinceFiner_ += in.dt;
+    if (sinceFiner_ > 2 * wait_) wait_ = kWait;
     heavy_ = in.drawMs > longest ? heavy_ + in.dt : 0;
-    light_ = canGrow && in.drawMs > 0 && finer < longest * 0.8 ? light_ + in.dt : 0;
+    const bool light = scale_ < finest && in.drawMs > 0 && fits(scale_ + 1, in.drawMs);
+    most_ = light ? std::max(light_ > 0 ? most_ : 0, in.drawMs) : 0;
+    light_ = light ? light_ + in.dt : 0;
     if (scale_ < coarsest) {
         scale_ = coarsest;
         heavy_ = light_ = sinceChange_ = 0;
     } else if (heavy_ > 0.4 && scale_ > coarsest && sinceChange_ > 0.8) {
+        // One that swings back and forth is worse than one that stays a little coarse.
+        if (std::exchange(grown_, false) && sinceFiner_ < 2 * wait_) wait_ = std::min(2 * wait_, kWaitMost);
         --scale_;
         heavy_ = light_ = sinceChange_ = 0;
-    } else if (light_ > 2.5 && sinceChange_ > 4.0) {
-        ++scale_;
-        heavy_ = light_ = sinceChange_ = 0;
+    } else if (light_ > 2.5 && sinceChange_ > (fits(finest, 1.5 * most_) ? kWait : wait_)) {
+        // All the way back at once: a picture that gets sharper in steps shows each of them.
+        int next = scale_ + 1;
+        while (next < finest && fits(next + 1, most_)) ++next;
+        scale_ = next;
+        heavy_ = light_ = sinceChange_ = sinceFiner_ = 0;
+        grown_ = true;
     }
     plan_.glowScale = kScales[scale_];
     plan_.renderScale = kScales[!in.stars && in.glow < 1 ? std::max(scale_, kSharp) : scale_];

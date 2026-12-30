@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 using namespace theia;
 
@@ -38,8 +39,20 @@ TEST("governor/load cuts resolution and solver budget") {
     Governor slow;
     const double crawl = run(slow, frame(300.0, true), 30).solverMs;
     CHECK_NEAR(crawl / (crawl + 300.0), 0.25, 1e-6);
-    CHECK(run(g, frame(1.0, true), 3).renderScale <= Governor::kScales[1]);  // recovers one notch at a time
-    CHECK(run(g, frame(1.0, true), 60).renderScale == light.renderScale);
+    // Back to every dot in one step, but not for a moment only. Not further than its slowest picture allows.
+    CHECK(run(g, frame(1.0, true), 2).renderScale == Governor::kScales[0]);
+    CHECK(run(g, frame(1.0, true), 3).renderScale == 1);
+    run(g, frame(24.0, true), 30);
+    CHECK(run(g, frame(1.0, true), 1).renderScale == Governor::kScales[0]);
+    run(g, frame(5.0, true), 0.1);
+    int steps = 0;
+    float now = Governor::kScales[0];
+    for (int i = 0; i < 60 * 5; ++i) {
+        const float next = g.update(frame(1.0, true)).renderScale;
+        CHECK(next <= Governor::kScales[3]);  // 5 ms there would be 16 with every dot
+        steps += next != std::exchange(now, next);
+    }
+    CHECK(steps == 1);
 }
 
 TEST("governor/planets stay sharp, however much there is to draw and however fuzzy the rest is") {
@@ -278,8 +291,9 @@ TEST("governor/pictures keep every dot unless they would stutter, and always whe
                         CHECK(p.glowScale == p.renderScale);
                         CHECK(p.renderScale >= Governor::kScales[every ? 5 : stars ? Governor::kSoft : Governor::kSharp]);
                         if (!status) {
-                            CHECK(ms > 20 || p.renderScale == 1);
-                            CHECK(rate >= (every || !stars ? std::min(500 / cost / 1.5, 20.0) : ms < 55 ? 20 : 10));
+                            CHECK(ms > (stir < 100 ? 30 : 20) || p.renderScale == 1);
+                            // Where things move by less than a dot in between, 12 a second look like more.
+                            CHECK(rate >= (every || !stars ? std::min(500 / cost / 1.5, stir < 100 ? 15.0 : 20.0) : stir < 100 ? 12 : ms < 55 ? 20 : 10));
                         }
                         // There are never fewer than 5 a second. Where even they take too long, a part of the time stays with physics.
                         CHECK(rate == 5 || (cost + p.solverMs) * rate < 1001);
@@ -295,6 +309,40 @@ TEST("governor/pictures keep every dot unless they would stutter, and always whe
     in.every = false;
     CHECK(watch(g, in, 122, 20).renderScale < 0.7);
     CHECK(watch(g, in, 15, 40).renderScale == 1);  // the hole is far away again
+}
+
+TEST("governor/pictures that take now more, now less do not swing between sharp and coarse, and are sharp again soon after") {
+    for (bool stars : {false, true})
+        for (double stir : {10.0, 1000.0})
+            for (double period : {3.0, 7.0, 15.0}) {
+                double most = 0;
+                for (double ms = 8; ms < 80; ms *= 1.15) {
+                    Governor g;
+                    Governor::Input in;
+                    in.simulating = in.behind = true;
+                    in.stars = stars;
+                    in.glow = stars ? 1 : 0;
+                    in.drawShare = 0.85;
+                    in.stir = stir;
+                    Governor::Plan p = g.plan();
+                    const auto play = [&](double seconds, double share, double swing) {
+                        int changes = 0;
+                        for (double t = 0; t < seconds; t += 1.0 / p.targetFps) {
+                            in.dt = std::min(1.0 / p.targetFps, 0.1);
+                            in.drawMs = ms * share * (1 + swing * std::sin(6.2832 * t / period)) * (0.15 + 0.85 * p.renderScale * p.renderScale);
+                            const Governor::Plan next = g.update(in);
+                            changes += next.renderScale != p.renderScale;
+                            p = next;
+                        }
+                        return changes / seconds * 60;
+                    };
+                    most = std::max(most, play(120, 1, 0.5));
+                    play(6, 10 / ms, 0);  // the heavy moment is over
+                    CHECK(p.renderScale == 1);
+                }
+                std::printf("    %s, %4.0f dots/s, every %2.0f s: at most %.1f changes a minute\n", stars ? "stars" : "planets", stir, period, most);
+                CHECK(most < 16);
+            }
 }
 
 TEST("governor/stars that only boil while they wait for START leave the GPU half of its time, hot or slow") {
