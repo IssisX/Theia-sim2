@@ -11,7 +11,7 @@ layout(set = 1, binding = 2) uniform samplerCube theiaPaint;
 layout(set = 1, binding = 3) uniform samplerCube theiaSlopes;
 layout(set = 2, binding = 0) uniform sampler2D coreTex;       // the iron core, drawn before the rock
 layout(set = 2, binding = 1) uniform sampler2D coreDepthTex;
-#ifndef LAND_BEFORE_FRAME
+#if !defined(LAND_BEFORE_FRAME) && !defined(AS_DEEP_AS_DRAWN)
 layout(depth_less) out float gl_FragDepth;                    // the ground is never nearer than the frame that is drawn
 #endif
 
@@ -129,11 +129,11 @@ vec3 overCore(vec3 c, vec4 map, float loose, float depth) {
 // All of it in its light. `here`: the place, `n`: which way it leans, `flat_`: without mountains, `open_`: share of the sun
 // that they leave, `own`: Kelvin and that as a share of what it was at home, or the paint of a data view, `below`: how far
 // it is under the crust, `shine`: light of a shock in it, `lamps`: of hot matter around.
-vec3 groundLight(uint who, vec3 here, vec3 ray, vec3 n, vec3 flat_, vec4 map, vec4 around, float hue, float open_, vec4 own, float below, vec3 shine, vec3 lamps) {
+vec3 groundLight(uint who, vec3 here, vec3 ray, vec3 n, vec3 flat_, vec4 map, vec4 around, float hue, float open_, vec4 own, float below, vec3 shine, vec3 lamps, float depth) {
     float up = dot(flat_, fr.sun.xyz), day = max(dot(n, fr.sun.xyz), 0.0) * smoothstep(-0.08, 0.10, up) * open_;
     float sunk = max(around.b - map.b, 0.0) * (RELIEF_HIGH - RELIEF_LOW), sky = iron ? 1.0 : 1.0 / (1.0 + 90.0 * sunk);
     if (fr.mode.x != VIEW_THERMAL)
-        return overCore(own.rgb * (0.34 + 0.72 * day) * (0.75 + 0.5 * map.r) * mix(1.0, sky, 0.6), map, 1.0, gl_FragDepth);
+        return overCore(own.rgb * (0.34 + 0.72 * day) * (0.75 + 0.5 * map.r) * mix(1.0, sky, 0.6), map, 1.0, depth);
     vec3 sun = vec3(fr.light.x * day);
     if ((fr.mode.y & LOOK_SUN) != 0u && day > 0.0) sun *= otherShade(who, here) * sunThrough(who, up);
     float melted = max(below, smoothstep(2300.0, 3800.0, own.x));
@@ -151,5 +151,5 @@ vec3 groundLight(uint who, vec3 here, vec3 ray, vec3 n, vec3 flat_, vec4 map, ve
         rock *= mix(vec3(1.0), vec3(0.72, 0.66, 0.60), fr.groundLook.y);
         glow *= 1.0 + 0.8 * fr.groundLook.y;
     }
-    return overCore(glow + rock * (over + sun + lamps), map, melted, gl_FragDepth);
+    return overCore(glow + rock * (over + sun + lamps), map, melted, depth);
 }
