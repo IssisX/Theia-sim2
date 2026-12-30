@@ -89,7 +89,7 @@ private:
     void releaseTargets();
     void releaseParticles();
     void beginPass(VkCommandBuffer cmd, std::span<const VkImageView> colors, uint32_t w, uint32_t h, bool clear,
-                   VkImageView depth = VK_NULL_HANDLE, bool keepDepth = true);
+                   VkImageView depth = VK_NULL_HANDLE, bool keepDepth = true, bool clearDepth = true);
     void drawShadows(VkCommandBuffer cmd, const Slot& s);
     void drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool particles);
     void drawSkin(VkCommandBuffer cmd, const Slot& s, int layer);
@@ -104,7 +104,7 @@ private:
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, depthLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_;
     VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_;
-    VkPipeline publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_;
+    VkPipeline publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, shardFind_, shardFound_, shardFoundGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_;
     VkSampler sampler_, nearest_, boxSampler_;
     VkFormat ballFormat_;
     vk::Image atlas_, shadowMap_;
@@ -128,6 +128,7 @@ private:
     VkDescriptorSet worldSet_ = VK_NULL_HANDLE;
 
     uint32_t width_ = 0, height_ = 0;  // of the ball layers
+    vk::Image who_;  // which rock is in front, one more than its particle
     vk::Image ballColor_[2], ballDepth_[2], ldr_;  // rock and iron, then both tone-mapped
     // The liquid skin, only while it is chosen: glow of the balls, then the shape and glow of each layer's
     // surface at most at half the display size, and one pair in between.

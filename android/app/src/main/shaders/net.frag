@@ -47,6 +47,6 @@ void main() {
     bool hot = fr.mode.x == VIEW_THERMAL;
     vec3 shine = hot && vLight.a > 0.0 ? shockColor(vHeat.z, vHeat.w, 0.0) * (16.0 * vLight.a * frontLight(vHeat.z, vHeat.w, 0.0)) : vec3(0.0);
     vec4 own = hot ? vec4(vHeat.xy, 0.0, 0.0) : vec4(vLight.rgb, 0.0);
-    outColor = vec4(groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, own, 0.0, shine, hot ? vLight.rgb : vec3(0.0)), 1.0);
+    outColor = vec4(groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, own, 0.0, shine, hot ? vLight.rgb : vec3(0.0), gl_FragDepth), 1.0);
     outGlow = vec4(0.0);  // no liquid: this is closed already
 }

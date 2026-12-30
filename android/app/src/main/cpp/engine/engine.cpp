@@ -1758,6 +1758,8 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     // Data views color every single particle. On small worlds nothing ever boils.
     const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
     const bool clouds = vapor_ && !untouched && !sim_->settings().small && !stars && viewMode_ == VIEW_THERMAL;
+    // Cells in the face of a cut lie side by side.
+    u.worlds.y = !untouched && !cutOpen_;
     // The way through the cloud ends at the balls, so they are drawn even where nothing of them is left to see.
     if (clouds) u.quality.y = std::min(u.quality.y, 0.999f);
     const bool flares = shocks || u.rain.x > 0 || clouds;
