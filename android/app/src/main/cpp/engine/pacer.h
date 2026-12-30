@@ -23,6 +23,8 @@ public:
     // progress in this frame, for which `load` of the frame's budget was spent. `limited`: the
     // budget is what stopped the solver.
     void end(double progress, double made, double load, bool limited);
+    // From here on a cycle is another amount of work.
+    void newWork() { capacity_ = -1; }
 
     // Where the picture is: 0 = the last hand-over was due now, 1 = the next one is. Between
     // -kSlack and 1 + kSlack.
@@ -53,6 +55,8 @@ class CycleEnds {
 public:
     // A run begins at this time, or goes on from there. Before its first cycle time stands still.
     void reset(double time) { known_ = {{0, time}}; }
+    // When the next ones will end, where that is known before.
+    void plan(double end) { known_.push_back({known_.back().cycle + 1, end}); }
     // What the results say about the last finished cycle.
     void learn(double cycle, double end, double length);
     // The time after so many cycles.

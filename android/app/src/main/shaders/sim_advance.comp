@@ -2,7 +2,8 @@
 // Finishes a step: advances the clock and picks the next step size. After the last step of a cycle
 // (pc.first = 1) positions, velocities and gravity belong to the same moment: it then also folds
 // the last partial sums into the state (pc.a of them at pc.b), notes which engine it was (pc.count) and arms the
-// snapshot pass.
+// snapshot pass. pc.first = 2: bodies have flown on for the time pc.v0.x, see sim_flight.comp, and nothing else has changed.
+// pc.first = 3: the same, but the forces between them follow, and then a last step of no length at all.
 #include "sim_common.glsl"
 #include "holes.glsl"
 layout(local_size_x = 1) in;
@@ -50,9 +51,30 @@ void addHoles() {
     }
 }
 
+void armSnapshot() {
+    st.dispatchX = 0u;
+    st.dispatchY = 1u;
+    st.dispatchZ = 1u;
+    if (st.snapInterval > 0.0 && st.timeHi >= st.snapNext && st.snapCount - st.snapAck < SNAPSHOT_SLOTS) {
+        st.snapSlot = st.snapCount % SNAPSHOT_SLOTS;
+        st.snapCount += 1u;
+        st.dispatchX = (cfg.n + 63u) / 64u;
+        st.snapNext = (floor(st.timeHi / st.snapInterval) + 1.0) * st.snapInterval;
+    }
+}
+
 void main() {
     if (pc.first == 0u) {
         nextStep(false);
+        return;
+    }
+    if (pc.first >= 2u) {
+        accumulate(st.timeHi, st.timeLo, pc.v0.x);
+        st.dt = st.dtPrev = st.openKick = st.cycleTime = 0.0;
+        st.dtCandidate = 0x7F7FFFFFu;
+        st.lastCycle = pc.v0.x;
+        st.maxSpeed = pc.v0.y;
+        if (pc.first == 2u) armSnapshot();
         return;
     }
     vec4 e = vec4(0.0), l = vec4(0.0), p = vec4(0.0), s = vec4(0.0), x = vec4(0.0), w = vec4(0.0);
@@ -86,17 +108,8 @@ void main() {
     accumulate(st.dissipated, st.dissipatedLo, l.w * (st.cycleTime + st.dt));
     nextStep(true);
     st.engines |= pc.count;
-    st.lastCycle = st.cycleTime;
+    st.lastCycle = st.cycleTime + pc.v0.x;
     st.cycleTime = 0.0;
     st.openKick = 0.5 * cfg.substeps * st.dt;
-
-    st.dispatchX = 0u;
-    st.dispatchY = 1u;
-    st.dispatchZ = 1u;
-    if (st.snapInterval > 0.0 && st.timeHi >= st.snapNext && st.snapCount - st.snapAck < SNAPSHOT_SLOTS) {
-        st.snapSlot = st.snapCount % SNAPSHOT_SLOTS;
-        st.snapCount += 1u;
-        st.dispatchX = (cfg.n + 63u) / 64u;
-        st.snapNext = (floor(st.timeHi / st.snapInterval) + 1.0) * st.snapInterval;
-    }
+    armSnapshot();
 }

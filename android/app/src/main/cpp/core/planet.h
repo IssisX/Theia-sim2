@@ -20,6 +20,7 @@ struct PlanetProfile {
     bool measuredRock = false;  // shared/rock.h instead of eos.h
 };
 
+constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code units
 constexpr double kSmoothing = 1.25;  // smoothing length in particle spacings: ~65 neighbors
 // How far apart particles are inside a planet, or a star in the units of stars. The solver softens gravity over 0.6 of it.
 inline double usualSpacing(double particleMass, bool stars) { return std::cbrt(particleMass / (stars ? 1.0 : 0.22)); }

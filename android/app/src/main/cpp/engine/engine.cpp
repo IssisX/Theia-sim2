@@ -24,6 +24,9 @@ constexpr double kPublishEvery = 0.1;
 constexpr double kBackgroundMs = 10;
 constexpr size_t kReplayAhead = 4;         // recorded moments
 constexpr double kTooHotRest = 1.0;        // seconds between looks at the temperature
+// Small worlds fly to their crash as fast as the user wants, but not faster than can be watched: in seconds, how long all of
+// the way takes at least, and how soon it gets slower toward its end, until it is at the pace of the crash.
+constexpr double kCoastTakes = 2.5, kCoastBrakes = 1.0;
 constexpr double kClockNews = 5.0;         // per second, how fast the shown time takes in measured cycle lengths
 constexpr int kMeasureCycles = 2;         // settling cycles, and seconds, before their cost is trusted
 constexpr double kMeasureAfter = 1.5;
@@ -230,8 +233,7 @@ bool Engine::init(const std::vector<const char*>& extensions, bool presentable) 
         autoParticles_ = options_.autoParticles;
         autoMeasured_ = true;
     }
-    if (!device_.hasTimestamps()) {  // nanoseconds per particle on a mid-range mobile GPU
-        passNs_ = {60, 3, 10, 300, 40, 60, 3, 10, 30, 40, 5, 70, 3, 1, 4};
+    if (!device_.hasTimestamps()) {
         passMeasured_ = true;
     }
     return true;
@@ -745,8 +747,11 @@ void Engine::collect(Slot& s) {
             time[size_t(s.marks[i].pass)] += ns(t[i], t[i + 1]);
             count[size_t(s.marks[i].pass)] += s.marks[i].count;
         }
-        for (size_t p = 0; p < passNs_.size(); ++p)
-            if (count[p] > 0) passNs_[p] += (time[p] / count[p] - passNs_[p]) * (passMeasured_ ? 0.25 : 1.0);
+        for (size_t p = 0; p < passNs_.size(); ++p) {
+            if (count[p] == 0) continue;
+            passNs_[p] += (time[p] / count[p] - passNs_[p]) * (passSeen_[p] ? 0.25 : 1.0);
+            passSeen_[p] = true;
+        }
         passMeasured_ |= marks > 0;
         // Sorting is the same work whatever the particles do: when it takes longer, the GPU runs slower.
         if (const size_t sort = size_t(GpuSim::Pass::Sort); count[sort] > 0) bestSortNs_ = std::min(bestSortNs_, time[sort] / count[sort]);
@@ -1042,6 +1047,7 @@ void Engine::beginRun() {
     ++runId_;
     cyclesDone_ = 0;
     ends_.reset(0);
+    planCoast(0);
     live_ = {};
     baseEnergy_ = 0;  // both are measured with the first results. Until then nothing has drifted
     baseAngular_ = {};
@@ -1165,6 +1171,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         }
         case Work::Restore:
             sim_->recordRestore(cmd, s.staging, restoreState_, restoreAt_, clockOf(restoreAt_) + recorder_.interval());
+            sim_->fly(coast_);
             full = true;  // the picture waits for it
             break;
         case Work::None: {
@@ -1176,6 +1183,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
             const TrajectoryPrediction& way = staged.approach;
             if (sim_->config().holes) sim_->recordHoles(cmd, holesOf(staged));
             sim_->recordLaunch(cmd, velocities, way.contactTime, way.hits && !staged.params.scene() ? way.impactSpeed : 0.0);
+            sim_->fly(coast_);
             s.launched = true;
             launchNow_ = false;
             break;
@@ -1223,9 +1231,9 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     } else if (mode_ == RunMode::Running && !full && hidden()) {
         // No picture to keep an even pace for: every finished cycle is handed over at once.
         while (sim_->cycleReady() || (room() && sim_->recordCycle(cmd, admit, mark))) {
+            totalSteps_ += sim_->flying() ? 0 : GpuSim::kCycle;
             sim_->recordHandover(cmd);
             ++cyclesDone_;
-            totalSteps_ += GpuSim::kCycle;
         }
         pacer_.reset();
         liveTime_ = ends_.time(double(cyclesDone_), cycleTime());
@@ -1235,16 +1243,19 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         auto phase = [&] { return double(cyclesDone_) + sim_->progress(passNs_); };
         const double from = phase(), before = shown(), wasAt = ends_.time(before, h);
         bool limited = false;
-        pacer_.begin(dt, ends_.way(before, speed_ * kPace * dt, h));
+        pacer_.begin(dt, ends_.way(before, pace() * dt, h));
+        const bool flew = sim_->flying();
         while (true) {  // the solver stays one cycle ahead, so the way goes on when the picture gets there
             if (!sim_->cycleReady() && (limited = !room() || !sim_->recordCycle(cmd, admit, mark))) break;
             if (!pacer_.wantsCycle()) break;
+            totalSteps_ += sim_->flying() ? 0 : GpuSim::kCycle;
             sim_->recordHandover(cmd);
             pacer_.handOver();
             ++cyclesDone_;
-            totalSteps_ += GpuSim::kCycle;
         }
-        pacer_.end(sim_->progress(passNs_), phase() - from, budget_.load(), limited);
+        // A frame in which nothing could start, as no cost is known yet, says nothing about what the solver can do.
+        pacer_.end(sim_->progress(passNs_), phase() - from, budget_.load(), limited && passMeasured_);
+        if (flew && !sim_->flying()) pacer_.newWork();
         liveTime_ = ends_.time(double(cyclesDone_), h);
         // The clock goes exactly as the matter does, or names and camera would run away from it. Only where several cycles fit
         // into one frame does the picture get to one whose results are not back. Such news it takes in over several frames.
@@ -1362,6 +1373,47 @@ void Engine::branchHere() {
     mode_ = RunMode::Running;
 }
 
+// How the bodies get to their crash, where that needs no solver, from this moment on. A run that goes on does so from where its
+// matter was found, also if the solver took it there.
+void Engine::planCoast(double from, const ParticleState* found) {
+    const Staging& s = builder_.staging();
+    const std::array<const BodyState*, 2> bodies{&s.target, &s.impactor};
+    std::array<Vec3d, 2> pos{s.target.pos, s.impactor.pos}, vel{s.target.vel, s.impactor.vel};
+    std::vector<Waypoint> way = s.coast();
+    coast_.clear();
+    coastEnd_ = 0;
+    if (found && !way.empty()) {
+        const double left = way.back().time - from;
+        if (left <= 0) return;
+        for (size_t k = 0, i = 0; k < 2; ++k) {
+            pos[k] = vel[k] = {};
+            const size_t count = bodies[k]->particles;
+            for (const size_t end = i + count; i < end; ++i) {
+                const Vec4f &p = found->posMass[i], &v = found->velU[i];
+                pos[k] += Vec3d{p.x, p.y, p.z} * (1.0 / double(count));
+                vel[k] += Vec3d{v.x, v.y, v.z} * (1.0 / double(count));
+            }
+        }
+        way = s.coast(pos[1] - pos[0], vel[1] - vel[0], left);
+    }
+    if (way.empty()) return;
+    const double f1 = s.impactor.mass / s.mass, f2 = s.target.mass / s.mass;
+    const Vec3d middle = pos[0] * f2 + pos[1] * f1, drift = vel[0] * f2 + vel[1] * f1;
+    for (const Waypoint& w : way) {
+        const Vec3d at = middle + drift * w.time;
+        FlightPoint p{from + w.time, {toFloat(at - w.pos * f1), toFloat(at + w.pos * f2)}, {toFloat(drift - w.vel * f1), toFloat(drift + w.vel * f2)}};
+        for (size_t k = 0; k < 2; ++k) p.fastest = std::max(p.fastest, float(length(p.vel[k]) + std::abs(bodies[k]->spin) * bodies[k]->equator()));
+        coast_.push_back(p);
+        if (coast_.size() > 1) ends_.plan(p.time);
+    }
+    coastEnd_ = coast_.back().time;
+}
+
+double Engine::pace() const {
+    const double asked = speed_ * kPace, left = coastEnd_ - liveShown_;
+    return left > 0 ? std::min({asked, coastEnd_ / kCoastTakes, left / kCoastBrakes + staminaPace(sim_->particles()) * kPace}) : asked;
+}
+
 // Puts the solver back to a recorded moment.
 void Engine::continueFrom(const Snapshot& at) {
     const size_t n = sim_->particles();
@@ -1397,6 +1449,7 @@ void Engine::continueFrom(const Snapshot& at) {
     ++runId_;
     cyclesDone_ = 0;
     ends_.reset(at.time);
+    planCoast(at.time, &restoreState_);
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
     blastWatch_.goBack(at.watch, blasts_);
@@ -1760,8 +1813,9 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     }
     const SceneBody* tracked = scene_.find(trackId_);
     u.roche = {scene_.roche, 0.1f, rocheFade_, gridFade_};
-    u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 ? OVERLAY_GRID : 0u) |
-                             (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
+    const bool wide = scene_.gridStep > 0;  // then they are drawn as lines, see paintScene()
+    u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 && !wide ? OVERLAY_GRID : 0u) |
+                             (rocheFade_ > 0 && !wide ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
                              (cutOpen_ ? LOOK_CUT : 0u) | (tiled_ ? LOOK_WORLDS : 0u) | (sunlight_ ? LOOK_SUN : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
     u.range = {near, far, 1.0f / std::log(far / near), float(pacer_.shown())};
@@ -1983,6 +2037,8 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m, 
     d.begin(in.lines, in.glyphs, m, pxPerDp_);
     ScenePaint p{scene_};
     p.overlays = overlays_;
+    p.grid = gridFade_;
+    p.ring = rocheFade_;
     p.staging = mode_ == RunMode::Staged ? &builder_.staging() : nullptr;
     p.aiming = aiming_;
     p.sling = sling_;
@@ -2665,7 +2721,7 @@ void Engine::publish() {
     t.launchPending = launchPending_;
     t.playing = playing_;
     t.speed = mode_ == RunMode::Replay ? replaySpeed_ : speed_;
-    t.reach = pacer_.capacity() >= 0 ? pacer_.capacity() * cycleTime() / kPace : passMeasured_ ? staminaPace(sim_->particles()) : 0.0;
+    t.reach = pacer_.capacity() >= 0 && !sim_->flying() ? pacer_.capacity() * cycleTime() / kPace : passMeasured_ ? staminaPace(sim_->particles()) : 0.0;
     t.fps = fps_;
     t.gpuMs = gpuMs_;
     t.renderScale = scale_;

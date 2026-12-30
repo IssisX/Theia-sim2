@@ -799,6 +799,15 @@ TEST("scenes/who circles a black hole does not come by it again and again, and n
         return std::pair{Vec3d{400 + x, 0, 0}, Vec3d{body == 1 ? -145.0 : 145.0, 0, 0}};
     });
     CHECK(crash.size() == 1 && crash[0].type == ImpactEvent::Type::PeakImpact);
+    // A star between two giant holes that is torn before it got closest to either: seen from both of them, but told once.
+    p.bodies = {hole(4.3e6f, {-190, 0, 0}), hole(4.3e6f, {190, 0, 0}), star(30, {0, 900, 0})};
+    CHECK(builder.stage(p).bodies.size() == 3);
+    const std::vector<ImpactEvent> torn = told([&](size_t body, double t) -> Seen {
+        if (s.bodies[body].type == BodyType::Hole) return std::pair{Vec3d{body == 0 ? -190.0 : 190.0, 0, 0}, Vec3d{}};
+        if (t > 3.5) return {};
+        return std::pair{Vec3d{20, 900 - 200 * t, 0}, Vec3d{0, -200, 0}};
+    });
+    CHECK(torn.size() == 1 && torn[0].type == ImpactEvent::Type::Flyby);
     // A planet between two stars that nearly touch falls into one of them, not into both. The first one has it a little earlier, or
     // the second one, or both at once.
     p.bodies = {star(1), star(1, {2.2f, 0, 0}), planet(1, {1.1f, 4, 0})};

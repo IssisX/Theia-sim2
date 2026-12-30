@@ -16,9 +16,6 @@ namespace theia {
 // The escape shell marks where this speed is just enough to get away from Earth, or from the bigger one of small worlds.
 constexpr double escapeSpeed(const units::Unit& unit) { return units::fromMph(unit.length < 1 ? 1400 : 11000) / unit.speed(); }
 
-// How far apart the finest lines of the grid are: ten thousand light-years for galaxies.
-constexpr float gridUnit(const units::Unit& unit) { return unit.galaxies() ? float(1e4 * units::kLightYear / unit.length) : 1.0f; }
-
 struct SceneBody {
     uint32_t id = 0;
     ClumpKind kind = ClumpKind::Clump;
@@ -53,6 +50,7 @@ struct Scene {
     bool mixed = false;
     std::vector<SceneHole> holes;
     Vec3f middle{}, drift{};         // where that is, and how it moves
+    float gridStep = 0;              // from line to line of the grid, where all of it is too far apart for the usual one
 
     bool hasEarth() const { return !bodies.empty(); }
     const SceneBody& earth() const { return bodies.front(); }
@@ -104,6 +102,7 @@ struct TagGlide {
 struct ScenePaint {
     const Scene& scene;
     uint32_t overlays = 0;             // OVERLAY_*
+    float grid = 0, ring = 0;          // how much is seen of the grid and of the ring that tears, where they are drawn here
     const Staging* staging = nullptr;  // before launch: approach arc, impact parameter, speed
     bool building = false;             // a finger can move the bodies of the scene, and throw the chosen one
     int chosen = -1;

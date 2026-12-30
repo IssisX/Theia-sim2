@@ -649,28 +649,82 @@ struct Label {
     }
 };
 
+// The grid of grid.frag ends 50 units out. Around a giant hole that would be a little plate before its shadow.
+constexpr int kGridSteps = 10;  // of a wide one to each side
+float gridStep(const Staging& s) {
+    const units::Unit unit = s.params.unit();
+    double far = 0, step = unit.galaxies() ? 1e4 * units::kLightYear / unit.length : 1;
+    for (const BodyState& b : s.bodies) far = std::max(far, length(b.pos));
+    if (!unit.galaxies() && far < 35) return 0;
+    for (int k = 0; kGridSteps * step < 1.4 * far; ++k) step *= k % 3 == 1 ? 2.5 : 2;  // 1, 2, 5, 10 and so on
+    return float(step);
+}
+
+// How much is left there of a line in the plane of the orbits: none in a black hole or in its glowing disc.
+float besideHoles(const Scene& s, const Vec3f& at) {
+    float left = 1;
+    for (const SceneHole& h : s.holes) {
+        const float edge = std::lerp(kShadow, std::max(h.disc.end, kShadow), smoothstep(0.0f, 0.2f, h.disc.glow)) * h.horizon;
+        left *= smoothstep(1.0f, 1.8f, length(at - h.pos) / std::max(edge, 1e-6f));
+    }
+    return left;
+}
+
+// A line that goes on over many pieces, `at` 0 to 1 of the way, and fades to what is left of it there.
+template <class At, class Left> void fadingLine(DrawList& d, int pieces, const Color& c, float width, const At& at, const Left& left) {
+    Vec3f from = at(0.0f);
+    float f0 = left(from);
+    bool goesOn = false;
+    for (int i = 1; i <= pieces; ++i) {
+        const Vec3f to = at(float(i) / float(pieces));
+        const float f1 = left(to);
+        const bool seen = f0 + f1 > 0;
+        if (seen) d.line(from, to, c.withAlpha(f0), c.withAlpha(f1), {width, 0.0f, 0.95f}, goesOn);
+        goesOn = seen;
+        from = to;
+        f0 = f1;
+    }
+}
+
+// The plane that the bodies of a wide scene go around each other in. It is drawn as lines, because a black hole bends the light that
+// comes from there as it does with all else.
+void wideGrid(DrawList& d, const Scene& s, float shown) {
+    const float step = s.gridStep, reach = kGridSteps * step;
+    const auto left = [&](const Vec3f& p) { return (1 - smoothstep(0.7f, 1.0f, length(p) / reach)) * besideHoles(s, p); };
+    for (int axis = 0; axis < 2; ++axis)
+        for (int k = 1 - kGridSteps; k < kGridSteps; ++k) {
+            const float aside = float(k) * step, half = std::sqrt(reach * reach - aside * aside);
+            const Color c = rgb(0x6B8C9E, shown * (k == 0 ? 0.75f : k % 5 == 0 ? 0.5f : 0.3f));
+            fadingLine(d, 4 * kGridSteps, c, k == 0 ? 0.9f : 0.7f, [&](float t) {
+                const float along = half * (2 * t - 1);
+                return axis ? Vec3f{aside, along, 0} : Vec3f{along, aside, 0};
+            }, left);
+        }
+}
+
 // Only where nothing else is written: what a planet is called matters more, and every tenth number is enough.
-void gridNumbers(DrawList& d, Tags& tags, const units::Unit& unit) {
+void gridNumbers(DrawList& d, Tags& tags, const Scene& s) {
     const Color c = rgb(0x8FA6B2, 0.9f);
+    const units::Unit& unit = s.unit;
+    const float fifth = s.gridStep > 0 ? kGridSteps / 5 * s.gridStep : 10;  // of the way from the middle to where the grid ends
     const CameraMatrices& cam = d.camera();
-    const float one = gridUnit(unit);
     float x0, y0, x1, y1, depth;
     for (int axis = 0; axis < 2; ++axis) {
         auto at = [axis](float v) { return axis ? Vec3f{0, v, 0} : Vec3f{v, 0, 0}; };
         for (int k = -5; k <= 5; ++k) {
             if (k == 0) continue;
-            const float v = float(k) * 10.0f * one;
+            const float v = float(k) * fifth;
             if (!cam.project(at(v), x0, y0, depth) || !cam.project(at(v * 0.8f), x1, y1, depth)) continue;
             const float gap = std::hypot(x1 - x0, y1 - y0);  // on-screen size of two grid units
-            const float fade = std::clamp((gap / d.dp(1) - 5.0f) / 8.0f, 0.0f, 1.0f);
+            const float fade = std::clamp((gap / d.dp(1) - 5.0f) / 8.0f, 0.0f, 1.0f) * (s.gridStep > 0 ? besideHoles(s, at(v)) : 1.0f);
             if (fade <= 0.0f || (k % 2 && std::abs(k) != 5 && gap < d.dp(10))) continue;
-            const std::string s = (v < 0 ? "^" : "+") + (unit.galaxies() ? rounded(1e5 * std::abs(k)) + (std::abs(k) == 5 ? " light-years" : "") :
-                                  unit.length < 1 ? lengthText("", std::abs(v), unit) :
-                                  format("%d%s", std::abs(int(v)), std::abs(k) != 5 ? "" : unit.length > 1 ? " Sun radii" : " R\x7F"));
-            const Box box = tags.boxOf({x0, y0 + d.dp(9), 0}, s, 9.0f);
+            const std::string text = (v < 0 ? "^" : "+") + (unit.length < 1 ? lengthText("", std::abs(v), unit) :
+                                  rounded(std::abs(v) * (unit.galaxies() ? unit.length / units::kLightYear : 1.0)) + (std::abs(k) != 5 ? "" :
+                                  unit.galaxies() ? " light-years" : unit.length > 1 ? " Sun radii" : " R\x7F"));
+            const Box box = tags.boxOf({x0, y0 + d.dp(9), 0}, text, 9.0f);
             if (!tags.fits(box)) continue;
             tags.take(box);
-            d.text(x0, y0 + d.dp(9), s, 9.0f, c.withAlpha(fade), Align::Center, 0.6f);
+            d.text(x0, y0 + d.dp(9), text, 9.0f, c.withAlpha(fade), Align::Center, 0.6f);
         }
     }
 }
@@ -736,13 +790,15 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
         const float hidden = hole ? b.radius : 2 * b.radius;  // so near the body is in the way for good
         const bool alone = mixed && p.scene.unit.length > 1 && b.planetary();  // without particles: see globe.glsl
         // The way of a hole is gone by the time it gets to its glowing disc, and that of a star or a planet when it gets to that,
-        // or from close by it would be a stick in a ball: how much of it is left at a place.
+        // or from close by it would be a stick in a ball: how much of it is left at a place. From afar a star is the glare around it.
         constexpr float kGone = 1.2f, kWhole = 2.2f;  // in radii of the body
         const std::optional<Oval> disc = ovalOf(d.camera(), p.scene, b);
-        const float ball = !mixed || hole ? 0 : alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : b.radius;
-        // Beside a star or a planet that is seen large a trail as wide as from afar would be a bar.
         float x0, y0, away;
-        const bool large = ball > 0 && p.scene.unit.length > 1 && d.camera().project(b.pos, x0, y0, away);
+        const bool large = mixed && !hole && p.scene.unit.length > 1 && d.camera().project(b.pos, x0, y0, away);
+        const double start = std::max(oldest, path[0].time), span = std::max(p.scene.time - start, 1e-9);
+        const float glare = large ? std::min(d.dp(4) * d.camera().pixelSize(away), 0.03f * float(span) * length(b.vel - fast0)) : 0;
+        const float ball = !mixed || hole ? 0 : alone ? drawnRadius(d.camera(), p.scene, b, d.dp(1)) : std::max(b.radius, glare);
+        // Beside a star or a planet that is seen large a trail as wide as from afar would be a bar.
         const float fine = large ? smoothstep(d.dp(8), d.dp(40), ball / d.camera().pixelSize(away)) : 0, most = std::lerp(0.55f, 0.35f, fine);
         const auto left = [&](const Vec3f& at) {
             float x, y, depth;
@@ -750,7 +806,6 @@ void trails(DrawList& d, Tags& tags, const ScenePaint& p) {
             if (!disc || !d.camera().project(from0 + at, x, y, depth)) return 1.0f;
             return std::clamp((1 / disc->rim(x - disc->x, y - disc->y) - 1) / 0.35f, 0.0f, 1.0f);
         };
-        const double start = std::max(oldest, path[0].time), span = std::max(p.scene.time - start, 1e-9);
         Vec3f from = path[0].pos;
         float f0 = 0, left0 = left(from);
         bool goesOn = false;
@@ -1200,6 +1255,7 @@ namespace {
 void applyMixed(Scene& s, const Staging& staging, const Outcome& o, double time) {
     s.mixed = true;
     s.unit = staging.params.unit();
+    s.gridStep = gridStep(staging);
     s.time = time;
     applyOutcome(s, o);
     s.middle = toFloat(o.middle);
@@ -1512,6 +1568,14 @@ void paintScene(DrawList& d, const ScenePaint& p) {
     if (p.labelGlide)
         for (TagGlide& t : *p.labelGlide) t.before = std::exchange(t.drawn, false);
     Tags tags(d);
+    if (s.gridStep > 0) {
+        if (p.grid > 0) wideGrid(d, s, p.grid);
+        if (p.ring > 0 && s.roche > 0)
+            fadingLine(d, 128, kAmber.withAlpha(0.6f * p.ring), 1.2f, [&](float t) {
+                const float a = 2 * float(kPi) * t;
+                return s.earth().pos + Vec3f{std::cos(a), std::sin(a), 0} * s.roche;
+            }, [&](const Vec3f& at) { return besideHoles(s, at); });
+    }
     if ((p.overlays & OVERLAY_TRAILS) && p.history) {
         trails(d, tags, p);
         if (const SceneBody* b = s.find(p.trackId)) s.mixed ? orbitAhead(d, tags, s, *b) : orbitEllipse(d, s, *b);
@@ -1532,7 +1596,7 @@ void paintScene(DrawList& d, const ScenePaint& p) {
         if (s.mixed) findPlaces(tags, p, none, {});
         tags.writeLoose();
     }
-    if (p.overlays & OVERLAY_GRID) gridNumbers(d, tags, s.unit);
+    if (p.overlays & OVERLAY_GRID) gridNumbers(d, tags, s);
 }
 
 }  // namespace theia

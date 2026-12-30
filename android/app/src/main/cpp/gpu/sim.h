@@ -55,6 +55,13 @@ struct SimPush {
     Vec4f v0{}, v1{}, v2{}, v3{};
 };
 
+// Where two bodies are that fly through empty space, and how fast.
+struct FlightPoint {
+    double time = 0;
+    std::array<Vec3f, 2> pos, vel;
+    float fastest = 0;  // of all their matter, with the turning
+};
+
 // Full particle state in particle-id order, used for restore and branch.
 struct ParticleState {
     std::vector<Vec4f> posMass;
@@ -68,7 +75,7 @@ class GpuSim {
 public:
     // Search is the density of particles that have no lists yet, which costs many times as much. Fit goes over the queue of
     // those whose list ran over.
-    enum class Pass : uint8_t { Sort, Drift, Tree, Search, Density, Hydro, Reach, Groups, Leaves, Lists, Fit, Gravity, Kick, Clock, Finish, Count };
+    enum class Pass : uint8_t { Sort, Drift, Tree, Search, Density, Hydro, Reach, Groups, Leaves, Lists, Fit, Gravity, Kick, Clock, Finish, Flight, Count };
     static constexpr int kPassCount = int(Pass::Count);
     static constexpr uint32_t kCycle = 4;  // steps per gravity evaluation
     static const char* passName(Pass p);
@@ -104,6 +111,11 @@ public:
     void recordLaunch(VkCommandBuffer cmd, const Vec3f& target, const Vec3f& impactor, double contactTime = 0, double contactSpeed = 0) {
         recordLaunch(cmd, std::array{target, impactor}, contactTime, contactSpeed);
     }
+    // Only small worlds, right after a launch or restore: as long as nothing happens to the two, each cycle takes them as they
+    // are to the next of these points, turning, which costs next to nothing. The first point is where they are now. From the
+    // last one on everything is calculated. Energies stay as they were found before.
+    void fly(std::vector<FlightPoint> legs);
+    bool flying() const { return cycles_ > 0 && cycles_ < legs_.size(); }  // in the cycle at hand
     // The same as they are now set up, before launch.
     void recordHoles(VkCommandBuffer cmd, const std::vector<gpu::Hole>& holes);
     // Shifts the bodies without touching their internal state, for dragging before launch. Drops what is left of a cycle,
@@ -171,6 +183,7 @@ private:
     uint32_t sizeOf(Pass p) const;                     // so many particles it goes over
     void recordPath(VkCommandBuffer cmd, bool still);  // where the particles are, for the picture
     void recordSlice(VkCommandBuffer cmd, const Slice& s);
+    void recordDueSnapshot(VkCommandBuffer cmd);
     // The first `bytes` of a buffer.
     void copyOver(VkCommandBuffer cmd, const vk::Buffer* from, const vk::Buffer& to, VkDeviceSize bytes);
     void makeStress();
@@ -193,7 +206,7 @@ private:
     VkDescriptorSetLayout setLayout_, auxLayout_;
     VkPipelineLayout layout_;
     VkPipeline kickdrift_, kickdriftHoles_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, densityGas_, gravity_, hydro_,
-        hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, path_;
+        hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, flight_, path_;
     // Of galaxies, instead of the ones above.
     struct { VkPipeline keys, groups, leaves, density, gravity, kick, diag, shine; } galaxy_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
@@ -208,6 +221,7 @@ private:
     size_t cursor_ = 0;        // the pass at hand
     uint32_t offset_ = 0;      // particles of it that are done
     uint64_t cycles_ = 0;      // since the last upload or launch
+    std::vector<FlightPoint> legs_;
     std::array<gpu::Touch, MAX_TOUCHES> told_{};  // what the solver knows of those that meet
     bool shockEngine_ = false; // calculates the cycle at hand
     bool strainKnown_ = false; // from the step before

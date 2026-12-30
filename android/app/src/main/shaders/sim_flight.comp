@@ -1,0 +1,28 @@
+#version 460
+// Takes one of two small worlds (pc.b) as it is from one point of its way through empty space to the next: its center from
+// pc.v0 to pc.v2, its speed from pc.v1 to pc.v3, and turned about the z axis, by the angle whose cosine and sine are in
+// pc.v0.w and pc.v1.w. What rock bears turns along. See GpuSim::fly().
+#include "sim_common.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 0) restrict buffer StressBlock { uvec4 stress[]; };  // see sim_hydro.glsl
+
+vec3 turn(vec3 a) { return vec3(pc.v0.w * a.x - pc.v1.w * a.y, pc.v1.w * a.x + pc.v0.w * a.y, a.z); }
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= cfg.n || bitfieldExtract(meta[i].y, 1, 3) != pc.b) return;
+    pos[i].xyz = pc.v2.xyz + turn(pos[i].xyz - pc.v0.xyz);
+    vec3 v = pc.v3.xyz + turn(vel[i].xyz - pc.v1.xyz);
+    vel[i].xyz = v;
+    pred[i].xyz = v;
+    surf[i].xyz = turn(surf[i].xyz);
+    ledger[i] = 0.0;
+
+    // xx yy zz yz | xz xy, how broken it is
+    uint own = cfg.n + 1u + 2u * i;
+    vec4 a = uintBitsToFloat(stress[own]);
+    vec2 b = uintBitsToFloat(stress[own + 1u].xy);
+    float c = pc.v0.w, s = pc.v1.w, cc = c * c, ss = s * s, cs = c * s;
+    stress[own] = floatBitsToUint(vec4(cc * a.x - 2.0 * cs * b.y + ss * a.y, ss * a.x + 2.0 * cs * b.y + cc * a.y, a.z, s * b.x + c * a.w));
+    stress[own + 1u].xy = floatBitsToUint(vec2(c * b.x - s * a.w, cs * (a.x - a.y) + (cc - ss) * b.y));
+}

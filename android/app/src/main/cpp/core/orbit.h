@@ -35,6 +35,18 @@ struct TrajectoryPrediction {
 TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double contactDistance, double maxTime,
                                        int maxPoints);
 
+// Where one of two bodies is and how fast, as the other sees it.
+struct Waypoint {
+    double time = 0;
+    Vec3d pos, vel;
+};
+
+// The way of two bodies through empty space, in even legs of `leg` at most. It begins at time 0 with r and v and ends where
+// they first come as close as `near`, or where they are closest if that is further apart, or at `maxTime`. Empty: that is over
+// or nearly so. Their bulges at the equator pull as well. `bulge`: of both, how much more it takes to turn one about its axis
+// z than about another, over its mass.
+std::vector<Waypoint> coast(Vec3d r, Vec3d v, double mu, double bulge, double near, double maxTime, double leg);
+
 constexpr double kLastOrbit = 3.0;  // horizons: nearer than that nothing goes around a black hole
 
 // One of many bodies that all pull on each other, as if its mass were in its middle.

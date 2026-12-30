@@ -15,6 +15,8 @@ namespace {
 // Center separation at t = 0, in contact distances. Far enough to see both bodies,
 // near enough that tides before staging are small.
 constexpr double kStartSeparation = 2.6;
+constexpr double kCoastUntil = 1.03;              // distances of contact
+constexpr double kLongestCoast = 40, kCoastLeg = 0.2;  // code time
 
 // Runs the approach backwards from contact so that the forward run lands on the requested
 // angle and speed.
@@ -68,8 +70,9 @@ BodyState bodyOf(const PlanetProfile& p, float turns, const std::vector<Particle
     double inertia = 0;
     for (size_t i = 1; i < p.samples.size(); ++i) {
         const ProfileSample &a = p.samples[i - 1], &z = p.samples[i];
-        const double r = 0.5 * (a.r + z.r), out = r * wide(flatnessAt(b.flatness, r / p.radius));
+        const double r = 0.5 * (a.r + z.r), flat = flatnessAt(b.flatness, r / p.radius), out = r * wide(flat), up = r * high(flat);
         inertia += 2.0 / 3.0 * out * out * (z.m - a.m);
+        b.bulge += (out * out - up * up) / 3.0 * (z.m - a.m) / p.mass;
     }
     b.angularMomentum = inertia * b.spin;
     return b;
@@ -107,6 +110,16 @@ std::vector<const BodyState*> Staging::points() const {
     for (const BodyState& b : bodies)
         if (!b.solid()) out.push_back(&b);
     return out;
+}
+
+std::vector<Waypoint> Staging::coast() const { return coast(impactor.pos - target.pos, impactor.vel - target.vel, kLongestCoast); }
+
+std::vector<Waypoint> Staging::coast(const Vec3d& r, const Vec3d& v, double most) const {
+    if (!params.small()) return {};
+    // Particles of the two feel each other from `reach` on, and before that the rock gets a moment to bear the pull of the other.
+    const double reach = 2.0 * kSmoothing * std::cbrt(mass / params.particleCount / kSurfaceDensity);
+    return theia::coast(r, v, target.mass + impactor.mass, target.bulge + impactor.bulge,
+                        kCoastUntil * contactDistance + 1.25 * reach, most, kCoastLeg);
 }
 
 double massOf(const PlacedBody& b, const units::Unit& unit) {
