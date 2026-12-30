@@ -45,7 +45,7 @@ void CycleEnds::learn(double cycle, double end, double length) {
     for (const End& e : {End{cycle - 1, end - length}, End{cycle, end}})
         if (e.cycle > known_.back().cycle) known_.push_back(e);
     // The picture is two cycles behind the latest one at most.
-    if (known_.size() > kEnds) known_.erase(known_.begin(), known_.end() - kEnds);
+    while (known_.size() > kEnds && known_[kEnds].cycle <= cycle) known_.erase(known_.begin());
 }
 
 double CycleEnds::time(double cycles, double guess) const {

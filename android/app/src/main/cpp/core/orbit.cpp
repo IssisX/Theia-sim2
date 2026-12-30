@@ -138,6 +138,43 @@ TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double conta
     return out;
 }
 
+std::vector<Waypoint> coast(Vec3d r, Vec3d v, double mu, double bulge, double near, double maxTime, double leg) {
+    const auto pull = [=](const Vec3d& p) {
+        const double dd = dot(p, p), more = 1.5 * bulge / dd;
+        return (p * (1 + more * (1 - 5 * p.z * p.z / dd)) + Vec3d{0, 0, 2 * more * p.z}) * (-mu / (dd * std::sqrt(dd)));
+    };
+    Vec3d a = pull(r);
+    double t = 0;
+    const auto step = [&](double most) {
+        const double d = length(r), dt = std::min(most, 0.004 * std::min(std::sqrt(d * d * d / mu), d / std::max(length(v), 1e-9)));
+        v += a * (0.5 * dt);
+        r += v * dt;
+        a = pull(r);
+        v += a * (0.5 * dt);
+        t += dt;
+    };
+    const Vec3d r0 = r, v0 = v, a0 = a;
+    // They may start on their way out, and come back.
+    bool closes = dot(r, v) < 0;
+    while (t < maxTime && length(r) > near) {
+        step(maxTime - t);
+        const bool now = dot(r, v) < 0;
+        if (closes && !now) break;
+        closes = now;
+    }
+    const double end = t;
+    std::vector<Waypoint> out;
+    if (end < 0.5 * leg) return out;  // not worth it
+    r = r0, v = v0, a = a0, t = 0;
+    const int legs = int(std::ceil(end / leg));
+    for (int k = 0; k <= legs; ++k) {
+        const double until = end * k / legs;
+        while (until - t > 1e-12) step(until - t);
+        out.push_back({until, r, v});
+    }
+    return out;
+}
+
 void moveOn(std::vector<Mover>& bodies, double time) {
     constexpr double kMost = 400;  // steps, enough for what is told every few hours
     // Close to a black hole there are not enough of the finest steps. Then all are longer, and what would change within a few of

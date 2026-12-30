@@ -85,6 +85,7 @@ struct BodyState {
     uint32_t particles = 0, coreParticles = 0;
     double spin = 0;      // radians per code time about the z axis, against the orbit below 0
     double flatness = 0;  // how much shorter the axis of the turning body is than its equator, 0 = round
+    double bulge = 0;     // how much more it takes to turn it about that axis than about another, over its mass
     double equator() const;
     double angularMomentum = 0;  // of the turning alone, along z
     BodyType type = BodyType::Planet;
@@ -112,6 +113,11 @@ struct Staging {
     Forecast forecast;
     double mass = 0;               // of all particles
     const BodyState* find(uint32_t id) const;
+    // Small worlds: their way until shortly before they touch, that of the impactor as the target sees it. That far apart they
+    // pull on each other as points do and are too stiff to give way, so nothing about them has to be calculated but where they
+    // are. The second one starts from somewhere on that way, where they were found so, and takes `most` at most.
+    std::vector<Waypoint> coast() const;
+    std::vector<Waypoint> coast(const Vec3d& r, const Vec3d& v, double most) const;
     // The bodies made of particles, in the order of those, and the heavy points: black holes, and planets beside stars.
     std::vector<const BodyState*> solid() const;
     std::vector<const BodyState*> points() const;

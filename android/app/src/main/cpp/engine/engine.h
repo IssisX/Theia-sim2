@@ -256,6 +256,8 @@ private:
     double topSpeed() const;
     double looseness() const;
     void continueFrom(const Snapshot& at);
+    void planCoast(double from, const ParticleState* found = nullptr);
+    double pace() const;  // that the picture is to go at, in code time per second
     void recordPresent();
     void prepareSolver();
     bool editing() const;
@@ -296,7 +298,7 @@ private:
     bool turning() const;  // planets that show on the setup page which way and how fast they turn, or stars that boil
     bool held() const { return share_ <= 0; }
 
-    double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : 0.01); }
+    double cycleTime() const { return GpuSim::kCycle * (live_.dt > 0 ? live_.dt : coastEnd_ > 0 ? stepSize_ : 0.01); }
     double shownTime() const;
     const gpu::SimState& shownState() const;
     const gpu::SimState& lastBooks() const;
@@ -459,7 +461,11 @@ private:
     Governor governor_;
     int thermalStatus_ = 0;
     float displayHz_ = 120;
-    std::array<double, GpuSim::kPassCount> passNs_{};  // GPU nanoseconds per particle
+    std::vector<FlightPoint> coast_;  // of small worlds, until shortly before they touch
+    double coastEnd_ = 0;
+    // GPU nanoseconds per particle. Until a pass has been seen: those of a mid-range phone.
+    std::array<double, GpuSim::kPassCount> passNs_{60, 3, 10, 300, 40, 60, 3, 10, 30, 40, 5, 70, 3, 1, 4, 6};
+    std::array<bool, GpuSim::kPassCount> passSeen_{};
     bool passMeasured_ = false;
     double bestSortNs_ = 1e9;
     Budget budget_;
