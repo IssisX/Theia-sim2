@@ -131,7 +131,8 @@ public:
 
     // Advances by one display frame. False when nothing moves: sleep until the wake callback.
     // Without an output it only does physics, and only in the background. `offers`: the refreshes of the display that
-    // Android names for this picture. Without them, and while nothing moves by itself, it appears as soon as it can.
+    // Android names for this picture. Without them, while nothing moves by itself, and where the window takes no such time,
+    // it appears as soon as it can.
     bool frame(double now, std::span<const Refresh> offers = {});
     double rest() const { return rest_; }  // seconds to leave the GPU alone before the next frame() in the background
     float targetFps() const { return governor_.plan().targetFps; }

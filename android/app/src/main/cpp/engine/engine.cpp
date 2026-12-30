@@ -420,9 +420,10 @@ bool Engine::frame(double now, std::span<const Refresh> offers) {
     const bool boils = stars && turning() && !moving();  // and nothing else goes on
     const bool stirs = (animating() && !boils) || shownTime() != restTime_ || softness_ != restSoftness_;
     const bool simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
-    // What moves goes by the time between the refreshes of two pictures, not by the time between their begins.
+    // What moves goes by the time between the refreshes of two pictures, not by the time between their begins. Not where the
+    // window does not take the time that a picture is meant for: then each appears as soon as it can.
     double showAt = 0;
-    if ((simulating || playing_) && !offers.empty()) {
+    if ((simulating || playing_) && !offers.empty() && swapchain_ && device_.canTimePictures()) {
         showAt = aim(s, now, offers);
         if (moments_.gap() > 0) dt = std::min(moments_.gap(), 0.25);  // the slowest pictures come every 0.2 s
     } else {
@@ -595,7 +596,7 @@ double Engine::aim(Slot& s, double now, std::span<const Refresh> offers) {
     if (before.pending) p.before = std::max(through_, before.handed) + (before.drawnLast ? before.expectedMs : drawMs_) * 1e-3;
     p.ready = s.foreseen = std::max(through(), aimedAt_ + handing_) + drawMs_ * 1e-3;
     p.period = 1 / double(targetFps());
-    p.images = swapchain_ ? int(swapchain_->images()) : 2;
+    p.images = int(swapchain_->images());
     p.hand = grabbing_;
     s.timed = true;
     const double gap = moments_.gap(), at = moments_.next(offers, p);
