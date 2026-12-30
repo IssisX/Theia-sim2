@@ -1,8 +1,6 @@
-// Writes particles of star gas and their depth keys from either source. For those of planets see publish_common.glsl.
+// Writes particles of star gas from either source. For those of planets see publish_common.glsl.
 #include "particle.glsl"
 layout(std430, set = 0, binding = 1) buffer OutBlock { RenderParticle outp[]; };
-layout(std430, set = 0, binding = 2) writeonly buffer KeyBlock { uint depthKey[]; };
-layout(std430, set = 0, binding = 3) writeonly buffer IndexBlock { uint depthIndex[]; };
 
 // The light from inside a blob of gas gets out only after countless detours. Of all its heat an eye outside sees this
 // much: at the edge of the Sun, where gas has a million kelvin at the depth of one particle, some 6,000.
@@ -30,8 +28,4 @@ void publishGas(uint i, vec3 p, float h, vec3 v, float rho, float tempK, uint ma
     outp[i].posH = vec4(p, h);
     outp[i].attr = uvec4(packHalf2x16(a), gone ? 1u : 0u, mat | (clump << 8) | (escaping ? 1u << 13 : 0u) | (uint(rim) << 16) | (128u << 24),
                          packSnorm2x16(octEncodeN(normal)));
-    float z = dot(p - fr.camPos.xyz, fr.camForward.xyz);
-    float k = clamp(log(max(z, fr.range.x) / fr.range.x) * fr.range.z, 0.0, 1.0);
-    depthKey[i] = uint((1.0 - k) * 262143.0);  // ascending sort = back to front
-    depthIndex[i] = i;
 }

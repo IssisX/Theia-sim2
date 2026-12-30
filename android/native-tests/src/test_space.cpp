@@ -13,6 +13,7 @@
 #include "core/palette.h"
 #include "core/run_file.h"
 #include "core/scenario.h"
+#include "core/snapshot.h"
 #include "core/units.h"
 #include "engine/engine.h"
 #include "gpu.h"
@@ -31,8 +32,8 @@ public:
     Engine engine;
     double now = 1;
 
-    // `scale`: how large the picture is worked out, or 0 for as large as time allows.
-    View(uint32_t particles, std::vector<PlacedBody> bodies, float scale = 0) : engine(options(scale)) {
+    // `scale`: how large the picture is worked out, or 0 for as large as time allows. `soft`: the same of its gas, 0 = as large.
+    View(uint32_t particles, std::vector<PlacedBody> bodies, float scale = 0, float soft = 0) : engine(options(scale, soft)) {
         ok = engine.init({}, false);
         if (!ok) std::printf("    %s\n", engine.error().c_str());
         CHECK(ok);
@@ -47,9 +48,10 @@ public:
         });
     }
     bool ok = false;
-    static Engine::Options options(float scale) {
+    static Engine::Options options(float scale, float soft) {
         Engine::Options o;
         o.renderScale = scale;
+        o.glowScale = soft;
         o.validation = true;
         o.settleCycles = 2;
         o.solverMs = 1e6;
@@ -85,6 +87,27 @@ double apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {  //
     double sum = 0;
     for (size_t i = 0; i < a.size(); ++i) sum += i % 4 == 3 ? 0 : std::abs(int(a[i]) - int(b[i]));
     return sum / (double(a.size()) / 4 * 3);
+}
+
+struct Gap {
+    double mean = 0, square = 0, dots = 0;  // of 255 on average, by which one square of 16 dots is lighter or darker at most, share of dots off by more than 16
+};
+Gap between(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    constexpr uint32_t kSide = 16;
+    Gap gap{apart(a, b)};
+    for (uint32_t y = 0; y < kHigh; y += kSide)
+        for (uint32_t x = 0; x < kWide; x += kSide)
+            for (uint32_t c = 0; c < 3; ++c) {
+                double sum = 0;
+                for (uint32_t k = 0; k < kSide * kSide; ++k) {
+                    const size_t at = 4 * (size_t(y + k / kSide) * kWide + x + k % kSide) + c;
+                    const int d = int(a[at]) - int(b[at]);
+                    sum += d;
+                    gap.dots += (std::abs(d) > 16) / (3.0 * kWide * kHigh);
+                }
+                gap.square = std::max(gap.square, std::abs(sum) / (kSide * kSide));
+            }
+    return gap;
 }
 
 // The light of the points in the upper fifth, where there is only sky: all above the darker quarter of the dots around them.
@@ -1344,6 +1367,122 @@ TEST("space/stirred gas shows wisps and no static, however many particles lie ov
                 e.frameClock().hours, steps[1] / steps[0]);
     CHECK(e.frameClock().hours >= 0.31);
     CHECK_LT(steps[1], 1.05 * steps[0]);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// Gas is mist that hides mist: up close hundreds of its clouds lie over each other in every dot. What is wide there is worked out in a
+// picture with far fewer dots, and must look as if it were not. As on a phone that is busy, the gas has fewer dots than its colors.
+TEST("space/gas looks the same whether or not each of its clouds is worked out at every dot") {
+    View v(8192, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.9f, 0.2f, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.9f, -0.2f, 0}}}, 0.68f, 0.36f);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    const auto until = [&](double hours) {
+        e.post([](Engine& g) { g.mode() == RunMode::Staged ? g.start() : g.resume(); });
+        for (int i = 0; i < 4000 && e.frameClock().hours < hours; ++i) v.frames(1);
+        e.post([](Engine& g) {
+            g.pause();
+            g.pinch(1, 0, 0);  // a camera held by hand
+        });
+        v.frames(3);
+        e.waitForAnalysis();
+        CHECK(e.frameClock().hours >= hours);
+    };
+    const auto look = [&](const char* what, double away, double yaw, double pitch, bool cut, Gap most) {
+        const_cast<Camera&>(e.camera()).setLeast(0.05);
+        const_cast<Camera&>(e.camera()).jumpTo({toDouble(e.scene().middle), away, yaw, pitch});
+        std::vector<uint8_t> px[2];
+        for (const bool plain : {false, true}) {
+            e.post([=](Engine& g) {
+                g.setCutOpen(cut);
+                g.setOverlays(plain ? LOOK_PLAIN : 0);
+            });
+            v.frames(4);
+            px[plain] = e.readPixels();
+        }
+        const Gap gap = between(px[0], px[1]);
+        std::printf("    %-22s %.2f of 255 apart on average, a square by %.1f at most, %.3f %% of all dots by more than 16\n", what, gap.mean, gap.square, 100 * gap.dots);
+        CHECK(gap.mean > 0);  // else both are the same way
+        CHECK(gap.mean < most.mean);
+        CHECK(gap.square < most.square);
+        CHECK(gap.dots < most.dots);
+    };
+    constexpr Gap kStars{0.5, 9, 0.001}, kStirred{1.6, 32, 0.012};
+    until(0.01);
+    look("one before the other", 2.6, 0.7, 0.2, false, kStars);
+    look("cut open", 4, 0.5, 0.6, true, kStars);
+    until(0.31);
+    look("they have struck", 8, 0.5, 0.3, false, kStirred);
+    look("from close by", 2, 0.5, 0.3, false, kStirred);
+    look("from inside", 0.6, 0.5, 0.3, false, kStirred);
+    look("cut open", 3, 0.5, 0.6, true, kStirred);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// One of a recorded moment, see sim_snapshot.comp: at rest, with its outside toward +x.
+void place(uint32_t* w, const Vec3f& p, float size, float mass, float heat) {
+    const auto half = [](float v) {
+        int e;
+        const float m = std::frexp(v, &e);
+        return uint32_t(e + 14) << 10 | uint32_t(m * 2048 - 1024);
+    };
+    const auto at = [](float x) { return uint32_t(std::lround((std::asinh(x / POS_COMPAND_A) / POS_COMPAND_K(256.0f) * 0.5f + 0.5f) * 2097151.0f)); };
+    const uint32_t x = at(p.x), y = at(p.y), z = at(p.z);
+    w[0] = x | y << 21;
+    w[1] = y >> 11 | z << 10;
+    w[2] = 0;
+    w[3] = half(heat) << 16;
+    w[4] = half(256.0f * mass * std::pow(float(kSmoothing) / size, 3.0f));
+    w[5] = 255u | 128u << 8 | 255u << 16;
+}
+
+// Threads of gas side by side in the picture that lie far behind each other, and a wide cloud between them. No single depth is right for
+// the cloud there: from dot to dot it is behind the threads that are nearer and before the others.
+TEST("space/a wide cloud is behind the near ones and before the far ones of threads of gas right beside each other") {
+    constexpr uint32_t kCount = 8192;
+    View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-2.0f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {2.0f, 0, 0}}}, 0.68f, 0.36f);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 400 && e.recorder().size() < 3; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(3);
+    e.waitForAnalysis();
+    SavedRun run;
+    e.post([&](Engine& g) { run = g.capture(); });
+    v.frames(1);
+    CHECK(run.moments.size() >= 3);
+    const float mass = float(2 * 0.2557 / kCount), dot = 0.0045f;  // one of the picture of the gas, as an angle
+    for (const std::vector<float>& threads : {std::vector<float>{6.0f, 24.0f}, {6.0f, 15.0f, 24.0f}}) {
+        std::mt19937 random(7);
+        const auto spread = [&] { return float(random()) / float(random.max()) * 2 - 1; };
+        const int kinds = int(threads.size());
+        for (Snapshot& m : run.moments) {
+            std::shared_ptr<uint32_t[]> words(new uint32_t[kCount * SNAPSHOT_WORDS]);
+            for (uint32_t i = 0; i < kCount; ++i) {
+                const bool cloud = i % 2;
+                const int kind = int(i / 2) % kinds;
+                const float depth = cloud ? 16.5f : threads[kind], size = (cloud ? 20.0f : 1.0f) * dot * depth;
+                const float aside = cloud ? 150 * spread() : 4.0f * float(kinds * (int(random() % 6) - 3) + kind) + 1.0f + spread();
+                place(&words[i * SNAPSHOT_WORDS], {15 - depth, aside * dot * depth, (cloud ? 120 : 30) * spread() * dot * depth}, size, mass, 0.05f);
+            }
+            m.words = std::move(words);
+        }
+        e.post([&](Engine& g) { g.open(run); });
+        v.frames(3);
+        e.post([](Engine& g) { g.pinch(1, 0, 0); });  // a camera held by hand
+        v.frames(1);
+        const_cast<Camera&>(e.camera()).jumpTo({{0, 0, 0}, 15, 0, 0});
+        std::vector<uint8_t> px[2];
+        for (const bool plain : {false, true}) {
+            e.post([=](Engine& g) { g.setOverlays(plain ? LOOK_PLAIN : 0); });
+            v.frames(4);
+            px[plain] = e.readPixels();
+        }
+        const Gap gap = between(px[0], px[1]);
+        std::printf("    %d threads: %.2f of 255 apart on average, a square by %.1f at most, %.2f %% of all dots by more than 16\n", kinds, gap.mean, gap.square, 100 * gap.dots);
+        CHECK(gap.mean > 0);  // it is drawn in two ways
+        CHECK(gap.mean < 3 && gap.square < 12 && gap.dots < 0.005);
+    }
     CHECK(e.device().validationErrors() == 0);
 }
 

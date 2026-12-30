@@ -30,6 +30,7 @@ namespace theia::gpu {
 #define LOOK_WORLDS 4096u      // planets are drawn as closed worlds of rock until something breaks them, see world.glsl
 #define LOOK_SUN 8192u         // one sun that stands still: day, night, shadows and air
 #define LOOK_SPACE 16384u      // a scene with stars: glowing gas, black holes and the sky, see gas.vert and space.frag
+#define LOOK_PLAIN 32768u      // all gas of stars is worked out at every dot, also what is hidden: tests compare with that
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
@@ -106,6 +107,15 @@ namespace theia::gpu {
 #define SEA_LIST 12u             // which of the lists in publish_common.glsl names its particles
 #define SEA_ARGS 49u             // where the size of the work stands behind the draw commands, then how many there are
 
+// The gas of stars, see gas_order.comp.
+#define GAS_ARGS 53u             // where its draw commands stand: particles that need every dot, wide ones, all dots if there are
+                                 // any of those, and all dots if a whole star is drawn like that
+#define GAS_ARGS_WORDS 18u
+#define SPLAT_WORDS 16u          // of what is known about each in the lists of publish_common.glsl
+#define WIDE_DOTS 4              // how many times as large the dots for the wide ones are along each side
+#define WIDE_PARTS 3             // of the picture with those, see gas_wide.frag
+#define RIM_NEAR 256.0f          // see gas_where.frag
+
 #define SHADOW_SIZE 1024
 #define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
 #define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
@@ -136,6 +146,7 @@ struct FrameUniforms {
     VEC4 camUp;         // w: principal point offset x (NDC)
     VEC4 camForward;    // w: principal point offset y (NDC)
     VEC4 target;        // HDR width, height, 1/width, 1/height
+    VEC4 soft;          // the same of the picture of all that is blurry, such as the gas of stars
     VEC4 output_;       // display width, height, pixels per dp, bloom strength
     VEC4 sun;           // direction to the sun, w: exposure
     VEC4 surface;       // crust albedo in the thermal view, w: sunlight strength
