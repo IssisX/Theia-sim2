@@ -138,7 +138,7 @@ TEST("eos/temperature and phase are monotonic in energy") {
     }
 }
 
-// By that the picture tells gas that a shock has hit from gas that was only squeezed or drawn out, see calm.glsl.
+// By that the picture tells gas that a shock has hit from gas that was only squeezed or drawn out, see publish_gas.glsl.
 TEST("eos/the gas of stars keeps its entropy when it is squeezed or drawn out, and a shock raises it") {
     const auto pressureOver = [](double rho, double u) { return gasState(float(rho), float(u)).pressure / (rho * rho); };
     for (const double million : {0.02, 1.0, 15.0, 60.0}) {
