@@ -77,12 +77,14 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   tears up Earth is as heavy as Jupiter and 18 feet across, so a ring marks its place, and it swallows what comes within
   1,250 miles.
 - **Stars and holes, calculated or painted:** calculated are where the gas goes, how dense and hot it is, and the way of
-  light: a hole bends the picture of all that is behind it, its own disc included, as Einstein's formula has it. Painted are
-  the sky, always the same Milky Way, and all that is finer than a particle: boiling cells, spots, arcs and corona of a star,
-  threads in the gas, and the glowing disc around a hole. That disc grows from the inside out while the hole takes gas in,
-  fades over hours like the light of real stars that a hole has torn, and lies the way that gas went around. The recording
-  tells how much, so it is the same live and played back. Beside another hole it ends where the pull of that one wins.
-  On a busy phone the picture of stars is drawn smaller, down to 68 %, and brought to size.
+  light: a hole bends the picture of all that is behind it, its own disc included, as Einstein's formula has it. So is how
+  far a crash has got into a star: only a shock raises the entropy of its gas, and the far side stays a calm sun until it
+  gets there. Painted are the sky, always the same Milky Way, and all that is finer than a particle: boiling cells, spots,
+  arcs and corona of a star, threads in the gas, and the glowing disc around a hole. That disc grows from the inside out
+  while the hole takes gas in, fades over hours like the light of real stars that a hole has torn, and lies the way that
+  gas went around. The recording tells how much, so it is the same live and played back. Beside another hole it ends where
+  the pull of that one wins. On a busy phone the picture of stars is drawn smaller, down to 68 %, or to 45 % where it
+  would stutter, and brought to size.
 - **Planets beside stars:** from afar a point of light with a ring around it, dark when it passes in front of a star. Track
   one, and the camera flies up to its day side: it is a ball, and it stays in the picture wherever it goes. Calculated are
   its size, what light falls on it from all stars and discs of holes, and how hot that makes its ground. Painted is what
@@ -273,8 +275,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 273 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
-| 139 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
+| 290 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 140 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
 | Canonical impact with 250,000 particles, 24 simulated hours | energy drift at most 0.08 %, angular momentum drift 0.20 % after 6 hours and 0.59 % at the end; disk 1.75 lunar masses, 1.48 of them in one moon seed; 0 validation errors |
@@ -361,7 +363,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | The ready-made scenes with 10,000 particles, one run each | what stands under their names |
 | Where stars, gas and names near a hole are seen, 697 places and eyes from 2.5 to 49 horizons away, against the exact way of light | 0.04 horizons off on average, 0.13 at most; before 0.37 and 1.17. When two holes change places in depth, the picture changes no more than in any other step; before, 3.5 times as much |
 | Whether a planet beside two to four black holes sits in the ring of its name, 384 places | in all of them, at most a third of a dot off its middle; before, 108 were outside of it |
-| Pictures of scenes with GPU memory that starts out full of garbage and with every step that Vulkan leaves open, also saved, opened, played back and branched | a value nobody had set and an overflow are fixed, nothing else found. How fast stars are on the phone is not measured yet |
+| Pictures of scenes with GPU memory that starts out full of garbage and with every step that Vulkan leaves open, also saved, opened, played back and branched | a value nobody had set and an overflow are fixed, nothing else found |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |
 
 **How far to trust the numbers:** a single run says little about the moon. What orbits in the end depends on how the
@@ -400,7 +402,8 @@ particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed
 blurry, with controls that covered the picture; then usable, but crawling at the highest particle count and slowed
 down for heat on a cool phone; then saved runs that opened at the start, and a run that went on after the app was
 swiped away. What is described above is the answer to those reports, and to the ones from later builds that ran there since.
-**Stars and black holes have not run on the phone yet.** Also open: the frame rate and particle count it settles at, how
+**Stars and black holes** ran there on 2026-12-29 and were choppy: 5 to 20 pictures a second with 100,000 particles. What was
+done about it since then has not been measured there yet. Also open: the frame rate and particle count it settles at, how
 fast a run goes on with the screen off, whether other apps stay fluid meanwhile, heat over a long run, the feel of the
 vibration, the sound from its speakers, folding on the real hinge, and the colors on the OLED panel.
 

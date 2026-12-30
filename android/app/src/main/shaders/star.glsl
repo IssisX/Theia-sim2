@@ -3,7 +3,7 @@
 const float GRAIN_MEAN = 0.45;  // of the pattern of boiling cells
 
 // Cells of gas rise, spread and sink again within a quarter of an hour. Before a pattern is old the next one takes over: `now` and
-// `next` say where each of the two is taken from and how much it counts, see space_gas.vert.
+// `next` say where each of the two is taken from and how much it counts, see space_gas.frag.
 float boiling(vec3 p, float lod, float often, vec4 now, vec4 next) {
     lod += log2(often * float(SPACE_GRAIN));
     return now.w * (textureLod(grainTex, p * often + now.xyz, lod).r - GRAIN_MEAN) + next.w * (textureLod(grainTex, p * often + next.xyz, lod).r - GRAIN_MEAN);
@@ -27,15 +27,15 @@ float insideAt(vec3 home, float lod, vec4 now, vec4 next) {
     return max(1.0 + 0.35 * core * boiling(home, lod, 7.0, now, next) + 0.45 * (1.0 - core) * (1.0 - boils) * seeps +
                boils * (0.75 * boiling(home, lod, 2.3, now, next) + 0.35 * boiling(home.yzx, lod, 6.1, now, next)), 0.03);
 }
-// The same of its surface: 1 on average. `calm`: 1 as long as it lies where it belongs in its star. Only there cells and spots last.
-float surfaceAt(vec3 home, float lod, vec4 swirls, float calm, vec4 now, vec4 next) {
+// The same of its surface, 1 on average: cells and spots.
+float surfaceAt(vec3 home, float lod, vec4 now, vec4 next) {
     float far = length(home);
     vec3 out_ = home / max(far, 1e-4);
     float outside = smoothstep(0.30, 0.62, far);  // what was deep inside has neither cells nor spots
     vec4 wide = grain(home, lod, 0.55);
-    float bright = 1.0 + (1.0 - calm) * (1.1 * swirls.b + 0.9 * swirls.g) + 0.85 * (wide.b - 0.5) + 0.55 * (wide.g - 0.35);
-    if (calm > 0.0) bright += calm * (0.50 * boiling(home, lod, 3.6, now, next) + 0.55 * boiling(home.yzx, lod, 9.7, now, next)) * mix(0.55, 1.0, outside);
-    float size = exp2(lod), marked = outside * calm * (1.0 - smoothstep(0.03, 0.12, size));  // spots smaller than a dot do not make it black
+    float bright = 1.0 + 0.85 * (wide.b - 0.5) + 0.55 * (wide.g - 0.35) +
+                   (0.50 * boiling(home, lod, 3.6, now, next) + 0.55 * boiling(home.yzx, lod, 9.7, now, next)) * mix(0.55, 1.0, outside);
+    float size = exp2(lod), marked = outside * (1.0 - smoothstep(0.03, 0.12, size));  // spots smaller than a dot do not make it black
     if (marked <= 0.0) return max(bright, 0.03);
     // First which spots are near, then only those.
     uint near = 0u;
@@ -54,6 +54,11 @@ float surfaceAt(vec3 home, float lod, vec4 swirls, float calm, vec4 now, vec4 ne
         bright = mix(bright * (1.0 + 1.5 * around * marked), dark, (1.0 - smoothstep(0.84, 1.04, edge + 0.4 * (streaks - 0.5))) * marked);
     }
     return max(bright, 0.03);
+}
+// And of gas that is stirred up, where neither cells nor spots last.
+float stirredAt(vec3 home, float lod, vec4 swirls) {
+    vec4 wide = grain(home, lod, 0.55);
+    return max(1.0 + 1.1 * swirls.b + 0.9 * swirls.g + 0.85 * (wide.b - 0.5) + 0.55 * (wide.g - 0.35), 0.03);
 }
 // Thin gas: threads that are drawn out with it. `share`: how opaque it is, which they change as well.
 float strandsAt(vec4 swirls, float calm, inout float share) {

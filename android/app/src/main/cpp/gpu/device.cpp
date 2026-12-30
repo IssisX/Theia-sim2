@@ -612,17 +612,23 @@ VkPipeline Device::createGraphics(const GraphicsDesc& d) {
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     if (d.depthFormat != VK_FORMAT_UNDEFINED) {
-        ds.depthTestEnable = ds.depthWriteEnable = VK_TRUE;
-        ds.depthCompareOp = VK_COMPARE_OP_GREATER;
+        ds.depthTestEnable = VK_TRUE;
+        ds.depthWriteEnable = d.depthWritten;
+        ds.depthCompareOp = d.depthWritten ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_GREATER_OR_EQUAL;
     }
     VkPipelineColorBlendAttachmentState blend{};
-    blend.colorWriteMask = 0xF;
-    if (d.blend != GraphicsDesc::Blend::None) {
+    blend.colorWriteMask = d.blend == GraphicsDesc::Blend::Nothing ? 0 : 0xF;
+    if (d.blend != GraphicsDesc::Blend::None && d.blend != GraphicsDesc::Blend::Nothing) {
         blend.blendEnable = VK_TRUE;
         blend.srcColorBlendFactor = blend.srcAlphaBlendFactor =
             d.blend == GraphicsDesc::Blend::Behind ? VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA : VK_BLEND_FACTOR_ONE;
         blend.dstColorBlendFactor = blend.dstAlphaBlendFactor =
             d.blend == GraphicsDesc::Blend::Premultiplied ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+        if (d.blend == GraphicsDesc::Blend::Atop) {
+            blend.srcColorBlendFactor = VK_BLEND_FACTOR_DST_ALPHA;
+            blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        }
         blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     // Every attachment of a multi-target pass uses the same blend state.

@@ -127,7 +127,7 @@ public:
     std::vector<uint8_t> crust(double targetTurned = 0, double impactorTurned = 0) const;
     // Where each particle was when its planet was built, and how hot, for planets that have turned so far. Packed as
     // shaders/world.glsl reads it, two words for each. A planet's core comes first, and both from the inside out. In a scene
-    // of stars places count in radii of the body, and gas.vert reads them.
+    // of stars places count in radii of the body, and entropy takes the place of heat, see publish_gas.glsl.
     std::vector<uint32_t> homes(double targetTurned = 0, double impactorTurned = 0) const;
     // Where the disc of each star is seen to end, in its radii. `hides`: optical depth times area of a particle.
     std::vector<float> rims(double eta, double hides) const;

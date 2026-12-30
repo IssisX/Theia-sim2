@@ -5,6 +5,7 @@
 #include "core/crust.h"
 #include "core/star.h"
 #include "core/units.h"
+#include "shared/gas.h"
 #include "shared/hole.h"
 #include "shared/render_types.h"
 
@@ -390,17 +391,18 @@ std::vector<uint32_t> ScenarioBuilder::homes(double targetTurned, double impacto
     std::vector<uint32_t> out;
     out.reserve(2 * size_t(staging_.params.particleCount));
     const auto snorm = [](double v) { return uint32_t(int32_t(std::lround(std::clamp(v / double(HOME_REACH), -1.0, 1.0) * 32767.0))) & 0xFFFFu; };
+    const bool stars = staging_.params.stars();
     const auto append = [&](const std::vector<ParticleInit>& particles, double turned, double unit) {
         const double c = std::cos(turned) / unit, s = std::sin(turned) / unit;
         for (const ParticleInit& q : particles) {
-            const double heat = std::clamp(double(q.tempK) / double(RAMP_MAX_KELVIN), 0.0, 1.0);
+            const double hot = stars ? (gasEntropy(q.foundRho, 1e-6f * q.tempK) - HOME_ENTROPY_FROM) / HOME_ENTROPY : double(q.tempK) / double(RAMP_MAX_KELVIN);
             out.push_back(snorm(c * q.pos.x + s * q.pos.y) | snorm(c * q.pos.y - s * q.pos.x) << 16);
-            out.push_back(snorm(q.pos.z / unit) | uint32_t(std::lround(heat * 65535.0)) << 16);
+            out.push_back(snorm(q.pos.z / unit) | uint32_t(std::lround(std::clamp(hot, 0.0, 1.0) * 65535.0)) << 16);
         }
     };
     const std::vector<const BodyState*> bodies = staging_.solid();
     for (size_t k = 0; k < parts_.size(); ++k)
-        append(parts_[k].particles, k == 0 ? targetTurned : k == 1 ? impactorTurned : 0, staging_.params.stars() ? bodies[k]->radius : 1.0);
+        append(parts_[k].particles, k == 0 ? targetTurned : k == 1 ? impactorTurned : 0, stars ? bodies[k]->radius : 1.0);
     return out;
 }
 

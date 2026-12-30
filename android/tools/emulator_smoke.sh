@@ -122,8 +122,10 @@ tap() {
 # Taps a control until it has worked, because the emulator drops some taps: until the control with the
 # text $2 is on the screen, or without $2 until the tapped one is gone.
 press() {
-    for _ in $(seq 4); do
-        tap "$1" || return
+    local round spot
+    for round in $(seq 4); do
+        # The first tap can have worked while no look came through. So only what the last look showed is tapped again.
+        if [ "$round" = 1 ]; then tap "$1" || return; else spot=$(center "$1"); [ -z "$spot" ] || adb shell input tap $spot; fi
         for _ in $(seq 6); do
             sleep 1
             look || continue
