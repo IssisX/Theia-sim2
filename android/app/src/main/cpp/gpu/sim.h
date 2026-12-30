@@ -24,6 +24,16 @@ struct BodySpin {
     float rate = 0;
 };
 
+// The particles of galaxies are of three sorts, one behind the other: gas, stars, dark matter, see shared/galaxy.h. Those of a
+// sort weigh the same.
+struct GalaxySorts {
+    uint32_t gas = 0, starsEnd = 0;  // where the first two end, whole groups of 64. 0: there are no galaxies
+    std::array<double, 3> mass{};    // of one particle of each
+    double softness = 0, darkSoftness = 0;  // gravity is softened over that, for dark matter more
+    double massOf(uint32_t id) const { return mass[id < gas ? 0 : id < starsEnd ? 1 : 2]; }
+    double totalMass(uint32_t particles) const { return mass[0] * gas + mass[1] * (starsEnd - gas) + mass[2] * (particles - starsEnd); }
+};
+
 struct SimSettings {
     uint32_t particles = 32768;
     double totalMass = 1.02;
@@ -36,6 +46,7 @@ struct SimSettings {
     bool measuredRock = false;  // rock and iron by shared/rock.h instead of eos.h
     bool stars = false;         // gas by shared/gas.h instead of either, in the units of stars. No shock engine there
     std::vector<gpu::Hole> holes;  // black holes, and planets beside stars, MAX_POINTS at most. They act from launch on
+    GalaxySorts galaxies;       // instead of all that, in the units of galaxies
     BodySpin target, impactor;  // from launch on. Settling gives the bodies the shape for it
 };
 
@@ -84,7 +95,8 @@ public:
     void recordRestore(VkCommandBuffer cmd, const vk::Buffer& staging, const ParticleState& state,
                        const gpu::SimState& at, double nextSnapshot);
 
-    // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities, one for each body.
+    // Damped settling at t = 0; ends when recordLaunch() installs the bulk velocities, one for each body. Galaxies know neither:
+    // their particles come with speeds of their own, and the run begins with the first cycle.
     void recordSettleMode(VkCommandBuffer cmd);
     // Bodies that will meet at `contactSpeed` around `contactTime` take short enough steps until then
     // that they do not sink into each other before the first forces between them act.
@@ -156,6 +168,7 @@ public:
 private:
     void release();
     void planCycle();
+    uint32_t sizeOf(Pass p) const;                     // so many particles it goes over
     void recordPath(VkCommandBuffer cmd, bool still);  // where the particles are, for the picture
     void recordSlice(VkCommandBuffer cmd, const Slice& s);
     // The first `bytes` of a buffer.
@@ -181,6 +194,8 @@ private:
     VkPipelineLayout layout_;
     VkPipeline kickdrift_, kickdriftHoles_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, densityGas_, gravity_, hydro_,
         hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, path_;
+    // Of galaxies, instead of the ones above.
+    struct { VkPipeline keys, groups, leaves, density, gravity, kick, diag, shine; } galaxy_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet set_ = VK_NULL_HANDLE, keySet_ = VK_NULL_HANDLE, metaSet_ = VK_NULL_HANDLE,
                     pathSet_ = VK_NULL_HANDLE, frontSet_ = VK_NULL_HANDLE, strainSet_ = VK_NULL_HANDLE, fellSet_ = VK_NULL_HANDLE, stressSet_ = VK_NULL_HANDLE,

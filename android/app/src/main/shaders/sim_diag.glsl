@@ -30,6 +30,8 @@ void main() {
             float vapor = rockState(mat, row, thermo[i].x, v.w).vapor;
             x.y += m * vapor;
             x.z += m * max(rockMelted(row, v.w) - vapor, 0.0);
+#elif defined(GALAXIES)
+            if (i < cfg.listed) x.y += m * galaxyBirths(thermo[i].x);
 #elif !defined(STAR_GAS)
             uint phase = (meta[i].y >> 8) & 0xFFu;
             x.y += phase >= PHASE_VAPOR && thermo[i].x < cfg.mat[meta[i].y & 1u].rho0 ? m : 0.0;

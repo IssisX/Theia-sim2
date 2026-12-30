@@ -2559,13 +2559,13 @@ void Engine::publish() {
     p.autoParticles = autoMeasured_ ? autoParticles_ : 0;
     p.hits = s.approach.hits;
     p.impactAngleDeg = s.approach.impactAngleDeg;
-    p.impactSpeedKms = units::kms(s.approach.impactSpeed * unit.length);
+    p.impactSpeedKms = units::kms(s.approach.impactSpeed * unit.speed());
     p.impactSpeedRatio = s.escapeSpeed > 0 ? s.approach.impactSpeed / s.escapeSpeed : 0;
     p.missDistance = std::max(0.0, s.approach.closestApproach - s.contactDistance) * unit.length;
     p.impactParameter = s.impactParameter;
     p.angularMomentum = s.angularMomentum * unit.spin() / units::kEarthMoonAngMom;
-    p.speedAtInfinityKms = units::kms(s.velocityAtInfinity * unit.length);
-    p.topSpeedKms = s.params.scene() ? units::kms(topSpeed() * unit.length) : 0;
+    p.speedAtInfinityKms = units::kms(s.velocityAtInfinity * unit.speed());
+    p.topSpeedKms = s.params.scene() ? units::kms(topSpeed() * unit.speed()) : 0;
     if (s.params.scene()) {
         const std::vector<Motion> motions = motionsOf(s.params);
         for (size_t i = 0; i < motions.size(); ++i) p.parts.push_back({s.bodies[i].ordinal, motions[i].host, motions[i].way});
@@ -2582,7 +2582,7 @@ void Engine::publish() {
 
     if (const Meeting& m = s.forecast.first; m.a >= 0) {
         p.encounter = {s.bodies[size_t(m.a)].id, s.bodies[size_t(m.b)].id, m.touch, units::hours(m.time), m.distance * unit.length,
-                       s.contactDistance * unit.length, units::kms(m.speed * unit.length)};
+                       s.contactDistance * unit.length, units::kms(m.speed * unit.speed())};
     }
 
     Telemetry& t = p.telemetry;
@@ -2616,7 +2616,7 @@ void Engine::publish() {
         t.energyDriftPct = energyDrift(books);
         t.angularMomentumDriftPct = angularDrift(books);
         t.angularMomentum = length(angularMomentum(st)) * unit.spin() / units::kEarthMoonAngMom;
-        t.maxSpeedKms = units::kms(st.maxSpeed * unit.length);
+        t.maxSpeedKms = units::kms(st.maxSpeed * unit.speed());
         t.vaporPct = 100.0 * st.vaporMass / mass;
         t.meltPct = 100.0 * st.meltMass / mass;
         t.stepSeconds = st.dt * units::kTimeS;

@@ -1,6 +1,11 @@
 // Bindings and helpers shared by every solver pass. One descriptor set serves them all.
 #extension GL_GOOGLE_include_directive : require
 #include "gpu_types.h"
+#ifdef GALAXIES
+// They have three sorts of particles, one behind the other in the order of the tree: gas, up to cfg.listed, then stars, up to
+// cfg.starsEnd, then dark matter. Those of a sort weigh the same, and no leaf has more than one of them.
+#include "galaxy.h"
+#endif
 
 // A pass that only reads one of these defines it as `readonly` before including this file. Phone
 // GPUs then fetch it through their texture cache, which matters in the neighbor loops.
@@ -95,6 +100,9 @@ uvec4 packMoments(float m, float open2, vec3 xx_xy_xz, vec3 yy_yz_zz) {
     return uvec4(floatBitsToUint(m), packSnorm2x16(a.xy), packSnorm2x16(vec2(a.z, b.x)), packSnorm2x16(b.yz));
 }
 
+// Of galaxies: the last digit of a node's mass tells whether there is dark matter in it. `end`: the first particle behind it.
+uint markDark(uint mass, uint end) { return cfg.starsEnd == 0u ? mass : mass & ~1u | uint(min(end, cfg.n) > cfg.starsEnd); }
+
 #ifdef MAKES_TREE
 // A node without anyone in it: far away, without mass, and its box is inside out, so nothing touches it.
 void nobody(uint k) {
@@ -136,7 +144,7 @@ uint walkerCount() { return queueCount() + 1u; }
 bool waits(uint place, out uint i) {
     uint k = bitfieldReverse(place >> 6) >> pc.b << 6 | (place & 63u);
     uvec2 count = listHead[queueCount()];
-    if (k >= count.x && (k >= cfg.n || k + count.y < cfg.n)) return false;
+    if (k >= count.x && (k >= cfg.listed || k + count.y < cfg.listed)) return false;
     i = listHead[queueSlot(k)].x;
     return true;
 }
@@ -145,7 +153,7 @@ bool waits(uint place, out uint i) {
 // search the tree. pc.a = 1: all of them do, because there are no lists yet. False: nothing to do.
 bool takeParticle(out uint i, out bool walks) {
     i = pc.first + gl_GlobalInvocationID.x;
-    uint queue = (cfg.n + 63u) & ~63u;  // the invocations past the last particle's workgroup
+    uint queue = (cfg.listed + 63u) & ~63u;  // the invocations past the last particle's workgroup
     walks = true;
     if (i >= queue) {
         uint k = i - queue;
@@ -161,15 +169,18 @@ bool takeParticle(out uint i, out bool walks) {
 }
 
 // Stackless depth-first walk over the implicit tree: step past the current subtree.
-// Returns false when the walk is complete.
-bool treeNext(inout int lvl, inout uint idx) {
+// Returns false when the walk is complete, after the last of so many nodes.
+bool treeNext(inout int lvl, inout uint idx, uint nodes) {
     ++idx;
-    if (idx >= cfg.level[lvl].y) return false;
+    if (idx >= nodes) return false;
     int up = min(findLSB(idx) / 3, int(cfg.levels) - 1 - lvl);
     idx >>= uint(3 * up);
     lvl += up;
     return true;
 }
+bool treeNext(inout int lvl, inout uint idx) { return treeNext(lvl, idx, cfg.level[lvl].y); }
+bool treeNextNear(inout int lvl, inout uint idx) { return treeNext(lvl, idx, cfg.level[lvl].z); }  // only where there can be neighbors
+
 
 // The eight particles of a leaf in two rows. Slots past the end point at the void particle n,
 // which is out of everyone's reach.

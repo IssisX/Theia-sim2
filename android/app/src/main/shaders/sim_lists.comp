@@ -98,7 +98,7 @@ void main() {
         }
     } else if (!again) {
         // From either end, so that those who have to search the tree are among themselves.
-        uint k = looks ? atomicAdd(listHead[queueCount()].x, 1u) : cfg.n - 1u - atomicAdd(listHead[queueCount()].y, 1u);
+        uint k = looks ? atomicAdd(listHead[queueCount()].x, 1u) : cfg.listed - 1u - atomicAdd(listHead[queueCount()].y, 1u);
         listHead[queueSlot(k)].x = i;
     } else {
         uint k = atomicAdd(listHead[walkerCount()].x, 1u);

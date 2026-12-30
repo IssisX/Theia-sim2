@@ -1,0 +1,38 @@
+#version 460
+// What the picture has to know of a galaxy's particles besides where they are, once a cycle.
+//
+// Gas: how many stars were born in it lately, see galaxyBirths(). The hottest ones are blue and burn out within some hundred
+// million years. For the first ten of them they light up the gas around them, which glows red.
+// Stars: how far apart they are where a particle is. It stands for a million of them, which the picture spreads that far.
+#define GALAXIES
+#include "sim_common.glsl"
+#include "galaxy_shine.glsl"
+layout(local_size_x = 64) in;
+layout(std430, set = 1, binding = 0) restrict buffer ShineBlock { vec4 shine[]; };  // in id order: blue, red
+
+const float SPREAD = 0.45;  // of the radius of a leaf, eight particles
+const float SETTLES = 4.0;  // code time in which that follows, or places would jump whenever leaves are made anew
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= cfg.starsEnd) return;
+    uint id = meta[i].x;
+    float dt = st.lastCycle;
+    if (i >= cfg.listed) {
+        float far = clamp(SPREAD * nodeRadius(nodeA(i >> LEAF_SHIFT).w), cfg.hFloor, cfg.hMax);
+        float h = dt > 0.0 ? pred[i].w * pow(far / pred[i].w, 1.0 - exp(-dt / SETTLES)) : far;
+        pred[i].w = h;
+        thermo[i].x = pos[i].w * pow(cfg.eta / h, 3.0);  // a recording holds densities
+        return;
+    }
+    float births = galaxyBirths(thermo[i].x);
+    vec4 s = shine[id];
+    if (dt <= 0.0) {  // a run that begins: as if that had gone on forever. One that goes on brings along what it had
+        uint noted = meta[i].y >> 16;
+        s.xy = noted != 0u ? unpackShine(noted) : births * vec2(GALAXY_BLUE, GALAXY_RED);
+    } else {
+        s.xy = mix(births * vec2(GALAXY_BLUE, GALAXY_RED), s.xy, exp(-dt / vec2(GALAXY_BLUE, GALAXY_RED)));
+    }
+    shine[id] = s;
+    meta[i].y = (meta[i].y & 0xFFFFu) | packShine(s.xy) << 16;
+}

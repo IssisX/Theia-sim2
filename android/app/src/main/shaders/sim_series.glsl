@@ -14,7 +14,7 @@ const float SERIES_ERROR = 2e-4;
 // particle has no radius and takes them all.
 float heaviest(vec3 center, float radius, uint before) {
     vec3 d = center - nodeA(cfg.nodeCount - 1u).xyz;
-    float all = cfg.particleMass * float(cfg.n) / (dot(d, d) + 1.5);
+    float all = cfg.totalMass / (dot(d, d) + 1.5);
     float r = max(radius, 1e-3);
     return SERIES_ERROR * max(length(grav[before].xyz), all) / (r * r * r);
 }
@@ -23,7 +23,14 @@ float heaviest(vec3 center, float radius, uint before) {
 uint placeBefore(uint i) { return pc.a == 1u ? order[i] : i; }
 
 // Four tree nodes side by side.
+#ifdef GALAXIES
+struct Cells { vec4 x, y, z, open2, m, xx, xy, xz, yy, yz, zz, eps2; };
+float ownEps2;  // of whoever is pulled. A pair is as soft as the softer one of the two, or it would not pull itself along
+#define EPS2(c) max((c).eps2, vec4(ownEps2))
+#else
 struct Cells { vec4 x, y, z, open2, m, xx, xy, xz, yy, yz, zz; };
+#define EPS2(c) cfg.eps2
+#endif
 
 Cells loadCells(uvec4 k) {
     vec4 a0 = nodeA(k.x), a1 = nodeA(k.y), a2 = nodeA(k.z), a3 = nodeA(k.w);
@@ -45,6 +52,9 @@ Cells loadCells(uvec4 k) {
     q = ivec4(b0.w, b1.w, b2.w, b3.w);
     c.yz = scale * vec4((q << 16) >> 16);
     c.zz = scale * vec4(q >> 16);
+#ifdef GALAXIES
+    c.eps2 = mix(vec4(cfg.eps2), vec4(cfg.darkEps2), notEqual(uvec4(b0.x, b1.x, b2.x, b3.x) & 1u, uvec4(0u)));  // see markDark
+#endif
     return c;
 }
 
@@ -53,7 +63,7 @@ float sum(vec4 v) { return dot(v, vec4(1.0)); }
 // Adds the cells to the series around `center`, each `on` times (0 or 1).
 void addCells(inout Series s, Cells c, vec3 center, vec4 on) {
     vec4 dx = center.x - c.x, dy = center.y - c.y, dz = center.z - c.z;
-    vec4 ir2 = 1.0 / (dx * dx + dy * dy + dz * dz + cfg.eps2);
+    vec4 ir2 = 1.0 / (dx * dx + dy * dy + dz * dz + EPS2(c));
     vec4 ir = on * sqrt(ir2);  // a factor of every term below
     vec4 ir3 = ir * ir2, ir5 = ir3 * ir2, ir7 = ir5 * ir2, ir9 = ir7 * ir2;
     vec4 qx = c.xx * dx + c.xy * dy + c.xz * dz;

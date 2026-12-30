@@ -34,6 +34,7 @@ struct ParticleInit {
     float foundRho, tempK;
     uint32_t phase;
     Vec3f surface;  // see `surf` in sim_common.glsl
+    Vec3f vel{};    // only of galaxies, whose particles are on their way from the start
 };
 
 // Solves dP/dr = -rho G m / r^2 for an iron core of mass fraction `coreFraction` under a silicate mantle. Planets like

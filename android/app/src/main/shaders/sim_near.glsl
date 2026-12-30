@@ -84,6 +84,6 @@ void lookAround() {
             }
             visit(idx);
         }
-        if (enough() || !treeNext(lvl, idx)) break;
+        if (enough() || !treeNextNear(lvl, idx)) break;
     }
 }

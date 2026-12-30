@@ -286,7 +286,7 @@ void main() {
                 force(leafRow(idx, 0u));
                 force(leafRow(idx, 1u));
             }
-            if (!treeNext(lvl, idx)) break;
+            if (!treeNextNear(lvl, idx)) break;
         }
     } else {
         uint rows = (listHead[i].x + 3u) >> 2;
