@@ -9,6 +9,7 @@ namespace {
 
 constexpr double kGpuUtilization = 0.95;  // of the time, where nobody waits for more
 constexpr double kDotsPerPicture = 2;     // a movement this small from one picture to the next looks even
+constexpr double kStaysCalm = 1.7;        // times that before it needs more of them again: physics with more time is up to half as fast again
 constexpr double kFewerAfter = 1;         // seconds
 constexpr double kRoom = 1.1;             // times what more pictures need has to be there before they come
 constexpr double kLongest = 150;          // milliseconds for a picture with every dot where one follows another: a finger may have to wait for it
@@ -47,7 +48,7 @@ const Governor::Plan& Governor::update(const Input& in) {
     plan_.still = in.rests && (!in.boils || (!slow_ && in.stillMs > 0 && (plan_.still || in.stillMs < kLongest)));
     if (plan_.dozes) {
         const double ms = std::max(plan_.still ? in.stillMs : in.drawMs, 1.0);
-        plan_.targetFps = float(std::clamp(500.0 * in.share * plan_.duty / ms, 0.2, 20.0));
+        plan_.targetFps = plan_.displayFps = float(std::clamp(500.0 * in.share * plan_.duty / ms, 0.2, 20.0));
         return plan_;
     }
 
@@ -61,9 +62,10 @@ const Governor::Plan& Governor::update(const Input& in) {
         // Pictures never take more than their own share: all of it without physics, three quarters beside it, two thirds where
         // physics lags behind. Then it also gets the time of pictures that would show next to nothing new, and half of the share.
         const float enough = in.thermalStatus >= kThermalSevere ? 20 : 30;
-        const bool lags = in.simulating && in.behind, calm = lags && in.stir < kDotsPerPicture * enough;
-        const float most = calm ? std::min(fps, enough) : fps;
-        const double fit = in.drawMs > 0 ? 1000.0 * part * (!in.simulating ? 1.0 : calm ? 0.5 : lags ? 2.0 / 3.0 : 0.75) / in.drawMs : 1e9;
+        const bool lags = in.simulating && in.behind;
+        calm_ = lags && in.stir < kDotsPerPicture * enough * (calm_ ? kStaysCalm : 1);
+        const float most = calm_ ? std::min(fps, enough) : fps;
+        const double fit = in.drawMs > 0 ? 1000.0 * part * (!in.simulating ? 1.0 : calm_ ? 0.5 : lags ? 2.0 / 3.0 : 0.75) / in.drawMs : 1e9;
         const auto fits = [&](float r) { return r <= most && r <= (r > rate_ ? fit / kRoom : fit); };
         float rate = kRates[std::size(kRates) - 1];
         if (fits(fps)) {
@@ -82,7 +84,10 @@ const Governor::Plan& Governor::update(const Input& in) {
         }
         fps = std::min(fps, rate_);
     }
-    plan_.targetFps = std::min(fps, in.displayHz);
+    // 40 pictures on a display that shows 60 would stay for one refresh and for two in turn. So every second refresh gets one, until
+    // the display has followed: some never do.
+    plan_.targetFps = plan_.displayFps = std::min(fps, in.displayHz);
+    if (const float each = in.refreshHz / plan_.displayFps; each > 1.05f && each < 1.95f) plan_.targetFps = in.refreshHz / 2;
 
     const double frameMs = 1000.0 / plan_.targetFps;
     const double both = frameMs * part;

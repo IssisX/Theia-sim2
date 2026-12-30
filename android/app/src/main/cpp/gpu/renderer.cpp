@@ -20,6 +20,7 @@ constexpr VkFormat kCores = VK_FORMAT_D16_UNORM;
 constexpr VkFormat kPair = VK_FORMAT_R16G16_SFLOAT;
 constexpr VkFormat kBallDepth = VK_FORMAT_D32_SFLOAT;
 constexpr VkFormat kShadow = VK_FORMAT_D16_UNORM;
+constexpr VkFormat kWho = VK_FORMAT_R32_UINT;
 constexpr uint32_t kLampCells = LAMP_CELLS * LAMP_CELLS * LAMP_CELLS;
 constexpr VkFormat kLdr = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr float kSoftScale = 0.5f;  // the glow is blurry by nature and gains nothing from more pixels
@@ -68,6 +69,12 @@ void toOwnDepth(VkCommandBuffer cmd, const vk::Image& im) {
                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, DEPTH_TESTS,
                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, DEPTH);
 }
+// One that a second pass goes on with.
+void betweenDepthPasses(VkCommandBuffer cmd, const vk::Image& im) {
+    constexpr VkAccessFlags2 kBoth = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    vk::transition(cmd, im.handle, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                   DEPTH_TESTS, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, DEPTH_TESTS, kBoth, DEPTH);
+}
 void toSampledDepth(VkCommandBuffer cmd, const vk::Image& im) {
     vk::transition(cmd, im.handle, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    DEPTH_TESTS, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, FRAGMENT, VK_ACCESS_2_SHADER_READ_BIT, DEPTH);
@@ -94,7 +101,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     storageLayout_ = layout({STORAGE}, VS);
     bloomLayout_ = layout({IMAGE}, FS);
     worldLayout_ = layout({IMAGE, IMAGE, IMAGE, IMAGE}, FS);
-    coreLayout_ = layout({IMAGE, IMAGE}, FS);
+    coreLayout_ = layout({IMAGE, IMAGE, IMAGE}, FS);
     bakeLayout_ = layout({STORAGE, STORAGE, STORAGE, STORAGE, IMAGE, IMAGE}, CS);
     const VkDescriptorSetLayout live[] = {publishLayout_, liveLayout_}, replay[] = {publishLayout_, replayLayout_};
     const VkDescriptorSetLayout draw[] = {frameLayout_, imageLayout_, storageLayout_}, tiles[] = {frameLayout_, worldLayout_, coreLayout_};
@@ -135,6 +142,11 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     vk::Device::GraphicsDesc shard{"shard.vert", "shard.frag", tilePL_, {ballFormat_}, Blend::None};
     shard.depthFormat = kBallDepth;
     shard_ = device.createGraphics(shard);
+    vk::Device::GraphicsDesc find{"shard_find.vert", "shard_find.frag", tilePL_, {kWho}, Blend::None}, found{"shard.vert", "shard_found.frag", tilePL_, {ballFormat_}, Blend::None};
+    find.depthFormat = found.depthFormat = kBallDepth;
+    found.depthWritten = false;
+    shardFind_ = device.createGraphics(find);
+    shardFound_ = device.createGraphics(found);
     vk::Device::GraphicsDesc net{"net.vert", "net.frag", tilePL_, {ballFormat_}, Blend::None};
     net.depthFormat = kBallDepth;
     net.frontOnly = true;
@@ -147,11 +159,13 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     net.colorFormats.push_back(ballFormat_);
     land.colorFormats.push_back(ballFormat_);
     shard.colorFormats.push_back(ballFormat_);
+    found.colorFormats.push_back(ballFormat_);
     ballGlowing_ = device.createGraphics(ball);
     tileGlowing_ = device.createGraphics(tile);
     netGlowing_ = device.createGraphics(net);
     landGlowing_ = device.createGraphics(land);
     shardGlowing_ = device.createGraphics(shard);
+    shardFoundGlowing_ = device.createGraphics(found);
     skinAcross_ = device.createGraphics({"fullscreen.vert", "skin_across.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     skinDown_ = device.createGraphics({"fullscreen.vert", "skin_down.frag", drawPL_, {kHdr, ballFormat_}, Blend::None});
     splat_ = device.createGraphics({"splat.vert", "splat.frag", drawPL_, {kHdr, kDepth, kHdr}, Blend::Premultiplied});
@@ -253,7 +267,7 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, shardFind_, shardFound_, shardFoundGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -355,6 +369,7 @@ void Renderer::releaseTargets() {
     for (auto* group : {skinShape_, skinGlow_})
         for (int i = 0; i < 3; ++i) device_.destroy(group[i]);
     for (vk::Image& b : ballGlow_) device_.destroy(b);
+    device_.destroy(who_);
     device_.destroy(ldr_);
 }
 
@@ -385,6 +400,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
                                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     }
     ldr_ = device_.createImage(bw, bh, kLdr, kUse);
+    if (worlds) who_ = device_.createImage(bw, bh, kWho, kUse);
     if (space) {
         // One dot more on each side: between dots a curve goes through the neighbors.
         const uint32_t gw = (w + WIDE_DOTS - 1) / WIDE_DOTS + 2, gh = (h + WIDE_DOTS - 1) / WIDE_DOTS + 2;
@@ -411,6 +427,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
             ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : bloom_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : ballDepth_) ready(im, DEPTH);
+        if (worlds) ready(who_, VK_IMAGE_ASPECT_COLOR_BIT);
         if (space)
             for (const vk::Image* im : {&near_, &gasOwn_, &gasWhere_, &gasWide_[0], &gasWide_[1], &gasWide_[2]}) ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
         if (!liquid) return;
@@ -419,7 +436,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
         for (const vk::Image& im : skinGlow_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
     });
 
-    targetPool_ = device_.createPool(kBloomLevels + 10, 0, 0, kBloomLevels + 8 + 5 * kImages);
+    targetPool_ = device_.createPool(kBloomLevels + 10, 0, 0, kBloomLevels + 10 + 5 * kImages);
     auto bindImages = [&](const vk::Image& third) {
         const VkDescriptorSet set = device_.allocateSet(targetPool_, imageLayout_);
         // Without a skin nothing looks at its four, but something has to be there.
@@ -456,12 +473,13 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
         for (vk::Binding& k : b) k.sampler = nearest_;
         device_.write(skinSet_[i], b);
     }
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; worlds && i < 2; ++i) {
         coreSet_[i] = device_.allocateSet(targetPool_, coreLayout_);
-        vk::Binding b[2] = {{0, IMAGE}, {1, IMAGE}};
+        vk::Binding b[3] = {{0, IMAGE}, {1, IMAGE}, {2, IMAGE}};
         b[0].image = i ? &ballColor_[1] : &scene_;
         b[1].image = i ? &ballDepth_[1] : &scene_;
-        b[0].sampler = b[1].sampler = nearest_;
+        b[2].image = &who_;
+        for (vk::Binding& k : b) k.sampler = nearest_;
         device_.write(coreSet_[i], b);
     }
     auto bindSource = [&](const vk::Image& im) {
@@ -662,7 +680,7 @@ void Renderer::makeWorlds(uint32_t seed) {
 }
 
 void Renderer::beginPass(VkCommandBuffer cmd, std::span<const VkImageView> colors, uint32_t w, uint32_t h, bool clear,
-                         VkImageView depth, bool keepDepth) {
+                         VkImageView depth, bool keepDepth, bool clearDepth) {
     VkRenderingAttachmentInfo att[3]{};
     for (size_t i = 0; i < colors.size(); ++i) {
         att[i] = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -679,7 +697,7 @@ void Renderer::beginPass(VkCommandBuffer cmd, std::span<const VkImageView> color
     VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};  // clears to 0, infinitely far
     da.imageView = depth;
     da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    da.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    da.loadOp = clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
     da.storeOp = keepDepth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     if (depth) ri.pDepthAttachment = &da;
     vkCmdBeginRendering(cmd, &ri);
@@ -707,16 +725,35 @@ void Renderer::drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool par
     constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
     const vk::Image &color = ballColor_[layer], &depth = ballDepth_[layer], &glow = ballGlow_[layer];
     const VkImageView views[] = {color.view, glow.view};
+    constexpr uint32_t kStride = sizeof(VkDrawIndexedIndirectCommand);
+    const auto draw = [&](VkPipeline pipeline, int list) {
+        vkCmdBindPipeline(cmd, GFX, pipeline);
+        vkCmdBindIndexBuffer(cmd, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexedIndirect(cmd, drawArgs_.handle, VkDeviceSize(list) * kStride, 1, kStride);
+    };
+    toDepthAttachment(cmd, depth);
+    // Loose rock lies many layers deep, and light on it is what takes time. So first only who is in front, then the light.
+    const bool first = particles && tiled_ && s.uniforms.as<gpu::FrameUniforms>()->worlds.y != 0;
+    if (first) {
+        toAttachment(cmd, who_, false);
+        beginPass(cmd, {&who_.view, 1}, width_, height_, true, depth.view);
+        const VkDescriptorSet sets[] = {s.frame, worldSet_};
+        vkCmdBindDescriptorSets(cmd, GFX, tilePL_, 0, 2, sets, 0, nullptr);
+        draw(shardFind_, 7 + layer);
+        vkCmdEndRendering(cmd);
+        toSampled(cmd, who_);
+        betweenDepthPasses(cmd, depth);
+    }
     toAttachment(cmd, color, false);
     if (liquid_) toAttachment(cmd, glow, false);
-    toDepthAttachment(cmd, depth);
-    beginPass(cmd, {views, liquid_ ? 2u : 1u}, width_, height_, true, depth.view);
+    beginPass(cmd, {views, liquid_ ? 2u : 1u}, width_, height_, true, depth.view, true, !first);
     if (particles) {
         const bool through = layer == 0 && s.uniforms.as<gpu::FrameUniforms>()->quality.w > 0;
         const VkDescriptorSet sets[] = {s.frame, worldSet_, coreSet_[through ? 1 : 0]};
         vkCmdBindDescriptorSets(cmd, GFX, tiled_ ? tilePL_ : drawPL_, 0, tiled_ ? 3 : 1, sets, 0, nullptr);
         if (tiled_) {
             const auto* u = s.uniforms.as<gpu::FrameUniforms>();
+            if (first) draw(liquid_ ? shardFoundGlowing_ : shardFound_, 7 + layer);
             vkCmdBindPipeline(cmd, GFX, liquid_ ? netGlowing_ : net_);
             vkCmdBindIndexBuffer(cmd, s.corners.handle, 0, VK_INDEX_TYPE_UINT32);
             for (uint32_t part = 0; part < 2 * u->worlds.x; ++part) {
@@ -734,15 +771,9 @@ void Renderer::drawBalls(VkCommandBuffer cmd, const Slot& s, int layer, bool par
                 vkCmdBindDescriptorSets(cmd, GFX, tilePL_, 0, 3, sets, 0, nullptr);
             }
         }
-        constexpr uint32_t kStride = sizeof(VkDrawIndexedIndirectCommand);
-        const auto draw = [&](VkPipeline pipeline, int list) {
-            vkCmdBindPipeline(cmd, GFX, pipeline);
-            vkCmdDrawIndexedIndirect(cmd, drawArgs_.handle, VkDeviceSize(list) * kStride, 1, kStride);
-        };
-        vkCmdBindIndexBuffer(cmd, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
         if (tiled_) {
             draw(liquid_ ? tileGlowing_ : tile_, 5 + layer);
-            draw(liquid_ ? shardGlowing_ : shard_, 7 + layer);
+            if (!first) draw(liquid_ ? shardGlowing_ : shard_, 7 + layer);
         } else {
             draw(liquid_ ? ballGlowing_ : ball_, layer);
         }

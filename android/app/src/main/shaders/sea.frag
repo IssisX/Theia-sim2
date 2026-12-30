@@ -4,6 +4,7 @@
 #include "particle.glsl"
 #include "light.glsl"
 #include "world.glsl"
+#define AS_DEEP_AS_DRAWN  // so that nobody works out a sea that lies behind something
 #include "crust.glsl"
 #define SEA_SET 3
 #define SEA_ACCESS readonly
@@ -47,7 +48,6 @@ void main() {
     if (cutOpen() && aboveCut(vAt.xyz) > 0.0) discard;
     vec3 out_;
     if (seaOf(vAt.xyz, out_) != vBody) discard;
-    gl_FragDepth = gl_FragCoord.z;
     iron = false;
     standOn(vBody);
     edge = seaSize(vBody);
@@ -117,7 +117,7 @@ void main() {
     n = normalize(n + (a * dot(lean, ea) + b * dot(lean, eb)) * rough);
     float up = dot(flat_, fr.sun.xyz), day = max(dot(n, fr.sun.xyz), 0.0) * smoothstep(-0.08, 0.10, up);
     if (!hot) {
-        outColor = vec4(overCore(vLight.rgb * (0.34 + 0.72 * day) * (0.75 + 0.5 * map.r), map, 1.0, gl_FragDepth), 1.0);
+        outColor = vec4(overCore(vLight.rgb * (0.34 + 0.72 * day) * (0.75 + 0.5 * map.r), map, 1.0, gl_FragCoord.z), 1.0);
         outGlow = vec4(0.0);
         return;
     }
@@ -130,8 +130,8 @@ void main() {
     vec3 c = glow + rock * (fr.light.y + sun + vLight.rgb);
     // Next to nothing of the core gets through molten rock.
     float core = fr.quality.w > 0.0 ? texelFetch(coreDepthTex, ivec2(gl_FragCoord.xy), 0).r : 0.0;
-    if (core > 0.0 && core < gl_FragDepth) {
-        float cover = (fr.range.x / core - fr.range.x / gl_FragDepth) / max(edge - fr.world[vBody].y, 0.05);
+    if (core > 0.0 && core < gl_FragCoord.z) {
+        float cover = (fr.range.x / core - fr.range.x / gl_FragCoord.z) / max(edge - fr.world[vBody].y, 0.05);
         c = mix(c, texelFetch(coreTex, ivec2(gl_FragCoord.xy), 0).rgb, fr.quality.w * min(exp(-2.6 * cover), 1.0) * 0.8);
     }
     outColor = vec4(c, 1.0);

@@ -159,6 +159,50 @@ TEST("governor/physics that lags behind gets the time of pictures nobody would m
     CHECK(changes <= 2);
 }
 
+TEST("governor/fewer pictures make things move faster, and that does not bring the pictures back") {
+    // How fast things move goes with the time that physics gets.
+    int fewer = 0;
+    for (double ms = 4; ms < 30; ms *= 1.15)
+        for (double speed = 20; speed < 1000; speed *= 1.1) {
+            Governor g;
+            Governor::Input in = frame(ms, true);
+            in.behind = true;
+            in.stir = speed / 2;
+            Governor::Plan p = g.plan();
+            int changes = 0;
+            for (int i = 0; i < 60 * 40; ++i) {
+                const Governor::Plan next = g.update(in);
+                changes += i > 60 * 10 && next.targetFps != p.targetFps;
+                p = next;
+                in.stir += (speed * p.solverMs * p.targetFps / 1000 - in.stir) * 0.05;
+            }
+            fewer += ms < 9 && p.targetFps == 30;
+            CHECK(changes == 0);
+        }
+    CHECK(fewer > 50);  // and there are such cases
+}
+
+TEST("governor/pictures come at an even beat, also on a display that stays at 60 refreshes a second") {
+    for (float refreshes : {0.0f, 60.0f, 120.0f}) {
+        Governor g;
+        Governor::Input in = frame(14, true);
+        in.behind = true;
+        in.stir = 1000;
+        in.refreshHz = refreshes;
+        const Governor::Plan p = run(g, in, 5);
+        CHECK(p.displayFps == 40);  // so it is asked for 120
+        CHECK(p.targetFps == (refreshes == 60 ? 30 : 40));
+        CHECK_NEAR((14 + p.solverMs) * p.targetFps, 1000, 1);  // physics gets what that leaves
+        in.refreshHz = 120;  // it has followed
+        CHECK(g.update(in).targetFps == 40);
+        in.refreshHz = 60;
+        in.drawMs = 6;
+        CHECK(run(g, in, 1).targetFps == 60);
+        in.drawMs = 20;
+        CHECK(run(g, in, 5).targetFps == 30);
+    }
+}
+
 TEST("governor/critical heat slows at once, an emergency stops") {
     Governor g;
     const Governor::Plan critical = run(g, frame(3.0, true, kThermalCritical), 5);

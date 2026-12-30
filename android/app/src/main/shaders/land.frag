@@ -151,6 +151,6 @@ void main() {
     float open_ = dot(flat_, fr.sun.xyz) > -0.08 ? sunOn(normalize(fr.sun.xyz * vOut), r, s) : 0.0;
     vec3 shine = hot && light.a > 0.0 ? shockColor(heat.z, heat.w, 0.0) * (16.0 * light.a * frontLight(heat.z, heat.w, 0.0)) : vec3(0.0);
     vec4 own = hot ? vec4(heat.xy, 0.0, 0.0) : vec4(light.rgb, 0.0);
-    outColor = vec4(groundLight(0u, here, ray, n, flat_, map, around, hue, open_, own, 0.0, shine, hot ? light.rgb : vec3(0.0)), 1.0);
+    outColor = vec4(groundLight(0u, here, ray, n, flat_, map, around, hue, open_, own, 0.0, shine, hot ? light.rgb : vec3(0.0), gl_FragDepth), 1.0);
     outGlow = vec4(0.0);
 }
