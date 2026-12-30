@@ -168,6 +168,7 @@ public:
     void setViewMode(uint32_t mode);
     void setOverlays(uint32_t mask);
     void setSoftness(float softness);  // 0 = hard solid balls .. 1 = soft glow
+    void setGasSoftness(float softness);  // the same among stars: 0 = sharp sparks .. 1 = clouds
     void setLiquidSkin(bool on);       // the balls close into one liquid surface
     void setCutOpen(bool on);          // the half above the plane of the orbits is left out
     void setShockInside(bool on);      // shock fronts shine through the rock
@@ -287,6 +288,8 @@ private:
     Renderer::Counts paintOverlays(uint32_t index, const CameraMatrices& m, double dt);
     void ensureRenderer(VkFormat format);
     bool prepareTargets();
+    float softness() const;
+    float hazy() const;
     float glow() const;
     void feel(double strength);
     void feelBlasts();
@@ -435,7 +438,7 @@ private:
     uint32_t followId_ = 1, trackId_ = 0;
     uint32_t viewMode_ = VIEW_THERMAL;
     uint32_t overlays_ = OVERLAY_LABELS | OVERLAY_TRAILS | OVERLAY_SHOCKS;
-    float softness_ = 0;
+    float softness_ = 0, gasSoftness_ = 0;
     bool fullSharpness_ = false, liquidSkin_ = false, cutOpen_ = false, skinReady_ = false, shockInside_ = true, debrisRain_ = true, worlds_ = true, sunlight_ = true, vapor_ = true, sea_ = true, tiled_ = false, starry_ = false;
     Vec3d sky_{};            // where most of the loose matter is, from Earth; zero when it is all around or not known
     bool looking_ = false;   // for the best place, until that is known

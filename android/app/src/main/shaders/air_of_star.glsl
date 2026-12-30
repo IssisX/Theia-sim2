@@ -1,4 +1,4 @@
-// How far the air of a star reaches, and how much of the picture that and its arcs cover. Needs fit.glsl and cover.glsl.
+// How far the air of a star reaches, and how much of the picture that covers. Needs fit.glsl and cover.glsl.
 const float AIR_REACH = 6.0;       // radii
 const float POINT_REACH = 200.0;   // dp around a star that is a bright point from afar
 const float POINT_DISC = 40.0, SMALL_DISC = 8.0;  // dp: how large its disc is when that ends, and when it no longer lies over the disc

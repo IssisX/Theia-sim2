@@ -43,6 +43,6 @@ void publishGas(uint i, vec3 p, float h, vec3 v, float rho, float tempK, uint ma
         normal = mix(octDecodeN(unpackSnorm2x16(old.attr.w)), normal / max(length(normal), 1e-6), fresh);
     }
     outp[i].posH = vec4(p, h);
-    outp[i].attr = uvec4(packHalf2x16(a), gone ? 1u : 0u, mat | (clump << 8) | (escaping ? 1u << 13 : 0u) | (uint(rim) << 16) | (uint(calm) << 24),
+    outp[i].attr = uvec4(packHalf2x16(a), packWay(v) | (gone ? GONE : 0u), mat | (clump << 8) | (escaping ? 1u << 13 : 0u) | (uint(rim) << 16) | (uint(calm) << 24),
                          packSnorm2x16(octEncodeN(normal)));
 }

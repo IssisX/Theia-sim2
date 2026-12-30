@@ -41,7 +41,7 @@ void wideBefore(ivec2 at, vec3 own, out vec4 color, out float depth, out vec3 ho
 // How much of the longest way through a star is left at a place on the picture, squared, and how that changes to the right and down.
 vec3 leftAt(uint o, vec2 at) {
     vec3 eye = fit[o + 7u].xyz, right = fit[o + 9u].xyz, down = fit[o + 10u].xyz, ahead = fit[o + 8u].xyz + right * at.x + down * at.y;
-    float to = dot(eye, ahead) / dot(ahead, ahead), rim = fit[o + 11u].x;
+    float to = dot(eye, ahead) / dot(ahead, ahead), rim = fit[o + 11u].x * outlineAt(o, at).x;
     vec3 off = eye - ahead * to;
     return vec3(rim * rim - dot(off, off), 2.0 * to * vec2(dot(off, right), dot(off, down))) / (rim * rim);
 }

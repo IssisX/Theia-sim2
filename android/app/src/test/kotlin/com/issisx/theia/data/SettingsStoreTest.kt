@@ -29,6 +29,7 @@ class SettingsStoreTest {
         haptics = false,
         pauseEvery = 0,
         softness = 0.35f,
+        gasSoftness = 0.15f,
         realPlanets = false,
         sunlight = false,
         liquidSkin = true,

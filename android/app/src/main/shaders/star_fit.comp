@@ -1,10 +1,12 @@
 #version 460
 // Finds how the outside of each star lies in space: the map from where its matter was at first to where it is, see
 // star.glsl. A star near a black hole is drawn out into an egg before it is torn, and this map says into which. Matter that
-// a blow has thrown out has no say. One group of invocations for each star, each adds up a part of the samples.
+// a blow has thrown out has no say. One group of invocations for each star, the first PARTS of it add up a part of the samples each.
+// Then how it is bent: how far out its outermost matter lies in each direction, compared with that egg. And where its disc ends then.
 #include "particle.glsl"
 #include "lens.glsl"
-layout(local_size_x = 64) in;
+#include "bent.glsl"
+layout(local_size_x = 256) in;
 layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
 layout(std430, set = 0, binding = 10) readonly buffer HomeBlock { uvec2 home[]; };
 layout(std430, set = 0, binding = 11) buffer FitBlock { vec4 fit[]; };
@@ -12,15 +14,47 @@ layout(std430, set = 0, binding = 11) buffer FitBlock { vec4 fit[]; };
 struct Sums {
     vec4 h;             // homes, weight
     vec3 p;             // places
-    vec2 rim, far;      // of the outermost of it: how much is in place, how much there is, and that of the side that is still calm
+    vec2 rim, far;      // of the outermost of it: how much is in place, how much there is, and that of the side that is still calm. In the
+                        // first round: of all of it that is near the star how much no shock has gone through
     vec3 way;           // from the middle to what of it is in place
     vec3 hhA, hhB;      // xx yy zz, xy yz zx of the homes
     vec3 px, py, pz;    // places times homes
 };
 const float LARGE_STAR = 4.0;  // larger dots
-shared Sums part_[64];
+const uint PARTS = 64u, ALL = gl_WorkGroupSize.x;
+shared Sums part_[PARTS];
 shared vec3 rowX, rowY, rowZ, middle;
 shared vec4 calmSide;  // which way from the middle that is, and from how far along that it begins
+const uint OUTERMOST = 1024u;      // samples of the last quarter of it
+const float AROUND = 0.0219;       // 1 - cos(12 degrees): what is that far beside a direction counts a third
+shared mat3 inverse_;              // the way back to when the star was round
+shared vec3 sight[4];              // numbers 7 to 10 of its fit
+const uint AWAY = 32u;              // so many steps from the middle outward, in radii of its disc
+const float AWAY_FROM = 0.55, AWAY_STEP = 0.025;
+shared uint many[2u * OUTLINE * AWAY];  // first of the outermost: which way from the middle, how much too far out, how much that says. Then
+                                   // how much gas one looks through there in each direction, that which is in place, and all of it
+shared float reaches[64];          // the same for 64 directions, each from what is around it
+shared vec4 bends[8];              // all of it as a sum, see bent.glsl
+shared float tidal, bent_, spread_[OUTLINE];  // if a star may be bent, if it is, and how wide each piece of the rim of its disc is, as an angle
+shared vec2 lean_[OUTLINE];         // where the rim of that shape is there: how much nearer to the eye than the middle of the star, how far out
+
+// Direction `n` of 64 that are spread evenly.
+vec3 oneOf(uint n) {
+    float up = 1.0 - (2.0 * float(n) + 1.0) / 64.0, turn = 2.3999632 * float(n);
+    return vec3(sqrt(1.0 - up * up) * vec2(cos(turn), sin(turn)), up);
+}
+// Which way it is from the middle at `turn` of the pieces of the rim, see turnOf() in fit.glsl. Lies across the way to the eye.
+vec3 directionAt(float turn) {
+    turn *= 4.0 / float(OUTLINE);
+    float up = turn < 2.0 ? turn - 1.0 : 3.0 - turn, right = (turn < 2.0 ? 1.0 : -1.0) * (1.0 - abs(up));
+    vec3 to = right * cross(sight[3], sight[0]) + up * cross(sight[0], sight[2]);
+    return to / max(length(to), 1e-20);
+}
+float angleOf(vec3 a, vec3 b) { return max(2.0 * asin(min(0.5 * length(a - b), 1.0)), 1e-3); }
+// How much gas one looks through there.
+float thickAt(uint piece, uint away, uint which) {
+    return float(many[which + piece * AWAY + away]) / (1024.0 * spread_[piece] * (AWAY_FROM + AWAY_STEP * float(away)));
+}
 
 vec3 homeOf(mat3 rows, vec3 v) { return vec3(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v)); }
 vec3 onPicture(vec2 v) { return fr.camRight.xyz * v.x + fr.camUp.xyz * v.y; }
@@ -29,20 +63,20 @@ void main() {
     uint k = gl_WorkGroupID.x, me = gl_LocalInvocationID.x, o = k * STAR_VECS;
     uvec2 range = fr.starFrom[k].xy;
     float radius = fr.star[k].w;
-    const uint EACH = FIT_SAMPLES / 64u;
     uint stride = max(range.y / FIT_SAMPLES, 1u), samples = min(range.y, FIT_SAMPLES);
     for (int round = 0; round < 7; ++round) {
         Sums s = Sums(vec4(0.0), vec3(0.0), vec2(0.0), vec2(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
-        for (uint n = me; n < samples; n += 64u) {
+        for (uint n = me; me < PARTS && n < samples; n += PARTS) {
             uint i = range.x + n * stride;
             uvec2 w = home[i];
             vec3 h = vec3(unpackSnorm2x16(w.x), unpackSnorm2x16(w.y & 0xFFFFu).x) * HOME_REACH, p = part[i].posH.xyz - fr.star[k].xyz;
             float rim = smoothstep(0.45, 0.70, length(h));  // tides pull at the outside the most
             vec3 way = h / max(length(h), 1e-4);
-            float far = round == 0 ? 0.0 : rim * smoothstep(0.0, 0.2, dot(way, calmSide.xyz) - calmSide.w);
+            bool gone = (part[i].attr.y & GONE) != 0u;  // swallowed, it is nowhere
+            float far = rim * (round > 0 ? smoothstep(0.0, 0.2, dot(way, calmSide.xyz) - calmSide.w) : gone ? 0.0 : 1.0 - smoothstep(1.3, 1.6, length(p) / radius));
             s.rim.y += rim;
             s.far.y += far;
-            if (part[i].attr.y != 0u) continue;  // swallowed, it is nowhere
+            if (gone) continue;
             float calm = float(part[i].attr.z >> 24) / 255.0, share = rim * calm;  // see publish_gas.glsl
             float off = round == 0 ? 0.0 : length(p - middle - vec3(dot(rowX, h), dot(rowY, h), dot(rowZ, h))) / radius;
             // Matter that is off has a say as long as it might be the map that is wrong: less and less from round to round.
@@ -60,10 +94,10 @@ void main() {
             s.py += p.y * h * share;
             s.pz += p.z * h * share;
         }
-        part_[me] = s;
+        if (me < PARTS) part_[me] = s;
         barrier();
         if (me == 0u) {
-            for (uint n = 1u; n < 64u; ++n) {
+            for (uint n = 1u; n < PARTS; ++n) {
                 s.h += part_[n].h;
                 s.p += part_[n].p;
                 s.rim += part_[n].rim;
@@ -82,12 +116,15 @@ void main() {
             rowY = inv * (s.py - all_ * mp.y * mh + firm * vec3(0.0, radius, 0.0));
             rowZ = inv * (s.pz - all_ * mp.z * mh + firm * vec3(0.0, 0.0, radius));
             middle = mp - vec3(dot(rowX, mh), dot(rowY, mh), dot(rowZ, mh));
+            // Tides bend a star. What a blow has done to one is not a shape of it.
+            if (round == 0) tidal = smoothstep(0.70, 0.82, s.far.x / max(s.far.y, 1e-3));
             // Where another star has struck, a cap of it is missing.
             float left = s.rim.x / max(s.rim.y, 1e-3);
             calmSide = vec4(s.way / max(length(s.way), 1e-6), 1.0 - 2.0 * left);
             if (round == 6) {
                 float room = determinant(mat3(rowX, rowY, rowZ)) / (radius * radius * radius);
                 mat3 back = room > 0.01 ? inverse(mat3(rowX, rowY, rowZ)) : mat3(1.0 / radius);  // of the transposed: its columns are the rows
+                inverse_ = back;
                 // Drawn out too far it is a stream, and blown up too far a cloud, but no star any more.
                 float drawn_ = (dot(rowX, rowX) + dot(rowY, rowY) + dot(rowZ, rowZ)) / (radius * radius);
                 float kept = smoothstep(0.72, 0.90, s.far.x / max(s.far.y, 1e-3)) * smoothstep(0.04, 0.14, left) * (1.0 - smoothstep(6.0, 10.0, drawn_)) * smoothstep(0.40, 0.60, room) * (1.0 - smoothstep(1.22, 1.45, room));
@@ -101,7 +138,7 @@ void main() {
                 fit[o + 1u] = vec4(back[0], pow(1.0 / max(room, 1e-3), 1.0 / 3.0) / radius);
                 fit[o + 2u] = vec4(back[1], dot(at - fr.camPos.xyz, fr.camForward.xyz));
                 fit[o + 3u] = vec4(back[2], sqrt(abs(determinant(unbent))));
-                fit[o + 4u] = vec4(seen, 0.0);
+                fit[o + 4u] = vec4(seen, 1.0);
                 fit[o + 5u] = vec4(unbent[0].x, unbent[1].x, unbent[0].y, unbent[1].y);  // its rows
                 fit[o + 6u] = vec4(point, 0.0);
                 // The way of the eye past it for each place of the picture, back to when the star was round and no black hole had
@@ -124,9 +161,148 @@ void main() {
                 bool dark = shadeOf * dotAt(depth) < 1.0 && length(shade) - 1.4 * radius * shadeOf * max(length(bent[0]), length(bent[1])) < 1.3;
                 bool large = fr.mode.x == VIEW_THERMAL && (fr.mode.y & LOOK_PLAIN) == 0u && fit[o].w > CALM_LEAST && mean > LARGE_STAR * largeDotAt(depth) && !dark;
                 fit[o + 11u] = vec4(fr.starLook[k].z, radius, large ? float(1u << k) : 0.0, 0.0);
-                fit[o + 12u] = vec4(ownWay(which, calmSide.xyz), calmSide.w);
+                sight = vec3[4](fit[o + 7u].xyz, fit[o + 8u].xyz, fit[o + 9u].xyz, fit[o + 10u].xyz);
             }
         }
         barrier();
     }
+
+    uint which = uint(fr.starLook[k].y), last = max(range.y / 4u, 1u);
+    for (uint n = me; n < OUTERMOST; n += ALL) {
+        many[2u * n + 1u] = 0u;
+        uint i = range.x + range.y - 1u - (last <= OUTERMOST ? n : uint(float(n) * float(last) / float(OUTERMOST)));
+        if (n >= last || (part[i].attr.y & GONE) != 0u) continue;
+        uvec2 w = home[i];
+        vec3 h = vec3(unpackSnorm2x16(w.x), unpackSnorm2x16(w.y & 0xFFFFu).x) * HOME_REACH, now = homeOf(inverse_, part[i].posH.xyz - fr.star[k].xyz - middle);
+        float far = max(length(now), 1e-4), off = far / max(length(h), 1e-4) - 1.0;
+        // What is on its way out of the star does not tell where that ends.
+        float says = float(part[i].attr.z >> 24) / 255.0 * (1.0 - smoothstep(0.15, 0.30, off));
+        many[2u * n] = packSnorm2x16(octEncodeN(ownWay(which, now / far)));
+        many[2u * n + 1u] = packHalf2x16(vec2(off, says));
+    }
+    barrier();
+    vec3 way = oneOf(me);
+    vec2 sum = vec2(0.0);
+    for (uint n = 0u; me < 64u && n < OUTERMOST; ++n) {
+        vec2 is = unpackHalf2x16(many[2u * n + 1u]);
+        if (is.y <= 0.0) continue;
+        float share = is.y * exp((dot(octDecodeN(unpackSnorm2x16(many[2u * n])), way) - 1.0) / AROUND);
+        sum += vec2(is.x, 1.0) * share;
+    }
+    if (me < 64u) reaches[me] = sum.y > 1e-20 ? sum.x / sum.y : 0.0;
+    barrier();
+    if (me == 0u) {
+        // What one of the 64 adds in some direction depends on the cosine between the two only, as polynomials of Legendre up to the
+        // fourth: 1 + 3 P1 + 5 P2 + 7 P3 + 9 P4. Each a little more, by as much as the averages have smoothed it away. Sorted by powers.
+        vec4 p = vec4(3.0, 5.0, 7.0, 9.0) * exp(vec4(1.0, 3.0, 6.0, 10.0) * AROUND);
+        vec3 even = vec3(1.0 - 0.5 * p.y + 0.375 * p.w, 1.5 * p.y - 3.75 * p.w, 4.375 * p.w);
+        vec2 odd = vec2(p.x - 1.5 * p.z, 2.5 * p.z);
+        vec4 by[8] = vec4[8](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+        float all_ = 0.0;
+        for (uint n = 0u; n < 64u; ++n) {
+            vec3 v = oneOf(n), two = v * v, mixed = v * v.yzx;
+            float e = reaches[n] / 64.0;
+            all_ += reaches[n] * e;
+            by[0].xyz += e * (even.x + even.y * two + even.z * two * two);
+            by[1].xyz += e * (2.0 * even.x + even.y * (two + two.yzx) + 6.0 * even.z * two * two.yzx);
+            by[2].xyz += e * mixed.x * (2.0 * even.y + even.z * vec3(4.0, 4.0, 12.0) * two);
+            by[3].xyz += e * mixed.y * (2.0 * even.y + even.z * vec3(12.0, 4.0, 4.0) * two);
+            by[4].xyz += e * mixed.z * (2.0 * even.y + even.z * vec3(4.0, 12.0, 4.0) * two);
+            by[5].xyz += e * v.x * (odd.x + odd.y * vec3(1.0, 3.0, 3.0) * two);
+            by[6].xyz += e * v.y * (odd.x + odd.y * vec3(3.0, 1.0, 3.0) * two);
+            by[7] += e * vec4(v.z * (odd.x + odd.y * vec3(3.0, 3.0, 1.0) * two), 6.0 * odd.y * mixed.x * v.z);
+        }
+        // By chance a star that is calm is not quite an egg either. That must not make its rim tremble.
+        fit[o + 11u].w = sqrt(all_);
+        bent_ = fit[o].w > 0.0 ? tidal * smoothstep(0.012, 0.040, sqrt(all_)) : 0.0;
+        for (uint n = 0u; n < 8u; ++n) {
+            bends[n] = bent_ * by[n];
+            fit[o + 14u + n] = bends[n];
+        }
+        vec3 across = cross(sight[0], sight[1]);
+        fit[o + 13u] = vec4(dot(across, sight[2]), dot(sight[0], cross(sight[3], sight[2])), dot(across, sight[3]), bent_);
+        fit[o + 4u].w = bentBy(bends, sight[0] / max(length(sight[0]), 1e-6));
+        // Where a star that is bent has a rim is looked for further down.
+        fit[o + 12u] = vec4(ownWay(which, calmSide.xyz), calmSide.w - 2.0 * bent_);
+    }
+    barrier();
+    // Where its disc ends as this eye sees it: all around, how much gas one looks through at 32 places from the middle outward.
+    for (uint n = me; n < 2u * OUTLINE * AWAY; n += ALL) many[n] = 0u;
+    float rim = fr.starLook[k].z;
+    vec4 by[8] = bends;
+    if (me < OUTLINE) {
+        spread_[me] = angleOf(directionAt(float(me)), directionAt(float(me + 1u)));
+        // The rim is where a star reaches farthest aside. From the side toward the eye to the one away from it: where that is.
+        vec3 toward = sight[0] / max(length(sight[0]), 1e-6), aside = directionAt(float(me) + 0.5);
+        vec3 leans = vec3(0.0, 0.0, 1e-20);
+        for (int n = 0; n < 24 && bent_ > 0.0; ++n) {
+            float turn = (float(n) + 0.5) * 3.14159265 / 24.0;
+            vec3 to = cos(turn) * toward + sin(turn) * aside;
+            to = to * (rim * bentBy(by, to)) - sight[0];
+            float dist = length(to), on = -dot(sight[0], to) / dist, out_ = length(cross(sight[0], to)) / (dist * rim), share = on > 0.0 ? exp(40.0 * (out_ - 1.0)) : 0.0;
+            leans += vec3(on - dist, out_, 1.0) * share;
+        }
+        // Of a round top such an average is 0.5 / 40 below the highest.
+        lean_[me] = leans.z > 1e-10 ? mix(vec2(0.0, 1.0), vec2(clamp(leans.x / leans.z, -1.0, 1.0), leans.y / leans.z + 0.0125), bent_) : vec2(0.0, 1.0);
+    }
+    barrier();
+    if (bent_ > 0.0) {
+        float shorter = fit[o + 1u].w / rim, one = fr.gas.y * fr.replay.z * 4.0 * 3.14159265 / 7.0 * shorter * shorter;  // of a particle, see rims() in scenario.cpp
+        for (uint n = me; n < fr.mode.z; n += ALL) {
+            if ((part[n].attr.y & GONE) != 0u) continue;
+            vec4 p = part[n].posH;
+            vec3 now = ownWay(which, homeOf(inverse_, p.xyz - fr.star[k].xyz - middle));
+            if (dot(now, now) < 0.25 * rim * rim) continue;
+            uvec2 w = home[n];
+            vec3 h = ownWay(which, vec3(unpackSnorm2x16(w.x), unpackSnorm2x16(w.y & 0xFFFFu).x) * HOME_REACH);
+            bool own = n - range.x < range.y;  // that of another star may go on there as well
+            float calm = own ? float(part[n].attr.z >> 24) / 255.0 * inPlace(now / bentBy(by, normalize(now)), h, bent_) : 0.0;
+            // Where that is on the picture, and how one looks past the middle of the star there, see outlineAt() in fit.glsl.
+            mat2 drawn;
+            vec2 shade;
+            float shadeOf;
+            vec3 to = seenAt(p.xyz, drawn, shade, shadeOf) - fr.camPos.xyz;
+            float before = dot(to, fr.camForward.xyz);
+            if (before < 1e-3 * length(to)) continue;
+            vec2 at = vec2(dot(to, fr.camRight.xyz) / fr.camRight.w, -dot(to, fr.camUp.xyz)) * (fr.camPos.w / before);
+            vec3 ray = sight[1] + sight[2] * at.x + sight[3] * at.y, across = cross(sight[0], ray);
+            // What is nearer to the eye than the middle of the star looks larger there.
+            float larger = min(length(sight[0]) / max(length(now - sight[0]), 1e-6), 8.0);
+            float beside = length(across) / length(ray) / rim, wide = clamp(0.58 * p.w * shorter * larger, 0.6 * AWAY_STEP, 0.15);
+            float first = (beside - AWAY_FROM) / AWAY_STEP, steps = 2.6 * wide / AWAY_STEP;
+            if (first - steps > float(AWAY - 1u) || beside < 0.3) continue;
+            float turn = turnOf(vec2(dot(across, sight[2]), dot(across, sight[3]))) - 0.5, angle = max(wide / max(beside, 0.5) / spread_[uint(turn + 0.5) % OUTLINE], 0.6);
+            // Gas farther behind or before that is none of its rim.
+            float near = 1.0 - smoothstep(0.35, 0.60, abs(dot(now, ray) / (length(ray) * rim) + lean_[uint(turn + 0.5) % OUTLINE].x));
+            for (float a = ceil(turn - 2.2 * angle); a <= turn + 2.2 * angle; a += 1.0) {
+                uint row = uint(int(a) + int(OUTLINE)) % OUTLINE * AWAY;
+                float share = one * larger * larger / (6.2832 * wide * angle) * exp(-0.5 * (a - turn) * (a - turn) / (angle * angle));
+                for (float b = max(ceil(first - steps), 0.0); b <= min(first + steps, float(AWAY - 1u)); b += 1.0) {
+                    float x = (b - first) * AWAY_STEP / wide, much = 1024.0 * share * exp(-0.5 * x * x);
+                    atomicAdd(many[row + uint(b)], uint(much * calm + 0.5));
+                    atomicAdd(many[OUTLINE * AWAY + row + uint(b)], uint(much * near + 0.5));
+                }
+            }
+        }
+    }
+    barrier();
+    float ends = 1.0, sure = 1.0;
+    if (bent_ > 0.0 && me < OUTLINE) {
+        // Going out from the middle, where it gets as thin as at the rim of a star that is round.
+        // A little thicker: where gas is drawn out there are gaps between its last particles.
+        float before = 0.0, here = 0.0, thin = 0.6 + 0.4 * bent_;
+        uint n = 0u;
+        for (; n < AWAY; ++n) {
+            before = here;
+            here = thickAt(me, n, 0u);
+            if (here < thin) break;
+        }
+        float past = n == 0u ? 0.0 : n == AWAY ? float(AWAY - 1u) : float(n) - 1.0 + log(before / thin) / max(log(before / max(here, 1e-3)), 1e-3);
+        ends = mix(1.0, AWAY_FROM + AWAY_STEP * past, bent_);
+        // Where other gas goes on beyond that it has none.
+        float beyond = min(past + 2.4, float(AWAY - 1u)), on = floor(beyond);
+        float left = mix(thickAt(me, uint(on), OUTLINE * AWAY), thickAt(me, min(uint(on) + 1u, AWAY - 1u), OUTLINE * AWAY), beyond - on);
+        sure = 1.0 - bent_ * smoothstep(0.5, 1.0, left / thin);
+    }
+    if (me < OUTLINE) fit[o + 22u + me] = vec4(ends, sure, lean_[me]);
 }

@@ -121,6 +121,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     worldFit_ = device.createCompute("world_fit.comp", publishLivePL_);
     starFit_ = device.createCompute("star_fit.comp", publishLivePL_);
     gasOrder_ = device.createCompute("gas_order.comp", publishLivePL_);
+    sparkCount_ = device.createCompute("spark_count.comp", publishLivePL_);
     worldNet_ = device.createCompute("world_net.comp", publishLivePL_);
     worldPieces_ = device.createCompute("world_pieces.comp", publishLivePL_);
     worldBake_ = device.createCompute("world_bake.comp", bakePL_);
@@ -200,7 +201,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
     ramps_ = device.createBuffer(sizeof(Palette::ramps), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
     std::memcpy(ramps_.map, palette().ramps.data(), sizeof(Palette::ramps));
     vapor_ = std::make_unique<Vapor>(device, publishLayout_, frameLayout_, depthLayout_, ramps_, sampler_, kHdr);
-    space_ = std::make_unique<Space>(device, frameLayout_, sampler_, Space::Formats{kHdr, kPair, kCores, kLdr, outputFormat});
+    space_ = std::make_unique<Space>(device, frameLayout_, sampler_, Space::Formats{kHdr, kPair, kDepth, kCores, kLdr, outputFormat});
     sea_ = std::make_unique<Sea>(device, publishLayout_, frameLayout_, worldLayout_, coreLayout_, ballFormat_, kBallDepth);
     drawArgs_ = device.createBuffer(4 * (GAS_ARGS + GAS_ARGS_WORDS),
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
@@ -211,7 +212,7 @@ Renderer::Renderer(vk::Device& device, const RadixSortPipelines& sort, VkFormat 
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Memory::Device);
     for (Slot& s : slots_) {
         // One for every slot, or a new frame would have to wait until the one before it is drawn.
-        s.fits = device.createBuffer(16 * std::max(FITS * FIT_VECS, MAX_STARS * STAR_VECS), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
+        s.fits = device.createBuffer(16 * std::max(FITS * FIT_VECS, MAX_STARS * STAR_VECS + 1), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
         s.net = device.createBuffer(NET_KNOTS * sizeof(gpu::NetKnot), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Device);
         s.knots = device.createBuffer(NET_KNOTS * NET_WORDS * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vk::Memory::Upload);
         s.corners = device.createBuffer(NET_CORNERS * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
@@ -267,7 +268,7 @@ Renderer::~Renderer() {
     device_.destroy(shadowMap_);
     vkDestroySampler(d, sampler_, nullptr);
     vkDestroySampler(d, nearest_, nullptr);
-    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, shardFind_, shardFound_, shardFoundGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
+    for (VkPipeline p : {publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, sparkCount_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, shardFind_, shardFound_, shardFoundGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_,
                          compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_})
         vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -297,13 +298,14 @@ void Renderer::bindSim(const GpuSim& sim) {
         particles_ = n;
         constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         particlesOut_ = device_.createBuffer(VkDeviceSize(n) * sizeof(gpu::RenderParticle), kStorage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Device);
-        visible_ = device_.createBuffer(VkDeviceSize(n) * 4 * std::max(SEA_LIST + 2, SPLAT_WORDS), kStorage, vk::Memory::Device);
+        visible_ = device_.createBuffer(VkDeviceSize(n) * 4 * std::max(SEA_LIST + 2, 2 * SPLAT_WORDS), kStorage, vk::Memory::Device);
         materials_ = device_.createBuffer(n + 4, kStorage, vk::Memory::Upload);
-        indices_ = device_.createBuffer(VkDeviceSize(n) * 24, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
+        // Star gas has two entries for each particle, see gas_order.comp.
+        indices_ = device_.createBuffer(VkDeviceSize(n) * 48, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
         auto* idx = indices_.as<uint32_t>();
-        for (uint32_t q = 0; q < n; ++q)
+        for (uint32_t q = 0; q < 2 * n; ++q)
             for (uint32_t k : {0u, 1u, 2u, 2u, 1u, 3u}) *idx++ = q * 4 + k;
-        depthSort_ = std::make_unique<RadixSort>(device_, sortPipelines_, n, 18);
+        depthSort_ = std::make_unique<RadixSort>(device_, sortPipelines_, 2 * n, 18);
         for (Slot& s : slots_) {
             s.clumps = device_.createBuffer(n + 4, kStorage, vk::Memory::Upload);
             s.crust = device_.createBuffer(n + 4, kStorage, vk::Memory::Upload);
@@ -363,6 +365,8 @@ void Renderer::releaseTargets() {
     device_.destroy(gasCores_);
     device_.destroy(wideCores_);
     device_.destroy(gasOwn_);
+    device_.destroy(spark_);
+    device_.destroy(sparkDepth_);
     for (vk::Image& b : bloom_) device_.destroy(b);
     for (vk::Image& b : ballColor_) device_.destroy(b);
     for (vk::Image& b : ballDepth_) device_.destroy(b);
@@ -410,6 +414,8 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
         gasCores_ = device_.createImage(w, h, kCores, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
         wideCores_ = device_.createImage(WIDE_PARTS * gw, gh, kCores, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
         gasOwn_ = device_.createImage(w, h, kHdr, kUse);
+        spark_ = device_.createImage(bw, bh, kHdr, kUse);
+        sparkDepth_ = device_.createImage(bw, bh, kDepth, kUse);
     }
     liquid_ = liquid;
     if (liquid) {
@@ -429,7 +435,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
         for (const vk::Image& im : ballDepth_) ready(im, DEPTH);
         if (worlds) ready(who_, VK_IMAGE_ASPECT_COLOR_BIT);
         if (space)
-            for (const vk::Image* im : {&near_, &gasOwn_, &gasWhere_, &gasWide_[0], &gasWide_[1], &gasWide_[2]}) ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
+            for (const vk::Image* im : {&near_, &gasOwn_, &gasWhere_, &gasWide_[0], &gasWide_[1], &gasWide_[2], &spark_, &sparkDepth_}) ready(*im, VK_IMAGE_ASPECT_COLOR_BIT);
         if (!liquid) return;
         for (const vk::Image& im : ballGlow_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
         for (const vk::Image& im : skinShape_) ready(im, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -439,11 +445,11 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
     targetPool_ = device_.createPool(kBloomLevels + 10, 0, 0, kBloomLevels + 10 + 5 * kImages);
     auto bindImages = [&](const vk::Image& third) {
         const VkDescriptorSet set = device_.allocateSet(targetPool_, imageLayout_);
-        // Without a skin nothing looks at its four, but something has to be there.
+        // Without a skin nothing looks at its four, but something has to be there. Among stars the first two are their sparks.
         const vk::Image *none = &scene_, *shape = liquid ? skinShape_ : nullptr, *glow = liquid ? skinGlow_ : nullptr;
         const vk::Image* images[kImages] = {&scene_, &depth_, &third, &normal_,
                                             &ballColor_[0], &ballDepth_[0], &ballColor_[1], &ballDepth_[1],
-                                            shape ? &shape[0] : none, glow ? &glow[0] : none,
+                                            shape ? &shape[0] : space ? &spark_ : none, glow ? &glow[0] : space ? &sparkDepth_ : none,
                                             shape ? &shape[1] : none, glow ? &glow[1] : none, &front_, &cloud_};
         vk::Binding b[kImages];
         for (uint32_t i = 0; i < kImages; ++i) {
@@ -493,7 +499,7 @@ void Renderer::resize(uint32_t outW, uint32_t outH, float scale, float glowScale
     for (int i = 0; i <= kBloomLevels; ++i) bloomSet_[i] = bindSource(i == 0 ? scene_ : bloom_[i - 1]);
     ldrSet_ = bindSource(ldr_);
     const auto orElse = [&](const vk::Image& im) { return space ? &im : &scene_; };
-    space_->bind({&scene_, &depth_, &normal_, &bloom_[0], orElse(near_), orElse(gasOwn_), orElse(gasWhere_), {orElse(gasWide_[0]), orElse(gasWide_[1]), orElse(gasWide_[2])}});
+    space_->bind({&scene_, &depth_, &normal_, &bloom_[0], orElse(near_), orElse(gasOwn_), orElse(gasWhere_), {orElse(gasWide_[0]), orElse(gasWide_[1]), orElse(gasWide_[2])}, orElse(spark_), orElse(sparkDepth_)});
 }
 
 Renderer::SlotInputs Renderer::inputs(uint32_t slot) {
@@ -529,7 +535,7 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
         vkCmdUpdateBuffer(cmd, drawArgs_.handle, 4 * SEA_ARGS, sizeof none, none);
     }
     if (space) {
-        const uint32_t none[GAS_ARGS_WORDS] = {0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0};
+        const uint32_t none[GAS_ARGS_WORDS] = {0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0};
         vkCmdUpdateBuffer(cmd, drawArgs_.handle, 4 * GAS_ARGS, sizeof none, none);
     }
     if (probing) vkCmdFillBuffer(cmd, s.ground.handle, 0, VK_WHOLE_SIZE, 0);
@@ -550,7 +556,10 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     if (space) {
         vk::computeBarrier(cmd);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gasOrder_);
-        vkCmdDispatch(cmd, (particles_ + 63) / 64, 1, 1);
+        vkCmdDispatch(cmd, (2 * particles_ + 63) / 64, 1, 1);
+        vk::computeBarrier(cmd);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sparkCount_);
+        vkCmdDispatch(cmd, 1, 1, 1);
     }
     if (probing)
         vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
@@ -578,7 +587,7 @@ void Renderer::recordPrepare(VkCommandBuffer cmd, uint32_t slot, Source source) 
     }
     if (quality.y > 0) {  // only the glow is blended and needs an order
         vk::computeBarrier(cmd);
-        depthSort_->record(cmd, particles_);
+        depthSort_->record(cmd, space ? 2 * particles_ : particles_);
     }
     vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | FRAGMENT,
@@ -865,6 +874,8 @@ void Renderer::drawGas(VkCommandBuffer cmd, const Slot& s) {
     into({&gasWhere_}, {&gasWhere_.view, 1}, true, nullptr, [&] { space_->drawWhere(cmd, s.frame, drawArgs_); });
     into({&gasWide_[0], &gasWide_[1], &gasWide_[2]}, wide, true, &wideCores_, [&] { space_->drawWide(cmd, s.frame, scene_, gasWhere_, indices_, drawArgs_); });
     into({&scene_, &depth_, &normal_}, gas, false, nullptr, [&] { space_->layWide(cmd, s.frame, drawArgs_); });
+    const VkImageView sparks[] = {spark_.view, sparkDepth_.view};
+    into({&spark_, &sparkDepth_}, sparks, true, nullptr, [&] { space_->drawSparks(cmd, s.frame, indices_, drawArgs_); });
 }
 
 void Renderer::recordDraw(VkCommandBuffer cmd, uint32_t slot, const RenderTargetInfo& target, const Counts& counts, VkQueryPool stamps,

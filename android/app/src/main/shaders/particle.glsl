@@ -18,10 +18,18 @@ vec3 octDecodeN(vec2 e) {
     return normalize(n);
 }
 
+// Which way the gas of a star goes, in attr.y: 15 bits each, and the lowest one says that a black hole has swallowed it.
+const uint GONE = 1u;
+uint packWay(vec3 v) {
+    uvec2 e = uvec2(round((octEncodeN(v) * 0.5 + 0.5) * 32767.0));
+    return (e.x << 1) | (e.y << 16);
+}
+vec3 wayOf(RenderParticle p) { return octDecodeN(vec2((p.attr.y >> 1) & 32767u, (p.attr.y >> 16) & 32767u) / 32767.0 * 2.0 - 1.0); }
+
 const uint UNDER_SEA = 1u << 15;  // in attr.z: the net over a sea of lava already shows this particle, but for the share in the
                                       // top byte (of a cloud, instead of the crust), see sea_cover.comp
 
-// All stars have the same grain, spots and arcs. Each has them turned a way of its own, or some in a scene would look alike.
+// All stars have the same grain and spots. Each has them turned a way of its own, or some in a scene would look alike.
 vec3 ownWay(uint star, vec3 home) {
     if ((star & 1u) != 0u) home = -home.zxy;
     if ((star & 2u) != 0u) home = home.yzx;

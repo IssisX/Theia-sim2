@@ -931,10 +931,12 @@ void approach(DrawList& d, Tags& tags, const ScenePaint& p) {
     struct Text { Tags::Which which; Vec3f at; float radius, gap; std::string text; Color color; };
     std::vector<Text> texts;
 
-    d.polyline(t.path, target, kAmber.withAlpha(0.95f), (t.hits ? kRust : kBlue).withAlpha(0.95f), {2.0f, 8.0f, 0.35f});
-    std::vector<Vec3f> way;
-    for (const Vec3f& at : t.path) way.push_back(target + at);
-    tags.takeWay(way, false);
+    if (p.aiming || p.overlays & OVERLAY_TRAILS) {  // before the start there is only the way ahead
+        d.polyline(t.path, target, kAmber.withAlpha(0.95f), (t.hits ? kRust : kBlue).withAlpha(0.95f), {2.0f, 8.0f, 0.35f});
+        std::vector<Vec3f> way;
+        for (const Vec3f& at : t.path) way.push_back(target + at);
+        tags.takeWay(way, false);
+    }
     if (t.hits) {
         const Vec3f contact = target + toFloat(t.contactPos);
         const float radius = float(s.impactor.radius);
@@ -1129,7 +1131,8 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     const Vec3f right = d.camera().right, up = d.camera().up;
     float x, y, depth;
     if (p.building) handles(d, tags, p);
-    for (size_t i = 0; i < s.bodies.size(); ++i) {
+    const bool drawn = p.building || p.overlays & OVERLAY_TRAILS;  // before the start they are all there is of a trail
+    for (size_t i = 0; drawn && i < s.bodies.size(); ++i) {
         const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
         std::vector<std::vector<Vec3f>> ways = told(i);
         for (std::vector<Vec3f>& way : ways) {

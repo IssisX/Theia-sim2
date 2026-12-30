@@ -104,7 +104,7 @@ private:
 
     VkDescriptorSetLayout publishLayout_, liveLayout_, replayLayout_, frameLayout_, imageLayout_, depthLayout_, storageLayout_, bloomLayout_, worldLayout_, coreLayout_, bakeLayout_;
     VkPipelineLayout publishLivePL_, publishReplayPL_, drawPL_, bloomPL_, tilePL_, bakePL_;
-    VkPipeline publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, shardFind_, shardFound_, shardFoundGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_;
+    VkPipeline publishLive_, publishReplay_, publishReplayRock_, publishLiveGas_, publishReplayGas_, lamps_, worldFit_, starFit_, gasOrder_, sparkCount_, worldNet_, worldPieces_, worldBake_, worldRelief_, worldCoarsen_, worldCheck_, shadow_, ball_, ballGlowing_, tile_, tileGlowing_, shard_, shardGlowing_, shardFind_, shardFound_, shardFoundGlowing_, net_, netGlowing_, land_, landGlowing_, shock_, rain_, blast_, skinAcross_, skinDown_, splat_, bloomSource_, bloomDown_, bloomUp_, composite_, compositeBalls_, smooth_, grow_, grid_, torus_, line_, text_;
     VkSampler sampler_, nearest_, boxSampler_;
     VkFormat ballFormat_;
     vk::Image atlas_, shadowMap_;
@@ -141,7 +141,7 @@ private:
     // Of a scene with stars, as large as the ball layers: all that is in front of the sky. Then in dots WIDE_DOTS times as large as the
     // glow: where that is, and what of it is wide, its light, depth and home, see gas_wide.frag. For each size what hides the rest. And
     // how far away the gas is that needs every dot, see gas_keep.frag.
-    vk::Image near_, gasWhere_, gasWide_[3], gasCores_, wideCores_, gasOwn_;
+    vk::Image near_, gasWhere_, gasWide_[3], gasCores_, wideCores_, gasOwn_, spark_, sparkDepth_;
     VkDescriptorSet compositeSet_ = VK_NULL_HANDLE, overlaySet_ = VK_NULL_HANDLE, depthSet_ = VK_NULL_HANDLE, ldrSet_ = VK_NULL_HANDLE, skinSet_[3]{};
     VkDescriptorSet bloomSet_[kBloomLevels + 1]{};  // 0 samples the scene, k samples bloom level k - 1
 };

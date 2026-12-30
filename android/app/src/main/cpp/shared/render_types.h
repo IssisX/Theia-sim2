@@ -44,8 +44,8 @@ namespace theia::gpu {
 #define GAS_DECADES 3.0f       // how many times ten times as hot it goes on
 #define MAX_STARS 8
 #define STAR_SPOTS 14
-#define STAR_ARCS 11
-#define STAR_VECS 13u             // what star_fit.comp finds out about each, see fit.glsl
+#define STAR_VECS 86u             // what star_fit.comp finds out about each, see fit.glsl
+#define OUTLINE 64u              // of that for the rim of its disc: so many pieces around it
 #define SPACE_SKY 1024           // dots along each side of a box around the eye that holds the light of the Milky Way
 #define SPACE_GRAIN 128          // and of a block of patterns for the gas of stars, see space_grain.comp
 #define SPACE_GRAIN_LEVELS 6     // that and coarser ones
@@ -108,9 +108,11 @@ namespace theia::gpu {
 #define SEA_ARGS 49u             // where the size of the work stands behind the draw commands, then how many there are
 
 // The gas of stars, see gas_order.comp.
-#define GAS_ARGS 53u             // where its draw commands stand: particles that need every dot, wide ones, all dots if there are
-                                 // any of those, and all dots if a whole star is drawn like that
-#define GAS_ARGS_WORDS 18u
+#define GAS_ARGS 53u             // where its draw commands stand: particles that need every dot, wide ones, sparks, all dots if there
+                                 // are any wide ones, and all dots if a whole star is drawn like that
+#define GAS_ARGS_WORDS 23u
+#define EMBERS 10u               // sparks that stand for one particle where the gas has spread out far, at most, see spark.vert
+#define SPARKS 150000u           // so many in all are enough
 #define SPLAT_WORDS 16u          // of what is known about each in the lists of publish_common.glsl
 #define WIDE_DOTS 4              // how many times as large the dots for the wide ones are along each side
 #define WIDE_PARTS 3             // of the picture with those, see gas_wide.frag
@@ -213,10 +215,13 @@ struct FrameUniforms {
                                   // does to it, 0 = nothing .. 1 = it has melted .. 2 = it is torn
     VEC4 globeLong[MAX_POINTS];   // the way in which that draws it out, w: how many times longer than wide it is
     VEC4 spot[STAR_SPOTS];        // on each star, see markStars() in gpu/space.h
-    VEC4 arc[STAR_ARCS];
-    VEC4 arcWay[STAR_ARCS];
     VEC4 sea;                     // x: 1 = there is a sea of lava, y: share of its particles that carry a raft of crust,
                                   // z: how wide a raft is, w: -
+    VEC4 spark;                   // gas of stars that has spread out: x: how much of it is seen as single sharp particles, the rest is
+                                  // haze, y: how far apart they were in their star, z: how large the smallest one is seen, in dots,
+                                  // w: for how long the picture is exposed: so far one is drawn out along its way
+    VEC4 sparkFrom;               // how all of the gas moves as a whole, and how far away the camera is
+    VEC4 sparkBy;                 // how all bodies together do, black holes as well
 };
 
 // What a knot of a net has found out.

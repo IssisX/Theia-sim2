@@ -1,0 +1,13 @@
+#version 460
+// Once gas_order.comp knows how many particles are seen as sparks: how many sparks each of them gets, see spark.vert. A few that fly alone
+// need many, and where a whole star has been blown apart one each is a storm.
+#include "render_types.h"
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 5) buffer DrawBlock { uint drawArgs[]; };
+layout(std430, set = 0, binding = 11) buffer FitBlock { vec4 fit[]; };
+
+void main() {
+    float each = clamp(float(SPARKS) / float(max(drawArgs[GAS_ARGS + 10u] / 6u, 1u)), 1.0, float(EMBERS));
+    fit[MAX_STARS * STAR_VECS].x = each;
+    drawArgs[GAS_ARGS + 11u] = uint(ceil(each));
+}

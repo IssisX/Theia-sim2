@@ -140,7 +140,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             ui.update {
                 it.copy(own = saved.own, sandbox = saved.sandbox, ownRock = saved.ownRock).withCrash(saved.lastParams).copy(
                     viewMode = saved.viewMode, overlays = saved.overlays,
-                    softness = saved.softness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
+                    softness = saved.softness, gasSoftness = saved.gasSoftness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
                     shockInside = saved.shockInside, debrisRain = saved.debrisRain, vaporCloud = saved.vaporCloud, magmaOcean = saved.magmaOcean,
                     fullSharpness = saved.fullSharpness,
                     sound = saved.sound, haptics = saved.haptics,
@@ -151,6 +151,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             send(Command.VIEW_MODE, saved.viewMode.ordinal.toDouble())
             send(Command.OVERLAYS, maskOf(saved.overlays))
             send(Command.SOFTNESS, saved.softness.toDouble())
+            send(Command.GAS_SOFTNESS, saved.gasSoftness.toDouble())
             send(Command.REAL_PLANETS, if (saved.realPlanets) 1.0 else 0.0)
             send(Command.SUNLIGHT, if (saved.sunlight) 1.0 else 0.0)
             send(Command.LIQUID_SKIN, if (saved.liquidSkin) 1.0 else 0.0)
@@ -637,13 +638,14 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
     }
 
     override fun setSoftness(softness: Float) {
-        ui.update { it.copy(softness = softness) }
-        send(Command.SOFTNESS, softness.toDouble())
+        val stars = ui.value.params.stars
+        ui.update { if (stars) it.copy(gasSoftness = softness) else it.copy(softness = softness) }
+        send(if (stars) Command.GAS_SOFTNESS else Command.SOFTNESS, softness.toDouble())
         // A drag brings many of these; only where it ends needs to be remembered.
         softnessSave?.cancel()
         softnessSave = viewModelScope.launch(quietly) {
             delay(400)
-            store.update { it.copy(softness = softness) }
+            store.update { if (stars) it.copy(gasSoftness = softness) else it.copy(softness = softness) }
         }
     }
 

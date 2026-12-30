@@ -233,6 +233,7 @@ internal fun Segment(
     modifier: Modifier = Modifier,
     mono: Boolean = false,
     role: Role = Role.RadioButton,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -240,46 +241,49 @@ internal fun Segment(
         modifier
             .height(30.dp)
             .clip(Corner)
-            .background(if (selected) Ink.picked else Ink.field(pressed))
+            .background(if (!enabled) Color.Transparent else if (selected) Ink.picked else Ink.field(pressed))
             .semantics { this.selected = selected }
-            .press(interaction, role = role, onClick = onClick)
+            .press(interaction, enabled, role, onClick)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Txt(
             label, size = 13.sp, mono = mono, maxLines = 1, shadow = true,
-            color = if (selected) Ink.text else Ink.soft,
+            color = if (!enabled) Ink.faint else if (selected) Ink.text else Ink.soft,
             weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
 }
 
-/** Something that is on or off by itself: a box to tick and what it stands for. */
+/**
+ * Something that is on or off by itself: a box to tick and what it stands for. Where it would change nothing it is not [enabled]:
+ * it stays in its place, gray and without a tick, and the page says why.
+ */
 @Composable
-internal fun Tick(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun Tick(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier
             .height(30.dp)
             .clip(Corner)
-            .background(Ink.field(pressed))
-            .semantics { selected = on }
-            .press(interaction, role = Role.Checkbox, onClick = onClick)
+            .background(if (enabled) Ink.field(pressed) else Color.Transparent)
+            .semantics { selected = on && enabled }
+            .press(interaction, enabled, Role.Checkbox, onClick)
             .padding(start = 7.dp, end = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TickBox(on, 15.dp)
-        Txt(label, size = 12.sp, shadow = true, color = if (on) Ink.text else Ink.soft, weight = FontWeight.Medium, maxLines = 1)
+        TickBox(on && enabled, 15.dp, if (enabled) Ink.faint else Ink.edge)
+        Txt(label, size = 12.sp, shadow = true, color = if (!enabled) Ink.faint else if (on) Ink.text else Ink.soft, weight = FontWeight.Medium, maxLines = 1)
     }
 }
 
 @Composable
-internal fun TickBox(on: Boolean, size: Dp) {
+internal fun TickBox(on: Boolean, size: Dp, edge: Color = Ink.faint) {
     val shape = RoundedCornerShape(4.dp)
     Box(
-        Modifier.size(size).background(if (on) Ink.amber else Color.Transparent, shape).border(1.5.dp, if (on) Ink.amber else Ink.faint, shape),
+        Modifier.size(size).background(if (on) Ink.amber else Color.Transparent, shape).border(1.5.dp, if (on) Ink.amber else edge, shape),
         contentAlignment = Alignment.Center,
     ) { if (on) Icon(Glyph.CHECK, Ink.black, size * 0.7f) }
 }

@@ -12,7 +12,7 @@ constexpr auto STORAGE = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto IMAGE = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 constexpr VkShaderStageFlags CS = VK_SHADER_STAGE_COMPUTE_BIT, FS = VK_SHADER_STAGE_FRAGMENT_BIT, VS = VK_SHADER_STAGE_VERTEX_BIT;
 constexpr auto GFX = VK_PIPELINE_BIND_POINT_GRAPHICS;
-constexpr uint32_t kImages = 12;  // five of the targets, the sky, the grain, the other targets
+constexpr uint32_t kImages = 14;  // five of the targets, the sky, the grain, the other targets
 
 struct Make { uint32_t seed, theia, side, size, from, to, level; };  // see box.glsl
 
@@ -23,18 +23,6 @@ constexpr gpu::Vec4f kSpots[STAR_SPOTS] = {
     {-0.2100f, -0.9097f, -0.3584f, 0.024f}, {0.4636f, -0.8030f, 0.3746f, 0.050f}, {0.5950f, -0.7348f, 0.3256f, 0.034f},
     {0.9192f, 0.3345f, 0.2079f, 0.080f}, {0.8283f, 0.5379f, 0.1564f, 0.055f}, {0.2532f, 0.9448f, -0.2079f, 0.058f},
     {0.1029f, 0.9794f, -0.1736f, 0.030f}, {-0.6040f, 0.7198f, 0.3420f, 0.066f}, {-0.7637f, 0.5755f, 0.2924f, 0.042f}};
-// Fields that reach from one spot to the next hold arcs of glowing gas above them. The way to the middle of each, how far
-// apart its feet are, and which way one lies from the other. The last ones are large, dull and nowhere near a spot.
-constexpr gpu::Vec4f kArcs[STAR_ARCS] = {
-    {-0.8770f, -0.4284f, 0.2176f, 0.19f}, {-0.2229f, -0.9320f, -0.2857f, 0.20f}, {0.5309f, -0.7712f, 0.3512f, 0.15f},
-    {0.8795f, 0.4391f, 0.1834f, 0.21f}, {0.1786f, 0.9651f, -0.1914f, 0.16f}, {-0.6881f, 0.6517f, 0.3192f, 0.20f},
-    {0.5928f, 0.5718f, 0.5672f, 0.40f}, {-0.5365f, 0.2293f, 0.8121f, 0.34f}, {-0.7219f, -0.6084f, -0.3297f, 0.46f},
-    {0.3946f, 0.2300f, -0.8896f, 0.42f}, {-0.9690f, 0.2466f, -0.0146f, 0.44f}};
-constexpr gpu::Vec4f kArcWays[STAR_ARCS] = {
-    {0.3766f, -0.8941f, -0.2426f, 0}, {0.9298f, -0.2913f, 0.2248f, 0}, {0.8428f, 0.4371f, -0.3141f, 0},
-    {-0.3972f, 0.8897f, -0.2252f, 0}, {-0.9513f, 0.2191f, 0.2171f, 0}, {-0.7230f, -0.6534f, -0.2246f, 0},
-    {-0.4730f, -0.3228f, 0.8198f, 0}, {-0.8427f, -0.0940f, -0.5302f, 0}, {0.6893f, -0.5905f, -0.4197f, 0},
-    {0.8782f, -0.3791f, 0.2915f, 0}, {-0.1551f, -0.6536f, -0.7408f, 0}};
 
 }  // namespace
 
@@ -49,8 +37,6 @@ struct Space::Pass {  // see gas.vert
 
 void markStars(gpu::FrameUniforms& u) {
     std::copy(std::begin(kSpots), std::end(kSpots), u.spot);
-    std::copy(std::begin(kArcs), std::end(kArcs), u.arc);
-    std::copy(std::begin(kArcWays), std::end(kArcWays), u.arcWay);
 }
 
 Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, const Formats& f)
@@ -83,6 +69,7 @@ Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, 
     fine_ = particles("gas.vert", "gas.frag", gas, false);
     wideCores_ = particles("gas_core.vert", "nothing.frag", large, true);
     wide_ = particles("gas.vert", "gas_wide.frag", large, false);
+    spark_ = device.createGraphics({"spark.vert", "spark.frag", drawPL_, {f.glow, f.depth}, Blend::Premultiplied});
     keep_ = device.createGraphics({"fullscreen.vert", "gas_keep.frag", drawPL_, {f.glow}, Blend::None});
     where_ = device.createGraphics({"fullscreen.vert", "gas_where.frag", drawPL_, {f.glow}, Blend::None});
     layAtop_ = device.createGraphics({"fullscreen.vert", "gas_lay.frag", drawPL_, gas, Blend::Atop});
@@ -92,7 +79,6 @@ Space::Space(vk::Device& device, VkDescriptorSetLayout frame, VkSampler smooth, 
     const auto near = [&](const char* vertex, const char* fragment) { return device.createGraphics({vertex, fragment, drawPL_, {f.glow}, Blend::Behind}); };
     gas_ = near("fullscreen.vert", "space_gas.frag");
     air_ = near("space_air.vert", "space_air.frag");
-    arc_ = near("space_arc.vert", "space_arc.frag");
     globe_ = near("space_globe.vert", "space_globe.frag");
     hole_ = near("space_hole.vert", "space_hole.frag");
     holes_ = near("space_hole.vert", "space_holes.frag");
@@ -113,7 +99,7 @@ Space::~Space() {
     vkDestroyDescriptorPool(d, pool_, nullptr);
     device_.destroy(sky_);
     device_.destroy(grain_);
-    for (VkPipeline p : {cores_, fine_, keep_, where_, wideCores_, wide_, layAtop_, layBehind_, eachAtop_, eachBehind_, gas_, air_, arc_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_}) vkDestroyPipeline(d, p, nullptr);
+    for (VkPipeline p : {cores_, fine_, spark_, keep_, where_, wideCores_, wide_, layAtop_, layBehind_, eachAtop_, eachBehind_, gas_, air_, globe_, hole_, holes_, shine_, makeSky_, makeGrain_}) vkDestroyPipeline(d, p, nullptr);
     for (VkPipeline p : small_) vkDestroyPipeline(d, p, nullptr);
     for (VkPipeline p : picture_) vkDestroyPipeline(d, p, nullptr);
     for (VkPipelineLayout l : {drawPL_, makePL_}) vkDestroyPipelineLayout(d, l, nullptr);
@@ -122,7 +108,7 @@ Space::~Space() {
 }
 
 void Space::bind(const Targets& t) {
-    const vk::Image* images[] = {t.gas, t.depth, t.home, t.bloom, t.near, t.where, t.wide[0], t.wide[1], t.wide[2], t.own};
+    const vk::Image* images[] = {t.gas, t.depth, t.home, t.bloom, t.near, t.where, t.wide[0], t.wide[1], t.wide[2], t.own, t.spark, t.sparkDepth};
     vk::Binding b[std::size(images)];
     for (uint32_t i = 0; i < std::size(images); ++i) {
         b[i] = {i < 5 ? i : i + 2, IMAGE};
@@ -204,12 +190,17 @@ void Space::drawAll(VkCommandBuffer cmd, VkPipeline pipeline, uint32_t before, I
     const Pass pass{{}, before};
     vkCmdBindPipeline(cmd, GFX, pipeline);
     vkCmdPushConstants(cmd, drawPL_, VS | FS, 0, sizeof pass, &pass);
-    vkCmdDrawIndirect(cmd, args.handle, 4 * GAS_ARGS + 2 * sizeof(VkDrawIndexedIndirectCommand) + uint32_t(there) * sizeof(VkDrawIndirectCommand), 1, sizeof(VkDrawIndirectCommand));
+    vkCmdDrawIndirect(cmd, args.handle, 4 * GAS_ARGS + kKinds * sizeof(VkDrawIndexedIndirectCommand) + uint32_t(there) * sizeof(VkDrawIndirectCommand), 1, sizeof(VkDrawIndirectCommand));
 }
 
 void Space::drawFine(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& corners, const vk::Buffer& args) const {
     begin(cmd, frame);
     for (const VkPipeline p : {cores_, fine_}) drawParticles(cmd, p, {{1, 1, 0, 0}, 0}, Kind::Fine, corners, args);
+}
+
+void Space::drawSparks(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& corners, const vk::Buffer& args) const {
+    begin(cmd, frame);
+    drawParticles(cmd, spark_, {{1, 1, 0, 0}, 0}, Kind::Spark, corners, args);
 }
 
 void Space::keepDepth(VkCommandBuffer cmd, VkDescriptorSet frame, const vk::Buffer& args) const {
@@ -277,10 +268,7 @@ void Space::drawNear(VkCommandBuffer cmd, VkDescriptorSet frame, const gpu::Fram
             step.after = step.from;
             for (uint32_t p = planet;; ++p) {
                 step.until = p < end ? depth(u.globe[p]) : step.to;
-                if (stars) {
-                    draw(cmd, air_, step, 6, stars);
-                    draw(cmd, arc_, step, 6, stars * STAR_ARCS);
-                }
+                if (stars) draw(cmd, air_, step, 6, stars);
                 if (p == end) break;
                 draw(cmd, globe_, step, 6, 1, p);
                 step.after = step.until;

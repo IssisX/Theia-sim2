@@ -29,6 +29,8 @@ data class SimUiState(
     val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
     /** How particles are drawn: 0 = hard solid balls, 1 = a soft glowing fluid. */
     val softness: Float = DEFAULT_SOFTNESS,
+    /** The same among stars, where 0 is glowing gas that throws single sharp sparks and 1 is clouds. */
+    val gasSoftness: Float = DEFAULT_SOFTNESS,
     /** Planets are closed worlds with mountains and lava, until something breaks them. Else they are the balls they consist of. */
     val realPlanets: Boolean = true,
     /** One sun that stands still, with day and night, shadows, and air around the planets. Else it follows the viewer. */
@@ -69,6 +71,9 @@ data class SimUiState(
     /** Set when the GPU cannot run the simulator; the interface shows it instead of the viewport. */
     val fatalError: String? = null,
 ) {
+    /** The one of the scene on screen. Each kind keeps its own: what makes a planet pretty makes fog of a star. */
+    val fuzziness: Float get() = if (params.stars) gasSoftness else softness
+
     companion object {
         const val DEFAULT_SOFTNESS = 0f
         const val DEFAULT_PAUSE = 48
@@ -111,7 +116,7 @@ interface SimActions {
 
     fun setViewMode(mode: ViewMode)
     fun setOverlay(overlay: Overlay, on: Boolean)
-    /** 0 = hard solid balls .. 1 = soft glow; takes effect at once, in every mode. */
+    /** Of the kind of scene on screen: 0 = hard and sharp .. 1 = soft glow; takes effect at once, in every mode. */
     fun setSoftness(softness: Float)
     fun setLiquidSkin(on: Boolean)
     fun setCutOpen(on: Boolean)

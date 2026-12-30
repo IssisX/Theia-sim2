@@ -11,13 +11,14 @@ float insideDot(uint o) { return fit[o + 7u].w * dotAt(1.0) / 3.6; }
 vec2 insideDisc(uint o, vec2 at) {
     vec4 eye = fit[o + 7u], ahead = fit[o + 8u] + fit[o + 9u] * at.x + fit[o + 10u] * at.y;
     float rim = fit[o + 11u].x;
-    Past p = pastStar(eye.xyz, ahead.xyz);
+    Past p = pastStar(eye.xyz, ahead.xyz, outlineAt(o, at));
     vec2 away = vec2(p.b * p.b);
     if (cutOpen()) {
         float top = aboveCut(fr.camPos.xyz), fall = -ahead.w / p.far;
         if (top > fall * p.along) {  // it meets the plane of the cut only where it leaves the star again
             vec3 met = eye.xyz + p.ray * (top / (fall + (fall < 0.0 ? -1e-9 : 1e-9)));
-            away.y = max(away.y, dot(met, met));
+            float far = max(length(met), 1e-6), one = far / reachOf(o, met / far);
+            away.y = max(away.y, one * one);
         }
     }
     bool within = dot(eye.xyz, eye.xyz) < rim * rim;  // for an eye in there it is all around

@@ -87,7 +87,7 @@ TEST("camera/labels stay out from under the panels") {
                 DrawList d;
                 d.begin(lines.data(), glyphs.data(), camera.matrices(), 2.625f);
                 ScenePaint paint{*scene};
-                paint.overlays = OVERLAY_LABELS;
+                paint.overlays = OVERLAY_LABELS | OVERLAY_TRAILS;  // with the way ahead
                 paint.staging = scene == &staged ? &staging : nullptr;
                 paintScene(d, paint);
                 CHECK(radius < 4.0 || d.glyphCount() > 10);
@@ -235,7 +235,7 @@ TEST("camera/name tags do not lie on the way of the blow") {
                     DrawList d;
                     d.begin(lines.data(), glyphs.data(), m, kPx);
                     ScenePaint paint{scene};
-                    paint.overlays = overlays;
+                    paint.overlays = overlays | OVERLAY_TRAILS;
                     paint.staging = &staging;
                     paintScene(d, paint);
                     return d.glyphCount();
@@ -450,7 +450,7 @@ TEST("camera/the texts of a scene cover no star, no line and not each other") {
                     DrawList d;
                     d.begin(lines.data(), glyphs.data(), m, kPx);
                     ScenePaint paint{scene};
-                    paint.overlays = overlays;
+                    paint.overlays = overlays | OVERLAY_TRAILS;
                     paint.staging = &staging;
                     paintScene(d, paint);
                     return int(d.glyphCount());
@@ -783,7 +783,7 @@ TEST("camera/the numbers of a crash that is to come lie on no planet and on no l
                 DrawList d;
                 d.begin(lines.data(), glyphs.data(), m, p.width > 1000 ? 2.5f : 3.1f);
                 ScenePaint paint{scene};
-                paint.overlays = OVERLAY_LABELS;
+                paint.overlays = OVERLAY_LABELS | OVERLAY_TRAILS;
                 paint.staging = &staging;
                 paint.labelMemory = &memory;
                 paint.tidy = true;
@@ -821,6 +821,7 @@ TEST("camera/a way ahead begins where it leaves the body, and who stays in place
         d.begin(lines.data(), glyphs.data(), camera.matrices(), 3.1f);
         ScenePaint paint{scene};
         paint.staging = &staging;
+        paint.overlays = OVERLAY_TRAILS;
         paintScene(d, paint);
         float nearest = 1e9f;
         for (uint32_t i = 0; i < d.lineCount(); ++i)
@@ -850,6 +851,7 @@ TEST("camera/a way ahead begins outside of the ring around a planet, from wherev
     const Scene scene = mixedFromStaging(staging, 0);
     ScenePaint paint{scene};
     paint.staging = &staging;
+    paint.overlays = OVERLAY_TRAILS;
     const Vec3f planet = scene.bodies[1].pos;
     const float radius = scene.bodies[1].radius;
     // From far away its ring is 6 dp wide. From close by the way ahead passes the eye, or even begins behind it.
@@ -895,7 +897,7 @@ TEST("camera/the text about the ring in which a hole tears stands off that ring,
     const Scene scene = mixedFromStaging(staging, 0);
     ScenePaint paint{scene};
     paint.staging = &staging;
-    paint.overlays = OVERLAY_LABELS;
+    paint.overlays = OVERLAY_LABELS | OVERLAY_TRAILS;
     for (const Panels& p : {kLayouts[10], kLayouts[11]}) {
         int pictures = 0, silent = 0, letters = 0, crossed = 0;
         for (const double pitch : {-1.2, -0.5, 0.3, 0.8, 1.3, 1.55})
@@ -948,6 +950,7 @@ TEST("camera/the way of a planet that circles leads once around and ends beside 
     const Scene scene = mixedFromStaging(staging, 0);
     ScenePaint paint{scene};
     paint.staging = &staging;
+    paint.overlays = OVERLAY_TRAILS;
     Camera camera = cameraFor(kLayouts[10], 1.0);
     camera.setMost(1e5);
     camera.jumpTo({{}, camera.framingDistance(3, 1.0), 0.3, 1.2});
@@ -993,6 +996,7 @@ TEST("camera/of two planets that meet after many rounds the first and the last o
     const Scene scene = mixedFromStaging(staging, 0);
     ScenePaint paint{scene};
     paint.staging = &staging;
+    paint.overlays = OVERLAY_TRAILS;
     Camera camera = cameraFor(kLayouts[10], 1.0);
     camera.setMost(1e5);
     camera.jumpTo({{}, camera.framingDistance(4, 1.0), 0.3, 1.2});
@@ -1124,7 +1128,7 @@ TEST("camera/before the start the name of a followed star keeps off the way ahea
         d.begin(lines.data(), glyphs.data(), m, 2.625f);
         ScenePaint paint{scene};
         paint.staging = &staging;
-        paint.overlays = OVERLAY_LABELS;
+        paint.overlays = OVERLAY_LABELS | OVERLAY_TRAILS;
         paint.trackId = 2;
         paint.labelMemory = &memory;
         const uint8_t was = memory[2];
@@ -1164,7 +1168,7 @@ TEST("camera/a way that passes the eye is a line for the names as far as it is s
                     d.begin(lines.data(), glyphs.data(), m, 2.625f);
                     ScenePaint paint{scene};
                     if (ways) paint.staging = &staging;
-                    paint.overlays = OVERLAY_LABELS;
+                    paint.overlays = OVERLAY_LABELS | OVERLAY_TRAILS;
                     paintScene(d, paint);
                     const std::span<const gpu::Glyph> now{glyphs.data(), d.glyphCount()};
                     if (!ways) {
@@ -1225,7 +1229,7 @@ TEST("camera/names that rest stand farther out rather than on a way or a ring") 
                 d.begin(lines.data(), glyphs.data(), m, 2.625f);
                 ScenePaint paint{scene};
                 paint.staging = &staging;
-                paint.overlays = OVERLAY_LABELS;
+                paint.overlays = OVERLAY_LABELS | OVERLAY_TRAILS;
                 paint.labelMemory = &memory;
                 paintScene(d, paint);
                 const int on = lettersOnLines({lines.data(), d.lineCount()}, {glyphs.data(), d.glyphCount()}, m);

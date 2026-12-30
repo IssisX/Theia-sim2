@@ -13,6 +13,7 @@ layout(location = 5) flat out vec4 vColor;   // of its light, its radius
 layout(location = 6) flat out vec4 vLook;    // how much of its air is left, where its disc ends, how far away it is, how much smaller its matter has it
 layout(location = 7) flat out vec4 vSway;    // which way its rays sway, how large one dp is
 layout(location = 8) flat out vec4 vSide;    // which side of it is calm, see airLeft()
+layout(location = 9) flat out uint vStar;    // where it stands in fit[]
 
 void main() {
     uint k = uint(gl_InstanceIndex), o = k * STAR_VECS;
@@ -27,6 +28,7 @@ void main() {
     float turn = 6.2831853 / (GRAIN_LIFE * float(GRAIN_TURNS)) * fr.space.y;
     vSway = vec4(vec2(cos(turn), sin(turn)) * (0.05 * (1.0 - fr.space.w)), 0.5 * fr.camPos.w * fr.output_.y / fr.output_.z, 0.0);
     vSide = fit[o + 12u];
+    vStar = o;
 
     vec4 box = NOWHERE;
     if (far > pc.after && far <= pc.until) {

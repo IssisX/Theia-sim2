@@ -60,6 +60,8 @@ constexpr double kDazzled = 0.35;         // code time after a blast in which th
 constexpr double kTouch = 0.02;           // code time from the first contact until it is felt
 constexpr double kGasDims = 0.034;        // m^2/kg, of light by the electrons of a star's gas
 constexpr double kGasDense = 3.0;         // optical depth of a particle at the mean density of its star, as it is drawn
+constexpr double kSparkDots = 1.25;       // radius of the smallest spark on the display
+constexpr double kExposed = 0.024;        // code time while which one draws its line
 constexpr double kTouching = 1.0;         // code time after two bodies of a scene were close that their crash can last
 constexpr double kBlastLead = 0.15, kBlastTail = 1.0;  // code time around a blast that stays recorded as finely as it was
 constexpr float kPullVelocity = 0.4f;     // code velocity per Earth radius of pull
@@ -365,11 +367,11 @@ bool Engine::prepareTargets() {
     const bool stars = builder_.staging().params.stars();
     const float scale = fixed > 0 ? fixed : plan.still ? 1.0f : plan.renderScale;
     const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : plan.still ? 1.0f : plan.glowScale;
-    const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
     // Nor do stars have one.
     const bool worlds = worlds_ && renderer_->surfaces().good() && !stars;
     const bool space = stars || params_.stars() || sim_->settings().stars;  // the scene can still change before this picture is drawn
+    const bool liquid = liquidSkin_ && softness_ < 1.0f && !space;  // at full softness there are no balls left to close, nor are there any among stars
     if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_ && space == starry_) return true;
     drain();
     if (device_.lost()) return false;
@@ -420,7 +422,7 @@ bool Engine::frame(double now, std::span<const Refresh> offers) {
 
     const bool stars = builder_.staging().params.stars();
     const bool boils = stars && turning() && !moving();  // and nothing else goes on
-    const bool stirs = (animating() && !boils) || shownTime() != restTime_ || softness_ != restSoftness_;
+    const bool stirs = (animating() && !boils) || shownTime() != restTime_ || softness() != restSoftness_;
     const bool simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
     // What moves goes by the time between the refreshes of two pictures, not by the time between their begins. Not where the
     // window does not take the time that a picture is meant for: then each appears as soon as it can.
@@ -460,7 +462,7 @@ bool Engine::frame(double now, std::span<const Refresh> offers) {
     calm_ = calm ? calm_ + dt : 0;
     untidy_ |= !calm;
     restTime_ = shownTime();
-    restSoftness_ = softness_;
+    restSoftness_ = softness();
     const bool ready = prepareTargets();
     prepareSolver();
     if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && !params_.stars() && renderer_->wantsWorlds(seed)) {
@@ -1838,7 +1840,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     // A cut shows the core as it is. The skin still needs it as a layer of its own, or rock and iron would run together.
     const float shine = cutOpen_ ? (skinReady_ ? 1e-3f : 0.0f) : viewMode_ == VIEW_VELOCITY || ground >= 1 ? 0.0f : kCoreShine * (1 - ground);  // from the ground rock is rock
     u.quality = {std::clamp(16000.0f / float(sim_->particles()), 0.25f, 1.0f), glow(),
-                 std::min(softness_ * 2.0f, 1.0f), shine};
+                 std::lerp(sim_->settings().stars ? 0.35f : 0.0f, 1.0f, std::min(softness() * 2, 1.0f)), shine};
 
     // Nothing before the first blast is a front.
     const bool hit = mode_ != RunMode::Staged && !blasts_.empty() && blasts_.front().time < shownTime(), stars = sim_->settings().stars;
@@ -1948,6 +1950,18 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u, const CameraMatrices& view) co
     markStars(u);
     u.gas = {float(kGasDims * units::kEarthMassKg * unit.mass() * meter * meter), float(kGasDense * loose * loose / m),
              u.gas.z, 0};
+    // Gas that has spread out is seen as the particles it is calculated with, sharp ones. Only the fuzziness turns them into haze.
+    const double dots = std::max(kSparkDots * u.target.x / double(width_), 0.9);
+    u.spark = {1 - hazy(), float(loose), float(dots), overlays_ & OVERLAY_TRAILS ? float(kExposed) : 0.0f};
+    Vec3d moves{};
+    double all = 0;
+    for (const BodyState& b : s.bodies) {
+        moves = moves + b.vel * b.mass;
+        all += b.mass;
+    }
+    if (all > 0) moves = moves / all;
+    u.sparkFrom = {scene_.drift.x, scene_.drift.y, scene_.drift.z, float(camera_.pose().distance)};
+    u.sparkBy = {float(moves.x), float(moves.y), float(moves.z), 0};
     // The outside of a star says how it lies in space. What makes it look like a star stays until that is gone.
     size_t stars = 0;
     uint32_t first = 0;
@@ -1968,7 +1982,7 @@ void Engine::lookIntoSpace(gpu::FrameUniforms& u, const CameraMatrices& view) co
     // other.
     const double age = shownTime() + boiled_;
     const bool goes = mode_ == RunMode::Running || playing_;
-    u.space = {u.mode.x == VIEW_THERMAL ? 1.0f : 0.35f, float(age), float(stars), goes ? float(smoothstep(2.0, 10.0, hurry_)) : 0.0f};
+    u.space = {u.mode.x == VIEW_THERMAL ? 0.5f : 0.25f, float(age), float(stars), goes ? float(smoothstep(2.0, 10.0, hurry_)) : 0.0f};
     // The light meets them one after the other.
     const Vec3f ahead = view.forward;
     std::vector<const SceneBody*> planets;
@@ -2067,12 +2081,16 @@ void Engine::setOverlays(uint32_t mask) {
 }
 
 void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f, 1.0f); }
+void Engine::setGasSoftness(float softness) { gasSoftness_ = std::clamp(softness, 0.0f, 1.0f); }
+float Engine::softness() const { return sim_->settings().stars ? gasSoftness_ : softness_; }
 
-// How much of the balls has dissolved into glow. The start of the softness range only lets them shine.
-float Engine::glow() const {
-    if (sim_->settings().stars) return 1;  // gas has no surface that could be hard
-    return std::sin(std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f) * float(kPi) * 0.5f);
+// How much of what is hard and sharp has dissolved, as far as the fuzziness goes. The start of its range only lets balls of rock shine.
+float Engine::hazy() const {
+    const float begins = sim_->settings().stars ? 0.0f : 0.2f;
+    return std::sin(std::clamp((softness() - begins) / (1 - begins), 0.0f, 1.0f) * float(kPi) * 0.5f);
 }
+// How much of the balls has dissolved into glow. Gas is drawn as such anyway, and the sparks in it by lookIntoSpace().
+float Engine::glow() const { return sim_->settings().stars ? 1 : hazy(); }
 void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
 void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setShockInside(bool on) { shockInside_ = on; }
@@ -2634,7 +2652,7 @@ void Engine::logPace() {
         if (!hidden()) {
             char one[128];
             std::snprintf(one, sizeof one, ", %.1f drawing %ux%u at %.2f, glow at %.2f, softness %.2f%s%s", drawMs_, width_, height_, scale_,
-                          std::min(glowScale_, 0.5f), softness_, skinReady_ ? ", liquid skin" : "", fullSharpness_ ? ", full sharpness" : "");
+                          std::min(glowScale_, 0.5f), softness(), skinReady_ ? ", liquid skin" : "", fullSharpness_ ? ", full sharpness" : "");
             drawing = one;
             for (uint32_t p = 0; p < Renderer::kParts; ++p) {
                 std::snprintf(one, sizeof one, "%s %s %.2f", p ? "" : " (", Renderer::partName(Renderer::Part(p)), partMs_[p]);

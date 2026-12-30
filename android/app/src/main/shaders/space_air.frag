@@ -5,6 +5,7 @@
 #include "fit.glsl"
 #include "cover.glsl"
 #include "air_of_star.glsl"
+#include "flames.glsl"
 layout(location = 0) flat in vec4 vEye;
 layout(location = 1) flat in vec4 vAhead;
 layout(location = 2) flat in vec4 vAside;
@@ -14,6 +15,7 @@ layout(location = 5) flat in vec4 vColor;
 layout(location = 6) flat in vec4 vLook;
 layout(location = 7) flat in vec4 vSway;
 layout(location = 8) flat in vec4 vSide;
+layout(location = 9) flat in uint vStar;
 layout(location = 0) out vec4 outColor;
 
 void main() {
@@ -39,29 +41,27 @@ void main() {
     outColor = vec4(light, 0.0);
     if (pc.which == FIRST || vLook.x <= 0.0) return;
     vec4 ahead = vAhead + vAside * at.x + vAbove * at.y;
-    Past p = pastStar(vEye.xyz, ahead.xyz);
-    if (p.along <= 0.0 || p.b > AIR_REACH) return;
-    float there = vLook.x * dim, rim = vLook.y, high = max(p.b - rim, 0.0);
+    Past p = pastStar(vEye.xyz, ahead.xyz, outlineAt(vStar, at));
+    if (p.b > AIR_REACH) return;
+    // An eye right beside a star that looks past it has only some of its air before it, and none with the star behind it.
+    float there = vLook.x * dim * smoothstep(-0.6, 0.6, p.along / length(vEye.xyz)), rim = vLook.y, high = max(p.b - rim, 0.0) * p.wide;
     if (next) {  // up to its rim that gas will look solid, see space_gas.frag
         float half_ = 0.8 * vEye.w * dotAngle();
         there = vLook.x * (1.0 - smoothstep(0.02, 0.15, gas.x) * (1.0 - smoothstep(-half_, half_, p.b - rim)));
     }
-    there *= airLeft(vSide, p.off / max(p.b, 1.0));
+    // Where gas goes on beyond the rim there is none to lie on, but higher up it is there all the same.
+    there *= airLeft(vSide, p.off / max(p.b * p.wide, 1.0)) * mix(p.firm, 1.0, smoothstep(0.05, 0.50, high));
     if (cutOpen()) {  // the air of that half is gone as well
         float top = aboveCut(fr.camPos.xyz), fall = -ahead.w / p.far;
         there *= smoothstep(-0.04, 0.04, (p.along * fall - top) * vLook.w);
     }
     // Rays: what is along one way from the star has the same pattern.
-    vec3 way = p.off / max(p.b, 1e-4), sway = vec3(vSway.xy, 0.0);
+    vec3 way = p.off / max(p.b * p.wide, 1e-4), sway = vec3(vSway.xy, 0.0);
     float lod = log2(max(vEye.w * dotAngle() / max(p.b, 0.5), 1e-6));
     float rays = smoothstep(0.30, 0.78, 0.65 * grain(way + sway, lod, 0.55).b + 0.35 * grain(way.zxy, lod, 1.7).b);
-    float inner = exp(-high / 0.08) * 0.36 + exp(-high / 0.38) * (0.04 + 0.28 * rays);
+    float hot = hotness(vColor.rgb), inner = exp(-high / 0.06) * 0.22 + exp(-high / 0.38) * (0.04 + 0.26 * rays);
     float outer = (0.01 + 0.07 * rays * rays) / (1.0 + 7.0 * high * high) * (1.0 - smoothstep(3.0, AIR_REACH, p.b));
-    light += there * (mix(vColor.rgb, vec3(1.0, 0.72, 0.50), 0.35) * inner + vec3(0.80, 0.86, 1.0) * outer);
-    // The lowest of the air is a red seam with short tongues.
-    if (high < 0.4) {
-        float tongues = grain(way + sway, lod, 3.0).a, low = 0.006 + 0.020 * smoothstep(0.45, 0.75, tongues);
-        light += there * vec3(1.4, 0.32, 0.12) * (0.8 * exp(-high / low));
-    }
+    light += there * (mix(vColor.rgb, mix(vec3(1.0, 0.55, 0.28), vec3(0.42, 0.58, 1.10), hot), 0.45) * inner + vec3(0.80, 0.86, 1.0) * outer);
+    if (high < FLAMES_REACH) light += there * flamesAt(p.off / (p.wide * rim), p.ray, vEye.w * dotAngle() / (p.wide * rim), hot);
     outColor.rgb = light;
 }

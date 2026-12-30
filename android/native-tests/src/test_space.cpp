@@ -242,6 +242,7 @@ TEST("space/a star that waits for START boils in every dot and leaves the GPU ti
     View v(4000, {{BodyType::Star, 1}});
     if (!v.ok) return;
     Engine& e = v.engine;
+    e.attachOffscreen(kWide / 4, kHigh / 4, 1.0f);  // a GPU that takes too long for every dot draws fewer, and one in software would
     const std::vector<uint8_t> before = v.rested();
     CHECK(e.published().telemetry.renderScale == 1 && e.targetFps() <= 20);
     v.frames(20);
@@ -260,6 +261,7 @@ TEST("space/a star that waits for START boils in every dot and leaves the GPU ti
 TEST("space/a star beside the middle of the picture ends where its gas does") {
     View v(4096, {{BodyType::Star, 1.0f}});
     if (!v.ok) return;
+    v.engine.post([](Engine& g) { g.setGasSoftness(1); });  // or its threads have edges as sharp as its rim
     // Where the rim is on either side of it, as angles from the middle of the picture.
     const auto rim = [&](int from) {
         const std::vector<uint8_t> px = v.rested();
@@ -365,15 +367,15 @@ TEST("space/each of eight stars has its own color where layers are told apart, l
         }
         return out;
     };
-    // The same eight stand in the same places, but in another order, and at last in the first one again. Where two stars look
-    // alike, nothing but the boiling of their gas changes the picture.
+    // The same eight stand in the same places, but in another order, and at last in the first one again. No time goes by, or they
+    // would boil on.
     double boils = 0, differs = 255;
     for (const int by : {2, 4, 6, 0}) {
         ImpactParams p = e.staging().params;
         p.bodies = ring;
         std::rotate(p.bodies.begin(), p.bodies.begin() + by, p.bodies.end());
         e.post([=](Engine& g) { g.setParams(p); });
-        v.frames(20);
+        for (int i = 0; i < 20; ++i) e.frame(v.now);
         const std::vector<uint8_t> px = e.readPixels();
         for (int k = 0; k < kStars; ++k) {
             const auto [x, y] = spotOf(k);
@@ -473,8 +475,7 @@ TEST("space/a star looks the same whether or not there is another one behind it"
 }
 
 TEST("space/cut open, a star has an even edge and hides no more of the one behind it than its own half") {
-    // Two blue giants, seen from a little above. Only the glow around them is red, and the sky is dark. They fly apart to the
-    // sides: the ways ahead of them must not lie where it is looked at.
+    // Two blue giants, seen from a little above, before a dark sky. They fly apart to the sides.
     View v(8192, {{BodyType::Star, 10.0f, 0.3f, {4.4f, 0, 0}, {0, 400, 0}}, {BodyType::Star, 10.0f, 0.3f, {-4.4f, 0, 0}, {0, -400, 0}}}, 1);
     if (!v.ok) return;
     Engine& e = v.engine;
@@ -482,7 +483,7 @@ TEST("space/cut open, a star has an even edge and hides no more of the one behin
     v.frames(120);
     const auto starAt = [](const std::vector<uint8_t>& px, float x, float y) {
         const uint8_t* c = &px[4 * (size_t(y) * kWide + size_t(x))];
-        return c[2] > 0.8f * c[0] && c[2] > 100;
+        return c[2] > 0.6f * c[0] && c[2] > 60;  // in its spots as well
     };
     float x, y, depth;
     const_cast<Camera&>(e.camera()).jumpTo({{}, 26.0, 0, 0.7});
@@ -646,7 +647,7 @@ TEST("space/a planet beside a star has a day and a night, is dark before that st
     }
     std::printf("    before its star: light of %.0f, %.0f around it; behind it: %.0f and %.0f\n", middle[0], disc[0], middle[1], disc[1]);
     CHECK(middle[0] < 0.3 * disc[0]);
-    CHECK(middle[1] > 0.8 * disc[1]);
+    CHECK(middle[1] > 0.6 * disc[1]);  // the face of the star is not equally bright everywhere
     CHECK(e.device().validationErrors() == 0);
 }
 
@@ -1069,7 +1070,10 @@ TEST("space/a planet behind the eye hides no line") {
     View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 8.0f, 0}}}, 1);
     if (!v.ok) return;
     Engine& e = v.engine;
-    e.post([](Engine& g) { g.snap(CameraSnap::Manual); });
+    e.post([](Engine& g) {
+        g.setOverlays(OVERLAY_TRAILS);
+        g.snap(CameraSnap::Manual);
+    });
     v.frames(60);
     const Vec3f near = toFloat(e.staging().bodies[1].pos), far = toFloat(e.staging().bodies[2].pos);
     const float radius = float(e.staging().bodies[1].radius);
@@ -1127,6 +1131,7 @@ TEST("space/the way ahead of a planet leads up to it, however closely one looks"
     View v(2048, {{BodyType::Star, 1.0f}, {BodyType::Planet, 1.0f, 0.3f, {6.0f, 0, 0}, {0, 0.2064f, 0}}}, 1);
     if (!v.ok) return;
     Engine& e = v.engine;
+    e.post([](Engine& g) { g.setOverlays(OVERLAY_TRAILS); });
     v.frames(20);
     const Vec3f planet = toFloat(e.staging().bodies[1].pos);
     const float radius = float(e.staging().bodies[1].radius);
@@ -1508,7 +1513,7 @@ TEST("space/gas looks the same whether or not each of its clouds is worked out a
         CHECK(gap.square < most.square);
         CHECK(gap.dots < most.dots);
     };
-    constexpr Gap kStars{0.5, 9, 0.001}, kStirred{1.6, 32, 0.012};
+    constexpr Gap kStars{0.5, 9, 0.001}, kStirred{3.5, 36, 0.05};  // threads of stirred gas are dark and bright side by side
     until(0.01);
     look("one before the other", 2.6, 0.7, 0.2, false, kStars);
     look("cut open", 4, 0.5, 0.6, true, kStars);
@@ -1688,6 +1693,7 @@ TEST("space/the rim of a star before hot gas is a smooth line and has no stairs"
     constexpr float kAside = 4, kGrown = 2.5f;
     View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-kAside, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {kAside, 0, 0}}}, 1, 0.36f);
     if (!v.ok) return;
+    v.engine.post([](Engine& g) { g.setGasSoftness(1); });  // the threads on its surface are as bright as the gas behind it
     const auto px = bothWays(v, laid(begun(v), [&](uint32_t i, uint32_t* w) {
         if (i < kCount / 2) return;
         const Vec3f p = decodePosition(w[0], w[1], 256.0f);
@@ -1753,18 +1759,26 @@ TEST("space/a star that is struck on one side keeps its face and its rim on the 
     float x, y, depth;
     m.project({-kAside, 0, 0}, x, y, depth);
     const float radius = 1 / m.pixelSize(depth);
-    double disc = 0, sky = 0;
+    double sky = 0, sum[2] = {}, squares[2] = {}, both = 0;
     int dots[2] = {};
     for (uint32_t row = 0; row < kHigh; ++row)
         for (uint32_t column = 0; column < kWide; ++column) {
             const float right = (column + 0.5f - x) / radius, out = std::hypot(right, (row + 0.5f - y) / radius);
-            if (right > -0.1f || out > 1.3f) continue;
+            if (right > -0.1f || out > 1.3f || (out > 0.8f && out < 0.9f)) continue;  // close to the rim the pattern is all lines
+            const double was = brightness(alone, column, row) / 3.0, is = brightness(px, column, row) / 3.0;
             ++dots[out > 0.9f];
-            (out > 0.9f ? sky : disc) += std::abs(brightness(px, column, row) - brightness(alone, column, row)) / 3.0;
+            if (out > 0.9f) {
+                sky += std::abs(is - was);
+                continue;
+            }
+            sum[0] += was, sum[1] += is, squares[0] += was * was, squares[1] += is * is, both += was * is;
         }
-    std::printf("    the far side of its face differs by %.1f of 255, the rim and the sky beside it by %.1f\n", disc / dots[0], sky / dots[1]);
+    // Its pattern may move by a few dots, but it is the same one: 1 = nothing has changed, 0 = it is another star.
+    const double n = dots[0], same = (both / n - sum[0] * sum[1] / (n * n)) / std::sqrt((squares[0] / n - sum[0] * sum[0] / (n * n)) * (squares[1] / n - sum[1] * sum[1] / (n * n)));
+    std::printf("    the far side of its face is the same by %.2f and %.1f of 255 brighter, the rim and the sky beside it differ by %.1f\n", same, (sum[1] - sum[0]) / n, sky / dots[1]);
     CHECK(dots[0] > 1000 && dots[1] > 1000);
-    CHECK(disc / dots[0] < 3);
+    CHECK(same > 0.7);
+    CHECK(std::abs(sum[1] - sum[0]) / n < 6);
     CHECK(sky / dots[1] < 3);
     CHECK(v.engine.device().validationErrors() == 0);
 }
@@ -1947,7 +1961,7 @@ TEST("space/gas is calm or struck by its density and its heat, however wide it i
         std::printf("    %s: %.3f off at most. By their width some would be %.1f calmer or hotter than they are\n", source == Renderer::Source::Live ? "live" : "played back", worst, wide);
         CHECK(worst <= 0.06);
         CHECK(wide > 1.5);  // else the scene tells nothing
-        CHECK(p.back().attr.y == 1 && p.back().attr.z >> 24 == 0);
+        CHECK((p.back().attr.y & 1) == 1 && p.back().attr.z >> 24 == 0);
     }
     // New results are blended in over some pictures. They arrive, and then nothing flickers.
     for (uint32_t i = 0; i < count; ++i) in.homes[2 * i + 1] = i % 2 ? 0xFFFF0000u : 0;
@@ -1996,7 +2010,10 @@ TEST("space/gas that is drawn out far shows wisps and no sand from close by") {
     View v(4096, {{BodyType::Hole, 1e6f}, {BodyType::Star, 1.0f, 0.3f, {40.0f, 0, 0}, {0, 158.0f, 0}}}, 1);
     if (!v.ok) return;
     Engine& e = v.engine;
-    e.post([](Engine& g) { g.start(); });
+    e.post([](Engine& g) {
+        g.setGasSoftness(1);  // without the sparks in it, those are meant to stand out
+        g.start();
+    });
     for (int i = 0; i < 4000 && e.frameClock().hours < 0.25; ++i) v.frames(1);
     e.post([](Engine& g) {
         g.pause();
@@ -2021,6 +2038,117 @@ TEST("space/gas that is drawn out far shows wisps and no sand from close by") {
     std::printf("    at %.3f h %.3f %% of the dots stand out from the ones beside them\n", e.frameClock().hours, 100.0 * stray / all);
     CHECK(e.frameClock().hours >= 0.25);
     CHECK_LT(100.0 * stray / all, 0.3);
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// How many dots are much brighter than those on both sides of them, in percent. Few points of the sky are.
+double sparksIn(const std::vector<uint8_t>& px) {
+    size_t sparks = 0;
+    for (uint32_t y = 1; y + 1 < kHigh; ++y)
+        for (uint32_t x = 1; x + 1 < kWide; ++x) {
+            const int here = 2 * brightness(px, x, y) - 400;
+            sparks += here > brightness(px, x + 1, y) + brightness(px, x - 1, y) && here > brightness(px, x, y + 1) + brightness(px, x, y - 1);
+        }
+    return 100.0 * double(sparks) / (kWide * kHigh);
+}
+
+// What a crash flings out was drawn as fog once: no particle to be seen any more, whatever one did.
+TEST("space/gas that a crash has flung out is sharp sparks, and the fuzziness melts them little by little") {
+    View v(16384, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {1.8f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-1.8f, 0, 0}}}, 1, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.post([](Engine& g) { g.start(); });
+    for (int i = 0; i < 4000 && e.frameClock().hours < 0.8; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(3);
+    e.waitForAnalysis();
+    CHECK(e.frameClock().hours >= 0.8);
+    for (const uint32_t view : {VIEW_THERMAL, VIEW_VELOCITY, VIEW_MATERIAL}) {
+        std::vector<uint8_t> last;
+        double sparks[2] = {}, least = 255;  // sharp and soft, and how much each quarter of the slider changes
+        for (const float soft : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+            e.post([=](Engine& g) {
+                g.setViewMode(view);
+                g.setGasSoftness(soft);
+            });
+            const std::vector<uint8_t> px = v.rested();
+            if (soft == 0 || soft == 1) sparks[soft == 1] = sparksIn(px);
+            if (!last.empty()) least = std::min(least, apart(px, last));
+            last = px;
+        }
+        std::printf("    view %u: %.3f %% of the dots are sparks when it is sharp, %.3f %% when it is soft, and a quarter of the way there changes %.1f of 255 at least\n", view, sparks[0], sparks[1], least);
+        CHECK(sparks[0] > 0.3);
+        CHECK(sparks[1] < 0.05);
+        CHECK(least > 1);
+    }
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// Every switch and slider of the look page (LookPage in ui/ViewTools.kt) does something for stars, or it is gray there. Whoever makes one of
+// them gray or lets go of it there does so here as well.
+TEST("space/what the look page offers for stars changes the picture at any time, and what is gray there never does") {
+    // Two suns that meet, and a black hole: among several bodies nothing else has a Roche limit.
+    View v(6000, {{BodyType::Star, 1.0f, 0.3f, {-4.5f, 0, 0}, {1.4f, 0.1f, 0}}, {BodyType::Star, 1.0f, 0.3f, {4.5f, 0, 0}, {-1.4f, -0.1f, 0}}, {BodyType::Hole, 2.0f, 0.3f, {0, 9, 0}}}, 1, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    e.attachOffscreen(kWide / 2, kHigh / 2, 1.0f);
+    struct Step { std::string name; bool seen; std::function<void(Engine&)> set; };  // one after the other, and each picture beside the one before
+    const auto walk = [](bool lines) {
+        std::vector<Step> steps;
+        for (const float soft : {0.1f, 0.5f, 1.0f, 0.0f}) steps.push_back({"Fuzziness at " + std::to_string(int(100 * soft)), true, [=](Engine& g) { g.setGasSoftness(soft); }});
+        for (const bool on : {true, false}) steps.push_back({"Cut open", true, [=](Engine& g) { g.setCutOpen(on); }});
+        for (const auto& [name, bit] : {std::pair{"Grid", OVERLAY_GRID}, {"Roche limit", OVERLAY_ROCHE}, {"Labels", OVERLAY_LABELS}, {"Trails", OVERLAY_TRAILS}})
+            for (const uint32_t on : {bit, 0u})
+                if (lines) steps.push_back({name, true, [=](Engine& g) { g.setOverlays(on); }});
+        for (const bool on : {true, false})
+            steps.push_back({"what is gray", false, [=](Engine& g) {
+                g.setWorlds(on), g.setSunlight(on), g.setLiquidSkin(on), g.setShockInside(on), g.setDebrisRain(on), g.setVapor(on), g.setSea(on);
+                g.setSoftness(on ? 1.0f : 0.0f);  // that of planets
+                g.setOverlays(on ? OVERLAY_ESCAPE | OVERLAY_SHOCKS : 0);
+            }});
+        return steps;
+    };
+    const auto rested = [&] {
+        for (int i = 0; i < 60 && e.frame(v.now += 0.1); ++i) {}
+        return e.readPixels();
+    };
+    const auto check = [&](const char* when) {
+        v.frames(60);  // new results are blended in over some pictures
+        e.post([](Engine& g) { g.pinch(1, 0, 0); });  // a camera held by hand, or it creeps on
+        for (const uint32_t view : {VIEW_THERMAL, VIEW_VELOCITY, VIEW_MATERIAL}) {
+            e.post([=](Engine& g) { g.setViewMode(view); });
+            const std::vector<uint8_t> first = rested();
+            std::vector<uint8_t> last = first;
+            for (const Step& s : walk(view == VIEW_THERMAL)) {
+                e.post(s.set);
+                const std::vector<uint8_t> px = rested();
+                size_t dots = 0;
+                for (size_t i = 0; i < px.size(); i += 4) dots += std::abs(px[i] - last[i]) + std::abs(px[i + 1] - last[i + 1]) + std::abs(px[i + 2] - last[i + 2]) > 6;
+                if (s.seen ? dots < 15 : px != last) std::printf("    %s, view %u: %s changes %zu dots\n", when, view, s.name.c_str(), dots);
+                CHECK(s.seen ? dots >= 15 : px == last);
+                last = px;
+            }
+            CHECK(last == first);  // all of it is off again
+        }
+    };
+    v.frames(60);
+    e.post([](Engine& g) {
+        g.setGasSoftness(0);
+        g.setShare(0);  // or their gas boils on
+    });
+    check("before START");
+    e.post([](Engine& g) {
+        g.setShare(1);
+        g.start();
+    });
+    for (int i = 0; i < 4000 && e.frameClock().hours < 0.7; ++i) v.frames(1);
+    e.post([](Engine& g) { g.pause(); });
+    v.frames(3);
+    e.waitForAnalysis();
+    CHECK(e.frameClock().hours >= 0.7);
+    check("while they crash");
+    e.post([](Engine& g) { g.scrubTo(0.4); });
+    check("played back");
     CHECK(e.device().validationErrors() == 0);
 }
 

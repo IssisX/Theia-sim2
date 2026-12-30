@@ -125,7 +125,7 @@ jint fill(JNIEnv* env, const Published& p, jdoubleArray out) {
 enum class Command : int {
     Start, Pause, Resume, Reset, Scrub, Replay, StopReplay, GoLive, Branch, Speed, ViewMode, Overlays, Snap, Track, Aiming,
     AimTool, AimPlane, Softness, Background, LiquidSkin, CutOpen, Share, ShockInside, DebrisRain, RealPlanets, Sunlight,
-    VaporCloud, MagmaOcean, Sandbox, Choose, AddBody, RemoveBody, BodyMass, BodyWay, FullSharpness
+    VaporCloud, MagmaOcean, Sandbox, Choose, AddBody, RemoveBody, BodyMass, BodyWay, FullSharpness, GasSoftness
 };
 
 void execute(Engine& e, Command c, double v) {
@@ -148,6 +148,7 @@ void execute(Engine& e, Command c, double v) {
         case Command::AimTool: e.setAimTool(AimTool(int(v))); break;
         case Command::AimPlane: e.setAimPlane(AimPlane(int(v))); break;
         case Command::Softness: e.setSoftness(float(v)); break;
+        case Command::GasSoftness: e.setGasSoftness(float(v)); break;
         case Command::Background: e.setBackground(v != 0, v); break;
         case Command::LiquidSkin: e.setLiquidSkin(v != 0); break;
         case Command::CutOpen: e.setCutOpen(v != 0); break;

@@ -42,11 +42,13 @@ void main() {
     // While a star is torn or melts into another one its gas goes on beyond a rim that is no more.
     vCalm = vec4(smoothstep(0.5, 1.0, calm.x), size, fit[o + 11u].z, calm.x * calm.y);
     if (calm.x > 0.0) {
-        float hot = clamp(1.7 * s.light.b / max(s.light.r, 1e-6) - 0.6, 0.0, 1.0);
+        float hot = fr.mode.x == VIEW_THERMAL ? clamp(1.7 * s.light.b / max(s.light.r, 1e-6) - 0.6, 0.0, 1.0) : 1.0;  // colors that stand for something keep their hue
         vMore.rgb = s.light * mix(vec3(0.84, 0.95, 0.99), vec3(0.85), hot) * (calm.x * calm.y);
         vGlow.rgb -= vMore.rgb;
-        vRay = lookPast(o, p.posH.xyz, (fr.camRight.xyz * vUv.x + fr.camUp.xyz * vUv.y) * size);
-        vRim = vec4(discOf(o, star, dotAt(z)), mix(vec2(0.75, 1.25), vec2(0.5), hot));
+        Aside a = asideOf(o, star, p);
+        vRay = lookPast(a, o, p.posH.xyz, (fr.camRight.xyz * vUv.x + fr.camUp.xyz * vUv.y) * size);
+        vRim = vec4(discOf(a, o, dotAt(z)), mix(vec2(0.75, 1.25), vec2(0.5), hot));
+        vMore.rgb *= pow(vec3(a.flat_), vec3(0.5, vRim.zw));
     }
     gl_Position = fr.viewProj * vec4(s.at + fr.camRight.xyz * off.x + fr.camUp.xyz * off.y, 1.0);
     gl_Position.xy = gl_Position.xy * pc.place.xy + gl_Position.w * pc.place.zw;

@@ -30,6 +30,7 @@ data class AppSettings(
     val viewMode: ViewMode = ViewMode.THERMAL,
     val overlays: Set<Overlay> = setOf(Overlay.LABELS, Overlay.TRAILS, Overlay.SHOCKS),
     val softness: Float = SimUiState.DEFAULT_SOFTNESS,
+    val gasSoftness: Float = SimUiState.DEFAULT_SOFTNESS,
     val realPlanets: Boolean = true,
     val sunlight: Boolean = true,
     val liquidSkin: Boolean = false,
@@ -75,6 +76,7 @@ private object Keys {
     val viewMode = stringPreferencesKey("view_mode")
     val overlays = stringSetPreferencesKey("overlays")
     val softness = floatPreferencesKey("softness")
+    val gasSoftness = floatPreferencesKey("gas_softness")
     val realPlanets = booleanPreferencesKey("real_planets")
     val sunlight = booleanPreferencesKey("sunlight")
     val liquidSkin = booleanPreferencesKey("liquid_skin")
@@ -125,6 +127,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         viewMode = ViewMode.entries.find { it.name == this[Keys.viewMode] } ?: fallback.viewMode,
         overlays = this[Keys.overlays]?.let(::overlaysNamed) ?: fallback.overlays,
         softness = this[Keys.softness]?.coerceIn(0f, 1f) ?: fallback.softness,
+        gasSoftness = this[Keys.gasSoftness]?.coerceIn(0f, 1f) ?: fallback.gasSoftness,
         realPlanets = this[Keys.realPlanets] ?: fallback.realPlanets,
         sunlight = this[Keys.sunlight] ?: fallback.sunlight,
         liquidSkin = this[Keys.liquidSkin] ?: fallback.liquidSkin,
@@ -175,6 +178,7 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.viewMode] = settings.viewMode.name
     this[Keys.overlays] = settings.overlays.mapTo(mutableSetOf()) { it.name }
     this[Keys.softness] = settings.softness
+    this[Keys.gasSoftness] = settings.gasSoftness
     this[Keys.realPlanets] = settings.realPlanets
     this[Keys.sunlight] = settings.sunlight
     this[Keys.liquidSkin] = settings.liquidSkin

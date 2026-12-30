@@ -1,7 +1,8 @@
 #version 460
 // Works out how each particle of a star's gas is seen, once star_fit.comp has found the stars, and in which order they are drawn: from
-// back to front, first those that need every dot, then the wide ones, see gas_wide.frag. What nobody would see comes last and is not
-// drawn at all.
+// back to front, first those that need every dot, then the wide ones, see gas_wide.frag, then those that are sparks, see spark.vert. What
+// nobody would see comes last and is not drawn at all. Each particle may be both, gas and a spark: that is entry `id` and entry
+// `id` + the number of particles.
 #define FIT_BINDING 11
 #include "particle.glsl"
 layout(local_size_x = 64) in;
@@ -19,14 +20,84 @@ layout(std430, set = 0, binding = 10) readonly buffer HomeBlock { uint home[]; }
 #include "disc_on_picture.glsl"
 layout(std430, set = 0, binding = 4) writeonly buffer SplatBlock { Splat splat[]; };
 
-const uint FINE = 0u, WIDE = 1u, UNSEEN = 2u;
+const uint FINE = 0u, WIDE = 1u, SPARK = 2u, UNSEEN = 3u;
+// As thin as that, all of it is sparks, or none yet: the distance between two particles in their star as a share of that here, squared. First
+// for gas that rests on a star, then for what flies or circles.
+const vec2 SPARK_LOW = vec2(0.02, 0.10), SPARK_FREE = vec2(0.06, 0.25);
+const float SPARK_SIZE = 0.06;  // of a spark, as a share of how far apart they were in their star
 const float WIDE_EDGE = 1.33;  // larger dots from where a particle of the wide ones is nearly as opaque as in its middle to where it is nearly gone
-shared uint count[2];
+shared uint count[3];
 
 vec3 sideways(vec2 v) { return fr.camRight.xyz * v.x + fr.camUp.xyz * v.y; }
 
+// The light of a particle, whether it is drawn as soft gas or as a spark. `facing`: how far the outside of its star looks at the eye
+// there, and `edge`: how near to that it is. `clear`: how much of what is behind it that hides.
+vec3 lightOf(RenderParticle p, float facing, float edge, float calm, out float clear) {
+    vec2 seen = unpackHalf2x16(p.attr.x);  // thousand kelvin, speed
+    clear = 1.0;
+    if (fr.mode.x == VIEW_MATERIAL) return fr.materialColor[p.attr.z & 15u].rgb * mix(1.2, 0.35 + 1.1 * mix(facing, 1.0, calm), edge);
+    if (fr.mode.x == VIEW_VELOCITY) return sampleRamp(RAMP_VELOCITY, seen.y / fr.gas.z).rgb * mix(1.0, 0.5 + 0.6 * mix(facing, 1.0, calm), edge);
+    // Gas that has cooled down catches its electrons again and lets light through, and glows red while it does, the colder the deeper.
+    float hot = seen.x * 1000.0, cold = 1.0 - smoothstep(1500.0, 4600.0, hot);
+    vec4 g = sampleRamp(RAMP_GAS, log(max(hot, 2600.0) / GAS_DULL) / (GAS_DECADES * 2.302585));
+    float deep = clamp(log(max(hot, 200.0) / 3000.0) / log(0.12), 0.0, 1.0);  // 0 at 3,000 K, 1 at 360 K
+    g = mix(g, vec4(mix(vec3(1.0, 0.36, 0.12), vec3(0.95, 0.055, 0.10), deep), mix(0.75, 0.30, deep)), cold);
+    clear = mix(0.22, 1.0, smoothstep(600.0, 3600.0, hot));
+    // Near the rim one looks through less of the gas, into cooler gas that lies higher. Where the rim of a star is that is
+    // whole gas_light.glsl knows better.
+    return g.rgb * g.w * mix(vec3(1.0), vec3(0.16, 0.07, 0.03) + vec3(0.98, 1.10, 1.17) * pow(vec3(mix(facing, 1.0, calm)), vec3(0.45, 0.75, 1.10)), edge);
+}
+// Where a scene marks what belongs together.
+vec3 marked(vec3 light, uint clump) { return fr.mode.w != 0u && clump == fr.mode.w ? light * 1.25 + vec3(0.03, 0.05, 0.05) : light; }
+
+// Whether what is seen there has no part inside the picture. `to`: from the eye to its middle.
+bool besidePicture(vec3 to, vec4 arms) {
+    float ahead = dot(to, fr.camForward.xyz);
+    vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;  // tangent of the half angles
+    vec2 at = vec2(dot(to, fr.camRight.xyz), -dot(to, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * ahead;
+    return any(greaterThan(abs(at), half_ * ahead + abs(arms.xy) + abs(arms.zw)));
+}
+
+// How much of a particle is seen as itself: where the gas has spread out far, and is no part of a star that is still whole. `still`: how much it is.
+float sparkling(RenderParticle p, float still) {
+    float dense = fr.spark.y / p.posH.w;  // how far apart they are, 1: as they were in their star
+    vec3 fast = wayOf(p) * unpackHalf2x16(p.attr.x).y - fr.planetVel.xyz;
+    float flies = 0.5 * dot(fast, fast) * length(p.posH.xyz - fr.planet.xyz) / max(fr.planetVel.w, 1e-6);  // 0.5: circles, 1: escapes
+    vec2 thin = mix(SPARK_LOW, SPARK_FREE, smoothstep(0.15, 0.5, flies));
+    return fr.spark.x * (1.0 - smoothstep(thin.x, thin.y, dense * dense)) * (1.0 - smoothstep(0.2, 0.6, still));
+}
+// The sparks that stand for one of them, see spark.vert. However thin the gas is, they stay as sharp and as bright. As long as the picture is
+// exposed they go on, which draws them out.
+bool sparksOf(RenderParticle p, vec3 rel, float z, out Splat s) {
+    float dot_ = dotAt(z), clear;
+    mat2 drawn;
+    s.at = seenAt(p.posH.xyz, drawn, s.shade, s.shadeOf);
+    vec3 way = sparkWay(p, rel, z);
+    float size = max(SPARK_SIZE * fr.spark.y, fr.spark.z * dot_) * (4.0 - 3.0 * fr.spark.x);
+    // The farther its neighbors have moved away, the longer it is exposed: so an explosion looks as fast after hours as in the beginning.
+    float long_ = 0.5 * way.z * fr.spark.w * p.posH.w / fr.spark.y;
+    long_ /= sqrt(1.0 + long_ * long_ / (400.0 * size * size));
+    vec2 along = way.xy;
+    s.tau = long_ / dot_;
+    s.size = size / dot_;
+    drawn = drawn * mat2(along, vec2(-along.y, along.x)) * dot_;
+    s.arms = vec4(drawn[0], drawn[1]);
+    s.light = marked(lightOf(p, 1.0, 0.0, 0.0, clear), (p.attr.z >> 8) & 31u);
+    if (fr.mode.x == VIEW_THERMAL) {
+        float near = fr.sparkFrom.w / z;  // what is close is brighter than what is far away
+        s.light *= clamp(near * near, 0.3, 4.0) / max(1.6 * max(s.light.r, max(s.light.g, s.light.b)), 1.0);
+    } else {
+        // What of it looks at a lamp up on the left is brighter, so that a cloud of them has a shape.
+        vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
+        s.light *= 1.10 + 0.40 * dot(n, normalize(fr.camUp.xyz * 0.6 - fr.camRight.xyz * 0.5 - fr.camForward.xyz * 0.6));
+    }
+    return !besidePicture(s.at - fr.camPos.xyz, s.arms * vec4(vec2(s.tau + p.posH.w / dot_), vec2(s.tau + p.posH.w / dot_)) * 1.2);
+}
+
 // `z`: how far ahead it is.
-uint workOut(uint id, out float z) {
+uint workOut(uint entry, out float z) {
+    bool asSpark = entry >= fr.mode.z;
+    uint id = asSpark ? entry - fr.mode.z : entry;
     RenderParticle p = part[id];
     vec3 rel = p.posH.xyz - fr.camPos.xyz;
     float h = p.posH.w;
@@ -36,9 +107,8 @@ uint workOut(uint id, out float z) {
     float surface = float((p.attr.z >> 16) & 255u) / 255.0;
     float keep = mix(fr.quality.x, 1.0, smoothstep(0.02, 0.10, surface));
     float over = cutOpen() ? aboveCut(p.posH.xyz) / h : 0.0;  // above the plane of a cut
-    if (z < fr.range.x || over > 1.5 || float(hashId(id) >> 24) >= keep * 256.0) return UNSEEN;
+    if (z < fr.range.x || over > 1.5) return UNSEEN;
 
-    vec2 seen = unpackHalf2x16(p.attr.x);  // thousand kelvin, speed
     vec3 n = octDecodeN(unpackSnorm2x16(p.attr.w));
     float facing = clamp(-dot(n, normalize(rel)), 0.0, 1.0), edge = smoothstep(0.10, 0.40, surface);
     uvec2 was = uvec2(home[2u * id], home[2u * id + 1u]);
@@ -46,33 +116,33 @@ uint workOut(uint id, out float z) {
     uint star = (p.attr.z >> 1) & 7u, o = star * STAR_VECS;
     // Whether no shock has been there yet, and it still lies where it belongs in a star that is whole, and not farther out.
     vec3 now = toHome(o, p.posH.xyz - fit[o].xyz);
-    float calm = fr.mode.x == VIEW_THERMAL ? fit[o].w * float(p.attr.z >> 24) / 255.0 * (1.0 - smoothstep(0.28, 0.50, length(now - first))) * (1.0 - smoothstep(0.03, 0.12, length(now) - length(first))) : 0.0;
+    now /= reachOf(o, ownWay(star, now / max(length(now), 1e-6)));
+    float still = fit[o].w * float(p.attr.z >> 24) / 255.0 * inPlace(now, first, fit[o + 13u].w), calm = still;
+    float sparks = sparkling(p, still);
+    if (asSpark) {
+        Splat s;
+        sparks *= smoothstep(3.0, 10.0, h / dotAt(z));  // from so far away that they would lie on top of each other gas is just gas
+        if (sparks <= 0.0 || over > 0.0 || !sparksOf(p, rel, z, s)) return UNSEEN;
+        s.calm = floatBitsToUint(sparks);
+        splat[entry] = s;
+        return SPARK;
+    }
+    if (float(hashId(id) >> 24) >= keep * 256.0) return UNSEEN;
+    Aside aside;
+    if (calm > 0.0) {
+        // At a rim where other gas goes on this does so as well.
+        aside = asideOf(o, star, p);
+        if (aside.firm < 1.0) calm *= mix(1.0, aside.firm, smoothstep(0.80, 1.0, sqrt(besideDisc(lookPast(aside, o, p.posH.xyz, vec3(0.0)), aside.far).x) + 1.6 * h * fit[o + 1u].w / aside.wide));
+    }
     // At the outside of a star that is whole the gas just above a cut stays, or the edge of that had dents where gas is sparse.
     // It ends at that edge, see gas_light.glsl.
     float left = over > 0.0 ? calm * edge * (1.0 - smoothstep(0.5, 1.5, over)) : 1.0;
     if (over > 0.0) calm = 1.0;
     if (onCut(p.posH.xyz, h)) edge = 0.0;  // one looks at it from above, wherever it thins out
-    vec3 light;
-    float clear = 1.0;
-    if (fr.mode.x == VIEW_MATERIAL) {
-        light = fr.materialColor[p.attr.z & 15u].rgb * mix(1.2, 0.35 + 1.1 * facing, edge);
-    } else if (fr.mode.x == VIEW_VELOCITY) {
-        light = sampleRamp(RAMP_VELOCITY, seen.y / fr.gas.z).rgb * mix(1.0, 0.5 + 0.6 * facing, edge);
-    } else {
-        // Gas that has cooled down catches its electrons again and lets light through, and glows rose while it does.
-        float hot = seen.x * 1000.0, cold = 1.0 - smoothstep(1500.0, 4600.0, hot);
-        vec4 g = sampleRamp(RAMP_GAS, log(max(hot, 2600.0) / GAS_DULL) / (GAS_DECADES * 2.302585));
-        g = mix(g, vec4(1.0, 0.23, 0.13, 0.50), cold);
-        clear = mix(0.22, 1.0, smoothstep(600.0, 3600.0, hot));
-        // Near the rim one looks through less of the gas, into cooler gas that lies higher. Where the rim of a star is that is
-        // whole gas_light.glsl knows better.
-        light = g.rgb * g.w * mix(vec3(1.0), vec3(0.16, 0.07, 0.03) + vec3(0.98, 1.10, 1.17) * pow(vec3(mix(facing, 1.0, calm)), vec3(0.45, 0.75, 1.10)), edge);
-    }
-    uint clump = (p.attr.z >> 8) & 31u;
-    if ((p.attr.z & (1u << 13)) != 0u && (fr.mode.y & OVERLAY_ESCAPE) != 0u) light = light * 0.5 + vec3(0.10, 0.42, 0.62);
-    if (fr.mode.w != 0u && clump == fr.mode.w) light = light * 1.25 + vec3(0.03, 0.05, 0.05);
+    float clear;
+    vec3 light = marked(lightOf(p, facing, edge, calm, clear), (p.attr.z >> 8) & 31u);
 
-    float radius = 2.0 * h, tau = fr.gas.y * fr.replay.z / (h * h);
+    float radius = 2.0 * h, tau = fr.gas.y * fr.replay.z / (h * h) * (1.0 - 0.4 * sparks);
     // Below a pixel it keeps its light by growing to one and thinning out.
     bool whole = calm > CALM_LEAST, wide = whole && fit[o + 11u].z > 0.0;
     float pixel = dotAt(z), large = largeDotAt(z), grown = max(radius, wide ? 1.5 * large : 1.1 * pixel);
@@ -105,14 +175,14 @@ uint workOut(uint id, out float z) {
     }
     vec3 to = s.at - fr.camPos.xyz;
     if (calm > 0.0 && closed) {
-        vec2 rim = discOf(o, star, pixel);
+        vec2 rim = discOf(aside, o, pixel);
         // The rim of a star is sharp, and nothing is hidden behind what is beside that.
         float middle = sqrt(0.5) * coreReach(tau) * grown;
         closed = !cutOpen();
         for (uint k = 0u; k < 4u && closed; ++k) {
             vec2 corner = vec2(k % 2u == 0u ? -middle : middle, k < 2u ? -middle : middle);
             if (wide) closed = insideDisc(o, placeSeen(to + sideways(drawn * corner))).y > 8.0;
-            else closed = besideDisc(lookPast(o, p.posH.xyz, sideways(corner)), rim.x).y < 1.0 - 4.3 / rim.y;
+            else closed = besideDisc(lookPast(aside, o, p.posH.xyz, sideways(corner)), rim.x).y < 1.0 - 4.3 / rim.y;
         }
     }
     s.tau = tau;
@@ -122,34 +192,34 @@ uint workOut(uint id, out float z) {
     s.light = light;
     s.calm = packUnorm2x16(vec2(calm, edge));
     splat[id] = s;
-
-    float ahead = dot(to, fr.camForward.xyz);
-    vec2 half_ = vec2(fr.camRight.w, 1.0) / fr.camPos.w;  // tangent of the half angles
-    vec2 at = vec2(dot(to, fr.camRight.xyz), -dot(to, fr.camUp.xyz)) + vec2(fr.camUp.w, fr.camForward.w) * half_ * ahead;
-    if (any(greaterThan(abs(at), half_ * ahead + abs(s.arms.xy) + abs(s.arms.zw)))) return UNSEEN;  // beside the picture
-    return wide ? WIDE : FINE;
+    return besidePicture(to, s.arms) ? UNSEEN : wide ? WIDE : FINE;
 }
+
+// 18 bits: one group after the other, each from back to front in ascending order.
+uint keyOf(uint group, float z) { return 87381u * group + (group == UNSEEN ? 0u : uint(nearness(z) * 87380.0)); }
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
-    if (gl_LocalInvocationID.x == 0u) count[0] = count[1] = 0u;
+    if (gl_LocalInvocationID.x == 0u) count[0] = count[1] = count[2] = 0u;
     barrier();
-    if (i < fr.mode.z) {
+    if (i < 2u * fr.mode.z) {
         float z;
         uint group = workOut(i, z);
-        depthKey[i] = group == UNSEEN ? (1u << 18) - 1u : (group << 17) + uint(nearness(z) * 131070.0);  // ascending sort = back to front
+        depthKey[i] = keyOf(group, z);
         depthIndex[i] = i;
         if (group != UNSEEN) atomicAdd(count[group], 1u);
     }
     barrier();
     if (gl_LocalInvocationID.x == 0u) {
-        // The wide ones begin where the others end.
-        atomicAdd(drawArgs[GAS_ARGS], 6u * count[0]);
-        atomicAdd(drawArgs[GAS_ARGS + 7u], 6u * count[0]);
-        atomicAdd(drawArgs[GAS_ARGS + 5u], 6u * count[1]);
-        if (count[1] > 0u) atomicMax(drawArgs[GAS_ARGS + 10u], 3u);
+        // Each group begins where the one before it ends.
+        atomicAdd(drawArgs[GAS_ARGS], 6u * count[FINE]);
+        atomicAdd(drawArgs[GAS_ARGS + 7u], 6u * count[FINE]);
+        atomicAdd(drawArgs[GAS_ARGS + 5u], 6u * count[WIDE]);
+        atomicAdd(drawArgs[GAS_ARGS + 12u], 6u * (count[FINE] + count[WIDE]));
+        atomicAdd(drawArgs[GAS_ARGS + 10u], 6u * count[SPARK]);
+        if (count[WIDE] > 0u) atomicMax(drawArgs[GAS_ARGS + 15u], 3u);
     }
     if (i == 0u)
         for (uint k = 0u; k < uint(fr.space.z); ++k)
-            if (fit[k * STAR_VECS + 11u].z > 0.0) drawArgs[GAS_ARGS + 14u] = 3u;
+            if (fit[k * STAR_VECS + 11u].z > 0.0) drawArgs[GAS_ARGS + 19u] = 3u;
 }
