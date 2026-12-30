@@ -188,6 +188,7 @@ void beginOnce(VkCommandBuffer cmd) {
 double secondsSince(std::chrono::steady_clock::time_point then) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - then).count();
 }
+double appSeconds() { return secondsSince({}); }
 
 }  // namespace
 
@@ -388,9 +389,9 @@ bool Engine::prepareTargets() {
 
 // --- Frame ----------------------------------------------------------------------------------------
 
-bool Engine::frame(double now, int64_t showAt) {
+bool Engine::frame(double now, std::span<const Refresh> offers) {
     // After a rest the real gap would look like a hitch in every animation.
-    const double dt = asleep_ ? 1.0 / 60.0 : std::clamp(now - lastFrame_, 0.0, 0.1);
+    double dt = asleep_ ? 1.0 / 60.0 : std::clamp(now - lastFrame_, 0.0, 0.1);
     lastFrame_ = now_ = now;
     const uint32_t index = uint32_t(frame_ % kFrameSlots);
     Slot& s = slots_[index];
@@ -403,6 +404,7 @@ bool Engine::frame(double now, int64_t showAt) {
         mode_ = RunMode::Paused;
     }
     if (!renderer_ || hidden()) {
+        loseAim();
         const bool more = renderer_ && workHidden(s, dt);
         if (device_.lost()) return giveUp();
         asleep_ = !more;
@@ -417,6 +419,15 @@ bool Engine::frame(double now, int64_t showAt) {
     const bool stars = builder_.staging().params.stars();
     const bool boils = stars && turning() && !moving();  // and nothing else goes on
     const bool stirs = (animating() && !boils) || shownTime() != restTime_ || softness_ != restSoftness_;
+    const bool simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
+    // What moves goes by the time between the refreshes of two pictures, not by the time between their begins.
+    double showAt = 0;
+    if ((simulating || playing_) && !offers.empty()) {
+        showAt = aim(s, now, offers);
+        if (moments_.gap() > 0) dt = std::min(moments_.gap(), 0.25);  // the slowest pictures come every 0.2 s
+    } else {
+        loseAim();
+    }
     rested_ = stirs ? 0 : rested_ + dt;
     Governor::Input gov;
     gov.dt = dt;
@@ -425,8 +436,9 @@ bool Engine::frame(double now, int64_t showAt) {
     gov.drawShare = kDotShare;
     gov.glow = glow();
     gov.stars = stars;
-    gov.simulating = !held() && (mode_ == RunMode::Running || (mode_ == RunMode::Staged && settleLeft_ > 0));
+    gov.simulating = simulating;
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
+    if (offers.size() > 1) gov.refreshHz = float(double(offers.size() - 1) / (offers.back().at - offers.front().at));
     gov.rests = rested_ > kRest;
     gov.boils = boils;
     gov.thermalStatus = thermalStatus_;
@@ -455,6 +467,7 @@ bool Engine::frame(double now, int64_t showAt) {
 
     std::optional<vk::Swapchain::Frame> output;
     if (!ready || (swapchain_ && !(output = swapchain_->acquire(index)))) {
+        loseAim();
         reconfigure_ = true;
         asleep_ = false;
         return true;
@@ -464,7 +477,6 @@ bool Engine::frame(double now, int64_t showAt) {
     // ahead of the physics and has its own moment to appear: a display that refreshes twice for each picture would show it
     // a refresh early or late otherwise. Only new or moved planets have to get there before their picture. They are handed
     // over one by one because a phone's driver holds back all of what comes at once until the window has an image for it.
-    if (!gov.simulating) showAt = 0;
     if (turning()) {  // at the pace they will have in the run
         const Staging& planets = builder_.staging();
         if (camera_.flight() <= 0) turned_[0] = std::remainder(turned_[0] + planets.target.spin * kPace * dt, 2 * kPi);
@@ -517,7 +529,7 @@ bool Engine::frame(double now, int64_t showAt) {
     return !asleep_;
 }
 
-bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapchain::Frame* output, int64_t showAt, VkFence done) {
+bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapchain::Frame* output, double showAt, VkFence done) {
     beginOnce(s.draw);
     vkCmdResetQueryPool(s.draw, s.queries, kPictureStamp, 1 + Renderer::kParts);
     vkCmdWriteTimestamp2(s.draw, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, kPictureStamp);
@@ -558,12 +570,47 @@ bool Engine::submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapcha
     }
     renderer_->recordDraw(s.draw, index, target, counts, s.queries, kPictureStamp + 1);
     vkEndCommandBuffer(s.draw);
+    if (!s.drawnLast) s.handed = appSeconds();
+    if (s.timed) handing_ += (s.handed - aimedAt_ - handing_) * 0.1;
     if (!submit(s.draw, output, done)) return false;
-    if (output && !swapchain_->present(*output, showAt)) reconfigure_ = true;
+    // Half a refresh of the fastest panel earlier is still after the refresh before.
+    if (output && !swapchain_->present(*output, showAt > 0 ? int64_t((showAt - 0.004) * 1e9) : 0)) reconfigure_ = true;
     return true;
 }
 
+// When the GPU will be through with the frame before, by the app's clock, 0 = it is. The results of that one are not here
+// yet, but those of the one before it are.
+double Engine::through() const {
+    const Slot& before = slots_[(frame_ + 1) % kFrameSlots];
+    if (!before.pending || vkGetFenceStatus(device_.handle(), before.fence) == VK_SUCCESS) return 0;
+    return std::max(through_, before.handed) + before.expectedMs * 1e-3;
+}
+
+// Picks the refresh of the display that the picture begun at `now` is meant for.
+double Engine::aim(Slot& s, double now, std::span<const Refresh> offers) {
+    aimedAt_ = appSeconds();
+    const Slot& before = slots_[(frame_ + 1) % kFrameSlots];
+    Moments::Picture p;
+    p.begun = now;
+    if (before.pending) p.before = std::max(through_, before.handed) + (before.drawnLast ? before.expectedMs : drawMs_) * 1e-3;
+    p.ready = s.foreseen = std::max(through(), aimedAt_ + handing_) + drawMs_ * 1e-3;
+    p.period = 1 / double(targetFps());
+    p.images = swapchain_ ? int(swapchain_->images()) : 2;
+    p.hand = grabbing_;
+    s.timed = true;
+    const double gap = moments_.gap(), at = moments_.next(offers, p);
+    otherGaps_ += gap > 0 && std::abs(moments_.gap() - gap) > 0.004;
+    return at;
+}
+
+// Nobody knows when the next picture comes.
+void Engine::loseAim() {
+    moments_.reset();
+    for (Slot& s : slots_) s.timed = false;
+}
+
 bool Engine::submitSolver(Slot& s, double dt, VkFence done) {
+    if (s.drawnLast || !s.drawn) s.handed = appSeconds();
     beginOnce(s.solve);
     recordSolver(s.solve, s, dt);
     vkEndCommandBuffer(s.solve);
@@ -679,6 +726,7 @@ void Engine::collect(Slot& s) {
     s.pending = false;
     // What a GPU leaves behind that has given up is no result.
     if (!device_.done(vkWaitForFences(device_.handle(), 1, &s.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) return;
+    const double seen = appSeconds();
     vkResetFences(device_.handle(), 1, &s.fence);
     if (const uint32_t landing = std::exchange(s.probed, 0); landing == landing_ && camera_.grounded()) readGround(uint32_t(&s - slots_));
 
@@ -702,7 +750,7 @@ void Engine::collect(Slot& s) {
         if (const size_t sort = size_t(GpuSim::Pass::Sort); count[sort] > 0) bestSortNs_ = std::min(bestSortNs_, time[sort] / count[sort]);
         constexpr uint32_t kPictureEnd = kStamps - 1;
         const double solve = ns(t[0], t[marks + 1]) * 1e-6, draw = s.drawn ? ns(t[kPictureStamp], t[kPictureEnd]) * 1e-6 : 0;
-        const uint64_t end = t[s.drawnLast ? kPictureEnd : marks + 1];
+        const uint64_t begin = t[s.drawn && !s.drawnLast ? kPictureStamp : 0], end = t[s.drawnLast ? kPictureEnd : marks + 1];
         if (s.drawn && s.still) {
             stillMs_ += (draw - stillMs_) * 0.5;  // says nothing about how long one takes when they have to come fast
         } else if (s.drawn) {
@@ -716,9 +764,23 @@ void Engine::collect(Slot& s) {
             hiddenMs_ += (solve - hiddenMs_) * 0.25;
         }
         if (s.expectedMs > 0) budget_.correct((solve + draw - s.expectedMs) * 1e6);
-        if (gpuEnd_) idleMs_ += (std::clamp(ns(gpuEnd_, end) * 1e-6 - solve - draw, 0.0, 100.0) - idleMs_) * 0.15;
+        if (gpuEnd_) {
+            idleMs_ += (std::clamp(ns(gpuEnd_, end) * 1e-6 - solve - draw, 0.0, 100.0) - idleMs_) * 0.15;
+            gpuTime_ += ns(gpuEnd_, end) * 1e-9;
+        }
         gpuEnd_ = end;
+        const double begun = gpuTime_ - ns(begin, end) * 1e-9;
+        gpuClock_.learn(begun, gpuTime_, s.handed, seen);
+        through_ = gpuClock_.app(gpuTime_);
+        waitMs_ += ((gpuClock_.app(begun) - s.handed) * 1e3 - waitMs_) * 0.15;
+        if (s.timed) {
+            const double drawn = gpuClock_.app(gpuTime_ - ns(t[kPictureEnd], end) * 1e-9);
+            moments_.done(drawn, s.drawnLast ? 0 : drawn - s.foreseen);
+        }
+    } else if (s.timed) {
+        moments_.done(0, 0);
     }
+    s.timed = false;
 
     device_.invalidate(s.state);
     const gpu::SimState st = *s.state.as<gpu::SimState>();
@@ -1067,7 +1129,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         s.running = mode_ != RunMode::Staged;
     };
     if (held()) {  // what is due stays due
-        budget_.ranDry();
+        budget_.measured(0);
         stamp();
         finish();
         return;
@@ -1124,13 +1186,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     if (!governed) {
         budget_.once((options_.solverMs > 0 ? options_.solverMs : kBackgroundMs) * 1e6);
     } else {
-        // By now the GPU has this frame's picture. Where it is to have no pauses, nothing but that is ahead of it if the frame
-        // before is done, however long that one took.
-        Slot& before = slots_[(frame_ + 1) % kFrameSlots];
-        if (governor_.plan().full && (!before.pending || vkGetFenceStatus(device_.handle(), before.fence) == VK_SUCCESS)) {
-            budget_.ranDry();
-            before.expectedMs = 0;
-        }
+        if (governor_.plan().full) budget_.measured((through() - s.handed) * 1e9);
         budget_.begin(governor_.plan().solverMs * 1e6);
     }
     const GpuSim::Mark mark = [&](const GpuSim::Slice& slice) {
@@ -2523,10 +2579,11 @@ void Engine::logPace() {
             }
             drawing += ")";
         }
-        char beat[64] = "";
+        char beat[160] = "";
         if (const auto b = swapchain_ ? swapchain_->takeBeat() : vk::Swapchain::Beat{}; b.pictures) {
-            std::snprintf(beat, sizeof beat, " with %.1f %% off the beat of a display at %.0f Hz", 100.0 * b.off / b.pictures,
-                          swapchain_->refreshHz());
+            std::snprintf(beat, sizeof beat, " with %.1f %% off the beat of a display at %.0f Hz, %.0f ms from begin to display with %.1f to spare, %.1f %% other gaps",
+                          100.0 * b.off / b.pictures, swapchain_->refreshHz(), moments_.delay() * 1e3, moments_.margin() * 1e3,
+                          100.0 * otherGaps_ / double(std::max<uint64_t>(frame_ - logFrame_, 1)));
         }
         char left[96];
         if (builder_.staging().params.scene())
@@ -2534,18 +2591,19 @@ void Engine::logPace() {
         else
             std::snprintf(left, sizeof left, "disk %.2f and moon seed %.2f lunar masses", outcome_.diskMassLunar * scene_.unit.mass(),
                           outcome_.moonSeedMassLunar * scene_.unit.mass());
-        THEIA_LOGI("%.0fk at %.2f h: %.3f h/s of %.3f, %.0f steps/s, %.0f %s/s%s, GPU %.1f ms and %.1f idle at %.0f %% of its speed%s, heat %d, energy off by "
+        THEIA_LOGI("%.0fk at %.2f h: %.3f h/s of %.3f, %.0f steps/s, %.0f %s/s%s, GPU %.1f ms and %.1f idle at %.0f %% of its speed, frames wait %.1f%s, heat %d, energy off by "
                    "%.3f %%, spin by %.3f %%, %s, passes%s", n / 1000,
                    units::hours(liveTime_), units::hours(liveTime_ - logTime_) / span, units::hours(speed_ * kPace),
                    double(totalSteps_ - logSteps_) / span, double(frame_ - logFrame_) / span, hidden() ? "portions" : "pictures",
                    beat, hidden() ? hiddenMs_ : gpuMs_, idleMs_,
-                   100 * std::min(bestSortNs_ / passNs_[size_t(GpuSim::Pass::Sort)], 1.0), drawing.c_str(), thermalStatus_, energyDrift(lastBooks()), angularDrift(lastBooks()),
+                   100 * std::min(bestSortNs_ / passNs_[size_t(GpuSim::Pass::Sort)], 1.0), waitMs_, drawing.c_str(), thermalStatus_, energyDrift(lastBooks()), angularDrift(lastBooks()),
                    left, passes.c_str());
     }
     logAt_ = now_;
     logTime_ = liveTime_;
     logSteps_ = totalSteps_;
     logFrame_ = frame_;
+    otherGaps_ = 0;
 }
 
 void Engine::publish() {
