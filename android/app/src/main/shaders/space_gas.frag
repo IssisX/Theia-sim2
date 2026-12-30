@@ -142,9 +142,12 @@ void main() {
         float both = min(textureLod(gasTex, uv - dot_ * (room - away), 0.0).a, textureLod(gasTex, uv + dot_ * (room + away), 0.0).a);
         if (both < 0.3) break;
         vec2 beside = uv - dot_ * smoothstep(0.3, 0.8, both) * max(room * min(away, 1.0) - away, 0.0);
-        g = textureLod(gasTex, beside, 0.0);
-        z = textureLod(depthTex, beside, 0.0).r / max(g.a, 1e-3);
-        home = textureLod(homeTex, beside, 0.0).xyz / max(g.a, 1e-4);
+        vec4 there = textureLod(gasTex, beside, 0.0);
+        float deep = textureLod(depthTex, beside, 0.0).r / max(there.a, 1e-3);
+        if (there.a < 0.002 || deep <= pc.from || deep > pc.to) break;  // a gap in it, or that belongs to the other side of a black hole
+        g = there;
+        z = deep;
+        home = textureLod(homeTex, beside, 0.0).xyz / g.a;
     }
     // Where gas came from is known only as finely as there are particles. As long as that agrees with a star that is whole,
     // it is where that says. How deep one looks into the star does not matter.
