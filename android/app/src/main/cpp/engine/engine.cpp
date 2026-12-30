@@ -463,7 +463,7 @@ bool Engine::frame(double now, std::span<const Refresh> offers) {
     tumble_ += std::clamp(turned, -most, most);
     tumble_ -= std::floor(tumble_);
     // While things move names stay where they are for as long as that is good enough. Afterwards they go where they fit best.
-    const bool calm = scene_.mixed && camera_.settled() && !grabbing_ && !stageDirty_ && !playing_ && mode_ != RunMode::Running && analyzer_.idle() &&
+    const bool calm = camera_.settled() && !grabbing_ && !stageDirty_ && !playing_ && mode_ != RunMode::Running && analyzer_.idle() &&
                       shownTime() == restTime_;
     calm_ = calm ? calm_ + dt : 0;
     untidy_ |= !calm;
@@ -1821,7 +1821,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
         u.planetVel = {e.vel.x, e.vel.y, e.vel.z, float(scene_.planetMass)};
     }
     const SceneBody* tracked = scene_.find(trackId_);
-    u.roche = {scene_.roche, 0.1f, rocheFade_, gridFade_};
+    u.roche = {scene_.roche, kRocheTube, rocheFade_, gridFade_};
     const bool wide = scene_.gridStep > 0;  // then they are drawn as lines, see paintScene()
     u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 && !wide ? OVERLAY_GRID : 0u) |
                              (rocheFade_ > 0 && !wide ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |

@@ -209,6 +209,15 @@ Steps marked **not tried** follow the tools' documentation but have not been run
   Bodies cannot be put into each other.
   Every planet wears a surface with mountains and cracks, air and, once it is hit, a sea of lava of its own. Each shows another
   side of the two surfaces that are made, in rock of another color.
+- **Galaxies:** the name after that. The Milky Way meets Andromeda: a disc of stars, a disc of gas, a ball of old stars in the
+  middle and dark matter around each of them, with the masses that are measured for ours (McMillan 2017) and for its neighbor.
+  Nothing of what follows is drawn by hand. They pull tails out of each other, the gas runs into itself and lights new stars
+  where it gets dense (Schmidt's law), they come back and sink into one. How near, how fast and how heavy they are, are
+  sliders. An hour of the solver is 50 million years here, and the clock counts in these. A galaxy is built with exactly the
+  soft pull that the solver has, or it would swell by itself. Every star in the picture is a point of its own: its color goes
+  by how old it is and where it was born, and what is dark is dust in front of stars, worked out from the gas on the way to
+  the eye. Pink clouds are gas around stars just born. They start 310,000 light-years apart. The real ones are 2.5 million
+  light-years apart, and it is about even odds whether they meet within ten billion years (Sawala and others 2025).
 - **Synestia:** one of the ready-made crashes, two halves that hit fast and nearly head-on while both turn as fast as they
   can. They part, meet again, and what is left is no planet any more but a spinning, glowing doughnut of rock vapor (Lock &
   Stewart 2017, doi:10.1002/2016JE005239). It takes real rock: with the simple one the vapor falls back within two hours. So
@@ -285,7 +294,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 
 | Checked | Result |
 | --- | --- |
-| 309 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
+| 312 native tests: log, EOS, measured rock, planet builder, crust, orbits, the scene builder and its touch, GPU device, sort, solver, cooling, small worlds, snapshots, clump finder, recorder, saved run files, blasts, quality control, sharing out the GPU's time, display clock, framing, name tags and trails, view from the ground, debris rain, vapor cloud, magma ocean, scenes of stars and black holes, their discs, gas, light and sky, engine | pass |
 | 140 Kotlin tests: ready-made crashes and scenes, state decoding, gestures, hits, sound, vibration, formats, mappings, layouts, saved runs, settings, night lab | pass |
 | Canonical impact with 10,000 / 20,000 / 50,000 / 100,000 particles, 6 simulated hours | energy drift 0.00 / 0.04 / 0.05 / 0.04 %, angular momentum drift 0.12 / 0.15 / 0.15 / 0.15 %, escaping 0.24 / 0.23 / 0.25 / 0.21 % |
 | Same runs, what orbits at the end | disk 1.76 / 1.75 / 1.65 / 1.75 lunar masses |
@@ -375,6 +384,7 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | A scene that goes on from a branch or out of a file, against the run that never stopped | 35 moments, at most 0.0007 radii of the Sun apart |
 | The ready-made scenes with 10,000 particles, one run each | what stands under their names |
 | Where stars, gas and names near a hole are seen, 697 places and eyes from 2.5 to 49 horizons away, against the exact way of light | 0.04 horizons off on average, 0.13 at most; before 0.37 and 1.17. When two holes change places in depth, the picture changes no more than in any other step; before, 3.5 times as much |
+| Names, their lines and the texts about the two rings after a crash, 2,304 views of two crashes from all around | a line goes through a text 30 times and across another line 51 times; before, 1,857 and 1,045 times. No text lies on a planet that leaves room for it |
 | Whether a planet beside two to four black holes sits in the ring of its name, 384 places | in all of them, at most a third of a dot off its middle; before, 108 were outside of it |
 | Pictures of scenes with GPU memory that starts out full of garbage and with every step that Vulkan leaves open, also saved, opened, played back and branched | a value nobody had set and an overflow are fixed, nothing else found |
 | Vulkan validation including synchronization, every engine action | 0 errors; the same check reports 1,464 hazards when the barriers are removed |

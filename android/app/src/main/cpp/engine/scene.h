@@ -38,6 +38,7 @@ struct SceneHole {
     Disc disc;
 };
 constexpr float kShadow = 2.598f;  // horizons: light that passes nearer than that does not get by a black hole
+constexpr float kRocheTube = 0.1f;  // half as thick as the ring around Earth is drawn
 
 struct Scene {
     units::Unit unit;                // what all of it is in. Labels tell it in miles and shares for small worlds
@@ -92,7 +93,7 @@ struct Sunlight { Vec3f from, right, up; };
 // `ground`: 0 = the eye is in orbit .. 1 = it stands on the ground. `night`: how far the sun has gone round to show what glows.
 Sunlight sunlight(const CameraMatrices& m, const Vec3f& contact, float ground, float night, bool still);
 
-// In a scene the name of a body glides to another place beside it, it does not jump there.
+// The name of a body glides to another place beside it, it does not jump there.
 struct TagGlide {
     std::array<float, 8> at{}, off{};    // where its parts were drawn, from the body, and how far that is from where they belong
     float left = 0;                      // seconds until it is there
@@ -117,7 +118,7 @@ struct ScenePaint {
     std::array<uint8_t, 64>* labelMemory = nullptr;  // where each tag sat in the previous frame
     std::array<TagGlide, 64>* labelGlide = nullptr;
     float seconds = 0;                 // since then
-    bool tidy = false;                 // nothing moves any more: names of a scene go where they fit best, however they came to be here
+    bool tidy = false;                 // nothing moves any more: names go where they fit best, however they came to be here
 };
 void paintScene(DrawList& d, const ScenePaint& p);
 
