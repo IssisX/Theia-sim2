@@ -61,7 +61,7 @@ internal fun LookPage(screen: Screen) {
             Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })
             Tick("Full sharpness", state.fullSharpness, { screen.actions.setFullSharpness(!state.fullSharpness) })
         }
-        Txt("Full sharpness: every dot, but wild moments may turn choppy", size = 11.sp, color = Ink.soft, shadow = true)
+        Txt("Full sharpness: heavy moments may turn choppy", size = 11.sp, color = Ink.soft, shadow = true)
     }
     Group("When it hits") { Effects(screen) }
     Group("Drawn on top") { Extras(screen) }

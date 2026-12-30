@@ -360,4 +360,15 @@ TEST("governor/a star at rest keeps every dot on a GPU that slows down when idle
     speed = 1;
     CHECK(!rest(fresh, 400, 1, speed, changes).still);
     CHECK(rest(fresh, 30, 5, speed, changes).still);
+    // Unless every dot is wanted: also from a star that has already lost some.
+    Governor asked;
+    Governor::Input wants = frame(100, false);
+    wants.stars = wants.rests = wants.boils = true;
+    wants.stillMs = 400;
+    CHECK(!run(asked, wants, 1).still);
+    wants.every = true;
+    const Governor::Plan whole = asked.update(wants);
+    CHECK(whole.still && whole.dozes && whole.targetFps * wants.stillMs < 510);
+    wants.every = false;
+    CHECK(!run(asked, wants, 1).still);
 }
