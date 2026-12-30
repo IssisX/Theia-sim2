@@ -39,7 +39,7 @@ double leanOf(uint32_t lies);
 double towardOf(uint32_t lies);
 
 // Gravity is softened over that.
-constexpr double kGalaxySoftness = 0.012, kDarkSoftness = 0.05;
+constexpr double kGalaxySoftness = 0.012, kDarkSoftness = 0.15;
 
 // Their particles come in three sorts, one behind the other, as the solver takes them, see shared/galaxy.h: gas, stars, dark matter.
 struct GalaxySplit {

@@ -31,6 +31,7 @@ namespace theia::gpu {
 #define LOOK_SUN 8192u         // one sun that stands still: day, night, shadows and air
 #define LOOK_SPACE 16384u      // a scene with stars: glowing gas, black holes and the sky, see gas.vert and space.frag
 #define LOOK_PLAIN 32768u      // all gas of stars is worked out at every dot, also what is hidden: tests compare with that
+#define LOOK_GALAXIES 65536u   // a scene of galaxies: stars and dust, see galaxy_star.vert
 
 #define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
 #define RAMP_IRON 1            // signature core palette, w = display intensity
@@ -115,6 +116,13 @@ namespace theia::gpu {
 #define WIDE_DOTS 4              // how many times as large the dots for the wide ones are along each side
 #define WIDE_PARTS 3             // of the picture with those, see gas_wide.frag
 #define RIM_NEAR 256.0f          // see gas_where.frag
+
+// Galaxies, see galaxy_stars.comp. No star gas is in such a scene, so its draw commands stand in the same place.
+#define GALAXY_ARGS GAS_ARGS     // the stars, then how many there would be if the GPU had all the time
+#define GALAXY_ARGS_WORDS 5u
+#define GALAXY_CLOUDS 4u         // of dust in a particle of gas
+#define GALAXY_DUST_DOTS 3       // how many times as large the dots for dust are along each side
+#define GALAXY_FAR 1600u         // others far behind all of it
 
 #define SHADOW_SIZE 1024
 #define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
@@ -216,6 +224,13 @@ struct FrameUniforms {
     VEC4 arcWay[STAR_ARCS];
     VEC4 sea;                     // x: 1 = there is a sea of lava, y: share of its particles that carry a raft of crust,
                                   // z: how wide a raft is, w: -
+    VEC4 galaxy[4];               // the middle of each
+    VEC4 starlight;               // of galaxies: x: stars that the picture shows per mass where the unit is one dot long, y: how sharp
+                                  // each is: dots from its middle to where it is 0.6 times as bright, z: how opaque dust is, w: dots
+                                  // that the GPU draws as one point at most
+    UVEC4 sorts;                  // of galaxies: the particles are gas up to x, stars up to y, z: how many stars the GPU can draw in
+                                  // time, w: how many dots the picture of the dust is high
+    VEC4 sortMass;                // of one particle of gas, of the stars, of dark matter, w: how bright a star is on average
 };
 
 // What a knot of a net has found out.

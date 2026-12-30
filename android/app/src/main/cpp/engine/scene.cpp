@@ -52,7 +52,7 @@ std::string rounded(double v) {
     return shown < 1000 ? format("%ld", shown) : format("%ld,%03ld", shown / 1000, shown % 1000);
 }
 
-std::string speedText(double v, const units::Unit& unit) { return rounded(units::mph(v * unit.length)) + " mph"; }
+std::string speedText(double v, const units::Unit& unit) { return rounded(units::mph(v * unit.speed())) + " mph"; }
 
 // `earths`: how to say it in Earth radii.
 std::string lengthText(const char* earths, double v, const units::Unit& unit) {

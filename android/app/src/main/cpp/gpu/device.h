@@ -77,6 +77,7 @@ public:
     const VkPhysicalDeviceProperties& properties() const { return props_; }
     double timestampPeriodNs() const { return props_.limits.timestampPeriod; }
     float anisotropy() const { return anisotropy_; }  // the most that samplers can do, 1 = none
+    float pointMost() const { return pointMost_; }  // dots that a point can be wide
     bool canTimePictures() const { return timesPictures_; }  // whether a window takes the time a picture is meant for
     bool hasTimestamps() const { return timestampBits_ > 0; }
     uint64_t timestampMask() const { return timestampBits_ >= 64 ? ~0ull : (1ull << timestampBits_) - 1; }
@@ -156,7 +157,7 @@ private:
     uint32_t family_ = 0;
     uint32_t timestampBits_ = 0;
     bool timesPictures_ = false;
-    float anisotropy_ = 1;
+    float anisotropy_ = 1, pointMost_ = 1;
     VkPhysicalDeviceProperties props_{};
     VkPhysicalDeviceMemoryProperties memProps_{};
     VkCommandPool immediatePool_ = VK_NULL_HANDLE;

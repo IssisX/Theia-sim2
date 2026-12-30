@@ -10,6 +10,7 @@
 #include "core/palette.h"
 #include "core/snapshot.h"
 #include "core/units.h"
+#include "engine/galaxy_look.h"
 
 namespace theia {
 namespace {
@@ -43,6 +44,8 @@ constexpr double kMostDistance = 20000.0, kRoom = 1.35, kClose = 18.0, kComing =
 // Where all bodies are watched: room around them, and in sizes of the scene at its start, how far from the main one a body
 // stays in the picture and how close that gets at most.
 constexpr double kMargin = 1.06, kStays = 1.6, kNever = 0.2;
+// Galaxies: how near the camera gets to a place in one, and how many suns a year are born where the solver counts one mass per time.
+constexpr double kLeastInGalaxy = 0.2, kSunsAYear = 158750;
 // Steps get short ahead of a touch: how much code time ahead it is looked for, and how close that is, in distances at which
 // round bodies would touch.
 constexpr double kLookAhead = 3.0, kTouchRoom = 1.15;
@@ -363,15 +366,17 @@ std::vector<uint8_t> Engine::readPixels() {
 bool Engine::prepareTargets() {
     const Governor::Plan& plan = governor_.plan();
     const float fixed = options_.renderScale;
-    const bool stars = builder_.staging().params.stars();
-    const float scale = fixed > 0 ? fixed : plan.still ? 1.0f : plan.renderScale;
-    const float glow = options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : plan.still ? 1.0f : plan.glowScale;
-    const bool liquid = liquidSkin_ && softness_ < 1.0f;  // at full softness there are no balls left to close
+    const bool stars = builder_.staging().params.stars(), galaxies = sim_->settings().galaxies.gas > 0;
+    // A star of a galaxy is a point: each gets every dot of the display, and dots cost next to nothing there.
+    const float scale = galaxies ? 1.0f : fixed > 0 ? fixed : plan.still ? 1.0f : plan.renderScale;
+    const float glow = galaxies ? 1.0f : options_.glowScale > 0 ? options_.glowScale : fixed > 0 ? fixed : plan.still ? 1.0f : plan.glowScale;
+    const bool liquid = liquidSkin_ && softness_ < 1.0f && !galaxies;  // at full softness there are no balls left to close
     // Should the GPU ever lose a planet's surface, a planet of balls beats one full of holes. The notes say so.
     // Nor do stars have one.
-    const bool worlds = worlds_ && renderer_->surfaces().good() && !stars;
+    const bool worlds = worlds_ && renderer_->surfaces().good() && !stars && !galaxies;
     const bool space = stars || params_.stars() || sim_->settings().stars;  // the scene can still change before this picture is drawn
-    if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_ && space == starry_) return true;
+    if (!reconfigure_ && scale == scale_ && glow == glowScale_ && liquid == skinReady_ && worlds == tiled_ && space == starry_ && galaxies == galactic_)
+        return true;
     drain();
     if (device_.lost()) return false;
     if (reconfigure_ && swapchain_) {
@@ -385,7 +390,8 @@ bool Engine::prepareTargets() {
     skinReady_ = liquid;
     tiled_ = worlds;
     starry_ = space;
-    renderer_->resize(width_, height_, scale, glow, liquid, worlds, space);
+    galactic_ = galaxies;
+    renderer_->resize(width_, height_, scale, glow, liquid, worlds, space, galaxies);
     camera_.setViewport(float(width_), float(height_));
     return true;
 }
@@ -463,7 +469,7 @@ bool Engine::frame(double now, std::span<const Refresh> offers) {
     restSoftness_ = softness_;
     const bool ready = prepareTargets();
     prepareSolver();
-    if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && !params_.stars() && renderer_->wantsWorlds(seed)) {
+    if (const uint32_t seed = uint32_t(builder_.staging().params.seed); ready && worlds_ && !params_.stars() && !params_.galaxies() && renderer_->wantsWorlds(seed)) {
         drain();
         renderer_->makeWorlds(seed);
     }
@@ -1716,7 +1722,7 @@ void Engine::updateCamera(double dt) {
     camera_.setHoles(holes, std::move(bodies));
     if (scene_.hasEarth()) {
         camera_.setMost(scene_.mixed ? kMostDistance : Camera::kMaxDistance);
-        double least = Camera::kMinDistance;  // a planet beside stars is worth a closer look
+        double least = scene_.unit.galaxies() ? kLeastInGalaxy : Camera::kMinDistance;  // a planet beside stars is worth a closer look
         for (const SceneBody& b : scene_.bodies)
             if (scene_.unit.length > 1 && b.planetary() && length(camera_.goal().target - toDouble(b.pos)) < 0.3 * least) least = 2.0 * double(b.radius);
         camera_.setLeast(least);
@@ -1876,7 +1882,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     u.sunUp = {sun.up.x, sun.up.y, sun.up.z, 0};
     // Data views color every single particle. On small worlds nothing ever boils.
     const bool untouched = mode_ == RunMode::Staged || (!blasts_.empty() && !hit);
-    const bool clouds = vapor_ && !untouched && !sim_->settings().small && !stars && viewMode_ == VIEW_THERMAL;
+    const bool clouds = vapor_ && !untouched && !sim_->settings().small && !stars && !galactic_ && viewMode_ == VIEW_THERMAL;
     // Cells in the face of a cut lie side by side.
     u.worlds.y = !untouched && !cutOpen_;
     // The way through the cloud ends at the balls, so they are drawn even where nothing of them is left to see.
@@ -1925,12 +1931,14 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
     if (scene_.mixed) u.gas.z = float(topSpeed());
     if (stars) lookIntoSpace(u, m);
+    if (galactic_) lookAtGalaxies(u, {builder_.staging(), scene_, pxPerDp_, device_.pointMost(), renderer_->dustHeight(), topSpeed()});
     *renderer_->inputs(index).uniforms = u;
 }
 
 // About the fastest that anything in a scene is going to be: the bright end of the colors for speed.
 double Engine::topSpeed() const {
     const Staging& s = builder_.staging();
+    if (s.params.galaxies() && s.forecast.first.a >= 0) return s.forecast.first.speed;  // each has a part of that, and its stars go around it
     double top = std::max(s.escapeSpeed, s.forecast.first.a >= 0 ? s.forecast.first.speed : 0.0);
     for (const BodyState* b : s.solid()) top = std::max({top, std::sqrt(2 * b->mass / b->radius), length(b->vel)});
     return top;
@@ -2361,7 +2369,7 @@ void Engine::snap(CameraSnap s) {
             if (scene_.mixed) {
                 const Meeting& m = st.forecast.first;
                 if (nearest == 1e30) at = m.a < 0 ? scene_.middle : toFloat(m.at);
-                for (const BodyState* b : st.solid()) wide = std::max(wide, 1.25 * b->radius);
+                for (const BodyState* b : st.solid()) wide = std::max(wide, st.params.galaxies() ? b->radius + 0.6 * m.distance : 1.25 * b->radius);
                 if (m.a >= 0) wide = std::max(wide, 0.7 * m.distance);
             }
             p.target = toDouble(at);
@@ -2744,7 +2752,7 @@ void Engine::publish() {
         t.angularMomentumDriftPct = angularDrift(books);
         t.angularMomentum = length(angularMomentum(st)) * unit.spin() / units::kEarthMoonAngMom;
         t.maxSpeedKms = units::kms(st.maxSpeed * unit.speed());
-        t.vaporPct = 100.0 * st.vaporMass / mass;
+        t.vaporPct = s.params.galaxies() ? st.vaporMass * kSunsAYear : 100.0 * st.vaporMass / mass;
         t.meltPct = 100.0 * st.meltMass / mass;
         t.stepSeconds = st.dt * units::kTimeS;
         t.stepsPerSecond = mode_ == RunMode::Running ? stepRate_ : 0.0;
@@ -2769,7 +2777,7 @@ void Engine::publish() {
             p.result.peakTempK = std::max(p.result.peakTempK, recorder_[i].outcome.peakTempK);
     }
 
-    // Shock heating against time, for the strip behind the timeline.
+    // Shock heating against time, for the strip behind the timeline. For galaxies: how many stars are born.
     const uint64_t key = recorder_.empty() ? 0 : recorder_.back().serial * 4096 + recorder_.size();
     if (key != curveKey_) {
         curveKey_ = key;
@@ -2778,7 +2786,7 @@ void Engine::publish() {
         const double end = std::max(recorder_.endTime(), 1e-9);
         for (size_t i = 1; i < recorder_.size(); ++i) {
             const Snapshot &a = recorder_[i - 1], &b = recorder_[i];
-            const double w = (dissipated(b.state) - dissipated(a.state)) / std::max(b.time - a.time, 1e-9);
+            const double w = s.params.galaxies() ? double(b.state.vaporMass) : (dissipated(b.state) - dissipated(a.state)) / std::max(b.time - a.time, 1e-9);
             for (int k = int(a.time / end * kSamples); k <= std::min(int(b.time / end * kSamples), kSamples - 1); ++k)
                 power[size_t(k)] = std::max(power[size_t(k)], w);
         }

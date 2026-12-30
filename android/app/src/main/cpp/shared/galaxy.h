@@ -34,7 +34,6 @@ EOS_FN float galaxySoundSpeed(float rho) { return GALAXY_SOUND * sqrt(1.0f + 2.0
 // Per mass, with what stirs it.
 EOS_FN float galaxyEnergy(float rho) { return GALAXY_WARMTH + GALAXY_SOUND * GALAXY_SOUND * rho / GALAXY_STIRRED; }
 
-
 // Stars are born where gas is dense: a fiftieth of it in the time in which it would fall together. As a share of its mass per code
 // time. The gas stays gas: what is born counts as light alone.
 EOS_FN float galaxyBirths(float rho) { return 0.0369f * sqrt(rho) * smoothstep(0.002f, 0.02f, rho); }
