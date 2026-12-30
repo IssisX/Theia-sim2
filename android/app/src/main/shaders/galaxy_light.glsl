@@ -7,9 +7,8 @@
 
 const uint STAR_BITS = 18u;       // of a word for the particle, the rest says which of its stars
 const uint MOST_STARS = 64u;      // of one particle
-const float BLUE_LIGHT = 9.0;     // what stars give off that were born in the last hundred million years, against old ones of the same mass
-const float RED_LIGHT = 14.0;     // and the gas that glows around the youngest
 const float BULGE_LIGHT = 0.75;   // the oldest ones have burnt out
+const vec2 KNOTS = vec2(4.0, 30.0);  // newborn stars and the gas that glows around them stand closely together: so many times fewer points, each brighter by that
 
 bool data() { return fr.mode.x != VIEW_THERMAL; }
 uint partOf(RenderParticle p) { return p.attr.z & 3u; }
@@ -31,5 +30,5 @@ vec2 starsOf(RenderParticle p) {
     if (data()) return vec2(part_ == GALAXY_DARK ? (fr.mode.x == VIEW_MATERIAL ? 1.0 : 0.0) : 0.5 * light * (part_ == GALAXY_GAS ? fr.sortMass.x : fr.sortMass.y), 0.0);
     if (part_ == GALAXY_DARK) return vec2(0.0);
     if (part_ != GALAXY_GAS) return vec2(light * fr.sortMass.y * (part_ == GALAXY_BULGE ? BULGE_LIGHT : 1.0), 0.0);
-    return light * fr.sortMass.x * unpackShine(p.attr.y & 0xFFFFu) * vec2(BLUE_LIGHT, RED_LIGHT);
+    return light * fr.sortMass.x * unpackShine(p.attr.y & 0xFFFFu) * vec2(fr.phaseColor[LIGHT_OF_NEW].w, fr.phaseColor[LIGHT_OF_GAS].w) / KNOTS;
 }

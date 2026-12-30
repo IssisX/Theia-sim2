@@ -209,9 +209,9 @@ private fun RunDetails(run: Experiment, picked: Boolean, screen: Screen) {
     Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
         Txt("${paramsSummary(run.params)}, ${particleLabel(run.particles)} particles", size = 11.sp, color = Ink.soft)
         Txt(
-            (if (run.params.scene) "Whole ${formatPercent(run.outcome.wholePct)}, swallowed ${formatPercent(run.outcome.swallowedPct)}, flying off " else "Disk ${massWithUnit(run.outcome.diskMassLunar, run.params)}, escaping ") +
+            (if (run.params.galaxies) "In galaxies ${formatPercent(run.outcome.wholePct)}, flying off " else if (run.params.scene) "Whole ${formatPercent(run.outcome.wholePct)}, swallowed ${formatPercent(run.outcome.swallowedPct)}, flying off " else "Disk ${massWithUnit(run.outcome.diskMassLunar, run.params)}, escaping ") +
                 "${formatPercent(run.outcome.escapingPct)}, " +
-                "after ${formatHours(run.hours)}",
+                "after ${if (run.params.galaxies) clockWithUnit(run.hours, run.params) else formatHours(run.hours)}",
             size = 11.sp,
         )
         FitGrid(3, Modifier.fillMaxWidth()) {

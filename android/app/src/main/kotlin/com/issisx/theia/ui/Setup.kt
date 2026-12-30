@@ -66,7 +66,7 @@ internal class Setting(
 internal fun settings(screen: Screen): List<Setting> {
     val params = screen.state.params
     // In the sandbox each body has its own at its name.
-    if (params.scene) return if (screen.state.kind == Kind.STARS) sceneSettings(screen) else emptyList()
+    if (params.scene) return if (screen.state.kind == Kind.SANDBOX) emptyList() else sceneSettings(screen)
     val preview = screen.state.preview
     val set = screen.actions::setParams
     val custom = params.custom != null
@@ -200,7 +200,7 @@ internal fun RunSetup(screen: Screen) {
             add(Stat("Seed", params.seed.toString()))
             state.telemetry.shockShare.let { if (it != ShockShare.NONE) add(Stat("Shock engine", shockShareText(it))) }
             if (params.realRock && !params.small && !params.scene) add(Stat("Rock", rockText(params)))
-            if (branchedAt >= 0) add(Stat("Branched at", formatHours(branchedAt)))
+            if (branchedAt >= 0) add(Stat("Branched at", if (params.galaxies) clockWithUnit(branchedAt, params) else formatHours(branchedAt)))
             if (params.custom != null) add(Stat("Aimed", "by hand"))
         },
     )

@@ -6,13 +6,14 @@ import com.issisx.theia.model.Encounter
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.LabState
 import com.issisx.theia.model.LabWait
+import com.issisx.theia.model.MILLION_YEARS
 import com.issisx.theia.model.NightLab
 import com.issisx.theia.model.Pass
 import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.SUN_IN_EARTHS
-import com.issisx.theia.model.Swing
 import com.issisx.theia.model.ShockShare
 import com.issisx.theia.model.SimUiState
+import com.issisx.theia.model.Swing
 import com.issisx.theia.model.ready
 import java.util.Locale
 import kotlin.math.abs
@@ -156,7 +157,7 @@ internal fun weightText(body: PlacedBody): String =
 
 /** What a body on screen weighs. */
 internal fun bodyMassText(lunar: Double, kind: BodyKind, p: ImpactParams): String =
-    if (p.galaxies) galaxyWeight(lunar / MOONS_PER_EARTH / SUN_IN_EARTHS / 1e9)
+    if (p.galaxies) sunsText(lunar / MOONS_PER_EARTH / SUN_IN_EARTHS / 1e9)
     else if (p.scene) weightText(lunar / MOONS_PER_EARTH, kind == BodyKind.STAR) else massText(lunar, p)
 
 /** What is in a scene: "Black hole and star", "Two stars", "Black hole, 2 stars and planet". */

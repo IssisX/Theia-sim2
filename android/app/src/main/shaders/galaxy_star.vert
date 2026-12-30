@@ -35,8 +35,9 @@ void main() {
     vec3 at = p.posH.xyz + vec3(sqrt(max(1.0 - up * up, 0.0)) * vec2(cos(turn), sin(turn)), up) * (p.posH.w * wide * sqrt(-log(1.0 - 0.985 * a.z)));
     float z = dot(at - fr.camPos.xyz, fr.camForward.xyz);
 
-    // Few are bright, most are faint. The last one of a particle is on its way in or out.
-    float bright = fr.sortMass.w * min(0.45 * pow(max(b.x, 1e-4), -0.55), 9.0) * min((glows ? shown.y : shown.x) - float(k), 1.0) * (glows && !data() ? more.y : more.x);
+    // Few are bright, most are faint. Where a particle has a part of one to show, some have it and others do not, each fading in at its own time.
+    float there = clamp(((glows ? shown.y : shown.x) - float(k) - 0.85 * b.z) / 0.15, 0.0, 1.0);
+    float bright = fr.sortMass.w * min(0.45 * pow(max(b.x, 1e-4), -0.55), 9.0) * there * (glows && !data() ? more.y : more.x);
     vec3 color;
     if (fr.mode.x == VIEW_VELOCITY) {
         color = sampleRamp(RAMP_VELOCITY, more.y / fr.gas.z).rgb;
@@ -45,6 +46,7 @@ void main() {
     } else {
         if (part_ == GALAXY_GAS) {
             color = glows ? light(LIGHT_OF_GAS) : mix(light(LIGHT_OF_NEW), light(LIGHT_OF_HOT), b.y * b.y);
+            bright *= glows ? KNOTS.y : KNOTS.x;
         } else {
             // The middle of a galaxy is old. Farther out there are more stars that are still young.
             float out_ = part_ == GALAXY_BULGE ? 0.0 : float(p.attr.y >> 16) / 65535.0 * GALAXY_HOMES;

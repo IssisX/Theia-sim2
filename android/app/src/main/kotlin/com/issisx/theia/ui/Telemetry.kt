@@ -56,7 +56,7 @@ internal fun DataPage(screen: Screen) {
     if (screen.state.bodies.isNotEmpty()) BodyList(screen)
     if (screen.state.bookmarks.isNotEmpty()) HitList(screen)
     Column {
-        Heading(if (params.stars) "Gas" else "Rock")
+        Heading(if (params.galaxies) "Stars" else if (params.stars) "Gas" else "Rock")
         Facts(screen, matter(t, params))
     }
     Column {
@@ -81,6 +81,7 @@ internal fun albumText(album: AlbumState) = when {
 /** The numbers a run is about: in Moon masses and in percent of everything, or where all matter of a scene is. */
 internal fun results(state: SimUiState): List<Stat> {
     val (t, p) = state.telemetry to state.params
+    if (p.galaxies) return galaxyResults(t)
     if (p.scene) {
         val holes = p.bodies.any { it.type == BodyType.HOLE }
         val loose = (100 - t.wholePct - t.swallowedPct - t.escapingPct).coerceAtLeast(0.0)
@@ -98,7 +99,7 @@ internal fun results(state: SimUiState): List<Stat> {
     )
 }
 
-private fun matter(t: Telemetry, p: ImpactParams) = listOfNotNull(
+private fun matter(t: Telemetry, p: ImpactParams) = if (p.galaxies) galaxyFacts(t) else listOfNotNull(
     Stat("Hottest", temperatureText(t.peakTempK)),
     if (p.scene) Stat("Fastest", speedText(t.maxSpeedKms.toFloat())) else null,
     if (p.stars) null else Stat("Vapor", formatPercent(t.vaporPct)),
@@ -112,7 +113,7 @@ private fun kindColor(kind: BodyKind): Color = when (kind) {
     BodyKind.CLUMP -> Ink.faint
     BodyKind.MOON_SEED -> Ink.cyan
     BodyKind.ESCAPING -> Ink.blue
-    BodyKind.STAR, BodyKind.HOLE -> Ink.amber
+    BodyKind.STAR, BodyKind.HOLE, BodyKind.GALAXY -> Ink.amber
 }
 
 private fun kindName(kind: BodyKind): String = when (kind) {
@@ -123,6 +124,7 @@ private fun kindName(kind: BodyKind): String = when (kind) {
     BodyKind.ESCAPING -> "escaping"
     BodyKind.STAR -> "star"
     BodyKind.HOLE -> "black hole"
+    BodyKind.GALAXY -> "galaxy"
 }
 
 /** Every body the analysis found. Tapping one makes the camera follow it and tells more; tapping again stops. */
@@ -131,7 +133,7 @@ private fun BodyList(screen: Screen) {
     val bodies = screen.state.bodies
     val trackedId = screen.state.trackedId
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Heading(if (screen.state.params.run { small || scene }) "Bodies" else "Bodies, in Moons", trailing = "Tap to follow")
+        Heading(screen.state.params.run { if (galaxies) "Bodies, in Suns" else if (small || scene) "Bodies" else "Bodies, in Moons" }, trailing = "Tap to follow")
         OpeningList(
             bodies, 1, bodies.firstOrNull { it.id == trackedId },
             cell = { body ->
@@ -147,9 +149,10 @@ private fun BodyList(screen: Screen) {
 @Composable
 private fun HitList(screen: Screen) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Heading(if (screen.state.params.scene) "Events, in hours" else "Hits, in hours", trailing = "Tap to see one")
+        val params = screen.state.params
+        Heading(if (params.galaxies) "Events" else if (params.scene) "Events, in hours" else "Hits, in hours", trailing = "Tap to see one")
         for (mark in screen.state.bookmarks) {
-            Line(mark.title, formatHours(mark.hours), opens = false) { screen.actions.scrubTo(mark.hours) }
+            Line(mark.titleIn(params), if (params.galaxies) clockWithUnit(mark.hours, params) else formatHours(mark.hours), opens = false) { screen.actions.scrubTo(mark.hours) }
         }
     }
 }
@@ -177,11 +180,13 @@ private fun BodyRow(body: Body, mass: String, tracked: Boolean, onClick: () -> U
 private fun details(body: Body, params: ImpactParams, first: Boolean): List<Stat> = buildList {
     add(Stat("Kind", kindName(body.kind)))
     if (body.kind == BodyKind.STAR) add(Stat("Mean heat", temperatureText(body.meanTempK)))
-    else if (body.kind != BodyKind.HOLE && !params.stars) add(Stat("Iron", formatPercent(body.ironPct), Ink.cyan))
+    else if (body.kind != BodyKind.HOLE && params.rocky) add(Stat("Iron", formatPercent(body.ironPct), Ink.cyan))
     // All others count from the heaviest.
     if (body.kind != BodyKind.EARTH && !(params.scene && first)) {
         val bound = body.semiMajorAxis > 0 && body.eccentricity < 1
         add(Stat("Distance", distanceText(body.distance, params)))
+        // What pulls at a galaxy is all around it, not in one point: its orbit has no numbers.
+        if (params.galaxies) return@buildList
         add(Stat("Orbit size", if (bound) distanceText(body.semiMajorAxis, params) else "—"))
         add(Stat("Eccentricity", fixed(body.eccentricity, 2)))
         add(Stat("Period", formatPeriod(body.periodHours), if (body.periodHours.isInfinite()) Ink.blue else Ink.text))

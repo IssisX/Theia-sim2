@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.issisx.theia.model.Bookmark
 import com.issisx.theia.model.EventKind
+import com.issisx.theia.model.ImpactParams
+import com.issisx.theia.model.SimUiState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -85,7 +87,7 @@ internal fun TimelineBar(screen: Screen, scrub: Scrub, traceTop: Dp, bottom: Dp,
         modifier
             .semantics {
                 contentDescription = "Timeline"
-                stateDescription = "${formatHours(hours)} of ${formatHours(endHours)}"
+                stateDescription = "${clockText(hours, state.params)} of ${clockWithUnit(endHours, state.params)}"
                 val at = if (endHours > 0) (hours / endHours).toFloat().coerceIn(0f, 1f) else 0f
                 progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..1f)
                 setProgress {
@@ -186,15 +188,16 @@ private val NamesFrom = 44.dp
 internal fun UprightTimeline(screen: Screen, scrub: Scrub, modifier: Modifier = Modifier) {
     Box(modifier.padding(vertical = 8.dp)) {
         TimelineBar(screen, scrub, traceTop = 6.dp, bottom = 9.dp, Modifier.fillMaxSize(), upright = true)
-        BookmarkLabels(screen.state.bookmarks, screen.state.telemetry.endHours, scrub, screen.actions::scrubTo)
+        BookmarkLabels(screen.state, scrub, screen.actions::scrubTo)
     }
 }
 
 /** Event names beside the trace, pushed apart so they never cover each other. The bar below takes their touches. */
 @Composable
-private fun BookmarkLabels(bookmarks: List<Bookmark>, endHours: Double, scrub: Scrub, onJump: (Double) -> Unit) {
+private fun BookmarkLabels(state: SimUiState, scrub: Scrub, onJump: (Double) -> Unit) {
+    val (bookmarks, endHours) = state.bookmarks to state.telemetry.endHours
     Layout(
-        content = { for (mark in bookmarks) BookmarkLabel(mark, held = scrub.hours == mark.hours) { onJump(mark.hours) } },
+        content = { for (mark in bookmarks) BookmarkLabel(mark, state.params, held = scrub.hours == mark.hours) { onJump(mark.hours) } },
         modifier = Modifier.fillMaxSize(),
     ) { measurables, constraints ->
         val from = NamesFrom.roundToPx()
@@ -216,7 +219,7 @@ private fun BookmarkLabels(bookmarks: List<Bookmark>, endHours: Double, scrub: S
 }
 
 @Composable
-private fun BookmarkLabel(mark: Bookmark, held: Boolean, onJump: () -> Unit) {
+private fun BookmarkLabel(mark: Bookmark, params: ImpactParams, held: Boolean, onJump: () -> Unit) {
     Box(
         Modifier
             .semantics(mergeDescendants = true) {
@@ -230,7 +233,7 @@ private fun BookmarkLabel(mark: Bookmark, held: Boolean, onJump: () -> Unit) {
         contentAlignment = Alignment.CenterStart,
     ) {
         Txt(
-            "${mark.title} ${formatHours(mark.hours)}",
+            "${mark.titleIn(params)} ${clockText(mark.hours, params)}",
             size = 13.sp, shadow = true, weight = FontWeight.Medium, color = if (held) Ink.amber else Ink.text, maxLines = 1,
         )
     }

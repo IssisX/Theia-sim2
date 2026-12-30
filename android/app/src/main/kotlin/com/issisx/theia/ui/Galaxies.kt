@@ -15,26 +15,27 @@ import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.Swing
 import com.issisx.theia.model.Telemetry
 import kotlin.math.floor
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Galaxies on the pages: their numbers, words and small pictures. All else they have in common with other scenes. */
 
-internal fun galaxySettings(placed: Swing, put: (List<PlacedBody>) -> Unit): List<Setting> {
+internal fun galaxySettings(screen: Screen, placed: Swing, put: (List<PlacedBody>) -> Unit): List<Setting> {
     // Places and speeds give back the numbers they were made from only nearly.
     val swing = placed.copy(closest = NEAR_GALAXY_SCALE.snap(placed.closest), speed = GALAXY_SPEED_SCALE.snap(placed.speed))
-    fun mass(item: Item, number: Int, billions: Float, set: (Float) -> Swing) = Setting(
-        item, "Galaxy $number", galaxyWeight(billions.toDouble()), "Mass of galaxy $number", GALAXY_SCALE, GALAXY_SCALE.snap(kotlin.math.log10(billions)),
-    ) { put(set(billionsAt(it)).bodies()) }
+    fun mass(item: Item, i: Int, billions: Float, set: (Float) -> Swing) = partName(screen.state, i).let { name ->
+        Setting(item, name, galaxyWeight(billions.toDouble()), "Mass of $name", GALAXY_SCALE, GALAXY_SCALE.snap(log10(billions))) { put(set(billionsAt(it)).bodies()) }
+    }
     return listOf(
-        Setting(null, "Closest", "${formatCount(swing.closest.roundToInt() * 1000L)} light-years", "Distance between their middles at the nearest", NEAR_GALAXY_SCALE, swing.closest) {
+        Setting(null, "Closest", "${swing.closest.roundToInt()}k light-years", "Distance between their middles at the nearest", NEAR_GALAXY_SCALE, swing.closest) {
             put(swing.copy(closest = it).bodies())
         },
         Setting(null, "Start speed", "${fixed(swing.speed, 2)}×", "Speed at the start over escape speed", GALAXY_SPEED_SCALE, swing.speed) {
             put(swing.copy(speed = it).bodies())
         },
-        mass(Item.FIRST, 1, swing.mass) { swing.copy(mass = it) },
-        mass(Item.SECOND, 2, swing.otherMass) { swing.copy(otherMass = it) },
+        mass(Item.FIRST, 0, swing.mass) { swing.copy(mass = it) },
+        mass(Item.SECOND, 1, swing.otherMass) { swing.copy(otherMass = it) },
     )
 }
 
@@ -52,7 +53,10 @@ internal fun billionsAt(power: Float): Float {
 }
 
 /** As the picture says it: "1.4 trillion Suns", "500 billion Suns". */
-internal fun galaxyWeight(billions: Double): String = if (billions >= 999.5) "${fixed(billions / 1000, 1)} trillion Suns" else "${fixed(billions, 0)} billion Suns"
+internal fun galaxyWeight(billions: Double): String = "${sunsText(billions)} Suns"
+
+/** The same without what is counted. */
+internal fun sunsText(billions: Double): String = if (billions >= 999.5) "${fixed(billions / 1000, 1)} trillion" else "${fixed(billions, 0)} billion"
 
 private fun millionYears(hours: Double): Double = hours.coerceAtLeast(0.0) * MILLION_YEARS
 
@@ -92,7 +96,10 @@ internal fun galaxyFacts(t: Telemetry): List<Stat> = listOf(
     Stat("Fastest", speedText(t.maxSpeedKms.toFloat())),
 )
 
-internal fun swingText(swing: Swing): String = "Nearest ${formatCount(swing.closest.roundToInt() * 1000L)} light-years"
+/** Between their middles where they are nearest: "48,000 light-years". */
+internal fun nearText(swing: Swing): String = "${formatCount(swing.closest.roundToInt() * 1000L)} light-years"
+
+internal fun swingText(swing: Swing): String = "Nearest ${nearText(swing)}"
 
 internal fun galaxyForecast(preview: ApproachPreview, p: ImpactParams): String {
     val meeting = preview.meeting ?: return "They never meet"

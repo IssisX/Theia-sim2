@@ -42,7 +42,7 @@ internal fun sceneSettings(screen: Screen): List<Setting> {
     fun put(bodies: List<PlacedBody>) = screen.actions.setParams(params.copy(bodies = bodies))
     Pass.of(params.bodies)?.let { return passSettings(it, ::put) }
     Encounter.of(params.bodies)?.let { return hitSettings(it, screen.state.preview, ::put) }
-    Swing.of(params.bodies)?.let { return galaxySettings(it, ::put) }
+    Swing.of(params.bodies)?.let { return galaxySettings(screen, it, ::put) }
     return emptyList()
 }
 

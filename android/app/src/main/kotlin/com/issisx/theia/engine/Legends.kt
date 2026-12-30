@@ -23,6 +23,7 @@ internal object Legends {
     fun of(mode: ViewMode, state: SimUiState): List<LegendBand> = when {
         !state.params.scene -> (if (state.params.small) forSmall else usual).getValue(mode).value
         mode == ViewMode.VELOCITY -> listOf(LegendBand("Speed", scale(mode, 1f, iron = false), listOf("0", speedText(state.preview.topSpeedKms))))
+        state.params.galaxies -> listOf(if (mode == ViewMode.MATERIAL) origins(state) else starlight.value)
         mode == ViewMode.MATERIAL -> listOf(layers(state))
         state.params.stars -> gas.value
         else -> usual.getValue(mode).value
@@ -31,6 +32,20 @@ internal object Legends {
     private val gas = lazy {
         listOf(LegendBand("Gas temperature", List(SAMPLES) { Color(NativeEngine.legendColor(ViewMode.entries.size, it / (SAMPLES - 1f), false)) }, listOf("1,000 K", "1 million K")))
     }
+
+    private val starlight = lazy { LegendBand("Light", List(LIGHTS.size) { galaxyColor(1, it) }, LIGHTS) }
+
+    /** What came from which galaxy: the renderer keeps four colors of each, the last for what cannot be seen. */
+    private fun origins(state: SimUiState): LegendBand {
+        val names = state.params.bodies.indices.map { partName(state, it) }
+        return LegendBand("Origin", names.indices.flatMap { i -> List(3) { galaxyColor(2, 4 * i + ORDER[it]) } }, names.flatMap { listOf("$it, disc", "$it, middle", "$it, gas") })
+    }
+
+    /** Color [i] of a list that comes after those of the views and of the gas of stars: palette.h. */
+    private fun galaxyColor(list: Int, i: Int) = Color(NativeEngine.legendColor(ViewMode.entries.size + list, i.toFloat(), false))
+
+    private val LIGHTS = listOf("Old stars", "Like the Sun", "Hot stars", "Newborn", "Glowing gas")
+    private val ORDER = listOf(1, 2, 0)
 
     /** Outside and core of one body or two. If there are more, each has a color of its own, and all their cores have one. */
     private fun layers(state: SimUiState): LegendBand {

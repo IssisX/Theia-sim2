@@ -88,6 +88,7 @@ private fun massSetting(body: PlacedBody, stars: Boolean, name: String, set: (Fl
         BodyType.PLANET -> PLANET_SCALE
         BodyType.STAR -> STAR_SCALE
         BodyType.HOLE -> if (light) LIGHT_HOLE_SCALE else HOLE_SCALE
+        BodyType.GALAXY -> GALAXY_SCALE
     }
     val unit = if (light) SUN_IN_EARTHS else 1.0
     return Setting(null, "Mass", weightText(body), "Mass of $name", scale, scale.powerOf(body.mass * unit)) {
@@ -101,8 +102,11 @@ internal fun partName(state: SimUiState, i: Int): String {
         BodyType.PLANET -> BodyKind.PLANET
         BodyType.STAR -> BodyKind.STAR
         BodyType.HOLE -> BodyKind.HOLE
+        BodyType.GALAXY -> BodyKind.GALAXY
     }
-    return bodyName(kind, state.parts.getOrNull(i)?.ordinal ?: 0).lowercase().replaceFirstChar { it.uppercase() }
+    val name = bodyName(kind, state.parts.getOrNull(i)?.ordinal ?: 0)
+    if (kind == BodyKind.GALAXY) return name.split(' ').joinToString(" ") { word -> word.lowercase().replaceFirstChar { it.uppercase() } }
+    return name.lowercase().replaceFirstChar { it.uppercase() }
 }
 
 private val BodyType.word: String
@@ -110,6 +114,7 @@ private val BodyType.word: String
         BodyType.PLANET -> "Planet"
         BodyType.STAR -> "Star"
         BodyType.HOLE -> "Black hole"
+        BodyType.GALAXY -> "Galaxy"
     }
 
 private val Way.words: String

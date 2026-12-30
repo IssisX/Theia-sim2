@@ -40,7 +40,7 @@ constexpr float kFar = 600.0f;
 // matter, from how many star radii on it shows all of a black hole and from how many times as far on it begins to, how much
 // too wide a picture has to be to wait for what grows, as a power of e, and by how much code time a picture can be later than
 // the one before without being another moment.
-constexpr double kMostDistance = 20000.0, kRoom = 1.35, kClose = 18.0, kComing = 3.0, kWaits = 0.5, kJump = 0.5;
+constexpr double kMostDistance = 20000.0, kRoom = 1.35, kRoomOfGalaxies = 0.85, kClose = 18.0, kComing = 3.0, kWaits = 0.5, kJump = 0.5;
 // Where all bodies are watched: room around them, and in sizes of the scene at its start, how far from the main one a body
 // stays in the picture and how close that gets at most.
 constexpr double kMargin = 1.06, kStays = 1.6, kNever = 0.2;
@@ -447,7 +447,7 @@ bool Engine::frame(double now, std::span<const Refresh> offers) {
     gov.drawShare = kDotShare;
     gov.glow = glow();
     gov.stars = stars;
-    gov.every = fullSharpness_;
+    gov.every = fullSharpness_ || galactic_;  // stars of a galaxy are points: a coarser picture would lose them
     gov.simulating = simulating;
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
     if (offers.size() > 1) gov.refreshHz = float(double(offers.size() - 1) / (offers.back().at - offers.front().at));
@@ -2178,7 +2178,9 @@ double seenAround(const SceneHole& h) { return std::max(3.0 * kShadow, 0.8 * h.d
 // The matter of a scene, and a black hole or a planet beside stars as soon as that comes near: both are in the picture when
 // they are closest.
 Shot closely(const Scene& scene, const Staging& s, bool stars, double least, double ago) {
-    Shot shot{toDouble(scene.middle) - toDouble(scene.drift) * ago, std::max(kRoom * double(scene.extent), 1.6 * least)};
+    // The tails of galaxies may reach out of the picture: what they were drawn from would be small in it.
+    const double room = s.params.galaxies() ? kRoomOfGalaxies : kRoom;
+    Shot shot{toDouble(scene.middle) - toDouble(scene.drift) * ago, std::max(room * double(scene.extent), 1.6 * least)};
     const auto take = [&](const Vec3d& at, double own, double room) {
         const Vec3d to = at - shot.center;
         const double d = length(to), close = shot.radius + room, share = 1 - smoothstep(close, kComing * close, d);
