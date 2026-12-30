@@ -871,8 +871,9 @@ void Engine::takeAnalysis() {
             bookmarks_.push_back(*r.event);
             const bool galaxies = builder_.staging().params.galaxies();
             const char* const kNames[] = {"Impact", galaxies ? "Merger" : "Collision", galaxies ? "Closest pass" : "Past a black hole"};
-            THEIA_LOGI("%s at %.2f h, %.2f lunar masses", kNames[size_t(r.event->type)],
-                       units::hours(r.event->time), r.event->massLunar * builder_.staging().params.unit().mass());
+            const double lunar = r.event->massLunar * builder_.staging().params.unit().mass();
+            THEIA_LOGI("%s at %.2f h, %.2f %s", kNames[size_t(r.event->type)], units::hours(r.event->time),
+                       galaxies ? lunar * units::kLunarMass / units::kSunEarths / 1e9 : lunar, galaxies ? "billion Suns" : "lunar masses");
             recorder_.pinNearest(r.event->time);
             if (const double soft = softHit(*r.event); mode_ == RunMode::Running && soft > 0) feel(soft);
         }
@@ -1933,7 +1934,7 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     std::copy(pal.phase.begin(), pal.phase.end(), u.phaseColor);
     if (scene_.mixed) u.gas.z = float(topSpeed());
     if (stars) lookIntoSpace(u, m);
-    if (galactic_) lookAtGalaxies(u, {builder_.staging(), scene_, pxPerDp_, device_.pointMost(), renderer_->dustHeight(), topSpeed()});
+    if (galactic_) lookAtGalaxies(u, {builder_.staging(), scene_, pxPerDp_, device_.pointMost(), renderer_->dustHeight(), topSpeed(), softness_});
     *renderer_->inputs(index).uniforms = u;
 }
 

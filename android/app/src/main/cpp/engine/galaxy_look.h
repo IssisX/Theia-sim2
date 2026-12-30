@@ -12,6 +12,7 @@ struct GalaxyLook {
     float pointMost;          // dots that the GPU can draw as one point
     uint32_t dustHeight;      // dots, of the picture that holds the dust
     double topSpeed;
+    float softness;           // 0 to 1, how much of their light spreads
 };
 void lookAtGalaxies(gpu::FrameUniforms& u, const GalaxyLook& look);
 

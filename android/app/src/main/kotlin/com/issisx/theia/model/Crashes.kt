@@ -85,8 +85,9 @@ val SimUiState.kind: Kind
  * does the kind of rock.
  */
 fun SimUiState.withCrash(params: ImpactParams): SimUiState {
-    // How stars meet says nothing about planets, nor the other way around. The engine has not looked at the new ones yet.
-    val next = copy(params = params, preview = if (params.scene == this.params.scene) preview else ApproachPreview())
+    // How stars meet says nothing about planets or galaxies, nor the other way around. The engine has not looked at the new ones yet.
+    val alike = params.scene == this.params.scene && params.galaxies == this.params.galaxies
+    val next = copy(params = params, preview = if (alike) preview else ApproachPreview())
     val ready = next.kind.presets.find { it.fits(params) }
     return next.copy(
         own = if (ready == null) own + (next.kind to params) else own,

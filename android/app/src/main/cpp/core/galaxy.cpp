@@ -14,59 +14,93 @@ constexpr double kStarArms = 0.35, kGasArms = 0.7;
 constexpr double kShares[] = {0.31, 0.47};  // of the particles are gas and stars
 constexpr uint32_t kWhole = 512;   // particles, so that no part of the tree has two sorts in it
 
-// The mass inside a radius (after Hernquist 1990 in a ball), all of it where the part ends.
-double inBall(const GalaxyModel::Part& p, double r) {
-    const auto upTo = [](double x) { return x * x / ((1 + x) * (1 + x)); };
-    return p.mass * upTo(std::min(r / p.length, kBallEnd)) / upTo(kBallEnd);
-}
+// The share of a disc inside that many of its lengths, and its mass per area at a radius.
 double upToLengths(double x) { return 1 - std::exp(-x) * (1 + x); }
-double inDisc(const GalaxyModel::Part& p, double r) { return p.mass * upToLengths(std::min(r / p.length, kEnd)) / upToLengths(kEnd); }
-// And per area at that radius of a disc.
 double thickness(const GalaxyModel::Part& p, double r) {
     return r > kEnd * p.length ? 0 : p.mass / (2 * kPi * p.length * p.length * upToLengths(kEnd)) * std::exp(-r / p.length);
 }
 
-// How a galaxy pulls, by the distance from its middle.
+// How a galaxy pulls, by the distance from its middle: as softly as the solver has it, or it would not stay the way it was made.
 class Field {
 public:
     explicit Field(const GalaxyModel& g) : g_(g) {
+        Table stars, dark;  // the pull on what shines and on dark matter
         for (int k = 0; k < kRows; ++k) {
-            const double r = at(k);
-            const double soft = std::pow(r * r + kGalaxySoftness * kGalaxySoftness, 1.5), ball = (inBall(g.dark, r) + inBall(g.bulge, r)) * r / soft;
-            circle2_[k] = r * (ball + discPull(g.disc, 0.6 * g.height, r) + discPull(g.gas, 0.2 * g.height, r));
+            const double r = at(k), halo = ballPull(g.dark, false, kDarkSoftness, r), round = halo + ballPull(g.bulge, false, kGalaxySoftness, r);
+            circle2_[k] = r * (round + discPull(g.disc, 0.6 * g.height, r) + discPull(g.gas, 0.2 * g.height, r));
+            stars[k] = round + ballPull(g.disc, true, kGalaxySoftness, r) + ballPull(g.gas, true, kGalaxySoftness, r);
+            dark[k] = halo + ballPull(g.bulge, false, kDarkSoftness, r) + ballPull(g.disc, true, kDarkSoftness, r) + ballPull(g.gas, true, kDarkSoftness, r);
         }
-        // From far outside in: how deep it is there, and how fast the particles of a ball move about so that it stays as large.
-        double deep = g.mass() / at(kRows - 1), dark = 0, bulge = 0;
-        for (int k = kRows - 1; k >= 0; --k) {
-            const double r = at(k), pull = (inBall(g.dark, r) + inBall(g.bulge, r) + inDisc(g.disc, r) + inDisc(g.gas, r)) / (r * r), dr = r * (kStep - 1);
-            deep += pull * dr;
-            dark += dense(g.dark, r) * pull * dr;
-            bulge += dense(g.bulge, r) * pull * dr;
-            escape2_[k] = 2 * deep;
-            dark2_[k] = dark / dense(g.dark, r);
-            bulge2_[k] = bulge / dense(g.bulge, r);
+        ofDark_ = Ball(g, g.dark, dark);
+        ofBulge_ = Ball(g, g.bulge, stars);
+        const double end = 0.999 * kEnd * g.disc.length;
+        const auto sways = [&](double r) { return std::min(kCalm * 3.36 * thickness(g.disc, std::min(r, end)) / std::sqrt(swing2(r)), 0.45 * std::sqrt(circle2(r))); };
+        const auto press = [&](double r) { return thickness(g.disc, r) * sways(r) * sways(r); };
+        for (int k = 0; k < kRows; ++k) {
+            // Those from further in are slower here, and there are more of them, that also sway more.
+            const double r = std::min(at(k), 0.95 * end), in = 0.95 * r, out = 1.05 * r, turn2 = circle2(r) / (r * r);
+            sways_[k] = sways(r);
+            around2_[k] = circle2(r) + sways_[k] * sways_[k] * (1 - swing2(r) / (4 * turn2) + std::log(press(out) / press(in)) / std::log(out / in));
         }
     }
     double circle2(double r) const { return look(circle2_, r); }  // the speed squared of what circles in the plane of the disc
-    double escape2(double r) const { return look(escape2_, r); }
-    double dark2(double r) const { return look(dark2_, r); }      // of every direction's share in it
-    double bulge2(double r) const { return look(bulge2_, r); }
     // How often in 2 pi something swings in and out that does not quite circle, squared.
     double swing2(double r) const {
         const double e = 0.05 * r, turn2 = circle2(r) / (r * r);
         return std::max((circle2(r + e) - circle2(r - e)) / (2 * e * r) + 2 * turn2, 0.3 * turn2);
     }
+    // The stars of the disc: how fast they sway in and out, and how fast they go around on average, squared, so that it stays as wide.
+    double sways(double r) const { return look(sways_, r); }
+    double around2(double r) const { return look(around2_, r); }
+    // The particles of a ball that far out: how fast they move about so that it stays as large, in every direction, and how fast
+    // they would have to be to leave, both squared.
+    double each2(double r, bool dark) const { return look((dark ? ofDark_ : ofBulge_).each2, r); }
+    double escape2(double r, bool dark) const { return look((dark ? ofDark_ : ofBulge_).escape2, r); }
 
 private:
     static constexpr int kRows = 190;
     static constexpr double kFirst = 0.002, kStep = 1.06;
     using Table = std::array<double, kRows>;
+    struct Ball {
+        Table each2{}, escape2{};
+        Ball() = default;
+        Ball(const GalaxyModel& g, const GalaxyModel::Part& p, const Table& pull) {
+            // From far outside in.
+            const auto dense = [&](double r) { return 1 / (r * std::pow(r + p.length, 3)); };
+            double deep = g.mass() / at(kRows - 1), sum = 0;
+            for (int k = kRows - 1; k >= 0; --k) {
+                const double r = at(k);
+                if (k + 1 < kRows) {
+                    const double out = at(k + 1), here = r * pull[size_t(k)], there = out * pull[size_t(k) + 1], step = 0.5 * std::log(kStep);
+                    deep += (here + there) * step;
+                    sum += (here * dense(r) + there * dense(out)) * step;
+                }
+                escape2[size_t(k)] = 2 * deep;
+                each2[size_t(k)] = sum / dense(r);
+            }
+        }
+    };
     static double at(int k) { return kFirst * std::pow(kStep, k); }
-    static double dense(const GalaxyModel::Part& p, double r) { return 1 / (r * std::pow(r + p.length, 3)); }
     static double look(const Table& t, double r) {
         const double f = std::clamp(std::log(r / kFirst) / std::log(kStep), 0.0, kRows - 1.001);
         const int k = int(f);
         return t[size_t(k)] + (t[size_t(k) + 1] - t[size_t(k)]) * (f - k);
+    }
+    // Toward the middle of a ball, shell by shell, finer where a shell is near. `flat`: of a disc, as if it were a ball too.
+    static double ballPull(const GalaxyModel::Part& p, bool flat, double soft, double r) {
+        constexpr int kShells = 60;
+        const double end = (flat ? kEnd : kBallEnd) * p.length, from = std::min(r, end);
+        double sum = 0;
+        for (const double to : {1e-4 * p.length, end}) {
+            const double far = std::log(to / from);
+            for (int i = 0; i < kShells; ++i) {
+                const double t = (i + 0.5) / kShells, s = from * std::exp(far * t * t * t);
+                const double mass = flat ? 2 * kPi * s * thickness(p, s) : p.mass * 2 * s * p.length / std::pow(s + p.length, 3) * (1 + 1 / kBallEnd) * (1 + 1 / kBallEnd);
+                const double beyond = std::hypot(r + s, soft), before = std::hypot(r - s, soft);
+                sum += mass * ((beyond - before) / r - (r + s) / beyond + (r - s) / before) / (2 * r) * t * t * std::abs(far);
+            }
+        }
+        return sum * 3 / kShells;
     }
     // Toward its middle in its plane, ring by ring, finer where a ring and a part of it are near.
     static double discPull(const GalaxyModel::Part& p, double thick, double r) {
@@ -89,7 +123,8 @@ private:
     }
 
     GalaxyModel g_;
-    Table circle2_{}, escape2_{}, dark2_{}, bulge2_{};
+    Table circle2_{}, sways_{}, around2_{};
+    Ball ofDark_, ofBulge_;
 };
 
 class Maker {
@@ -113,15 +148,13 @@ public:
             double a = 2 * kPi * rng_.uniform();
             a -= much / m.arms * std::sin(m.arms * (a - wound));
 
-            const double circle2 = field_.circle2(r), swing2 = field_.swing2(r), turn2 = circle2 / (r * r), here = thickness(m.disc, r);
+            const double circle2 = field_.circle2(r);
             double out = 0, along = std::sqrt(circle2), up = 0;
             if (!gas) {
-                const double wide = std::min(kCalm * 3.36 * here / std::sqrt(swing2), 0.45 * along);
-                // Those from further in are slower here, and there are more of them.
-                const double mean2 = circle2 + wide * wide * (1 - swing2 / (4 * turn2) - 2 * r / p.length);
-                out = wide * normal();
-                along = std::sqrt(std::max(mean2, 0.05 * circle2)) + wide * std::sqrt(swing2 / (4 * turn2)) * normal();
-                up = std::sqrt(kPi * (here + thickness(m.gas, r)) * height) * normal();
+                const double sway = field_.sways(r);
+                out = sway * normal();
+                along = std::sqrt(std::max(field_.around2(r), 0.05 * circle2)) + sway * std::sqrt(field_.swing2(r) * r * r / (4 * circle2)) * normal();
+                up = std::sqrt(kPi * (thickness(m.disc, r) + thickness(m.gas, r)) * height) * normal();
             }
             const double c = std::cos(a), s = std::sin(a);
             const double dense = thickness(p, r) / (2 * height) / std::pow(std::cosh(z / height), 2);
@@ -139,7 +172,7 @@ public:
             } while (!(r < kBallEnd * p.length));
             r = std::max(r, 1e-3);
             const Vec3d way = anywhere();
-            const double each = std::sqrt(dark ? field_.dark2(r) : field_.bulge2(r)), most2 = 0.9 * field_.escape2(r);
+            const double each = std::sqrt(field_.each2(r, dark)), most2 = 0.9 * field_.escape2(r, dark);
             Vec3d v;
             do v = Vec3d{normal(), normal(), normal()} * each;
             while (dot(v, v) > most2);

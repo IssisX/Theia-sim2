@@ -40,7 +40,7 @@ internal fun galaxySettings(screen: Screen, placed: Swing, put: (List<PlacedBody
 }
 
 /** Between their middles at the nearest, in thousands of light-years. */
-internal val NEAR_GALAXY_SCALE = Scale(3f..130f, curve = 1.6f) { 1f }
+internal val NEAR_GALAXY_SCALE = Scale(3f..99f, curve = 1.6f) { 1f }
 internal val GALAXY_SPEED_SCALE = Scale(0.6f..2f) { 0.01f }
 /** 100 billion to 5 trillion Suns, by their powers of ten in billions. */
 internal val GALAXY_SCALE = Scale(2f..3.699f) { 0.02f }

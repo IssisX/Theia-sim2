@@ -26,7 +26,7 @@ void main() {
         return;
     }
     float births = galaxyBirths(thermo[i].x);
-    vec4 s = shine[id];
+    vec4 s = vec4(shine[id].xy, 0.0, 0.0);
     if (dt <= 0.0) {  // a run that begins: as if that had gone on forever. One that goes on brings along what it had
         uint noted = meta[i].y >> 16;
         s.xy = noted != 0u ? unpackShine(noted) : births * vec2(GALAXY_BLUE, GALAXY_RED);

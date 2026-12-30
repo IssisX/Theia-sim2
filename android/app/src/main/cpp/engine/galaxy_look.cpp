@@ -1,9 +1,6 @@
 #include "engine/galaxy_look.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
-#include <limits>
 
 #include "core/palette.h"
 
@@ -17,7 +14,6 @@ constexpr double kStarsEach = 12;      // and for each particle, as each has to 
 constexpr float kBright = 0.21f;       // light of an average star, where one makes a dot white in the middle of it
 constexpr float kSharp = 0.75f;        // dots of a usual phone, see `starlight.y`
 constexpr float kSharpest = 0.6f;      // a star that lies between two dots would look dimmer than others
-
 constexpr float kDust = 1.5f;          // how much darker than it is, so that its lanes show in a galaxy that is seen from above
 
 }  // namespace
@@ -28,6 +24,7 @@ void lookAtGalaxies(gpu::FrameUniforms& u, const GalaxyLook& look) {
     u.mode.x = u.mode.x == VIEW_PHASE ? VIEW_THERMAL : u.mode.x;  // nothing there melts or boils
     u.mode.y |= LOOK_GALAXIES;
     u.gas.z = float(look.topSpeed);
+    u.quality.z = look.softness;
     u.space.x = u.mode.x == VIEW_THERMAL ? 1.0f : 0.35f;
     // Dust is laid out from the middle of its galaxy. Once that has become part of another one, any place in there will do.
     for (size_t k = 0; k < std::min(s.bodies.size(), std::size(u.galaxy)); ++k) {
@@ -41,10 +38,8 @@ void lookAtGalaxies(gpu::FrameUniforms& u, const GalaxyLook& look) {
     const double most = std::min(kMostStars, kStarsEach * double(u.mode.z));
     u.sorts = {split.gas, split.starsEnd, uint32_t(most), look.dustHeight};
     u.sortMass = {float(split.mass[0]), float(split.mass[1]), float(split.mass[2]), kBright};
-    if (const char* t = getenv("TUNE")) { float a = 1, b = kBright, c = u.starlight.y, d = u.starlight.z; sscanf(t, "%f,%f,%f,%f", &a, &b, &c, &d); u.starlight.x *= a; u.sortMass.w = b; u.starlight.y = c; u.starlight.z *= d; }  // TUNE
     std::copy(palette().galaxies.begin(), palette().galaxies.end(), u.materialColor);
     std::copy(palette().starlight.begin(), palette().starlight.end(), u.phaseColor);
-    if (const char* t = getenv("LIGHTS")) { char* q = const_cast<char*>(t); for (int k = 0; k < 20 && *q; ++k) { reinterpret_cast<float*>(u.phaseColor)[k] = strtof(q, &q); if (*q) ++q; } }  // TUNE
 }
 
 }  // namespace theia

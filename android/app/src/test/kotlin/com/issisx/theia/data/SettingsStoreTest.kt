@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.issisx.theia.model.BodyType
 import com.issisx.theia.model.CustomLaunch
+import com.issisx.theia.model.GALAXIES
 import com.issisx.theia.model.ImpactParams
 import com.issisx.theia.model.Kind
 import com.issisx.theia.model.Overlay
@@ -14,6 +15,7 @@ import com.issisx.theia.model.PRESETS
 import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.SCENES
 import com.issisx.theia.model.SimUiState
+import com.issisx.theia.model.Swing
 import com.issisx.theia.model.ViewMode
 import com.issisx.theia.model.usual
 import com.issisx.theia.model.withCrash
@@ -47,6 +49,7 @@ class SettingsStoreTest {
         own = mapOf(
             Kind.PLANETS to ImpactParams(angleDeg = 5f, velocity = 1.82f, massRatio = 0.17f, coreFraction = 0.7f, particles = 150_000, theiaSpin = 9f),
             Kind.STARS to ImpactParams(seed = 12, bodies = listOf(PlacedBody(BodyType.HOLE, 4_300_000f), PlacedBody(BodyType.STAR, 0.7f, 200.5f, 1e-7f, -3f, -20f, 1f / 3, 0f, told = 20))),
+            Kind.GALAXIES to ImpactParams(seed = 14, bodies = Swing(500f, 2000f, closest = 33f, speed = 0.8f).bodies()),
             Kind.SANDBOX to ImpactParams(seed = 13, bodies = List(8) { PlacedBody(BodyType.PLANET, 0.1f * it, x = 9f * it) }),
         ),
         sandbox = true,
@@ -63,7 +66,7 @@ class SettingsStoreTest {
 
     @Test fun `a scene is what comes up again, and going back to planets clears it`() {
         val stored = mutablePreferencesOf().apply { write(changed, "phone") }
-        for (last in SCENES.map { it.params } + ImpactParams()) {
+        for (last in (SCENES + GALAXIES).map { it.params } + ImpactParams()) {
             val now = changed.copy(lastParams = last)
             stored.write(now, "phone")
             assertEquals(now, stored.toSettings("phone"))
@@ -72,7 +75,7 @@ class SettingsStoreTest {
 
     @Test fun `a scene that cannot be read is none`() {
         val stored = mutablePreferencesOf().apply { write(changed.copy(lastParams = SCENES[0].params), "phone") }
-        for (key in listOf("bodies", "scene_bodies", "sandbox_bodies")) stored[stringPreferencesKey(key)] = "COMET 1 2 3"
+        for (key in listOf("bodies", "scene_bodies", "galaxies_bodies", "sandbox_bodies")) stored[stringPreferencesKey(key)] = "COMET 1 2 3"
         assertEquals(ImpactParams(), stored.toSettings("phone").lastParams)
         assertEquals("the planets are still there", setOf(Kind.PLANETS), stored.toSettings("phone").own.keys)
     }
