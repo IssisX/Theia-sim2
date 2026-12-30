@@ -53,9 +53,9 @@ bool Swapchain::configure(uint32_t width, uint32_t height) {
     release();
     VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     ci.surface = surface_;
-    // One on display, one waiting for its turn, one in the making, and one to spare: the GPU would stand still if the
-    // display gave an image back a little late.
-    ci.minImageCount = std::max(caps.minImageCount, 4u);
+    // One on display, one in the making, and three that wait: pictures take their time until the display shows them, and the
+    // GPU would stand still if there was no image left for the next one.
+    ci.minImageCount = std::max(caps.minImageCount, 5u);
     if (caps.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, caps.maxImageCount);
     ci.imageFormat = format_.format;
     ci.imageColorSpace = format_.colorSpace;

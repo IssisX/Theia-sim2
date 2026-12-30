@@ -16,6 +16,8 @@
 #include "engine/analyzer.h"
 #include "engine/budget.h"
 #include "engine/governor.h"
+#include "engine/gpu_clock.h"
+#include "engine/moments.h"
 #include "engine/pacer.h"
 #include "engine/scene.h"
 #include "gpu/renderer.h"
@@ -128,14 +130,15 @@ public:
     std::vector<uint8_t> readPixels();  // RGBA of the last offscreen frame
 
     // Advances by one display frame. False when nothing moves: sleep until the wake callback.
-    // Without an output it only does physics, and only in the background. `showAt`: when the picture is meant to appear
-    // if physics runs, in nanoseconds of the monotonic clock; 0 = as soon as it can.
-    bool frame(double now, int64_t showAt = 0);
+    // Without an output it only does physics, and only in the background. `offers`: the refreshes of the display that
+    // Android names for this picture. Without them, while nothing moves by itself, and where the window takes no such time,
+    // it appears as soon as it can.
+    bool frame(double now, std::span<const Refresh> offers = {});
     double rest() const { return rest_; }  // seconds to leave the GPU alone before the next frame() in the background
     float targetFps() const { return governor_.plan().targetFps; }
+    float displayFps() const { return governor_.plan().displayFps; }  // what to ask the display for
     bool dozes() const { return governor_.plan().dozes; }
-    // How long after its beginning a picture may be ready, in pictures. The GPU does what is in reserve first.
-    float patience() const { return governor_.plan().full ? 1.3f : 0.9f; }
+    double skip() const { return moments_.skip(); }  // seconds that the next frame should come later than usual
 
     // --- Render thread: commands --------------------------------------------------------------
     // Before launch only; particleCount 0 = automatic. Picked: another one from the list, and not the same with a slider moved.
@@ -224,6 +227,9 @@ private:
         bool drawn = false;  // also holds a picture, not only physics
         bool drawnLast = false;  // after the physics
         double expectedMs = 0;   // of the GPU for all of it, 0 = nobody counts on it
+        double handed = 0;       // when the GPU got the first of it, by the app's clock
+        bool timed = false;      // the picture is meant for a certain refresh of the display
+        double foreseen = 0;     // when it was expected to be ready
         bool still = false;      // the picture is one at rest, with every dot
         uint64_t runId = 0, cyclesDone = 0;
         bool ready = false;  // a finished cycle was waiting for its hand-over
@@ -257,11 +263,14 @@ private:
     bool measuredRock() const { return builder_.staging().params.measured(); }  // of the planets on screen
     bool hidden() const { return !swapchain_ && !offscreen_.handle; }
     bool workHidden(Slot& s, double dt);
-    bool submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapchain::Frame* output, int64_t showAt, VkFence done);
+    bool submitPicture(Slot& s, uint32_t index, double dt, const vk::Swapchain::Frame* output, double showAt, VkFence done);
     bool submitSolver(Slot& s, double dt, VkFence done);
     bool submit(VkCommandBuffer cmd, const vk::Swapchain::Frame* output, VkFence done);
     bool giveUp();
     void recordSolver(VkCommandBuffer cmd, Slot& s, double dt);
+    double through() const;
+    double aim(Slot& s, double now, std::span<const Refresh> offers);
+    void loseAim();
     void foresee(VkCommandBuffer cmd);
     void copyState(VkCommandBuffer cmd, const vk::Buffer& to);
     void advanceReplay(double dt);
@@ -464,6 +473,13 @@ private:
     double stillMs_ = 0;                          // and what a picture with every dot takes, or would take
     std::array<double, Renderer::kParts> partMs_{};  // what drawMs_ consists of
     uint64_t gpuEnd_ = 0;                         // when it was through with the frame before, by its own clock
+    double gpuTime_ = 0;                          // the same in seconds since the first frame
+    double through_ = 0;                          // and by the app's clock
+    GpuClock gpuClock_;
+    double waitMs_ = 0;                           // how long a frame waits until the GPU gets to it
+    double aimedAt_ = 0, handing_ = 0;            // when the latest picture got its moment, and how long it takes from there to the GPU
+    Moments moments_;
+    uint32_t otherGaps_ = 0;                      // between pictures than the one before, since the latest entry of logPace()
     double windowStart_ = -1, windowTime_ = 0, rate_ = 0, stepRate_ = 0, fps_ = 0;
     uint64_t windowSteps_ = 0, windowFrames_ = 0, totalSteps_ = 0;
     double logFrom_ = 0, logAt_ = -1, logTime_ = 0;  // the first and the last entry of logPace()

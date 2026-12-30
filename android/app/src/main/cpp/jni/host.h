@@ -9,6 +9,7 @@
 #include <future>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "engine/engine.h"
 
@@ -59,6 +60,7 @@ private:
     bool scheduled_ = false, usable_ = false;
     bool working_ = false;  // a run goes on without a window
     int64_t nextDue_ = 0;
+    std::vector<Refresh> offers_;
     float frameRate_ = 0;
 
     std::thread thread_;

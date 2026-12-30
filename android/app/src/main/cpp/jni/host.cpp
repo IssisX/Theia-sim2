@@ -13,21 +13,6 @@ namespace theia {
 
 using Clock = std::chrono::steady_clock;  // the same clock Choreographer counts by
 
-namespace {
-// When a picture begun now is meant to appear: at the first refresh of the display that Android still takes it for when
-// it takes `time` to be ready. 0 when Android names none.
-int64_t momentFor(const AChoreographerFrameCallbackData* data, int64_t time) {
-    const int64_t ready = AChoreographerFrameCallbackData_getFrameTimeNanos(data) + time;
-    int64_t moment = 0;
-    for (size_t i = 0, n = AChoreographerFrameCallbackData_getFrameTimelinesLength(data); i < n; ++i) {
-        // Half a refresh of the fastest panel earlier is still after the refresh before.
-        moment = AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(data, i) - 4'000'000;
-        if (AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(data, i) >= ready) break;
-    }
-    return moment;
-}
-}  // namespace
-
 Host::Host(const Engine::Options& options) : engine_(options) {
     std::promise<void> started;
     std::future<void> ready = started.get_future();
@@ -168,11 +153,15 @@ void Host::onVsync(const AChoreographerFrameCallbackData* data) {
         schedule();
         return;
     }
-    const auto period = [this] { return int64_t(1.0e9 / engine_.targetFps()); };
-    const bool more = engine_.frame(double(t) * 1.0e-9, momentFor(data, int64_t(double(period()) * engine_.patience())));
-    nextDue_ = t - nextDue_ > period() ? t + period() : nextDue_ + period();  // at the rate that this picture has led to
+    offers_.clear();
+    for (size_t i = 0, n = AChoreographerFrameCallbackData_getFrameTimelinesLength(data); i < n; ++i)
+        offers_.push_back({double(AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(data, i)) * 1e-9,
+                           double(AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(data, i)) * 1e-9});
+    const bool more = engine_.frame(double(t) * 1.0e-9, offers_);
+    const int64_t period = int64_t(1.0e9 / engine_.targetFps());  // of the rate that this picture has led to
+    nextDue_ = (t - nextDue_ > period ? t + period : nextDue_ + period) + int64_t(engine_.skip() * 1e9);
     // Lets the panel slow down with us, but not the menus, which keep its pace.
-    if (const float fps = engine_.targetFps(), rate = fps < 40 ? 60.0f : fps; rate != frameRate_) {
+    if (const float fps = engine_.displayFps(), rate = fps < 40 ? 60.0f : fps; rate != frameRate_) {
         frameRate_ = rate;
         ANativeWindow_setFrameRateWithChangeStrategy(window_, rate, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT,
                                                      ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);

@@ -19,7 +19,8 @@ public:
         // of planets and balls comes with each of them: a coarse picture would hardly save any.
         float glow = 1;
         bool simulating = false;
-        float displayHz = 120;
+        float displayHz = 120;   // the most that the display can
+        float refreshHz = 0;     // and how often Android lets it show a new picture now, 0 = not known
         int thermalStatus = 0;
         double share = 1;        // of the GPU time that may be used at all
         bool behind = false;     // physics cannot keep up with the pace asked for
@@ -33,6 +34,7 @@ public:
     };
     struct Plan {
         float targetFps = 60;
+        float displayFps = 60;   // what the display is to be asked for, so that it can show them at an even beat
         double solverMs = 8;     // GPU milliseconds per frame for physics
         float renderScale = 1.0f;  // for planets and balls
         float glowScale = 1.0f;    // for everything that is blurry
@@ -60,6 +62,7 @@ private:
     double sinceChange_ = 0;
     float rate_ = 60;    // pictures per second that leave physics its share
     double fewer_ = 0;   // seconds for which fewer would have done
+    bool calm_ = false;  // physics lags behind and things move so slowly that few pictures do
     bool slow_ = false;  // has been too slow for every dot of gas that boils, until something moves
 };
 

@@ -39,8 +39,9 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Smoothness:** the physics is cut into slices that fit between display frames and stays four steps ahead of the
   picture. The picture runs on its own clock: exactly at the chosen pace while the GPU keeps up, otherwise at the even
   pace it can manage. Between two physics results every particle follows the curve that fits its positions and
-  velocities at both ends, so slow motion has no jumps. Each picture goes to the GPU ahead of the physics and has its own
-  moment to appear, so the beat stays even on a display that refreshes twice for each of them.
+  velocities at both ends, so slow motion has no jumps. Each picture goes to the GPU ahead of the physics and is meant
+  for one refresh of the display: one that the GPU will have it ready for, and at an even distance from the one before.
+  What it shows goes by the time between those two refreshes, so a slower picture makes a longer gap and never a jolt.
 - **Setup:** changed planets are in the next picture at any particle count. Their density, temperature and surface follow
   from the layers they are built of, so the picture does not wait for the solver. That starts a quarter of a second
   after the last change.
@@ -338,7 +339,8 @@ hour. `[emulator crash restart]` runs only these parts of it; `tools/emulator_sm
 | Draw time of a moment in the crash, 32,768 particles, 1856 x 2160, on a CPU: balls, liquid skin, cut open, both | 172, 307, 122, 206 ms; not measured on a phone GPU |
 | Draw time at softness 0 against the earlier soft picture, 65,536 particles, 1856 x 2160, on a CPU | 175 ms against 418 ms; not measured on a phone GPU |
 | Same seed and settings twice, through the impact | all 27 recorded frames identical |
-| Pass times of a Galaxy Z Fold 6 at 150,000 particles played back through the governor, the budget and the display clock, 8.4 to 26 ms a picture, with and without other apps on the GPU | the GPU is idle less than 2 % of the time and at most 0.8 % of the pictures miss their moment; before, 8 to 13 % idle. Not measured on the phone yet |
+| Pass times of a Galaxy Z Fold 6 at 150,000 particles played back through the governor, the budget and the display clock, 8.4 to 26 ms a picture, with and without other apps on the GPU | the GPU is idle less than 2 % of the time and at most 0.2 % of the pictures miss their moment; before, 8 to 13 % idle |
+| The same while pictures get up to 1.5 times as slow and fast again, every 3 seconds something holds the GPU up, or a finger is on the screen | what moves goes as far as the time from one picture to the next in 97.7 to 100 % of the pictures; with a finger 63 to 68 % before. Not measured on the phone yet |
 | A stand-in for a phone's display and the way Android feeds it, 60 and 120 Hz, six settings, physics at full speed | 60 pictures per second, at most 2 % of them off the beat; before, 46 to 60 per second and 14 to 58 % off |
 | Evenness at 60 frames per second at full speed, at 4 times and at a twentieth of normal pace, through an impact, with a GPU that is the limit | the shown time never jumps or stands still |
 | Same run with and without a window, leaving twice, through the impact | all 27 recorded frames identical, 0 validation errors |
@@ -405,10 +407,11 @@ particles put at most 1.5 to 2.1 lunar masses into the disk. Whether a moon seed
 blurry, with controls that covered the picture; then usable, but crawling at the highest particle count and slowed
 down for heat on a cool phone; then saved runs that opened at the start, and a run that went on after the app was
 swiped away. What is described above is the answer to those reports, and to the ones from later builds that ran there since.
-**Stars and black holes** ran there on 2026-12-29 and were choppy: 5 to 20 pictures a second with 100,000 particles. What was
-done about it since then has not been measured there yet. Also open: the frame rate and particle count it settles at, how
-fast a run goes on with the screen off, whether other apps stay fluid meanwhile, heat over a long run, the feel of the
-vibration, the sound from its speakers, folding on the real hinge, and the colors on the OLED panel.
+**Stars and black holes** ran there on 2026-12-29 and were choppy: 5 to 20 pictures a second with 100,000 particles. A day
+later, with 150,000 of them, a black hole beside a star and three planets came at 33 to 44 a second and was reported smooth,
+eight planets at 12 to 48. Still open: how fast a run goes on with the screen off, whether other apps stay fluid meanwhile,
+heat over a long run, the feel of the vibration, the sound from its speakers, folding on the real hinge, and the colors on
+the OLED panel.
 
 ## Get the APK
 

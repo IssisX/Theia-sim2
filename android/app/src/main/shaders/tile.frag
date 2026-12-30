@@ -46,6 +46,6 @@ void main() {
     vec3 plain = normalize(r), lean = iron ? vec3(0.0) : slope.xyz;
     vec3 n = normalize(squareTo(f, normalize(plain + lean))), flat_ = normalize(squareTo(f, plain));
     float open_ = dot(flat_, fr.sun.xyz) > -0.08 && amp > 0.0 ? openTo(normalize(turnedBack(f, fr.sun.xyz)), r, outer, lod) : 1.0;
-    outColor = vec4(groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, vOwn, below, vShock, vLamps), 1.0);
+    outColor = vec4(groundLight(who, here, ray, n, flat_, map, around, slope.a, open_, vOwn, below, vShock, vLamps, gl_FragDepth), 1.0);
     outGlow = vec4(0.0);  // no liquid, as in net.frag
 }
