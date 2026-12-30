@@ -12,7 +12,7 @@ namespace theia {
 class Budget {
 public:
     // Nanoseconds of work that is still there when the next frame comes. It covers the largest pieces, which miss their
-    // time by some milliseconds, and pictures wait no longer for it than momentFor() in host.cpp allows.
+    // time by some milliseconds. Pictures wait for it, and Moments counts on that.
     static constexpr double kReserve = 4e6;
 
     // `share`: what physics may take in every frame on average.
@@ -41,8 +41,9 @@ public:
 
     // The GPU took this much longer for a frame than it was expected to.
     void correct(double ns) { move(ns); }
-    // It has nothing left to do.
-    void ranDry() { ahead_ = 0; }
+    // Somebody has measured what is ahead of it, 0 = nothing. Frames that fill the GPU's time need that: whatever their time
+    // stamps do not show would add up here, a tenth of a millisecond at a time, until every picture comes too late.
+    void measured(double ns) { ahead_ = std::max(ns, 0.0); }
 
     bool left() const { return spent_ < room_; }
     bool any() const { return room_ > 0; }

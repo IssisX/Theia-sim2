@@ -1668,6 +1668,33 @@ TEST("engine/names of a scene find their best places although the window has not
     CHECK(numbersApart(there, gone) < there.size() / 5000);
 }
 
+// Not every driver shows a picture at the refresh that it is meant for. This one does not.
+TEST("engine/where a window takes no time for its pictures, what they show goes by the app's clock") {
+    WindowRig r(Rig::options(1e6));
+    if (!r.ok) return;
+    Engine& e = r.engine;
+    CHECK(!e.device().canTimePictures());
+    e.post([](Engine& g) { g.start(); });
+    CHECK(r.until([&] { return r.hours() >= 0.4; }));
+    e.post([](Engine& g) { g.pause(); });
+    e.post([](Engine& g) { g.scrubTo(0.05); });
+    e.post([](Engine& g) { g.replay(0.2f); });
+    double last = 0, step = 0;
+    for (int i = 0; i < 40; ++i) {
+        const double first = (r.now += 1.0 / 60) + (i % 8 ? 0.03 : 0.08);  // the refreshes on offer are later now and then
+        std::vector<Refresh> offers;
+        for (int k = 0; k < 7; ++k) offers.push_back({first + k / 60.0, first + k / 60.0 - 0.01});
+        e.frame(r.now, offers);
+        CHECK(e.skip() == 0);
+        const double shown = e.frameClock().hours;
+        if (i == 5) step = shown - last;
+        if (i > 5) CHECK_NEAR(shown - last, step, 1e-6);
+        last = shown;
+    }
+    CHECK(step > 0);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 TEST("engine/a run goes on bit for bit without a window, and the picture is there again at once") {
     Rig seen;
     seen.launch();

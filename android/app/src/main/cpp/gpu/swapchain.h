@@ -20,6 +20,7 @@ public:
     VkFormat format() const { return format_.format; }
     uint32_t width() const { return extent_.width; }
     uint32_t height() const { return extent_.height; }
+    uint32_t images() const { return uint32_t(images_.size()); }
 
     // (Re)creates images. The device must be idle. False while the surface has no area.
     bool configure(uint32_t width, uint32_t height);
