@@ -1310,17 +1310,40 @@ void Engine::branchHere() {
     mode_ = RunMode::Running;
 }
 
-// How the bodies get to their crash, where that needs no solver, from this moment on.
-void Engine::planCoast(double from) {
+// How the bodies get to their crash, where that needs no solver, from this moment on. A run that goes on does so from where its
+// matter was found, also if the solver took it there.
+void Engine::planCoast(double from, const ParticleState* found) {
     const Staging& s = builder_.staging();
-    const std::vector<Waypoint> way = s.coast(from);
+    const std::array<const BodyState*, 2> bodies{&s.target, &s.impactor};
+    std::array<Vec3d, 2> pos{s.target.pos, s.impactor.pos}, vel{s.target.vel, s.impactor.vel};
+    std::vector<Waypoint> way = s.coast();
     coast_.clear();
-    coastEnd_ = way.empty() ? 0 : way.back().time;
-    for (const Waypoint& w : way) {
-        const double f1 = s.impactor.mass / s.mass, f2 = s.target.mass / s.mass;
-        coast_.push_back({w.time, {toFloat(w.pos * -f1), toFloat(w.pos * f2)}, {toFloat(w.vel * -f1), toFloat(w.vel * f2)}});
-        if (coast_.size() > 1) ends_.plan(w.time);
+    coastEnd_ = 0;
+    if (found && !way.empty()) {
+        const double left = way.back().time - from;
+        if (left <= 0) return;
+        for (size_t k = 0, i = 0; k < 2; ++k) {
+            pos[k] = vel[k] = {};
+            const size_t count = bodies[k]->particles;
+            for (const size_t end = i + count; i < end; ++i) {
+                const Vec4f &p = found->posMass[i], &v = found->velU[i];
+                pos[k] += Vec3d{p.x, p.y, p.z} * (1.0 / double(count));
+                vel[k] += Vec3d{v.x, v.y, v.z} * (1.0 / double(count));
+            }
+        }
+        way = s.coast(pos[1] - pos[0], vel[1] - vel[0], left);
     }
+    if (way.empty()) return;
+    const double f1 = s.impactor.mass / s.mass, f2 = s.target.mass / s.mass;
+    const Vec3d middle = pos[0] * f2 + pos[1] * f1, drift = vel[0] * f2 + vel[1] * f1;
+    for (const Waypoint& w : way) {
+        const Vec3d at = middle + drift * w.time;
+        FlightPoint p{from + w.time, {toFloat(at - w.pos * f1), toFloat(at + w.pos * f2)}, {toFloat(drift - w.vel * f1), toFloat(drift + w.vel * f2)}};
+        for (size_t k = 0; k < 2; ++k) p.fastest = std::max(p.fastest, float(length(p.vel[k]) + std::abs(bodies[k]->spin) * bodies[k]->equator()));
+        coast_.push_back(p);
+        if (coast_.size() > 1) ends_.plan(p.time);
+    }
+    coastEnd_ = coast_.back().time;
 }
 
 double Engine::pace() const {
@@ -1361,7 +1384,7 @@ void Engine::continueFrom(const Snapshot& at) {
     ++runId_;
     cyclesDone_ = 0;
     ends_.reset(at.time);
-    planCoast(at.time);
+    planCoast(at.time, &restoreState_);
     live_ = at.state;
     liveTime_ = liveShown_ = at.time;
     blastWatch_.goBack(at.watch, blasts_);

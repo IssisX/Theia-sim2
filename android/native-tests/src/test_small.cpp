@@ -215,7 +215,7 @@ TEST("small/two worlds that fly to their crash get there as the solver would hav
     p.targetSpin = 5;
     p.impactorSpin = -4;
     test::Sim solved(p), flown(p);
-    const std::vector<Waypoint> way = solved.staging.coast(0);
+    const std::vector<Waypoint> way = solved.staging.coast();
     CHECK(way.size() > 5 && way.back().time < solved.staging.approach.contactTime);
     CHECK(length(way.back().pos) > 1.03 * solved.staging.contactDistance);
     const double end = way.back().time;

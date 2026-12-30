@@ -855,6 +855,30 @@ TEST("engine/small worlds are at their crash in seconds, evenly, also when a run
     CHECK_LT(most, 0.01);
     CHECK_NEAR(apart(r, 0.8) / whole, 1.0, 1e-3);
     CHECK_NEAR(apart(other, 0.8) / whole, 1.0, 1e-3);
+
+    // They fly on from where they are found and as fast, not from where they would have been told to be: here with a push upward
+    // that nobody foretold. The fastest matter is what the turning takes along with the flight.
+    SavedRun pushed = half;
+    Snapshot& last = pushed.moments.back();
+    auto packed = [](float x) { return std::abs(x) < 1e-4f ? 0u : (((std::bit_cast<uint32_t>(x) & 0x7FFFFFFFu) >> 13) - (112u << 10)) | (x < 0 ? 0x8000u : 0u); };
+    for (size_t i = 0; i < kParticles; ++i) {
+        uint32_t& w = last.words[i * SNAPSHOT_WORDS + 3];
+        w = (w & 0xFFFF0000u) | packed(halfToFloat(w & 0xFFFFu) + (i < size_t(std::lround(kParticles * 0.8)) ? -0.02f : 0.08f));
+    }
+    const double begun = last.time;
+    open(other, pushed);
+    other.engine.post([](Engine& e) { e.resume(); });
+    CHECK(other.runTo(0.7));
+    const Recorder& rec = other.engine.recorder();
+    const Snapshot& there = rec[rec.size() - 1];
+    ParticleFrame f;
+    decodeSnapshot({there.words.get(), size_t(kParticles) * SNAPSHOT_WORDS}, f);
+    double height = 0, fastest = 0;
+    for (size_t i = size_t(std::lround(kParticles * 0.8)); i < kParticles; ++i) height += f.pos[i].z / (kParticles * 0.2);
+    for (const Vec3f& v : f.vel) fastest = std::max(fastest, double(length(v)));
+    std::printf("    pushed up by %.4f of the way that takes, the fastest at %.4f, told %.4f\n", height / (0.08 * (there.time - begun)), fastest, there.state.maxSpeed);
+    CHECK_NEAR(height / (0.08 * (there.time - begun)), 0.95, 0.06);  // the other one pulls it back a little
+    CHECK_NEAR(there.state.maxSpeed / fastest, 1.0, 0.02);
     r.done();
     other.done();
 }

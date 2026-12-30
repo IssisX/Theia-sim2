@@ -112,12 +112,14 @@ std::vector<const BodyState*> Staging::points() const {
     return out;
 }
 
-std::vector<Waypoint> Staging::coast(double from) const {
+std::vector<Waypoint> Staging::coast() const { return coast(impactor.pos - target.pos, impactor.vel - target.vel, kLongestCoast); }
+
+std::vector<Waypoint> Staging::coast(const Vec3d& r, const Vec3d& v, double most) const {
     if (!params.small()) return {};
     // Particles of the two feel each other from `reach` on, and before that the rock gets a moment to bear the pull of the other.
     const double reach = 2.0 * kSmoothing * std::cbrt(mass / params.particleCount / kSurfaceDensity);
-    return theia::coast(impactor.pos - target.pos, impactor.vel - target.vel, target.mass + impactor.mass, target.bulge + impactor.bulge,
-                        kCoastUntil * contactDistance + 1.25 * reach, from, kLongestCoast, kCoastLeg);
+    return theia::coast(r, v, target.mass + impactor.mass, target.bulge + impactor.bulge,
+                        kCoastUntil * contactDistance + 1.25 * reach, most, kCoastLeg);
 }
 
 double massOf(const PlacedBody& b, const units::Unit& unit) { return double(b.mass) * (b.type == BodyType::Planet ? 1.0 : units::kSunEarths) / unit.mass(); }

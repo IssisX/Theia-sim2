@@ -821,7 +821,6 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             const FlightPoint &from = legs_[cycles_ - 1], &to = legs_[cycles_];
             const float time = float(to.time - from.time);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &stressSet_, 0, nullptr);
-            float fastest = 0;
             for (uint32_t k = 0; k < 2; ++k) {
                 const double angle = double(k ? settings_.impactor.rate : settings_.target.rate) * time;
                 push.b = k;
@@ -829,15 +828,14 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
                 push.v1 = {from.vel[k].x, from.vel[k].y, from.vel[k].z, float(std::sin(angle))};
                 push.v2 = {to.pos[k].x, to.pos[k].y, to.pos[k].z, 0};
                 push.v3 = {to.vel[k].x, to.vel[k].y, to.vel[k].z, 0};
-                dispatch(cmd, flight_, n, push);  // each writes its own particles
-                fastest = std::max(fastest, length(to.vel[k]));
+                dispatch(cmd, flight_, n, push);  // each writes its own particles, but asks every one whose it is
+                vk::computeBarrier(cmd);
             }
-            vk::computeBarrier(cmd);
             stressTaken_ = stressKnown_;  // it has turned along, and neighbors have yet to see it
             const bool lands = plan_.size() > 1;  // then the rest of the cycle finishes it
             SimPush clock;
             clock.first = lands ? 3 : 2;
-            clock.v0 = {time, fastest, 0, 0};
+            clock.v0 = {time, to.fastest, 0, 0};
             dispatch(cmd, advance_, 1, clock);
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,

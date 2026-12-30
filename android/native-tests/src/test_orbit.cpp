@@ -335,7 +335,7 @@ TEST("orbit/two that coast go the way that was foretold, stop short of each othe
     const double mu = 1, touch = 1.2;
     const TrajectoryPrediction told = predictTrajectory(r, v, mu, touch, 40, 192);
     CHECK(told.hits);
-    const std::vector<Waypoint> way = coast(r, v, mu, 0, touch, 0, 40, 0.2);
+    const std::vector<Waypoint> way = coast(r, v, mu, 0, touch, 40, 0.2);
     CHECK(way.size() > 10);
     CHECK(way.front().time == 0 && length(way.front().pos - r) == 0);
     CHECK_NEAR(way.back().time, told.contactTime, 0.01);
@@ -344,18 +344,18 @@ TEST("orbit/two that coast go the way that was foretold, stop short of each othe
     for (size_t i = 1; i < way.size(); ++i) longest = std::max(longest, way[i].time - way[i - 1].time);
     CHECK_LT(longest, 0.2 + 1e-9);
 
-    const std::vector<Waypoint> rest = coast(r, v, mu, 0, touch, way[5].time, 40, 0.2);
-    CHECK_LT(length(rest.front().pos - way[5].pos), 1e-4);
-    CHECK_LT(length(rest.back().pos - way.back().pos), 1e-4);
-    CHECK(coast(r, v, mu, 0, touch, told.contactTime, 40, 0.2).empty());
+    const std::vector<Waypoint> rest = coast(way[5].pos, way[5].vel, mu, 0, touch, 40, 0.2);
+    CHECK_NEAR(way[5].time + rest.back().time, way.back().time, 3e-3);
+    CHECK_LT(length(rest.back().pos - way.back().pos), 3e-3);
+    CHECK(coast(way.back().pos, way.back().vel, mu, 0, touch, 40, 0.2).empty());
 
     // Two that miss each other coast until they are closest. Two that begin on their way out come back, or never do.
     const Vec3d past{-0.5, 1.2, 0};
-    const std::vector<Waypoint> miss = coast(r, past, mu, 0, touch, 0, 40, 0.2);
+    const std::vector<Waypoint> miss = coast(r, past, mu, 0, touch, 40, 0.2);
     CHECK_LT(std::abs(dot(miss.back().pos, miss.back().vel)), 0.05);
-    const std::vector<Waypoint> back = coast(r, v * -1.0, mu, 0, touch, 0, 200, 0.2);
+    const std::vector<Waypoint> back = coast(r, v * -1.0, mu, 0, touch, 200, 0.2);
     CHECK_NEAR(length(back.back().pos), touch, 0.02);
-    CHECK_NEAR(coast(r, {3, 0, 0}, mu, 0, touch, 0, 10, 0.2).back().time, 10, 1e-9);
+    CHECK_NEAR(coast(r, {3, 0, 0}, mu, 0, touch, 10, 0.2).back().time, 10, 1e-9);
 
     // Bulges take energy and spin along: with them both stay the same, also at a slant.
     const Vec3d slant{-0.5, 0.35, 0.2};
@@ -364,7 +364,7 @@ TEST("orbit/two that coast go the way that was foretold, stop short of each othe
         const double d = length(w.pos);
         return 0.5 * dot(w.vel, w.vel) - mu / d - 0.5 * mu * bulge / (d * d * d) * (1 - 3 * w.pos.z * w.pos.z / (d * d));
     };
-    const std::vector<Waypoint> flat = coast(r, slant, mu, bulge, touch, 0, 40, 0.2);
+    const std::vector<Waypoint> flat = coast(r, slant, mu, bulge, touch, 40, 0.2);
     CHECK_NEAR(energy(flat.back()), energy(flat.front()), 1e-4);
     CHECK_NEAR(cross(flat.back().pos, flat.back().vel).z, cross(r, slant).z, 1e-6);
 }

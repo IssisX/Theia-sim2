@@ -249,7 +249,7 @@ private:
     double topSpeed() const;
     double looseness() const;
     void continueFrom(const Snapshot& at);
-    void planCoast(double from);
+    void planCoast(double from, const ParticleState* found = nullptr);
     double pace() const;  // that the picture is to go at, in code time per second
     void recordPresent();
     void prepareSolver();

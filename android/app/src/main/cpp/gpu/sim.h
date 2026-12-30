@@ -48,6 +48,7 @@ struct SimPush {
 struct FlightPoint {
     double time = 0;
     std::array<Vec3f, 2> pos, vel;
+    float fastest = 0;  // of all their matter, with the turning
 };
 
 // Full particle state in particle-id order, used for restore and branch.

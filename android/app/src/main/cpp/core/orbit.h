@@ -41,11 +41,11 @@ struct Waypoint {
     Vec3d pos, vel;
 };
 
-// The way of two bodies through empty space from the moment `from` on, in even legs of `leg` at most. It begins at time 0 with
-// r and v and ends where they first come as close as `near`, or where they are closest if that is further apart. Empty: that
-// is over by then. The first point is that at `from`. Their bulges at the equator pull as well. `bulge`: of both, how much
-// more it takes to turn one about its axis z than about another, over its mass.
-std::vector<Waypoint> coast(Vec3d r, Vec3d v, double mu, double bulge, double near, double from, double maxTime, double leg);
+// The way of two bodies through empty space, in even legs of `leg` at most. It begins at time 0 with r and v and ends where
+// they first come as close as `near`, or where they are closest if that is further apart, or at `maxTime`. Empty: that is over
+// or nearly so. Their bulges at the equator pull as well. `bulge`: of both, how much more it takes to turn one about its axis
+// z than about another, over its mass.
+std::vector<Waypoint> coast(Vec3d r, Vec3d v, double mu, double bulge, double near, double maxTime, double leg);
 
 constexpr double kLastOrbit = 3.0;  // horizons: nearer than that nothing goes around a black hole
 

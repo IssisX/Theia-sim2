@@ -138,7 +138,7 @@ TrajectoryPrediction predictTrajectory(Vec3d r, Vec3d v, double mu, double conta
     return out;
 }
 
-std::vector<Waypoint> coast(Vec3d r, Vec3d v, double mu, double bulge, double near, double from, double maxTime, double leg) {
+std::vector<Waypoint> coast(Vec3d r, Vec3d v, double mu, double bulge, double near, double maxTime, double leg) {
     const auto pull = [=](const Vec3d& p) {
         const double dd = dot(p, p), more = 1.5 * bulge / dd;
         return (p * (1 + more * (1 - 5 * p.z * p.z / dd)) + Vec3d{0, 0, 2 * more * p.z}) * (-mu / (dd * std::sqrt(dd)));
@@ -164,11 +164,11 @@ std::vector<Waypoint> coast(Vec3d r, Vec3d v, double mu, double bulge, double ne
     }
     const double end = t;
     std::vector<Waypoint> out;
-    if (end - from < 0.5 * leg) return out;  // not worth it
+    if (end < 0.5 * leg) return out;  // not worth it
     r = r0, v = v0, a = a0, t = 0;
-    const int legs = int(std::ceil((end - from) / leg));
+    const int legs = int(std::ceil(end / leg));
     for (int k = 0; k <= legs; ++k) {
-        const double until = from + (end - from) * k / legs;
+        const double until = end * k / legs;
         while (until - t > 1e-12) step(until - t);
         out.push_back({until, r, v});
     }
