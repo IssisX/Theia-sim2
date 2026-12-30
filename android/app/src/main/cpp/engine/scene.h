@@ -16,6 +16,9 @@ namespace theia {
 // The escape shell marks where this speed is just enough to get away from Earth, or from the bigger one of small worlds.
 constexpr double escapeSpeed(const units::Unit& unit) { return units::fromMph(unit.length < 1 ? 1400 : 11000) / unit.speed(); }
 
+// How far apart the finest lines of the grid are: ten thousand light-years for galaxies.
+constexpr float gridUnit(const units::Unit& unit) { return unit.galaxies() ? float(1e4 * units::kLightYear / unit.length) : 1.0f; }
+
 struct SceneBody {
     uint32_t id = 0;
     ClumpKind kind = ClumpKind::Clump;

@@ -424,12 +424,14 @@ void GpuSim::recordUpload(VkCommandBuffer cmd, const vk::Buffer& staging, const 
         pred[i] = {q.vel.x, q.vel.y, q.vel.z, h};
         aux[i] = {q.u, q.tempK, 0, 0};
         meta[2 * i] = uint32_t(i);
-        meta[2 * i + 1] = q.material | (q.phase << 8);
+        meta[2 * i + 1] = q.material | (q.phase << 8) | (i < settings_.galaxies.gas ? calmShine(q.foundRho) << 16 : 0u);
         thermo[i] = {q.foundRho, 0, 0, 0};
         surf[i] = {q.surface.x, q.surface.y, q.surface.z, length(q.surface)};
     }
     copyParticles(cmd, staging, true);
-    resetState(cmd, beginning(), 0.0, galaxies ? 1.0f : kSettleKeep);
+    // Planets and stars come to rest first. In a galaxy everything is on its way already, but nothing is recorded yet.
+    resetState(cmd, beginning(), 0.0, kSettleKeep);
+    if (const float keep = 1.0f; galaxies) updateState(cmd, offsetof(gpu::SimState, velocityKeep), &keep, 4);
     recordPath(cmd, true);
 }
 

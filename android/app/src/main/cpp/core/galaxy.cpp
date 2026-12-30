@@ -94,10 +94,10 @@ private:
 
 class Maker {
 public:
-    Maker(const PlacedGalaxy& g, uint32_t which, Prng& rng, std::vector<ParticleInit>& out) : g_(g), field_(g.made), which_(which), rng_(rng), out_(out) {}
+    Maker(const GalaxyModel& g, uint32_t which, Prng& rng, std::vector<ParticleInit>& out) : g_(g), field_(g), which_(which), rng_(rng), out_(out) {}
 
     void disc(uint32_t count, bool gas) {
-        const GalaxyModel& m = g_.made;
+        const GalaxyModel& m = g_;
         const GalaxyModel::Part& p = gas ? m.gas : m.disc;
         const double height = gas ? m.height / 3 : m.height, strength = gas ? kGasArms : kStarArms;
         for (uint32_t i = 0; i < count; ++i) {
@@ -130,7 +130,7 @@ public:
     }
 
     void ball(uint32_t count, bool dark) {
-        const GalaxyModel::Part& p = dark ? g_.made.dark : g_.made.bulge;
+        const GalaxyModel::Part& p = dark ? g_.dark : g_.bulge;
         for (uint32_t i = 0; i < count; ++i) {
             double q, r;
             do {
@@ -155,8 +155,8 @@ private:
     }
     void put(const Vec3d& pos, const Vec3d& vel, uint32_t part, double dense) {
         ParticleInit q{};
-        q.pos = toFloat(g_.turned(pos) + g_.pos);
-        q.vel = toFloat(g_.turned(vel) + g_.vel);
+        q.pos = toFloat(pos);
+        q.vel = toFloat(vel);
         q.material = part | which_ << GALAXY_WHICH;
         q.rho = q.foundRho = float(dense);
         q.u = part == GALAXY_GAS ? galaxyEnergy(q.rho) : 0.0f;
@@ -164,7 +164,7 @@ private:
         out_.push_back(q);
     }
 
-    const PlacedGalaxy& g_;
+    const GalaxyModel& g_;
     Field field_;
     uint32_t which_;
     Prng& rng_;
@@ -181,30 +181,58 @@ GalaxyModel andromeda() {
     return {{1.2 * kSuns, 5.6 * kKpc}, {7.0 * kSuns, 4.6 * kKpc}, {1.8 * kSuns, 0.9 * kKpc}, {130 * kSuns, 34 * kKpc}, 0.26 * kKpc, 2, 0.24};
 }
 
-Vec3d PlacedGalaxy::turned(const Vec3d& v) const {
+bool isAndromeda(double mass) { return mass > std::sqrt(milkyWay().mass() * andromeda().mass()); }
+
+GalaxyModel galaxyOf(double mass) {
+    GalaxyModel g = isAndromeda(mass) ? andromeda() : milkyWay();
+    const double heavier = mass / g.mass(), larger = std::cbrt(heavier);
+    for (GalaxyModel::Part* p : {&g.gas, &g.disc, &g.bulge, &g.dark}) p->mass *= heavier, p->length *= larger;
+    g.height *= larger;
+    return g;
+}
+
+Vec3d GalaxyPlace::turned(const Vec3d& v) const {
     const double cl = std::cos(lean), sl = std::sin(lean), ct = std::cos(toward), st = std::sin(toward);
     const double y = cl * v.y - sl * v.z, z = sl * v.y + cl * v.z;
     return {ct * v.x - st * y, st * v.x + ct * y, z};
 }
 
-GalaxyParticles makeGalaxies(std::span<const PlacedGalaxy> galaxies, uint32_t count, uint64_t seed) {
-    GalaxyParticles out;
+constexpr double kSteps = 4096;  // of a half turn, and of a whole one
+uint32_t liesAs(double lean, double toward) {
+    const double around = toward / (2 * kPi);
+    return uint32_t(std::clamp(std::lround(lean / kPi * kSteps), 0l, long(kSteps) - 1)) | uint32_t(std::lround((around - std::floor(around)) * kSteps)) % uint32_t(kSteps) << 12;
+}
+double leanOf(uint32_t lies) { return (lies & 4095) * kPi / kSteps; }
+double towardOf(uint32_t lies) { return (lies >> 12 & 4095) * 2 * kPi / kSteps; }
+
+void put(std::span<ParticleInit> particles, std::span<const GalaxyPlace> places) {
+    for (ParticleInit& q : particles) {
+        const GalaxyPlace& g = places[q.material >> GALAXY_WHICH];
+        q.pos = toFloat(g.turned(toDouble(q.pos)) + g.pos);
+        q.vel = toFloat(g.turned(toDouble(q.vel)) + g.vel);
+    }
+}
+
+GalaxyParticles makeGalaxies(std::span<const GalaxyModel> models, uint32_t count, uint64_t seed) {
+    GalaxyParticles made;
+    GalaxySplit& out = made.split;
     const auto whole = [&](double share) { return std::max(uint32_t(std::lround(share * count / kWhole)), 1u) * kWhole; };
     out.gas = whole(kShares[0]);
     out.starsEnd = out.gas + whole(kShares[1]);
-    out.all.reserve(count);
+    made.all.reserve(count);
     std::array<double, 3> all{};
-    for (const PlacedGalaxy& g : galaxies) {
-        all[0] += g.made.gas.mass;
-        all[1] += g.made.disc.mass + g.made.bulge.mass;
-        all[2] += g.made.dark.mass;
+    for (const GalaxyModel& g : models) {
+        all[0] += g.gas.mass;
+        all[1] += g.disc.mass + g.bulge.mass;
+        all[2] += g.dark.mass;
     }
     const std::array<uint32_t, 3> many{out.gas, out.starsEnd - out.gas, count - out.starsEnd};
     for (size_t k = 0; k < 3; ++k) out.mass[k] = all[k] / many[k];
 
     Prng rng(seed);
     std::vector<Maker> makers;
-    for (size_t k = 0; k < galaxies.size(); ++k) makers.emplace_back(galaxies[k], uint32_t(k), rng, out.all);
+    makers.reserve(models.size());
+    for (size_t k = 0; k < models.size(); ++k) makers.emplace_back(models[k], uint32_t(k), rng, made.all);
     for (size_t sort = 0; sort < 3; ++sort) {
         // As many as it takes for the mass, without a rest that nobody gets.
         double upTo = 0;
@@ -215,14 +243,14 @@ GalaxyParticles makeGalaxies(std::span<const PlacedGalaxy> galaxies, uint32_t co
             given = until;
             return n;
         };
-        for (size_t k = 0; k < galaxies.size(); ++k) {
-            const GalaxyModel& m = galaxies[k].made;
+        for (size_t k = 0; k < models.size(); ++k) {
+            const GalaxyModel& m = models[k];
             if (sort == 0) makers[k].disc(share(m.gas.mass), true);
             if (sort == 1) makers[k].disc(share(m.disc.mass), false), makers[k].ball(share(m.bulge.mass), false);
             if (sort == 2) makers[k].ball(share(m.dark.mass), true);
         }
     }
-    return out;
+    return made;
 }
 
 }  // namespace theia

@@ -86,6 +86,7 @@ SimSettings settingsFor(const Staging& staging) {
     s.coolingBoost = p.coolingBoost;
     s.shockEngine = p.shockEngine;
     s.measuredRock = p.measured();
+    if (p.galaxies()) s.galaxies = {staging.split.gas, staging.split.starsEnd, staging.split.mass, kGalaxySoftness, kDarkSoftness};
     s.snapshotInterval = kFirstInterval;
     return s;
 }
@@ -840,7 +841,7 @@ bool touching(const Scene& s) {
 // Small worlds meet far slower than sound travels in rock. No front sets out that would shine or be heard.
 void Engine::watchBlasts(const gpu::SimState& st) {
     const double finished = clockOf(st) - st.cycleTime;
-    if (mode_ == RunMode::Staged || sim_->settings().small || finished <= blastWatch_.time()) return;
+    if (mode_ == RunMode::Staged || sim_->settings().small || sim_->settings().galaxies.gas || finished <= blastWatch_.time()) return;
     if (scene_.mixed) {  // what a black hole tears up crashes into itself all the time
         if (touching(scene_)) touched_ = finished;
         if (std::abs(finished - touched_) > kTouching) return;
@@ -855,7 +856,8 @@ void Engine::takeAnalysis() {
     while (analyzer_.poll(r)) {
         if (r.event) {
             bookmarks_.push_back(*r.event);
-            constexpr const char* kNames[] = {"Impact", "Collision", "Past a black hole"};
+            const bool galaxies = builder_.staging().params.galaxies();
+            const char* const kNames[] = {"Impact", galaxies ? "Merger" : "Collision", galaxies ? "Closest pass" : "Past a black hole"};
             THEIA_LOGI("%s at %.2f h, %.2f lunar masses", kNames[size_t(r.event->type)],
                        units::hours(r.event->time), r.event->massLunar * builder_.staging().params.unit().mass());
             recorder_.pinNearest(r.event->time);
@@ -924,7 +926,9 @@ void Engine::applyStaging() {
     }
     if (!sim_->madeFor(p.particleCount, p.small())) applyParticleCount(p.particleCount);
     const auto same = [](const PlacedBody& a, const PlacedBody& b) { return a.sameMatter(b); };
+    // The particles of a galaxy each go their own way from the start, so they are not just shifted.
     rebuild_ |= builder_.placement() != matter || !std::equal(p.bodies.begin(), p.bodies.end(), old.bodies.begin(), old.bodies.end(), same) ||
+                (p.galaxies() && p.bodies != old.bodies) ||
                 s.target.spin != targetSpin || s.impactor.spin != impactorSpin || p.coolingBoost != old.coolingBoost ||
                 p.shockEngine != old.shockEngine;
     double moved = 0;
@@ -965,6 +969,7 @@ bool Engine::editing() const { return !launchPending_ && now_ - lastEdit_ <= kEd
 // Picks the particle count this GPU can move at a good pace, from the cost of the settling steps.
 void Engine::measureParticleCount() {
     if (autoMeasured_ || params_.particleCount || !passMeasured_ || work_ != Work::None || drifted_) return;
+    if (params_.galaxies()) return;  // they do not have to settle, so there is nothing to go by
     // A few steps are enough once the GPU has had time to reach its working clock.
     const bool warmedUp = options_.settleCycles - settleLeft_ >= kMeasureCycles && now_ - settleBegan_ > kMeasureAfter;
     if (settleLeft_ > 0 && !warmedUp) return;
@@ -1054,7 +1059,7 @@ void Engine::beginRun() {
         std::string who;
         for (const PlacedBody& b : p.bodies) {
             char one[128];
-            constexpr const char* kNames[] = {"planet", "star", "black hole"};
+            constexpr const char* kNames[] = {"planet", "star", "black hole", "galaxy"};
             std::snprintf(one, sizeof one, ", %s of %.4g at %.4g %.4g %.4g with %.4g %.4g %.4g", kNames[size_t(b.type)], b.mass, b.pos.x, b.pos.y, b.pos.z,
                           b.vel.x, b.vel.y, b.vel.z);
             who += one;
@@ -1146,7 +1151,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
     switch (work_) {
         case Work::Upload:
             sim_->recordUpload(cmd, s.staging, particles_);
-            settleLeft_ = options_.settleCycles;
+            settleLeft_ = staged.params.galaxies() ? 1 : options_.settleCycles;  // they only have to know their own pull
             settleBegan_ = now_;
             drifted_ = false;
             full = !passMeasured_;  // nobody knows yet how much fits into a frame
@@ -1165,8 +1170,9 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         case Work::None: {
             full = launchNow_;
             if (!launchNow_) break;
-            std::vector<Vec3f> velocities;
-            for (const BodyState* b : bodies) velocities.push_back(toFloat(b->vel));
+            std::vector<Vec3f> velocities;  // on top of its own, which a particle of a galaxy has from the start
+            if (!staged.params.galaxies())
+                for (const BodyState* b : bodies) velocities.push_back(toFloat(b->vel));
             const TrajectoryPrediction& way = staged.approach;
             if (sim_->config().holes) sim_->recordHoles(cmd, holesOf(staged));
             sim_->recordLaunch(cmd, velocities, way.contactTime, way.hits && !staged.params.scene() ? way.impactSpeed : 0.0);
@@ -1180,7 +1186,7 @@ void Engine::recordSolver(VkCommandBuffer cmd, Slot& s, double dt) {
         for (const BodyState* b : bodies) placed_.push_back(b->pos);
     }
     work_ = Work::None;
-    if (mode_ == RunMode::Running && staged.params.scene()) foresee(cmd);
+    if (mode_ == RunMode::Running && staged.params.scene() && !staged.params.galaxies()) foresee(cmd);
 
     stamp();
     const bool governed = options_.solverMs <= 0 && !background_;
@@ -1362,6 +1368,7 @@ void Engine::continueFrom(const Snapshot& at) {
     ParticleFrame f;
     f.resize(n);
     const float rhoScale = sim_->config().rhoScale;
+    const GalaxySorts& sorts = sim_->settings().galaxies;
     decodeSnapshot({at.words.get(), n * SNAPSHOT_WORDS}, f, rhoScale);
     restoreState_.posMass.resize(n);
     restoreState_.velU.resize(n);
@@ -1369,7 +1376,8 @@ void Engine::continueFrom(const Snapshot& at) {
     membership_.resize(n);
     for (size_t i = 0; i < n; ++i) {
         const bool swallowed = rhoScale > 1 && f.rho[i] <= 0;
-        restoreState_.posMass[i] = swallowed ? Vec4f{1e6f, 1e6f, 1e6f, 0} : Vec4f{f.pos[i].x, f.pos[i].y, f.pos[i].z, sim_->config().particleMass};
+        const float mass = sorts.gas ? float(sorts.massOf(uint32_t(i))) : sim_->config().particleMass;
+        restoreState_.posMass[i] = swallowed ? Vec4f{1e6f, 1e6f, 1e6f, 0} : Vec4f{f.pos[i].x, f.pos[i].y, f.pos[i].z, mass};
         restoreState_.velU[i] = swallowed ? Vec4f{} : Vec4f{f.vel[i].x, f.vel[i].y, f.vel[i].z, f.u[i]};
         restoreState_.material[i] = materials_[i] | (at.fronts == Fronts::Noted ? at.words[i * SNAPSHOT_WORDS + 4] & 0xFFFF0000u : 0u);
         membership_[i] = uint8_t(at.words[i * SNAPSHOT_WORDS + 5] >> 24);
@@ -2011,7 +2019,7 @@ void Engine::setSoftness(float softness) { softness_ = std::clamp(softness, 0.0f
 
 // How much of the balls has dissolved into glow. The start of the softness range only lets them shine.
 float Engine::glow() const {
-    if (sim_->settings().stars) return 1;  // gas has no surface that could be hard
+    if (sim_->settings().stars || sim_->settings().galaxies.gas) return 1;  // gas has no surface that could be hard
     return std::sin(std::clamp((softness_ - 0.2f) / 0.8f, 0.0f, 1.0f) * float(kPi) * 0.5f);
 }
 void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
@@ -2390,7 +2398,7 @@ void Engine::edited(const Vec3d& shift) {
 }
 
 void Engine::addBody(BodyType type) {
-    if (mode_ != RunMode::Staged || launchPending_) return;
+    if (mode_ != RunMode::Staged || launchPending_ || params_.galaxies()) return;
     const bool stars = params_.stars();
     if (!theia::addBody(params_, type)) return;
     edited({});
@@ -2627,7 +2635,9 @@ void Engine::publish() {
     p.angularMomentum = s.angularMomentum * unit.spin() / units::kEarthMoonAngMom;
     p.speedAtInfinityKms = units::kms(s.velocityAtInfinity * unit.speed());
     p.topSpeedKms = s.params.scene() ? units::kms(topSpeed() * unit.speed()) : 0;
-    if (s.params.scene()) {
+    if (s.params.galaxies()) {
+        for (const BodyState& b : s.bodies) p.parts.push_back({b.ordinal});
+    } else if (s.params.scene()) {
         const std::vector<Motion> motions = motionsOf(s.params);
         for (size_t i = 0; i < motions.size(); ++i) p.parts.push_back({s.bodies[i].ordinal, motions[i].host, motions[i].way});
     }

@@ -34,5 +34,5 @@ void main() {
         s.xy = mix(births * vec2(GALAXY_BLUE, GALAXY_RED), s.xy, exp(-dt / vec2(GALAXY_BLUE, GALAXY_RED)));
     }
     shine[id] = s;
-    meta[i].y = (meta[i].y & 0xFFFFu) | packShine(s.xy) << 16;
+    meta[i].y = (meta[i].y & 0xFFFFu) | packShine(s.x, s.y) << 16;
 }

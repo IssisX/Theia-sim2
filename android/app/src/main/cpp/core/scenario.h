@@ -1,10 +1,11 @@
 // Turns impact parameters into two staged bodies in the center-of-mass frame, in the unit of the parameters. Or any scene
-// of planets, stars and black holes.
+// of planets, stars and black holes, or of galaxies.
 #pragma once
 #include <algorithm>
 #include <array>
 #include <vector>
 
+#include "core/galaxy.h"
 #include "core/net.h"
 #include "core/orbit.h"
 #include "core/planet.h"
@@ -13,16 +14,16 @@
 namespace theia {
 
 // What can stand in a scene. The order is shared with the Kotlin model.
-enum class BodyType : uint8_t { Planet, Star, Hole };
+enum class BodyType : uint8_t { Planet, Star, Hole, Galaxy };
 constexpr size_t kMostBodies = 8;
 
 struct PlacedBody {
     BodyType type = BodyType::Planet;
-    float mass = 1.0f;          // of a planet in M_earth, of a star or a black hole in suns
+    float mass = 1.0f;          // of a planet in M_earth, of a star or a black hole in suns, of a galaxy in billions of suns
     float coreFraction = 0.3f;  // iron in a planet
     Vec3f pos{}, vel{};         // in the unit of the scene
     // What it does about which other one, as edits of the scene have left it, for places and speeds do not always tell that. 0: as
-    // they tell it. Only core/motion knows what the number means.
+    // they tell it. Only core/motion knows what the number means. Of a galaxy: how its disc lies, see core/galaxy.h.
     uint32_t told = 0;
     bool sameMatter(const PlacedBody& o) const { return type == o.type && mass == o.mass && coreFraction == o.coreFraction; }
     bool operator==(const PlacedBody&) const = default;
@@ -49,12 +50,14 @@ struct ImpactParams {
     std::vector<PlacedBody> bodies;
 
     bool scene() const { return !bodies.empty(); }
+    // Galaxies have a scene to themselves.
+    bool galaxies() const { return std::any_of(bodies.begin(), bodies.end(), [](const PlacedBody& b) { return b.type == BodyType::Galaxy; }); }
     // In the units of stars, where a planet weighs less than a particle.
     bool stars() const { return std::any_of(bodies.begin(), bodies.end(), [](const PlacedBody& b) { return b.type == BodyType::Star; }); }
     // Two worlds about as big as Pluto, long gone cold. Their own pull is too weak to crush rock, so its strength counts.
     bool small() const { return !scene() && totalMass < 0.05f; }
-    bool measured() const { return measuredRock && !small() && !stars(); }
-    units::Unit unit() const { return {stars() ? units::kStarLength : small() ? units::kSmallLength : 1.0}; }
+    bool measured() const { return measuredRock && !small() && !stars() && !galaxies(); }
+    units::Unit unit() const { return galaxies() ? units::kGalaxies : units::Unit{stars() ? units::kStarLength : small() ? units::kSmallLength : 1.0}; }
 };
 constexpr float kSmallMass = float(1.02 * units::kSmallLength * units::kSmallLength * units::kSmallLength);
 
@@ -69,8 +72,13 @@ constexpr uint32_t kFewestEach = 48;  // particles of the lightest body of a sce
 constexpr float kLightestPlanet = 0.01f, kHeaviestPlanet = 8.0f, kLightestStar = 0.1f, kHeaviestStar = 60.0f;
 constexpr float kLightestHole = 1e-6f, kHeaviestHole = 2e7f, kHeaviestNearPlanets = 10.0f;
 constexpr float kSceneReach = 1500.0f;  // nothing starts further out than that
+constexpr float kLightestGalaxy = 100.0f, kHeaviestGalaxy = 5000.0f, kGalaxyReach = 40.0f;
+constexpr size_t kMostGalaxies = 4;            // two bits of a particle tell which one it is from
+constexpr uint32_t kFewestInGalaxies = 32768;  // with fewer particles a disc does not hold together
 constexpr double kApart = 1.05;         // distance of two at least, over the sum of their radii
 constexpr uint32_t kIsEarth = 99;      // as an ordinal: the only planet of a scene that weighs one Earth, which has a name
+constexpr uint32_t kIsMilkyWay = 1, kIsAndromeda = 2, kIsMilkomeda = 3;  // the same of galaxies: these two, and what they become
+constexpr float kMilkyWaySuns = 1010, kAndromedaSuns = 1400;             // billions, as they are in galaxy.cpp
 
 ImpactParams sanitized(ImpactParams p);
 // All particles weigh the same: so many it takes that the lightest body of a scene still is one, and weighs what it was given.
@@ -111,11 +119,16 @@ struct Staging {
     std::vector<BodyState> bodies;
     Forecast forecast;
     double mass = 0;               // of all particles
+    GalaxySplit split;             // of the particles of galaxies
     const BodyState* find(uint32_t id) const;
     // The bodies made of particles, in the order of those, and the heavy points: black holes, and planets beside stars.
     std::vector<const BodyState*> solid() const;
     std::vector<const BodyState*> points() const;
 };
+
+// Of a scene of galaxies, see galaxy_scene.cpp: how each of them stands, and what homes() tells about their particles.
+std::vector<GalaxyPlace> galaxiesOf(const Staging& s);
+std::vector<uint32_t> galaxyHomes(const std::vector<ParticleInit>& around, const Staging& s);
 
 class ScenarioBuilder {
 public:
@@ -144,6 +157,7 @@ public:
 
 private:
     const Staging& stageScene(const ImpactParams& p);
+    const Staging& stageGalaxies(const ImpactParams& p);  // galaxy_scene.cpp
 
     Staging staging_;
     PlanetProfile target_, impactor_;
@@ -160,6 +174,10 @@ private:
     uint64_t builtSeed_ = 0;
     uint32_t builtCount_ = 0;
     uint64_t placement_ = 0;
+    // Galaxies, each around the origin and at rest, and what they were made for.
+    std::vector<ParticleInit> stars_;
+    GalaxySplit split_;
+    std::vector<float> builtWeights_;
 };
 
 }  // namespace theia

@@ -23,22 +23,36 @@ struct GalaxyModel {
 GalaxyModel milkyWay();
 GalaxyModel andromeda();
 
-struct PlacedGalaxy {
-    GalaxyModel made;
+// The one of the two whose mass is nearer, as a whole so much heavier or lighter.
+GalaxyModel galaxyOf(double mass);
+bool isAndromeda(double mass);
+
+// Where a galaxy is, and how its disc lies there.
+struct GalaxyPlace {
     Vec3d pos, vel;
     double lean = 0, toward = 0;  // its axis leans from z by that, then turns about z
     Vec3d turned(const Vec3d& v) const;  // from its own axes
 };
+// The two angles as one number. It goes through a float on its way to the app and back, which holds 24 bits. 0: flat in the plane.
+uint32_t liesAs(double lean, double toward);
+double leanOf(uint32_t lies);
+double towardOf(uint32_t lies);
 
 // Gravity is softened over that.
 constexpr double kGalaxySoftness = 0.012, kDarkSoftness = 0.05;
 
-// All their particles in three sorts, one behind the other, as the solver takes them, see shared/galaxy.h: gas, stars, dark matter.
+// Their particles come in three sorts, one behind the other, as the solver takes them, see shared/galaxy.h: gas, stars, dark matter.
+struct GalaxySplit {
+    uint32_t gas = 0, starsEnd = 0;  // where the first two end
+    std::array<double, 3> mass{};    // of one particle of each sort
+};
 struct GalaxyParticles {
     std::vector<ParticleInit> all;
-    uint32_t gas = 0, starsEnd = 0;
-    std::array<double, 3> mass{};  // of one particle of each sort
+    GalaxySplit split;
 };
-GalaxyParticles makeGalaxies(std::span<const PlacedGalaxy> galaxies, uint32_t count, uint64_t seed);
+// Each around the origin, at rest and with its disc in the plane.
+GalaxyParticles makeGalaxies(std::span<const GalaxyModel> models, uint32_t count, uint64_t seed);
+// Moves them to their places.
+void put(std::span<ParticleInit> particles, std::span<const GalaxyPlace> places);
 
 }  // namespace theia

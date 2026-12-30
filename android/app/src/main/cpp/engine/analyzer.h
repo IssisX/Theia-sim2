@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "core/bodies.h"
+#include "core/galaxy_watch.h"
 #include "core/recorder.h"
 
 namespace theia {
@@ -57,6 +58,8 @@ private:
     EventDetector detector_;
     bool scene_ = false;  // then this one does the work of both
     SceneWatch watch_;
+    bool galaxies_ = false;  // or this one, if it is a scene of those
+    GalaxyWatch galaxyWatch_;
     ParticleFrame frame_;
     std::thread thread_;
 };

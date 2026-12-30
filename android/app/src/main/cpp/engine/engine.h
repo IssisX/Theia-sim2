@@ -306,7 +306,7 @@ private:
     double softHit(const ImpactEvent& e) const;
     float escapeRadius() const;
     bool aimPoint(float x, float y, Vec3f& out) const;
-    bool building() const { return bench_.open && mode_ == RunMode::Staged && params_.scene() && !launchPending_; }
+    bool building() const { return bench_.open && mode_ == RunMode::Staged && params_.scene() && !params_.galaxies() && !launchPending_; }
     void edited(const Vec3d& shift);  // a body of the scene, with which all went that far
     void otherUnit();                 // the scene has its first star, or lost its last
     void follow(uint32_t id);

@@ -29,6 +29,7 @@ constexpr double kLightSpeed = 299792458.0 / kVelocityMs;  // in the usual unit,
 constexpr double kGalaxyLength = 3.0856775814913673e20 / kEarthRadiusM;
 constexpr double kMillionYearsPerHour = 50;
 constexpr double kGalaxySlow = kMillionYearsPerHour * 1e6 * 365.25 * 24;
+constexpr double kLightYear = 9.4607304725808e15 / kEarthRadiusM;  // in R_earth
 struct Unit {
     double length = 1;  // R_earth
     double slow = 1;    // code times of planets
@@ -37,6 +38,7 @@ struct Unit {
     constexpr double energy() const { return speed() * speed(); }  // per mass, times kEnergyJkg
     constexpr double spin() const { return mass() * speed() * length; }  // angular momentum
     constexpr double light() const { return kLightSpeed / speed(); }
+    constexpr bool galaxies() const { return slow != 1; }
 };
 constexpr Unit kGalaxies{kGalaxyLength, kGalaxySlow};
 

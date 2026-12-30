@@ -34,7 +34,8 @@ float drawnRadius(const CameraMatrices& view, const Scene& s, const SceneBody& b
 namespace {
 
 constexpr Color kInk = rgb(0xEAF0F3), kMuted = rgb(0x9FB0BA), kAmber = rgb(0xF4B63F), kCyan = rgb(0x67D6F5),
-                kBlue = rgb(0x6FA6FF), kRust = rgb(0xF2794B), kStar = rgb(0xFFD88A), kHole = rgb(0xC3B1FF);
+                kBlue = rgb(0x6FA6FF), kRust = rgb(0xF2794B), kStar = rgb(0xFFD88A), kHole = rgb(0xC3B1FF),
+                kGalaxy = rgb(0xBFD0FF);
 
 template <class... Args> std::string format(const char* f, Args... args) {
     char buffer[96];
@@ -55,13 +56,15 @@ std::string speedText(double v, const units::Unit& unit) { return rounded(units:
 
 // `earths`: how to say it in Earth radii.
 std::string lengthText(const char* earths, double v, const units::Unit& unit) {
+    if (unit.galaxies()) return rounded(v * unit.length / units::kLightYear) + " light-years";
     if (unit.length > 1) return format(v < 9.95 ? "%.1f Sun radii" : "%.0f Sun radii", v);
     return unit.length < 1 ? rounded(v * unit.length / units::kMile) + " mi" : format(earths, v);
 }
 
-// Of a body in a scene: stars and black holes in Suns, planets in Earths.
+// Of a body in a scene: stars, black holes and galaxies in Suns, planets in Earths.
 std::string weightText(double earths, ClumpKind kind) {
     const double suns = earths / units::kSunEarths;
+    if (kind == ClumpKind::Galaxy) return suns >= 0.9995e12 ? format("%.1f trillion Suns", suns * 1e-12) : format("%.0f billion Suns", suns * 1e-9);
     if (kind == ClumpKind::Star || suns >= 0.0995) {
         if (suns >= 0.9995e6) return format(suns < 9.95e6 ? "%.1f million Suns" : "%.0f million Suns", suns * 1e-6);
         return suns >= 99.5 ? rounded(suns) + " Suns" : format(std::abs(suns - 1) < 0.005 ? "1 Sun" : suns < 9.95 ? "%.2f Suns" : "%.0f Suns", suns);
@@ -87,8 +90,13 @@ Color bodyColor(ClumpKind k) {
         case ClumpKind::Planet: return kInk;
         case ClumpKind::Star: return kStar;
         case ClumpKind::Hole: return kHole;
+        case ClumpKind::Galaxy: return kGalaxy;
         default: return rgb(0xD5C6B0);
     }
+}
+
+ClumpKind kindOf(BodyType t) {
+    return t == BodyType::Hole ? ClumpKind::Hole : t == BodyType::Star ? ClumpKind::Star : t == BodyType::Galaxy ? ClumpKind::Galaxy : ClumpKind::Planet;
 }
 
 SceneBody bodyFrom(const Clump& c, uint32_t slot, uint32_t ordinal) {
@@ -645,17 +653,19 @@ struct Label {
 void gridNumbers(DrawList& d, Tags& tags, const units::Unit& unit) {
     const Color c = rgb(0x8FA6B2, 0.9f);
     const CameraMatrices& cam = d.camera();
+    const float one = gridUnit(unit);
     float x0, y0, x1, y1, depth;
     for (int axis = 0; axis < 2; ++axis) {
         auto at = [axis](float v) { return axis ? Vec3f{0, v, 0} : Vec3f{v, 0, 0}; };
         for (int k = -5; k <= 5; ++k) {
             if (k == 0) continue;
-            const float v = float(k) * 10.0f;
+            const float v = float(k) * 10.0f * one;
             if (!cam.project(at(v), x0, y0, depth) || !cam.project(at(v * 0.8f), x1, y1, depth)) continue;
             const float gap = std::hypot(x1 - x0, y1 - y0);  // on-screen size of two grid units
             const float fade = std::clamp((gap / d.dp(1) - 5.0f) / 8.0f, 0.0f, 1.0f);
             if (fade <= 0.0f || (k % 2 && std::abs(k) != 5 && gap < d.dp(10))) continue;
-            const std::string s = (v < 0 ? "^" : "+") + (unit.length < 1 ? lengthText("", std::abs(v), unit) :
+            const std::string s = (v < 0 ? "^" : "+") + (unit.galaxies() ? rounded(1e5 * std::abs(k)) + (std::abs(k) == 5 ? " light-years" : "") :
+                                  unit.length < 1 ? lengthText("", std::abs(v), unit) :
                                   format("%d%s", std::abs(int(v)), std::abs(k) != 5 ? "" : unit.length > 1 ? " Sun radii" : " R\x7F"));
             const Box box = tags.boxOf({x0, y0 + d.dp(9), 0}, s, 9.0f);
             if (!tags.fits(box)) continue;
@@ -1013,7 +1023,7 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     float x, y, depth;
     if (p.building) handles(d, tags, p);
     for (size_t i = 0; i < s.bodies.size(); ++i) {
-        const Color c = bodyColor(s.bodies[i].type == BodyType::Hole ? ClumpKind::Hole : s.bodies[i].type == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet);
+        const Color c = bodyColor(kindOf(s.bodies[i].type));
         std::vector<std::vector<Vec3f>> ways = told(i);
         for (std::vector<Vec3f>& way : ways) {
             for (int end = 0; end < 2; ++end) {  // one that goes around comes back to where it began
@@ -1029,7 +1039,8 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     if (m.a < 0) return arrowText(d, tags, p);
     const BodyState &a = s.bodies[size_t(m.a)], &b = s.bodies[size_t(m.b)];
     const BodyState* hole = a.type == BodyType::Hole ? &a : b.type == BodyType::Hole ? &b : nullptr;
-    const std::string fast = (!hole ? "meet at " : m.touch ? "falls in at " : "passes at ") + speedText(m.speed, p.scene.unit);
+    const bool galaxies = s.params.galaxies();  // they never touch: there is so much room between their stars
+    const std::string fast = (galaxies ? "pass each other at " : !hole ? "meet at " : m.touch ? "falls in at " : "passes at ") + speedText(m.speed, p.scene.unit);
     // Texts keep off a ring as they do off the ways.
     const auto ring = [&](const Vec3f& center, const Vec3f& u, const Vec3f& v, float r, const Color& c, float dash) {
         d.circle(center, u, v, r, c, {1.4f, dash, 0.2f}, 96);
@@ -1039,7 +1050,7 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
     };
     const float torn = hole ? float(s.contactDistance) : 0, reach = float(std::min(a.radius, b.radius));
     if (torn > 0) ring(toFloat(hole->pos), {1, 0, 0}, {0, 1, 0}, torn, kRust.withAlpha(0.8f), 6.0f);
-    if (!hole) ring(toFloat(m.at), right, up, reach, kRust.withAlpha(0.9f), 5.0f);
+    if (!hole && !galaxies) ring(toFloat(m.at), right, up, reach, kRust.withAlpha(0.9f), 5.0f);
     arrowText(d, tags, p);
     if (torn > 0) {
         const Vec3f center = toFloat(hole->pos);
@@ -1057,7 +1068,7 @@ void outlook(DrawList& d, Tags& tags, const ScenePaint& p) {
         if (tags.offer(Tags::kForecast, kOnBody, around, "TORN INSIDE THIS RING", 9.5f, kRust, fast)) return;
     }
     if (!d.camera().project(toFloat(m.at), x, y, depth)) return;
-    const float beside = hole ? d.dp(16) : reach / d.camera().pixelSize(depth) + d.dp(11);
+    const float beside = hole || galaxies ? d.dp(16) : reach / d.camera().pixelSize(depth) + d.dp(11);
     std::vector<Vec3f> wishes;
     for (int k = 0; k < 16; ++k) wishes.push_back({x, y + (k & 1 ? -1.0f : 1.0f) * (beside + d.dp(float(14 * (k >> 1)))), 0});
     for (const BodyState* one : {&a, &b}) {  // or beyond a large star
@@ -1099,16 +1110,23 @@ std::string bodyName(ClumpKind kind, uint32_t ordinal, bool small) {
         case ClumpKind::Planet: return ordinal == kIsEarth ? "EARTH" : ordinal ? "PLANET " + std::to_string(ordinal) : "PLANET";
         case ClumpKind::Star: return ordinal ? "STAR " + std::to_string(ordinal) : "STAR";
         case ClumpKind::Hole: return ordinal ? "BLACK HOLE " + std::to_string(ordinal) : "BLACK HOLE";
+        case ClumpKind::Galaxy:
+            return ordinal == kIsMilkyWay ? "MILKY WAY" : ordinal == kIsAndromeda ? "ANDROMEDA" : ordinal == kIsMilkomeda ? "MILKOMEDA"
+                 : ordinal ? "GALAXY " + std::to_string(ordinal - kIsMilkomeda) : "GALAXY";
         default: return ordinal ? "CLUMP-" + std::to_string(ordinal) : "DEBRIS";
     }
 }
 
 std::vector<uint32_t> bodyOrdinals(const std::vector<Clump>& clumps, const Staging& s) {
     std::vector<uint32_t> out(clumps.size());
-    uint32_t next[8] = {};
+    uint32_t next[size_t(ClumpKind::Galaxy) + 1] = {};
     for (size_t i = 0; i < clumps.size(); ++i) {
         const BodyState* b = clumps[i].kind >= ClumpKind::Planet ? s.find(clumps[i].id) : nullptr;
         out[i] = b ? b->ordinal : ++next[size_t(clumps[i].kind)];
+    }
+    if (s.params.galaxies() && s.bodies.size() > 1 && clumps.size() == 1) {  // all of them have become one
+        const auto was = [&](uint32_t which) { return std::any_of(s.bodies.begin(), s.bodies.end(), [&](const BodyState& b) { return b.ordinal == which; }); };
+        out[0] = was(kIsMilkyWay) && was(kIsAndromeda) ? kIsMilkomeda : 0;
     }
     // All that is left of a body that was torn apart.
     if (!s.bodies.empty() && next[size_t(ClumpKind::Clump)] == 1) {
@@ -1230,6 +1248,11 @@ void addHoles(Scene& s, const Staging& staging, const Place& place) {
 // Lets the bodies of a scene go on by themselves, and all matter that is to be seen as if it were one ball: as a whole nothing
 // but the black holes can pull it anywhere.
 void goOn(Scene& s, double time) {
+    if (s.unit.galaxies()) {  // so far inside each other they hardly pull as points do. It is never for long
+        for (SceneBody& b : s.bodies) b.pos += b.vel * float(time);
+        s.middle += s.drift * float(time);
+        return;
+    }
     std::vector<Mover> all, ball;
     double matter = 0;
     for (const SceneBody& b : s.bodies) {
@@ -1283,20 +1306,19 @@ std::optional<Scene> fromMoments(const Staging& staging, const Recorder& recorde
 Scene mixedFromStaging(const Staging& staging, double time) {
     Scene s;
     applyMixed(s, staging, {}, time);
-    const auto kind = [](BodyType t) { return t == BodyType::Hole ? ClumpKind::Hole : t == BodyType::Star ? ClumpKind::Star : ClumpKind::Planet; };
     const BodyState &main = *staging.find(1), *heaviest = nullptr;
     double all = 0;
     for (const BodyState& b : staging.bodies) {
         SceneBody x;
         x.id = b.id;
-        x.kind = kind(b.type);
+        x.kind = kindOf(b.type);
         x.ordinal = b.ordinal;
         x.pos = toFloat(b.pos);
         x.vel = toFloat(b.vel);
         x.radius = float(b.radius);
         x.massLunar = b.mass / units::kLunarMass;
         x.distance = length(b.pos - main.pos);
-        x.orbit = elementsFromState(b.pos - main.pos, b.vel - main.vel, main.mass + b.mass);
+        if (b.type != BodyType::Galaxy) x.orbit = elementsFromState(b.pos - main.pos, b.vel - main.vel, main.mass + b.mass);
         s.bodies.push_back(x);
         if (!b.solid()) continue;
         s.middle += x.pos * float(b.mass);
