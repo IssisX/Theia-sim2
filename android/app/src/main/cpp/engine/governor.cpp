@@ -44,8 +44,8 @@ const Governor::Plan& Governor::update(const Input& in) {
     // is to start on a cool phone. From one of 20 a second to the next hardly a dot changes by more than two steps of 255. A GPU with so
     // little to do slows down, up to four times: then they are fewer, not coarser. What is to come once things move stays as it is.
     plan_.dozes = in.rests && in.boils;
-    slow_ = plan_.dozes && (slow_ || (plan_.still && in.stillMs > 2 * kLongest));
-    plan_.still = in.rests && (!in.boils || (!slow_ && in.stillMs > 0 && (plan_.still || in.stillMs < kLongest)));
+    slow_ = plan_.dozes && (slow_ || (plan_.still && !in.every && in.stillMs > 2 * kLongest));
+    plan_.still = in.rests && (!in.boils || in.every || (!slow_ && in.stillMs > 0 && (plan_.still || in.stillMs < kLongest)));
     if (plan_.dozes) {
         const double ms = std::max(plan_.still ? in.stillMs : in.drawMs, 1.0);
         plan_.targetFps = plan_.displayFps = float(std::clamp(500.0 * in.share * plan_.duty / ms, 0.2, 20.0));
@@ -94,37 +94,27 @@ const Governor::Plan& Governor::update(const Input& in) {
     // Under a finger pictures may take more than that, for as long as it is there. Physics does not stop for them.
     plan_.solverMs = plan_.halt ? 0.0 : std::max(both - in.drawMs, std::max(both * 0.25, in.drawMs / 3.0 * plan_.duty));
 
-    // Resolution follows the drawing cost, one notch at a time and never flapping.
-    const double allowed = 1000.0 / std::max(plan_.targetFps, std::min(60.0f, in.displayHz)) * (in.simulating ? 0.30 : 0.70);
-    // A scene with stars stays where rims and points of light are still fine, unless 20 pictures per second would take more than
-    // half of the time then. Without physics: unless 30 of them would take more than all of it.
-    const double longest = 1000.0 / kRoom * part * (in.simulating ? 0.5 / 20 : 1.0 / 30);
-    const auto grown = [&](int from) {
-        return in.drawMs * (1.0 + in.drawShare * (std::pow(kScales[from + 1] / kScales[from], 2) - 1.0));
-    };
-    if (!in.stars) stars_ = kStarry;
+    // Pictures get every dot, and physics gives way to them, as long as 30 of them a second fit into two thirds of the time.
+    // Only where they would stutter are they coarser, one notch at a time and never flapping.
+    const double longest = 1000.0 / (30 * kRoom) * part * (in.simulating ? 2.0 / 3.0 : 1.0);
+    const int coarsest = in.every ? int(std::size(kScales)) - 1 : in.stars ? kSoft : in.glow > 0 ? 0 : kSharp;
+    const bool canGrow = scale_ + 1 < int(std::size(kScales));
+    const double finer = canGrow ? in.drawMs * (1.0 + in.drawShare * (std::pow(kScales[scale_ + 1] / kScales[scale_], 2) - 1.0)) : 0;
     sinceChange_ += in.dt;
-    const int coarsest = in.glow > 0 ? 0 : kSharp;
-    const bool canGrow = scale_ + 1 < int(std::size(kScales)), softer = scale_ <= stars_ && stars_ > kSoft && in.stars && in.drawMs > longest;
-    heavy_ = in.drawMs > allowed ? heavy_ + in.dt : 0;
-    light_ = canGrow && in.drawMs > 0 && grown(scale_) < allowed * 0.8 ? light_ + in.dt : 0;
-    roomy_ = stars_ < kStarry && grown(stars_) < longest * 0.8 ? roomy_ + in.dt : 0;
+    heavy_ = in.drawMs > longest ? heavy_ + in.dt : 0;
+    light_ = canGrow && in.drawMs > 0 && finer < longest * 0.8 ? light_ + in.dt : 0;
     if (scale_ < coarsest) {
         scale_ = coarsest;
         heavy_ = light_ = sinceChange_ = 0;
-    } else if (heavy_ > 0.4 && (scale_ > coarsest || softer) && sinceChange_ > 0.8) {
-        stars_ -= softer;
-        scale_ -= scale_ > coarsest;
+    } else if (heavy_ > 0.4 && scale_ > coarsest && sinceChange_ > 0.8) {
+        --scale_;
         heavy_ = light_ = sinceChange_ = 0;
     } else if (light_ > 2.5 && sinceChange_ > 4.0) {
         ++scale_;
         heavy_ = light_ = sinceChange_ = 0;
-    } else if (roomy_ > 2.5 && sinceChange_ > 4.0) {
-        ++stars_;
-        roomy_ = sinceChange_ = 0;
     }
     plan_.glowScale = kScales[scale_];
-    plan_.renderScale = kScales[in.glow < 1 ? std::max(scale_, kSharp) : in.stars ? std::max(scale_, stars_) : scale_];
+    plan_.renderScale = kScales[!in.stars && in.glow < 1 ? std::max(scale_, kSharp) : scale_];
     return plan_;
 }
 

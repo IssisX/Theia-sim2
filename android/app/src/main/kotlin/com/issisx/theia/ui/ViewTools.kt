@@ -51,7 +51,7 @@ internal fun LookPage(screen: Screen) {
     Group("Camera") { Cameras(screen, if (screen.low) 5 else 3, Modifier) }
     Group("Color") { Colors(screen, Modifier) }
     Group("Surface") {
-        // All but the last are about rock.
+        // All but the last two are about rock.
         val stars = state.params.stars
         if (!stars) Fuzziness(screen)
         Ticks(screen) {
@@ -59,7 +59,9 @@ internal fun LookPage(screen: Screen) {
             if (!stars) Tick("Sunlight", state.sunlight, { screen.actions.setSunlight(!state.sunlight) })
             if (!stars) Tick("Liquid skin", state.liquidSkin, { screen.actions.setLiquidSkin(!state.liquidSkin) })
             Tick("Cut open", state.cutOpen, { screen.actions.setCutOpen(!state.cutOpen) })
+            Tick("Full sharpness", state.fullSharpness, { screen.actions.setFullSharpness(!state.fullSharpness) })
         }
+        Txt("Full sharpness: heavy moments may turn choppy", size = 11.sp, color = Ink.soft, shadow = true)
     }
     Group("When it hits") { Effects(screen) }
     Group("Drawn on top") { Extras(screen) }

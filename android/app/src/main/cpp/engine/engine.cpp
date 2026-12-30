@@ -439,6 +439,7 @@ bool Engine::frame(double now, std::span<const Refresh> offers) {
     gov.drawShare = kDotShare;
     gov.glow = glow();
     gov.stars = stars;
+    gov.every = fullSharpness_;
     gov.simulating = simulating;
     gov.displayHz = moving() ? displayHz_ : std::min(displayHz_, 60.0f);  // calm turning needs no more
     if (offers.size() > 1) gov.refreshHz = float(double(offers.size() - 1) / (offers.back().at - offers.front().at));
@@ -2073,6 +2074,7 @@ float Engine::glow() const {
 void Engine::setLiquidSkin(bool on) { liquidSkin_ = on; }
 void Engine::setCutOpen(bool on) { cutOpen_ = on; }
 void Engine::setShockInside(bool on) { shockInside_ = on; }
+void Engine::setFullSharpness(bool on) { fullSharpness_ = on; }
 void Engine::setDebrisRain(bool on) { debrisRain_ = on; }
 void Engine::setWorlds(bool on) { worlds_ = on; }
 void Engine::setSunlight(bool on) { sunlight_ = on; }
@@ -2629,8 +2631,8 @@ void Engine::logPace() {
         std::string drawing;
         if (!hidden()) {
             char one[128];
-            std::snprintf(one, sizeof one, ", %.1f drawing %ux%u at %.2f, glow at %.2f, softness %.2f%s", drawMs_, width_, height_, scale_,
-                          std::min(glowScale_, 0.5f), softness_, skinReady_ ? ", liquid skin" : "");
+            std::snprintf(one, sizeof one, ", %.1f drawing %ux%u at %.2f, glow at %.2f, softness %.2f%s%s", drawMs_, width_, height_, scale_,
+                          std::min(glowScale_, 0.5f), softness_, skinReady_ ? ", liquid skin" : "", fullSharpness_ ? ", full sharpness" : "");
             drawing = one;
             for (uint32_t p = 0; p < Renderer::kParts; ++p) {
                 std::snprintf(one, sizeof one, "%s %s %.2f", p ? "" : " (", Renderer::partName(Renderer::Part(p)), partMs_[p]);

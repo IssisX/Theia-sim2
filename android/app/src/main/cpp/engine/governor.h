@@ -28,6 +28,7 @@ public:
         // How fast things move over the display, in dots per second.
         double stir = std::numeric_limits<double>::infinity();
         bool stars = false;      // a scene with stars: all of it glows, but their rims and the points of light in the sky are fine
+        bool every = false;      // every dot is wanted, whatever that costs in pictures per second
         bool rests = false;      // nothing has moved for a moment
         bool boils = false;      // but the gas of stars does boil, so one picture follows another
         double stillMs = 0;      // what a picture with every dot takes, measured or worked out from `drawMs`, 0 = not known
@@ -50,15 +51,12 @@ public:
 
     static constexpr float kScales[] = {0.36f, 0.45f, 0.55f, 0.68f, 0.84f, 1.0f};  // of the display's resolution
     static constexpr int kSharp = 4;  // the coarsest of them for planets and balls
-    static constexpr int kStarry = 3;  // and for a scene with stars, as long as enough of its pictures come
-    static constexpr int kSoft = 1;    // and where they would not: a softer picture beats one that stutters
+    static constexpr int kSoft = 1;   // and for a scene with stars
 
 private:
     Plan plan_;
     int scale_ = 5;
-    int stars_ = kStarry;           // the coarsest one that a scene with stars gets now
-    double heavy_ = 0, light_ = 0;  // seconds spent over / under the drawing budget
-    double roomy_ = 0;              // and for which its next finer one would do
+    double heavy_ = 0, light_ = 0;  // seconds for which pictures took too long / the next finer ones would not
     double sinceChange_ = 0;
     float rate_ = 60;    // pictures per second that leave physics its share
     double fewer_ = 0;   // seconds for which fewer would have done
