@@ -208,3 +208,69 @@ TEST("small/a crash keeps energy, momentum and spin, and what broke in it stays 
     CHECK_LT(healed, double(after.size()) / 500);  // what has melted since is whole when it freezes
     CHECK_VALIDATION();
 }
+
+// Before they touch nothing happens to them that would need the solver, see Staging::coast(). It must not matter who took them there.
+TEST("small/two worlds that fly to their crash get there as the solver would have brought them, turning, in a fraction of the steps") {
+    ImpactParams p = smallCrash(4096, 45);
+    p.targetSpin = 5;
+    p.impactorSpin = -4;
+    test::Sim solved(p), flown(p);
+    const std::vector<Waypoint> way = solved.staging.coast();
+    CHECK(way.size() > 5 && way.back().time < solved.staging.approach.contactTime);
+    CHECK(length(way.back().pos) > 1.03 * solved.staging.contactDistance);
+    const double end = way.back().time;
+    for (test::Sim* s : {&solved, &flown}) s->start(20);
+    std::vector<FlightPoint> legs;
+    const double f1 = p.massRatio, f2 = 1 - f1;
+    for (const Waypoint& w : way) legs.push_back({w.time, {toFloat(w.pos * -f1), toFloat(w.pos * f2)}, {toFloat(w.vel * -f1), toFloat(w.vel * f2)}});
+    flown.sim.fly(legs);
+    flown.cycles(int(way.size()));  // the first one finds the forces at the start
+    solved.cycles(1);
+    const gpu::SimState begun = solved.state(), there = flown.state();
+    CHECK_NEAR(test::simTime(there), end, 1e-4);
+    CHECK(there.step <= 1 && there.dt > 0);
+    int steps = 0;
+    while (test::simTime(solved.state()) < end) solved.cycles(1), steps += GpuSim::kCycle;
+    while (test::simTime(flown.state()) < test::simTime(solved.state())) flown.cycles(1);
+
+    // Both at the moment of the first of them, in id order.
+    const double at = test::simTime(solved.state()), ahead = test::simTime(flown.state()) - at;
+    struct Body { Vec3d pos, vel; double turns = 0; std::vector<Vec3d> matter; };
+    auto bodies = [](const test::Particles& q, double back) {
+        std::array<Body, 2> out;
+        std::vector<size_t> where(q.pos.size());
+        for (size_t k = 0; k < where.size(); ++k) where[q.meta[k].id] = k;
+        for (int pass = 0; pass < 2; ++pass)
+            for (const size_t k : where) {
+                Body& b = out[q.meta[k].bits >> 1 & 1u];
+                const Vec3d v{q.vel[k].x, q.vel[k].y, q.vel[k].z}, x = Vec3d{q.pos[k].x, q.pos[k].y, q.pos[k].z} - v * back;
+                if (pass == 0) b.pos += x, b.vel += v, b.matter.push_back(x);
+                else b.turns += cross(x - b.pos, v - b.vel).z;
+                if (pass == 0 && k == where.back())
+                    for (Body& each : out) each.pos = each.pos / double(each.matter.size()), each.vel = each.vel / double(each.matter.size());
+            }
+        return out;
+    };
+    const std::array<Body, 2> a = bodies(solved.particles(), 0), b = bodies(flown.particles(), ahead);
+    const Vec3d wayA = a[1].pos - a[0].pos, wayB = b[1].pos - b[0].pos, speedA = a[1].vel - a[0].vel, speedB = b[1].vel - b[0].vel;
+    std::printf("    %d steps saved; places %.4f of the distance apart, speeds %.4f of the speed\n", steps, length(wayA - wayB) / length(wayA), length(speedA - speedB) / length(speedA));
+    CHECK(steps > 300);
+    CHECK_LT(length(wayA - wayB), 0.01 * length(wayA));
+    CHECK_LT(length(speedA - speedB), 0.01 * length(speedA));
+    for (int k = 0; k < 2; ++k) {
+        double sum = 0;
+        for (size_t i = 0; i < a[k].matter.size(); ++i) {
+            const Vec3d off = (a[k].matter[i] - a[k].pos) - (b[k].matter[i] - b[k].pos);
+            sum += dot(off, off);
+        }
+        const double off = std::sqrt(sum / double(a[k].matter.size())) / (k ? flown.staging.impactor.radius : flown.staging.target.radius);
+        std::printf("    world %d: its matter %.4f of its radius off, its spin %.4f of it\n", k + 1, off, b[k].turns / a[k].turns - 1);
+        CHECK_LT(off, 0.08);  // they give way a little to the pull of each other
+        CHECK_NEAR(b[k].turns / a[k].turns, 1.0, 0.02);
+    }
+    const gpu::SimState ended = solved.state(), landed = flown.state();
+    const double e0 = test::totalEnergy(begun);
+    std::printf("    energy off by %.4f %% solved, %.4f %% flown\n", 100 * (test::totalEnergy(ended) / e0 - 1), 100 * (test::totalEnergy(landed) / e0 - 1));
+    CHECK_NEAR(test::totalEnergy(landed) / e0, 1.0, 0.002);
+    CHECK_VALIDATION();
+}
