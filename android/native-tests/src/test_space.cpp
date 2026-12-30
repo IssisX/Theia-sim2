@@ -223,7 +223,7 @@ TEST("space/a phone that is busy draws a smaller picture, and it looks the same"
     std::vector<uint8_t> px[2];
     double light[2] = {}, stars[2] = {};
     for (int k = 0; k < 2; ++k) {
-        View v(4096, {{BodyType::Star, 1.0f}, {BodyType::Hole, 1e3f, 0.3f, {-14.0f, 0, 0}, {}}}, k ? Governor::kScales[Governor::kStarry] : 1.0f);
+        View v(4096, {{BodyType::Star, 1.0f}, {BodyType::Hole, 1e3f, 0.3f, {-14.0f, 0, 0}, {}}}, k ? 0.68f : 1.0f);
         if (!v.ok) return;
         px[k] = v.rested();
         stars[k] = points(px[k]);

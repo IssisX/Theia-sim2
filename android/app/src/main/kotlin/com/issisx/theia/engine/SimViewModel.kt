@@ -142,6 +142,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
                     viewMode = saved.viewMode, overlays = saved.overlays,
                     softness = saved.softness, realPlanets = saved.realPlanets, sunlight = saved.sunlight, liquidSkin = saved.liquidSkin, cutOpen = saved.cutOpen,
                     shockInside = saved.shockInside, debrisRain = saved.debrisRain, vaporCloud = saved.vaporCloud, magmaOcean = saved.magmaOcean,
+                    fullSharpness = saved.fullSharpness,
                     sound = saved.sound, haptics = saved.haptics,
                     pauseEvery = saved.pauseEvery,
                 )
@@ -158,6 +159,7 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
             send(Command.DEBRIS_RAIN, if (saved.debrisRain) 1.0 else 0.0)
             send(Command.VAPOR_CLOUD, if (saved.vaporCloud) 1.0 else 0.0)
             send(Command.MAGMA_OCEAN, if (saved.magmaOcean) 1.0 else 0.0)
+            send(Command.FULL_SHARPNESS, if (saved.fullSharpness) 1.0 else 0.0)
             push(saved.lastParams)
             pushCovered()
             window?.run { NativeEngine.setSurface(engine, surface, width, height, pxPerDp) }
@@ -687,6 +689,12 @@ class SimViewModel(app: Application) : AndroidViewModel(app), SimActions {
         ui.update { it.copy(vaporCloud = on) }
         send(Command.VAPOR_CLOUD, if (on) 1.0 else 0.0)
         save { it.copy(vaporCloud = on) }
+    }
+
+    override fun setFullSharpness(on: Boolean) = tap {
+        ui.update { it.copy(fullSharpness = on) }
+        send(Command.FULL_SHARPNESS, if (on) 1.0 else 0.0)
+        save { it.copy(fullSharpness = on) }
     }
 
     override fun setMagmaOcean(on: Boolean) = tap {

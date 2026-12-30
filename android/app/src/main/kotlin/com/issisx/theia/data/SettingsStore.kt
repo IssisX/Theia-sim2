@@ -38,6 +38,7 @@ data class AppSettings(
     val debrisRain: Boolean = true,
     val vaporCloud: Boolean = true,
     val magmaOcean: Boolean = true,
+    val fullSharpness: Boolean = false,
     val sound: Boolean = true,
     val haptics: Boolean = true,
     val pauseEvery: Int = SimUiState.DEFAULT_PAUSE,
@@ -82,6 +83,7 @@ private object Keys {
     val debrisRain = booleanPreferencesKey("debris_rain")
     val vaporCloud = booleanPreferencesKey("vapor_cloud")
     val magmaOcean = booleanPreferencesKey("magma_ocean")
+    val fullSharpness = booleanPreferencesKey("full_sharpness")
     val sound = booleanPreferencesKey("sound")
     val haptics = booleanPreferencesKey("haptics")
     val pauseEvery = intPreferencesKey("pause_every")
@@ -131,6 +133,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         debrisRain = this[Keys.debrisRain] ?: fallback.debrisRain,
         vaporCloud = this[Keys.vaporCloud] ?: fallback.vaporCloud,
         magmaOcean = this[Keys.magmaOcean] ?: fallback.magmaOcean,
+        fullSharpness = this[Keys.fullSharpness] ?: fallback.fullSharpness,
         sound = this[Keys.sound] ?: fallback.sound,
         haptics = this[Keys.haptics] ?: fallback.haptics,
         pauseEvery = this[Keys.pauseEvery]?.takeIf { it in SimUiState.PAUSE_CHOICES } ?: fallback.pauseEvery,
@@ -180,6 +183,7 @@ internal fun MutablePreferences.write(settings: AppSettings, here: String) {
     this[Keys.debrisRain] = settings.debrisRain
     this[Keys.vaporCloud] = settings.vaporCloud
     this[Keys.magmaOcean] = settings.magmaOcean
+    this[Keys.fullSharpness] = settings.fullSharpness
     this[Keys.sound] = settings.sound
     this[Keys.haptics] = settings.haptics
     this[Keys.pauseEvery] = settings.pauseEvery

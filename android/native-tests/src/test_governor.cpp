@@ -29,10 +29,10 @@ Governor::Plan run(Governor& g, const Governor::Input& in, double seconds) {
 TEST("governor/load cuts resolution and solver budget") {
     Governor g;
     const Governor::Plan light = run(g, frame(1.0, true), 30);
-    const Governor::Plan heavy = run(g, frame(14.0, true), 30);
-    CHECK(heavy.renderScale < light.renderScale);
+    const Governor::Plan heavy = run(g, frame(24.0, true), 30);
+    CHECK(light.renderScale == 1);
     CHECK(heavy.renderScale == Governor::kScales[0]);
-    CHECK(heavy.solverMs < light.solverMs);
+    CHECK(heavy.solverMs * heavy.targetFps < light.solverMs * light.targetFps);
     CHECK(heavy.solverMs > 0);  // physics never starves
     // Also not where one frame takes far longer than planned: a quarter of it stays with physics.
     Governor slow;
@@ -45,7 +45,7 @@ TEST("governor/load cuts resolution and solver budget") {
 TEST("governor/planets stay sharp, however much there is to draw and however fuzzy the rest is") {
     constexpr float kSharp = Governor::kScales[Governor::kSharp], kCoarsest = Governor::kScales[0];
     Governor g;
-    Governor::Input in = frame(14.0, true);
+    Governor::Input in = frame(24.0, true);
     in.glow = 0;
     Governor::Plan p = run(g, in, 30);
     CHECK(p.renderScale == kSharp);
@@ -241,44 +241,60 @@ TEST("governor/constant input never flaps") {
         }
 }
 
-TEST("governor/a scene with stars gets softer where its pictures would hardly come, and only there") {
-    // What a picture costs goes with its dots. 61 ms at 0.68: a black hole beside a star on a Galaxy Z Fold 6 (APK 263).
-    const auto watch = [](Governor& g, double ms, double stir, double seconds, int* changes = nullptr) {
+TEST("governor/pictures keep every dot unless they would stutter, and always where that is wanted") {
+    // What a picture costs goes with its dots. A Galaxy Z Fold 6 took for one with every dot, as told by its reports or worked out from
+    // them: 14 to 27 ms for eight planets after their crash, 10 to 23 ms for stars, 122 ms for a hole beside a star with APK 263.
+    const auto watch = [](Governor& g, Governor::Input in, double ms, double seconds, int* changes = nullptr) {
         Governor::Plan p = g.plan();
+        in.simulating = in.behind = true;
         for (double t = 0; t < seconds; t += 1.0 / p.targetFps) {
-            const double s = p.renderScale / Governor::kScales[Governor::kStarry];
-            Governor::Input in = frame(ms * (0.15 + 0.85 * s * s), true);
+            in.drawMs = ms * (0.15 + 0.85 * p.renderScale * p.renderScale);
             in.dt = std::min(1.0 / p.targetFps, 0.1);  // as the engine tells it
-            in.stars = in.behind = true;
-            in.stir = stir;
             const Governor::Plan next = g.update(in);
             if (changes && t > seconds / 2) *changes += next.renderScale != p.renderScale || next.targetFps != p.targetFps;
             p = next;
         }
         return p;
     };
-    constexpr float kFine = Governor::kScales[Governor::kStarry], kSoftest = Governor::kScales[Governor::kSoft];
-    for (double ms = 2; ms < 130; ms *= 1.1)
-        for (double stir : {5.0, 1000.0}) {
-            Governor g;
-            int changes = 0;
-            const Governor::Plan p = watch(g, ms, stir, 80, &changes);
-            const double s = p.renderScale / kFine, cost = ms * (0.15 + 0.85 * s * s);
-            if (stir < 100 && std::fmod(std::log(ms / 2) / std::log(1.1) + 0.01, 4) < 0.1)
-                std::printf("    %5.1f ms a picture at %.2f: %.0f pictures/s at %.2f, physics %.0f ms/s\n", ms, kFine, p.targetFps, p.renderScale, p.solverMs * p.targetFps);
-            CHECK(changes == 0);
-            CHECK(p.renderScale >= kSoftest);
-            CHECK(ms > 22 || p.renderScale >= kFine);
-            CHECK(p.targetFps >= (ms < 40 ? 20 : ms < 62 ? 12 : 6));
-            CHECK((cost + p.solverMs) * p.targetFps < 1001);
-            CHECK(p.solverMs * p.targetFps > (stir < 100 ? 499 : 332));
-        }
+    for (bool every : {false, true})
+        for (bool stars : {false, true})
+            for (int status : {kThermalNone, kThermalSevere})
+                for (double ms = 2; ms < 125; ms *= 1.1)
+                    for (double stir : {5.0, 1000.0}) {
+                        Governor::Input in;
+                        in.every = every;
+                        in.stars = stars;
+                        in.glow = stars ? 1 : 0;
+                        in.thermalStatus = status;
+                        in.stir = stir;
+                        Governor g;
+                        int changes = 0;
+                        const Governor::Plan p = watch(g, in, ms, 120, &changes);
+                        const double cost = ms * (0.15 + 0.85 * p.renderScale * p.renderScale), rate = p.targetFps;
+                        if (stars && stir < 100 && std::fmod(std::log(ms / 2) / std::log(1.1) + 0.01, 6) < 0.1)
+                            std::printf("    %s%s, %5.1f ms with every dot: %4.1f pictures/s at %.2f, physics %.0f ms/s\n", every ? "full sharpness" : "as it fits", status ? ", hot" : "",
+                                        ms, rate, p.renderScale, p.solverMs * rate);
+                        CHECK(changes == 0);
+                        CHECK(p.glowScale == p.renderScale);
+                        CHECK(p.renderScale >= Governor::kScales[every ? 5 : stars ? Governor::kSoft : Governor::kSharp]);
+                        if (!status) {
+                            CHECK(ms > 20 || p.renderScale == 1);
+                            CHECK(rate >= (every || !stars ? std::min(500 / cost / 1.5, 20.0) : ms < 55 ? 20 : 10));
+                        }
+                        // There are never fewer than 5 a second. Where even they take too long, a part of the time stays with physics.
+                        CHECK(rate == 5 || (cost + p.solverMs) * rate < 1001);
+                        CHECK(p.solverMs * rate > (rate == 5 ? 5 * cost / 3 * 0.49 : (stir < 100 ? 499 : 332) * (status ? 0.4 : 1)));
+                    }
     Governor g;
-    CHECK(watch(g, 61, 5, 20).renderScale == kSoftest);
-    CHECK(watch(g, 8, 5, 20).renderScale == kFine);  // the hole is far away again
-    watch(g, 61, 5, 20);
-    run(g, frame(3, true), 1);  // planets in between
-    CHECK(watch(g, 8, 5, 0.5).renderScale == kFine);
+    Governor::Input in;
+    in.stars = true;
+    CHECK(watch(g, in, 122, 20).renderScale < 0.7);
+    in.every = true;
+    CHECK(g.update(in).renderScale == 1);  // at once
+    CHECK(watch(g, in, 122, 20).renderScale == 1);
+    in.every = false;
+    CHECK(watch(g, in, 122, 20).renderScale < 0.7);
+    CHECK(watch(g, in, 15, 40).renderScale == 1);  // the hole is far away again
 }
 
 TEST("governor/stars that only boil while they wait for START leave the GPU half of its time, hot or slow") {
@@ -344,4 +360,15 @@ TEST("governor/a star at rest keeps every dot on a GPU that slows down when idle
     speed = 1;
     CHECK(!rest(fresh, 400, 1, speed, changes).still);
     CHECK(rest(fresh, 30, 5, speed, changes).still);
+    // Unless every dot is wanted: also from a star that has already lost some.
+    Governor asked;
+    Governor::Input wants = frame(100, false);
+    wants.stars = wants.rests = wants.boils = true;
+    wants.stillMs = 400;
+    CHECK(!run(asked, wants, 1).still);
+    wants.every = true;
+    const Governor::Plan whole = asked.update(wants);
+    CHECK(whole.still && whole.dozes && whole.targetFps * wants.stillMs < 510);
+    wants.every = false;
+    CHECK(!run(asked, wants, 1).still);
 }
