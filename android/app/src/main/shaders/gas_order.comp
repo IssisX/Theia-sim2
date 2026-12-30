@@ -15,6 +15,7 @@ layout(std430, set = 0, binding = 10) readonly buffer HomeBlock { uint home[]; }
 #include "lens.glsl"
 #include "fit.glsl"
 #include "gas.glsl"
+#include "calm.glsl"
 #include "gas_rim.glsl"
 #include "disc_on_picture.glsl"
 layout(std430, set = 0, binding = 4) writeonly buffer SplatBlock { Splat splat[]; };
@@ -46,7 +47,7 @@ uint workOut(uint id, out float z) {
     uint star = (p.attr.z >> 1) & 7u, o = star * STAR_VECS;
     // Whether it still lies where it belongs in a star that is whole, and not farther out.
     vec3 now = toHome(o, p.posH.xyz - fit[o].xyz);
-    float calm = fr.mode.x == VIEW_THERMAL ? fit[o].w * (1.0 - smoothstep(0.28, 0.50, length(now - first))) * (1.0 - smoothstep(0.03, 0.12, length(now) - length(first))) : 0.0;
+    float calm = fr.mode.x == VIEW_THERMAL ? fit[o].w * unshocked(p, was.y) * (1.0 - smoothstep(0.28, 0.50, length(now - first))) * (1.0 - smoothstep(0.03, 0.12, length(now) - length(first))) : 0.0;
     // At the outside of a star that is whole the gas just above a cut stays, or the edge of that had dents where gas is sparse.
     // It ends at that edge, see gas_light.glsl.
     float left = over > 0.0 ? calm * edge * (1.0 - smoothstep(0.5, 1.5, over)) : 1.0;
@@ -93,7 +94,10 @@ uint workOut(uint id, out float z) {
     // No light gets out of a black hole. One that is smaller than a dot does not matter.
     float most = max(length(drawn[0]), length(drawn[1])) * 1.5 * grown * s.shadeOf;
     bool closed = (fr.mode.y & LOOK_PLAIN) == 0u && (s.shadeOf * pixel > 1.0 || length(s.shade) - most > 1.3);
-    if (!whole) wide = closed && 0.44 * least * pow(1.0 + 0.2 * tau, -0.42) >= WIDE_EDGE;
+    // Gas that a blow has stirred up lies before, behind and in between that of its star which is still whole. So it goes the same way as that
+    // until none of it is left, or the two would meet in a ragged edge.
+    float yet = fit[o + 11u].z > 0.0 ? 0.0 : fit[o].w / CALM_LEAST;
+    if (!whole) wide = closed && 0.44 * least * pow(1.0 + 0.2 * tau, -0.42) * (1.0 - yet) >= WIDE_EDGE;
     if (wide) {
         // Between larger dots it comes out a little wider and thinner. So it is drawn smaller, unless it is opaque anyway.
         float less = max(1.0 - 4.0 / (least * least * (1.0 + 0.3 * tau)), 0.5);

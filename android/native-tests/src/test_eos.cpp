@@ -2,6 +2,7 @@
 #include "check.h"
 #include "core/materials.h"
 #include "core/units.h"
+#include "shared/gas.h"
 
 using namespace theia;
 
@@ -134,5 +135,35 @@ TEST("eos/temperature and phase are monotonic in energy") {
         }
         CHECK(backwardsT == 0);
         CHECK(backwardsPhase == 0);
+    }
+}
+
+// By that the picture tells gas that a shock has hit from gas that was only squeezed or drawn out, see calm.glsl.
+TEST("eos/the gas of stars keeps its entropy when it is squeezed or drawn out, and a shock raises it") {
+    const auto pressureOver = [](double rho, double u) { return gasState(float(rho), float(u)).pressure / (rho * rho); };
+    for (const double million : {0.02, 1.0, 15.0, 60.0}) {
+        double off = 0, least = 1e9;
+        for (const double first : {0.01, 0.3, 10.0}) {
+            const double before = gasEntropy(float(first), float(million)), energy = gasEnergy(float(first), float(million));
+            for (const double denser : {0.01, 100.0}) {
+                constexpr int kSteps = 2000;
+                const double grows = std::pow(denser, 1.0 / kSteps) - 1;
+                double rho = first, u = energy;
+                for (int i = 0; i < kSteps; ++i) {  // du = P / rho^2 drho
+                    const double d = grows * rho, middle = u + 0.5 * d * pressureOver(rho, u);
+                    u += d * pressureOver(rho + 0.5 * d, middle);
+                    rho += d;
+                }
+                off = std::max(off, std::abs(gasEntropy(float(rho), gasState(float(rho), float(u)).temperature) - before));
+            }
+            // A shock that leaves it three times as dense: u' - u = (P + P') / 2 (1 / rho - 1 / rho').
+            const double rho = 3 * first, room = 0.5 * (1 / first - 1 / rho), start = energy + room * gasState(float(first), float(energy)).pressure;
+            double u = start;
+            for (int i = 0; i < 100; ++i) u = start + room * gasState(float(rho), float(u)).pressure;
+            least = std::min(least, gasEntropy(float(rho), gasState(float(rho), float(u)).temperature) - before);
+        }
+        std::printf("    %5.2f million kelvin: kept to %.0e, raised by %.2f or more\n", million, off, least);
+        CHECK_LT(off, 0.02);
+        CHECK(least > 0.6);
     }
 }

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <random>
 #include <utility>
 
@@ -17,6 +18,8 @@
 #include "core/units.h"
 #include "engine/engine.h"
 #include "gpu.h"
+#include "gpu/space.h"
+#include "shared/gas.h"
 
 using namespace theia;
 
@@ -149,6 +152,30 @@ TEST("space/places count in radii of a star, and in radii of Earth where there a
     }
 }
 
+TEST("space/the entropy that gas has at first is kept beside its place, in the lightest and in the heaviest star") {
+    for (const float mass : {0.1f, 1.0f, 10.0f, 60.0f}) {
+        ImpactParams p;
+        p.particleCount = 4000;
+        p.bodies = {{BodyType::Star, mass}};
+        ScenarioBuilder builder;
+        builder.stage(p);
+        std::vector<ParticleInit> gas;
+        builder.particles(gas);
+        const std::vector<uint32_t> homes = builder.homes();
+        CHECK(!gas.empty() && homes.size() == 2 * gas.size());
+        double least = 1e9, most = -1e9, off = 0;
+        for (size_t i = 0; i < gas.size(); ++i) {
+            const double has = gasEntropy(gas[i].foundRho, 1e-6f * gas[i].tempK);
+            least = std::min(least, has);
+            most = std::max(most, has);
+            off = std::max(off, std::abs(has - (HOME_ENTROPY_FROM + HOME_ENTROPY / 65535.0 * (homes[2 * i + 1] >> 16))));
+        }
+        std::printf("    %.1f Suns: %.1f to %.1f, kept to %.4f\n", mass, least, most, off);
+        CHECK(least > HOME_ENTROPY_FROM + 1 && most < HOME_ENTROPY_FROM + HOME_ENTROPY - 1);
+        CHECK(off < 0.001);
+    }
+}
+
 TEST("space/the sky has light everywhere around a star, and the star is a disc with grain on it") {
     View v(4096, {{BodyType::Star, 1.0f}});
     if (!v.ok) return;
@@ -272,13 +299,15 @@ TEST("space/two stars that meet, or a planet beside a black hole, look the same 
     };
     const std::vector<PlacedBody> stars = {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {0.6f, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-0.6f, 0, 0}}};
     const std::vector<PlacedBody> planet = {{BodyType::Hole, 9.55e-4f}, {BodyType::Planet, 1.0f, 0.3f, {5.0f, 0, 0}, {-7.0f, 5.0f, 0}}};
-    for (const auto& scene : {stars, planet}) {
+    // The stars before the shock breaks out at their far sides. That takes less time than lies between two recorded moments, and
+    // in between the heat goes evenly from one to the other: played back such a side gets hot a little earlier than it did.
+    for (const auto& [scene, until] : {std::pair{stars, 0.25}, std::pair{planet, 0.35}}) {
         View v(4096, scene);
         if (!v.ok) return;
         Engine& e = v.engine;
         v.frames(50);  // gas boils on the setup page as well, and goes on from there
         e.post([](Engine& g) { g.start(); });
-        for (int i = 0; i < 4000 && units::hours(e.recorder().endTime()) < 0.35; ++i) v.frames(1);
+        for (int i = 0; i < 4000 && units::hours(e.recorder().endTime()) < until; ++i) v.frames(1);
         e.post([](Engine& g) { g.pause(); });
         v.frames(3);
         e.waitForAnalysis();
@@ -1387,7 +1416,7 @@ TEST("space/gas looks the same whether or not each of its clouds is worked out a
         e.waitForAnalysis();
         CHECK(e.frameClock().hours >= hours);
     };
-    const auto look = [&](const char* what, double away, double yaw, double pitch, bool cut, Gap most) {
+    const auto look = [&](const char* what, double away, double yaw, double pitch, bool cut, Gap most, bool larger = true) {
         const_cast<Camera&>(e.camera()).setLeast(0.05);
         const_cast<Camera&>(e.camera()).jumpTo({toDouble(e.scene().middle), away, yaw, pitch});
         std::vector<uint8_t> px[2];
@@ -1401,7 +1430,7 @@ TEST("space/gas looks the same whether or not each of its clouds is worked out a
         }
         const Gap gap = between(px[0], px[1]);
         std::printf("    %-22s %.2f of 255 apart on average, a square by %.1f at most, %.3f %% of all dots by more than 16\n", what, gap.mean, gap.square, 100 * gap.dots);
-        CHECK(gap.mean > 0);  // else both are the same way
+        if (larger) CHECK(gap.mean > 0);  // else both are the same way
         CHECK(gap.mean < most.mean);
         CHECK(gap.square < most.square);
         CHECK(gap.dots < most.dots);
@@ -1411,10 +1440,13 @@ TEST("space/gas looks the same whether or not each of its clouds is worked out a
     look("one before the other", 2.6, 0.7, 0.2, false, kStars);
     look("cut open", 4, 0.5, 0.6, true, kStars);
     until(0.31);
-    look("they have struck", 8, 0.5, 0.3, false, kStirred);
+    // One side of each is stirred up, the other still calm. Were one of them drawn in larger dots and the other not, they would meet in a ragged edge.
+    look("they have struck", 8, 0.5, 0.3, false, kStars, false);
     look("from close by", 2, 0.5, 0.3, false, kStirred);
     look("from inside", 0.6, 0.5, 0.3, false, kStirred);
     look("cut open", 3, 0.5, 0.6, true, kStirred);
+    until(0.42);
+    look("they are one cloud", 8, 0.5, 0.3, false, kStirred);
     CHECK(e.device().validationErrors() == 0);
 }
 
@@ -1454,6 +1486,23 @@ SavedRun begun(View& v) {
     v.frames(1);
     CHECK(run.moments.size() >= 3);
     return run;
+}
+
+// The same run, but each particle lies where `lay` puts it: that gets its number and its words.
+SavedRun laid(SavedRun run, const std::function<void(uint32_t, uint32_t*)>& lay) {
+    const uint32_t count = run.params.particleCount;
+    for (Snapshot& m : run.moments) {
+        std::shared_ptr<uint32_t[]> words(new uint32_t[count * SNAPSHOT_WORDS]);
+        std::copy_n(m.words.get(), count * SNAPSHOT_WORDS, words.get());
+        for (uint32_t i = 0; i < count; ++i) lay(i, &words[i * SNAPSHOT_WORDS]);
+        m.words = std::move(words);
+    }
+    return run;
+}
+// `more` times as dense, and that much hotter.
+void pack(uint32_t* w, float more, float hotter = 1) {
+    w[4] = (w[4] & 0xFFFF0000u) | half(halfToFloat(w[4] & 0xFFFFu) * more);
+    w[3] = (w[3] & 0xFFFFu) | half(halfToFloat(w[3] >> 16) * hotter) << 16;
 }
 
 // What a run looks like from there: as a phone draws it, and with each cloud of gas worked out at every dot.
@@ -1533,23 +1582,17 @@ TEST("space/there is no line where the rim of a star is hidden, or is no more") 
     if (!v.ok) return;
     const SavedRun begin = begun(v);
     for (const bool hidden : {true, false}) {
-        SavedRun run = begin;
-        for (Snapshot& m : run.moments) {
-            std::shared_ptr<uint32_t[]> words(new uint32_t[kCount * SNAPSHOT_WORDS]);
-            std::copy_n(m.words.get(), kCount * SNAPSHOT_WORDS, words.get());
-            std::mt19937 random(7);
-            for (uint32_t i = 0; i < kCount; ++i) {
-                uint32_t* w = &words[i * SNAPSHOT_WORDS];
-                // The other star is a cloud between the eye and the first one, or a quarter of that is blown away to all sides.
-                const bool other = i >= kCount / 2;
-                if (other != hidden || (!hidden && random() % 4 != 0)) continue;
-                const Vec3f p = decodePosition(w[0], w[1], 256.0f);
-                const float flat = hidden ? 0.5f : 1.0f, x = p.x + (other ? -kAside : kAside);
-                put(w, {x * kGrown - kAside, p.y * kGrown * flat - (hidden ? 1.2f : 0.0f), p.z * kGrown});
-                w[4] = (w[4] & 0xFFFF0000u) | half(halfToFloat(w[4] & 0xFFFFu) / (kGrown * kGrown * kGrown * flat));
-            }
-            m.words = std::move(words);
-        }
+        std::mt19937 random;
+        const SavedRun run = laid(begin, [&](uint32_t i, uint32_t* w) {
+            if (i == 0) random.seed(7);
+            // The other star is a cloud between the eye and the first one, or a quarter of that is blown away to all sides.
+            const bool other = i >= kCount / 2;
+            if (other != hidden || (!hidden && random() % 4 != 0)) return;
+            const Vec3f p = decodePosition(w[0], w[1], 256.0f);
+            const float flat = hidden ? 0.5f : 1.0f, x = p.x + (other ? -kAside : kAside);
+            put(w, {x * kGrown - kAside, p.y * kGrown * flat - (hidden ? 1.2f : 0.0f), p.z * kGrown});
+            pack(w, 1 / (kGrown * kGrown * kGrown * flat));
+        });
         const auto px = bothWays(v, run, {{-kAside, 0, 0}, kAway, -kPi / 2, 0});
         const CameraMatrices m = v.engine.camera().matrices();
         float x, y, depth;
@@ -1563,6 +1606,170 @@ TEST("space/there is no line where the rim of a star is hidden, or is no more") 
             CHECK(line < 2);
         }
     }
+    CHECK(v.engine.device().validationErrors() == 0);
+}
+
+// Where another star strikes, gas piles up. The far side of a star does not know of that yet.
+TEST("space/a star that is struck on one side keeps its face and its rim on the other") {
+    constexpr uint32_t kCount = 8192;
+    constexpr float kAside = 4, kFlat = 0.3f, kPacked = 5;
+    View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-kAside, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {kAside, 0, 0}}}, 1, 1);
+    if (!v.ok) return;
+    const SavedRun begin = begun(v), struck = laid(begin, [&](uint32_t i, uint32_t* w) {
+        const Vec3f p = decodePosition(w[0], w[1], 256.0f);
+        const float x = p.x + kAside;
+        if (i >= kCount / 2 || x < kFlat) return;
+        put(w, {kFlat + (x - kFlat) / kPacked - kAside, p.y, p.z});
+        pack(w, kPacked, kPacked);
+    });
+    const CameraPose from{{-kAside, 0, 0}, 5, -kPi / 2, 0};
+    const std::vector<uint8_t> alone = bothWays(v, begin, from)[0], px = bothWays(v, struck, from)[0];
+    const CameraMatrices m = v.engine.camera().matrices();
+    float x, y, depth;
+    m.project({-kAside, 0, 0}, x, y, depth);
+    const float radius = 1 / m.pixelSize(depth);
+    double disc = 0, sky = 0;
+    int dots[2] = {};
+    for (uint32_t row = 0; row < kHigh; ++row)
+        for (uint32_t column = 0; column < kWide; ++column) {
+            const float right = (column + 0.5f - x) / radius, out = std::hypot(right, (row + 0.5f - y) / radius);
+            if (right > -0.1f || out > 1.3f) continue;
+            ++dots[out > 0.9f];
+            (out > 0.9f ? sky : disc) += std::abs(brightness(px, column, row) - brightness(alone, column, row)) / 3.0;
+        }
+    std::printf("    the far side of its face differs by %.1f of 255, the rim and the sky beside it by %.1f\n", disc / dots[0], sky / dots[1]);
+    CHECK(dots[0] > 1000 && dots[1] > 1000);
+    CHECK(disc / dots[0] < 3);
+    CHECK(sky / dots[1] < 3);
+    CHECK(v.engine.device().validationErrors() == 0);
+}
+
+// Late in a merger one star is half inside the other. The arcs that stand on the one behind are behind the other's face as well.
+TEST("space/nothing of a star is seen through the one right in front of it") {
+    constexpr uint32_t kCount = 8192;
+    constexpr float kAside = 4, kBefore = 0.6f;
+    View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-kAside, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {kAside, 0, 0}}}, 1, 1);
+    if (!v.ok) return;
+    const SavedRun begin = begun(v);
+    std::vector<uint8_t> px[2];
+    for (const bool there : {false, true})  // or it is far away
+        px[there] = bothWays(v, laid(begin, [&](uint32_t i, uint32_t* w) {
+            const Vec3f p = decodePosition(w[0], w[1], 256.0f);
+            if (i >= kCount / 2) put(w, {p.x - 2 * kAside, p.y - kBefore, p.z});
+            else if (!there) put(w, {p.x - 60, p.y, p.z});
+        }), {{-kAside, 0, 0}, 5, -kPi / 2, 0})[0];
+    const CameraMatrices m = v.engine.camera().matrices();
+    float x, y, depth;
+    m.project({-kAside, -kBefore, 0}, x, y, depth);
+    const float radius = 1 / m.pixelSize(depth);
+    double sum = 0, most = 0;
+    int dots = 0;
+    for (uint32_t row = 0; row < kHigh; ++row)
+        for (uint32_t column = 0; column < kWide; ++column) {
+            if (std::hypot(column + 0.5f - x, row + 0.5f - y) > 0.8f * radius) continue;
+            const double off = std::abs(brightness(px[1], column, row) - brightness(px[0], column, row)) / 3.0;
+            sum += off;
+            most = std::max(most, off);
+            ++dots;
+        }
+    std::printf("    the face of the one in front differs by %.2f of 255, by %.0f at most\n", sum / dots, most);
+    CHECK(sum / dots < 0.2 && most < 8);
+    CHECK(v.engine.device().validationErrors() == 0);
+}
+
+// Black holes part the picture into layers, one behind the other. A star that such a depth cuts through belongs to two of them.
+TEST("space/a star looks the same wherever in depth a black hole beside it is") {
+    constexpr float kAside = 2;
+    View v(4096, {{BodyType::Star, 1.0f, 0.3f, {-kAside, 0, 0}}, {BodyType::Hole, 1.0f, 0, {kAside, 0, 0}}}, 1, 1);
+    if (!v.ok) return;
+    const SavedRun begin = begun(v);
+    std::vector<uint8_t> clear;
+    for (const float behind : {-3.0f, -0.5f, -0.1f, 0.1f, 0.5f, 3.0f}) {
+        SavedRun run = begin;
+        for (Snapshot& m : run.moments) m.state.hole[0].y = behind;
+        const std::vector<uint8_t> px = bothWays(v, run, {{-kAside, 0, 0}, 5, -kPi / 2, 0})[0];
+        if (clear.empty()) clear = px;
+        double sum = 0;
+        int dots = 0;
+        for (uint32_t row = 0; row < kHigh; ++row)
+            for (uint32_t column = 0; column < kWide * 3 / 4; ++column, ++dots) sum += std::abs(brightness(px, column, row) - brightness(clear, column, row)) / 3.0;
+        std::printf("    %.1f radii behind its middle: %.2f of 255 apart\n", behind, sum / dots);
+        CHECK(sum / dots < 0.5);
+    }
+    CHECK(v.engine.device().validationErrors() == 0);
+}
+
+// How bright the dots up to `reach` from there are, of 255.
+double lightAround(const std::vector<uint8_t>& px, int x, int y, int reach) {
+    double sum = 0;
+    for (int row = y - reach; row <= y + reach; ++row)
+        for (int column = x - reach; column <= x + reach; ++column) sum += brightness(px, uint32_t(column), uint32_t(row));
+    return sum / (3.0 * (2 * reach + 1) * (2 * reach + 1));
+}
+
+// The darkest sunspot, at most `reach` dots from there.
+struct Sunspot { int x, y; double light; };
+Sunspot sunspotAt(const std::vector<uint8_t>& px, int x, int y, int reach) {
+    Sunspot spot{x, y, 1e9};
+    for (int row = y - reach; row <= y + reach; ++row)
+        for (int column = x - reach; column <= x + reach; ++column)
+            if (const double light = lightAround(px, column, row, 1); light < spot.light) spot = {column, row, light};
+    return spot;
+}
+
+// A star knows nothing of the one that has struck it until the shock gets there. After that it is never calm again.
+TEST("space/the far side of a star stays calm until the shock gets there") {
+    constexpr float kFast = 0.7f;
+    View v(8192, {{BodyType::Star, 1.0f, 0.3f, {-1.0f, 0, 0}, {kFast, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {1.0f, 0, 0}, {-kFast, 0, 0}}}, 1, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    Sunspot spot{kWide / 2, kHigh / 2, 0};
+    int reach = 60;
+    for (const double hours : {0.03, 0.28, 0.46}) {
+        e.post([](Engine& g) { g.mode() == RunMode::Staged ? g.start() : g.resume(); });
+        for (int i = 0; i < 4000 && e.frameClock().hours < hours; ++i) v.frames(1);
+        e.post([](Engine& g) {
+            g.pause();
+            g.pinch(1, 0, 0);  // a camera held by hand
+        });
+        v.frames(3);
+        e.waitForAnalysis();
+        const double x = -1 + kFast * e.frameClock().hours / units::hours(1.0);  // it flies on as before
+        const_cast<Camera&>(e.camera()).jumpTo({{x, 0, 0}, 5, kPi, 0});
+        v.frames(3);
+        const auto px = e.readPixels();
+        spot = sunspotAt(px, spot.x, spot.y, reach);
+        reach = 6;
+        const double share = spot.light / lightAround(px, kWide / 2, kHigh / 2, 40);
+        std::printf("    after %.2f h a sunspot there is %.2f as bright as all around it\n", e.frameClock().hours, share);
+        CHECK(hours < 0.4 ? share < 0.35 : share > 0.5);
+    }
+    CHECK(e.device().validationErrors() == 0);
+}
+
+// What another star has struck off hangs in front of the surface it came from, and hides it.
+TEST("space/no sunspot is seen on the hot gas in front of it") {
+    constexpr uint32_t kCount = 8192;
+    constexpr float kAside = 4;
+    View v(kCount, {{BodyType::Star, 1.0f, 0.3f, {-kAside, 0, 0}}, {BodyType::Star, 1.0f, 0.3f, {kAside, 0, 0}}}, 1, 1);
+    if (!v.ok) return;
+    const SavedRun begin = begun(v);
+    const CameraPose from{{-kAside, 0, 0}, 5, -kPi / 2, 0};
+    const std::vector<uint8_t> clear = bothWays(v, begin, from)[0];
+    const Sunspot spot = sunspotAt(clear, kWide / 2, kHigh / 2, 60);
+    const CameraMatrices m = v.engine.camera().matrices();
+    const SavedRun run = laid(begin, [&](uint32_t i, uint32_t* w) {
+        const Vec3f p = decodePosition(w[0], w[1], 256.0f);
+        float x, y, depth;
+        if (i >= kCount / 2 || p.y > 0 || std::hypot(p.x + kAside, p.y, p.z) < 0.6f || !m.project(p, x, y, depth) || std::hypot(x - spot.x, y - spot.y) > 90) return;
+        put(w, {p.x, p.y - 0.5f, p.z});
+        pack(w, 1, 5);
+    });
+    const std::vector<uint8_t> px = bothWays(v, run, from)[0];
+    const Sunspot hidden = sunspotAt(px, spot.x, spot.y, 10);
+    const double seen = spot.light / lightAround(clear, spot.x, spot.y, 25), left = hidden.light / lightAround(px, spot.x, spot.y, 25);
+    std::printf("    a sunspot is %.2f as bright as all around it, and %.2f where hot gas is in front of it\n", seen, left);
+    CHECK(seen < 0.35 && left > 0.6);
     CHECK(v.engine.device().validationErrors() == 0);
 }
 

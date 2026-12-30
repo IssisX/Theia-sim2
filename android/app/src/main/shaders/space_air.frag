@@ -13,13 +13,16 @@ layout(location = 4) flat in vec4 vPoint;
 layout(location = 5) flat in vec4 vColor;
 layout(location = 6) flat in vec4 vLook;
 layout(location = 7) flat in vec4 vSway;
+layout(location = 8) flat in vec4 vSide;
 layout(location = 0) out vec4 outColor;
 
 void main() {
-    vec2 uv = placeOf(gl_FragCoord.xy), at = fromMiddle(uv), gas = gasHere(uv);
-    // Gas in front of it. How far away gas is is known to a few in a thousand.
-    bool before = gas.x > 0.0 && gas.y < 0.995 * vLook.z - 1.3 * vColor.w, first = gas.x > 0.0 && !before;
-    float dim = before ? 1.0 - gas.x : 1.0;
+    vec2 uv = placeOf(gl_FragCoord.xy), at = fromMiddle(uv), gas = gasAt(uv);
+    // Gas in front of it. How far away gas is is known to a few in a thousand. And where a black hole is about as far away as the
+    // star, some of the star's own gas is in the next layer: that is drawn after its air, but hides it all the same.
+    bool here = gas.x >= 0.002 && gas.y > pc.from && gas.y <= pc.to, before = here && gas.y < 0.995 * vLook.z - 1.3 * vColor.w, first = here && !before;
+    bool next = gas.y > pc.to && gas.y < vLook.z + STAR_REACH * vColor.w;
+    float dim = before || next ? 1.0 - gas.x : 1.0;
     if (pc.which == FIRST && !first) discard;
     // That of a point lies over a small disc as well, or that would be a dark spot in its own glow. In dp.
     vec3 look = fr.camForward.xyz + fr.camRight.xyz * (at.x * fr.camRight.w / fr.camPos.w) - fr.camUp.xyz * (at.y / fr.camPos.w);
@@ -39,6 +42,11 @@ void main() {
     Past p = pastStar(vEye.xyz, ahead.xyz);
     if (p.along <= 0.0 || p.b > AIR_REACH) return;
     float there = vLook.x * dim, rim = vLook.y, high = max(p.b - rim, 0.0);
+    if (next) {  // up to its rim that gas will look solid, see space_gas.frag
+        float half_ = 0.8 * vEye.w * dotAngle();
+        there = vLook.x * (1.0 - smoothstep(0.02, 0.15, gas.x) * (1.0 - smoothstep(-half_, half_, p.b - rim)));
+    }
+    there *= airLeft(vSide, p.off / max(p.b, 1.0));
     if (cutOpen()) {  // the air of that half is gone as well
         float top = aboveCut(fr.camPos.xyz), fall = -ahead.w / p.far;
         there *= smoothstep(-0.04, 0.04, (p.along * fall - top) * vLook.w);
