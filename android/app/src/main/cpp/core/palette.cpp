@@ -97,6 +97,11 @@ Palette build() {
     constexpr uint32_t kRocks[] = {0x6E9E4F, 0xC98A7C, 0x3E837C, 0xA9A39A, 0x7E5230, 0xD9D08A};
     for (size_t k = 0; k < std::size(kRocks); ++k) p.others[2 * k] = hex(kRocks[k]), p.others[2 * k + 1] = p.material[2 * (k % 2) + 1];
     p.phase = {hex(0x5F7382), hex(0xE2581F), hex(0xF2B632), hex(0xDDEFF5), hex(0x4FC3D9)};
+    p.starlight = {{{1.28f, 0.62f, 0.26f, 1}, {1.12f, 0.93f, 0.66f, 1}, {0.80f, 0.96f, 1.22f, 1}, {0.52f, 0.80f, 1.75f, 1}, {1.75f, 0.34f, 0.60f, 1}}};
+    // Of each: its gas, the stars of its disc, those of its bulge, its dark matter.
+    constexpr uint32_t kGalaxies[16] = {0x7FE0F2, 0x3F8CFF, 0x9DB4FF, 0x2B2550, 0xFFD36B, 0xFF7A2F, 0xFFB08A, 0x40202E,
+                                        0xB8F08A, 0x49B35A, 0xCFEBB0, 0x1D3626, 0xF7B4E8, 0xD658B8, 0xF2C6E6, 0x3A1C36};
+    for (size_t k = 0; k < p.galaxies.size(); ++k) p.galaxies[k] = hex(kGalaxies[k]);
     return p;
 }
 
@@ -142,6 +147,12 @@ uint32_t legendColor(uint32_t viewMode, float x, bool iron) {
             c = k < p.material.size() ? p.material[k] : p.others[k - p.material.size()];
             break;
         }
+        case kStarlightLegend: {
+            c = p.starlight[size_t(std::clamp(int(x), 0, 4))];
+            c = c * (1 / std::max({c.x, c.y, c.z}));
+            break;
+        }
+        case kGalaxyLegend: c = p.galaxies[size_t(std::clamp(int(x), 0, 15))]; break;
         default: c = p.phase[size_t(std::clamp(int(x * 5.0f), 0, 4))]; break;
     }
     auto byte = [](float v) { return uint32_t(std::clamp(linearToSrgb(v), 0.0f, 1.0f) * 255.0f + 0.5f); };

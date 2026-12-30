@@ -110,7 +110,7 @@ private class ParamKeys(prefix: String) {
 }
 
 private val last = ParamKeys("")
-private val own = mapOf(Kind.PLANETS to ParamKeys("own_"), Kind.STARS to ParamKeys("scene_"), Kind.SANDBOX to ParamKeys("sandbox_"))
+private val own = mapOf(Kind.PLANETS to ParamKeys("own_"), Kind.STARS to ParamKeys("scene_"), Kind.GALAXIES to ParamKeys("galaxies_"), Kind.SANDBOX to ParamKeys("sandbox_"))
 
 /**
  * `here` names this phone and this installation of the app. The measured particle count is only good
@@ -137,7 +137,7 @@ internal fun Preferences.toSettings(here: String): AppSettings {
         autoParticles = this[Keys.autoParticles]?.takeIf { this[Keys.autoParticlesMeasured] == here }
             ?: fallback.autoParticles,
         lastParams = params(last),
-        own = own.filterValues { it.angle in this }.mapValues { params(it.value) }.filter { (kind, it) -> it.scene == (kind != Kind.PLANETS) },
+        own = own.filterValues { it.angle in this }.mapValues { params(it.value) }.filter { (kind, it) -> it.scene == (kind != Kind.PLANETS) && it.galaxies == (kind == Kind.GALAXIES) },
         sandbox = this[Keys.sandbox] ?: fallback.sandbox,
         ownRock = this[Keys.ownRock] ?: params(last).realRock,  // older versions had no crash that ticks the box by itself
     )

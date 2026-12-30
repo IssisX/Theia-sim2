@@ -5,6 +5,7 @@ enum class Leaves {
     MOON, MOONS, RING, THEIA, NOTHING, SPRAY, SWARM, CLOUD, STUCK, TORN,
     SHREDDED, SHAVED, STREAK, GULP, PULLED, MERGED, DANCE, EATEN, BLOWN,
     GIANTS, ARCS, HEAD_ON, ROGUE, HEART, SEVEN, GATHERED, HAIL,
+    GALAXIES,
 }
 
 /**
@@ -52,6 +53,8 @@ enum class Kind {
     PLANETS,
     /** A black hole and what goes by it, or two stars that meet. */
     STARS,
+    /** Two of them on their way past each other. */
+    GALAXIES,
     /** Anything, placed by the user. */
     SANDBOX,
 }
@@ -61,16 +64,18 @@ val Kind.presets: List<Preset>
     get() = when (this) {
         Kind.PLANETS -> PRESETS
         Kind.STARS -> SCENES
+        Kind.GALAXIES -> GALAXIES
         Kind.SANDBOX -> SANDBOXES
     }
 
 /** The ready-made crash or scene that these settings are. */
-val ImpactParams.ready: Preset? get() = (if (scene) SCENES + SANDBOXES else PRESETS).find { it.fits(this) }
+val ImpactParams.ready: Preset? get() = (if (galaxies) GALAXIES else if (scene) SCENES + SANDBOXES else PRESETS).find { it.fits(this) }
 
 /** The kind at hand. What the two sliders for [Kind.STARS] cannot tell belongs into the sandbox, and there is anything the user has taken there. */
 val SimUiState.kind: Kind
     get() = when {
         !params.scene -> Kind.PLANETS
+        params.galaxies -> Kind.GALAXIES
         sandbox || !params.bodies.areTwoThatMeet -> Kind.SANDBOX
         else -> Kind.STARS
     }

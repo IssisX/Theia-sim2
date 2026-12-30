@@ -150,7 +150,7 @@ internal fun HomeLines(screen: Screen) {
         Lines(
             screen,
             listOf(
-                Opening(Item.AWAY, "Auto-pause", pauseText(state.pauseEvery)) { AwayPause(screen) },
+                Opening(Item.AWAY, "Auto-pause", pauseText(state.pauseEvery, state.params)) { AwayPause(screen) },
                 particleLine(screen), Opening(Item.SETUP, "Crash", crashText(screen)) { RunSetup(screen) },
             ),
         )
@@ -160,12 +160,12 @@ internal fun HomeLines(screen: Screen) {
         val params = state.params
         when (state.kind) {
             Kind.PLANETS -> Hit(screen)
-            Kind.STARS -> Meet(screen)
+            Kind.STARS, Kind.GALAXIES -> Meet(screen)
             Kind.SANDBOX -> Bodies(screen)
         }
         if (!params.small && !params.scene) Rock(screen)
         Lines(screen, setupLines(screen) + particleLine(screen) + Opening(Item.PACE, "Sim speed", paceText(state.telemetry.speed)) { LivePace(screen, Modifier) })
-        val forecast = if (params.scene) forecastText(state.preview) else if (meets(state.preview)) meetingText(state.preview, params.small) else null
+        val forecast = if (params.scene) forecastText(state.preview, params) else if (meets(state.preview)) meetingText(state.preview, params.small) else null
         if (forecast != null) Txt(forecast, size = 11.sp, color = Ink.soft, shadow = true)
     }
 }
@@ -182,7 +182,7 @@ private fun Progress(screen: Screen) {
         // There is no room for names along this one.
         FitGrid(3, Modifier.fillMaxWidth()) {
             for (mark in screen.state.bookmarks) {
-                Button("${mark.title} ${formatHours(mark.hours)}", { screen.actions.scrubTo(mark.hours) }, kind = ButtonKind.QUIET, height = 28.dp)
+                Button("${mark.titleIn(screen.state.params)} ${clockText(mark.hours, screen.state.params)}", { screen.actions.scrubTo(mark.hours) }, kind = ButtonKind.QUIET, height = 28.dp)
             }
         }
     } else {
@@ -201,14 +201,14 @@ private fun Clock(screen: Screen, scrub: Scrub, control: (@Composable (Modifier)
     val replay = t.mode == RunMode.REPLAY
     val event = state.bookmarks.firstOrNull { abs(it.hours - shown) < 1.0 / 120 }
     Big(
-        screen, if (replay) "Replay, hours" else "Hours", formatHours(shown), First,
+        screen, clockUnit(state.params).let { if (replay) "Replay, $it" else it.replaceFirstChar(Char::uppercase) }, clockText(shown, state.params), First,
         color = if (replay || scrub.hours != null) Ink.amber else Ink.text,
         note = when {
             scrub.factor < 1f -> "fine ${paceText(scrub.factor)}"
             // Without that word a run from yesterday looks like a new setup gone wrong.
-            !replay -> if (t.mode != RunMode.PAUSED) runningText(shown, t.rate) else if (state.reopened) "your last run" else "paused"
-            event != null -> event.title
-            else -> "of ${formatHours(t.endHours)}"
+            !replay -> if (t.mode != RunMode.PAUSED) runningText(shown, t.rate, state.params) else if (state.reopened) "your last run" else "paused"
+            event != null -> event.titleIn(state.params)
+            else -> "of ${clockText(t.endHours, state.params)}"
         },
         control = control,
     )
@@ -309,11 +309,11 @@ private fun AwayPause(screen: Screen) {
     Column {
         Segments(3, Modifier.fillMaxWidth()) {
             for (hours in SimUiState.PAUSE_CHOICES) {
-                Segment(pauseText(hours), screen.state.pauseEvery == hours, { screen.actions.setPauseEvery(hours) })
+                Segment(pauseText(hours, screen.state.params), screen.state.pauseEvery == hours, { screen.actions.setPauseEvery(hours) })
             }
         }
         Txt(
-            if (screen.state.pauseEvery > 0) "Out of the app, a run pauses every ${pauseText(screen.state.pauseEvery)} and your phone tells you. Tap Continue in that message to go on."
+            if (screen.state.pauseEvery > 0) "Out of the app, a run pauses every ${pauseText(screen.state.pauseEvery, screen.state.params)} and your phone tells you. Tap Continue in that message to go on."
             else "Out of the app, a run goes on until you stop it.",
             Modifier.padding(top = 4.dp), size = 11.sp, color = Ink.soft, align = TextAlign.Start, shadow = true,
         )
@@ -341,7 +341,7 @@ internal fun ParticleControl(screen: Screen, modifier: Modifier = Modifier) {
         val used = screen.state.telemetry.particles
         if (staged && params.scene && params.particles in 1 until used && used !in ImpactParams.PARTICLE_CHOICES) {
             Txt(
-                "This scene takes ${particleLabel(used)}, so that its lightest body gets enough of them.",
+                "This scene takes ${particleLabel(used)}, so that ${if (params.galaxies) "each galaxy" else "its lightest body"} gets enough of them.",
                 Modifier.padding(top = 4.dp), size = 11.sp, color = Ink.soft, align = TextAlign.Start, shadow = true,
             )
         }

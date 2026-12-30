@@ -6,7 +6,6 @@
 #include <limits>
 
 #include "core/palette.h"
-#include "shared/galaxy.h"
 
 namespace theia {
 namespace {
@@ -18,10 +17,6 @@ constexpr double kStarsEach = 12;      // and for each particle, as each has to 
 constexpr float kBright = 0.3f;        // light of an average star, where one makes a dot white in the middle of it
 constexpr float kSharp = 0.75f;        // dots of a usual phone, see `starlight.y`
 constexpr float kSharpest = 0.6f;      // a star that lies between two dots would look dimmer than others
-
-Vec4f linear(uint32_t hex) {
-    return {srgbToLinear(float(hex >> 16 & 255) / 255), srgbToLinear(float(hex >> 8 & 255) / 255), srgbToLinear(float(hex & 255) / 255), 1};
-}
 
 }  // namespace
 
@@ -45,13 +40,8 @@ void lookAtGalaxies(gpu::FrameUniforms& u, const GalaxyLook& look) {
     u.sorts = {split.gas, split.starsEnd, uint32_t(most), look.dustHeight};
     u.sortMass = {float(split.mass[0]), float(split.mass[1]), float(split.mass[2]), kBright};
     if (const char* t = getenv("TUNE")) { float a = 1, b = kBright, c = u.starlight.y, d = u.starlight.z; sscanf(t, "%f,%f,%f,%f", &a, &b, &c, &d); u.starlight.x *= a; u.sortMass.w = b; u.starlight.y = c; u.starlight.z *= d; }  // TUNE
-    // By galaxy: its gas, the stars of its disc, those of its bulge, its dark matter.
-    constexpr uint32_t kColors[4][4] = {{0x7FE0F2, 0x3F8CFF, 0x9DB4FF, 0x2B2550},
-                                        {0xFFD36B, 0xFF7A2F, 0xFFB08A, 0x40202E},
-                                        {0xB8F08A, 0x49B35A, 0xCFEBB0, 0x1D3626},
-                                        {0xF7B4E8, 0xD658B8, 0xF2C6E6, 0x3A1C36}};
-    for (size_t which = 0; which < 4; ++which)
-        for (size_t part = 0; part < 4; ++part) u.materialColor[which << GALAXY_WHICH | part] = linear(kColors[which][part]);
+    std::copy(palette().galaxies.begin(), palette().galaxies.end(), u.materialColor);
+    std::copy(palette().starlight.begin(), palette().starlight.end(), u.phaseColor);
 }
 
 }  // namespace theia

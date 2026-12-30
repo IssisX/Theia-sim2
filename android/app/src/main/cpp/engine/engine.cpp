@@ -44,8 +44,9 @@ constexpr double kMostDistance = 20000.0, kRoom = 1.35, kClose = 18.0, kComing =
 // Where all bodies are watched: room around them, and in sizes of the scene at its start, how far from the main one a body
 // stays in the picture and how close that gets at most.
 constexpr double kMargin = 1.06, kStays = 1.6, kNever = 0.2;
-// Galaxies: how near the camera gets to a place in one, and how many suns a year are born where the solver counts one mass per time.
+// Galaxies: how near the camera gets to a place in one, how many suns a year are born where the solver counts one mass per time.
 constexpr double kLeastInGalaxy = 0.2, kSunsAYear = 158750;
+constexpr uint32_t kUsualInGalaxies = 100000;  // what is measured on planets says little about them, and arms want many
 // Steps get short ahead of a touch: how much code time ahead it is looked for, and how close that is, in distances at which
 // round bodies would touch.
 constexpr double kLookAhead = 3.0, kTouchRoom = 1.15;
@@ -920,7 +921,7 @@ void Engine::setParams(const ImpactParams& p, bool picked) {
 void Engine::applyStaging() {
     stageDirty_ = false;
     ImpactParams p = params_;
-    if (!p.particleCount) p.particleCount = autoParticles_;
+    if (!p.particleCount) p.particleCount = p.galaxies() ? std::max(autoParticles_, kUsualInGalaxies) : autoParticles_;
     p = sanitized(p);
     p.particleCount = std::max(p.particleCount, fewestFor(p));
     const ImpactParams old = builder_.staging().params;

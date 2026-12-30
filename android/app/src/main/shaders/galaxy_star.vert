@@ -10,7 +10,7 @@ layout(std430, set = 0, binding = 4) readonly buffer StarBlock { uint star[]; };
 layout(location = 0) out flat vec4 vLight;  // of the middle of the point, and how fast it fades from there, per square of a dot
 layout(location = 1) out flat float vSize;
 
-const vec3 GIANT = vec3(1.28, 0.62, 0.26), SUNNY = vec3(1.12, 0.93, 0.66), WHITE = vec3(0.80, 0.96, 1.22), BLUE = vec3(0.52, 0.80, 1.75), ROSE = vec3(1.75, 0.34, 0.60);
+vec3 light(int of_) { return fr.phaseColor[of_].rgb; }
 
 uvec3 mixed(uvec3 v) {  // three numbers with nothing in common any more (pcg3d by Jarzynski and Olano)
     v = v * 1664525u + 1013904223u;
@@ -44,12 +44,12 @@ void main() {
         color = fr.materialColor[p.attr.z & 15u].rgb;
     } else {
         if (part_ == GALAXY_GAS) {
-            color = glows ? ROSE : mix(BLUE, WHITE, b.y * b.y);
+            color = glows ? light(LIGHT_OF_GAS) : mix(light(LIGHT_OF_NEW), light(LIGHT_OF_HOT), b.y * b.y);
         } else {
             // The middle of a galaxy is old. Farther out there are more stars that are still young.
             float out_ = part_ == GALAXY_BULGE ? 0.0 : float(p.attr.y >> 16) / 65535.0 * GALAXY_HOMES;
             float giants = mix(0.34, 0.16, smoothstep(0.3, 1.6, out_)), hot = 0.42 * smoothstep(0.4, 2.6, out_);
-            color = b.y < giants ? GIANT : b.y > 1.0 - hot ? WHITE : SUNNY;
+            color = light(b.y < giants ? LIGHT_OF_GIANTS : b.y > 1.0 - hot ? LIGHT_OF_HOT : LIGHT_OF_SUNS);
             if (b.y < giants) bright *= 1.35;
         }
         color *= throughDust(at, z);

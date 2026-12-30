@@ -10,6 +10,7 @@ import com.issisx.theia.model.NightLab
 import com.issisx.theia.model.Pass
 import com.issisx.theia.model.PlacedBody
 import com.issisx.theia.model.SUN_IN_EARTHS
+import com.issisx.theia.model.Swing
 import com.issisx.theia.model.ShockShare
 import com.issisx.theia.model.SimUiState
 import com.issisx.theia.model.ready
@@ -35,8 +36,9 @@ internal fun formatHours(hours: Double): String {
 }
 
 /** Under the clock. Where a minute on it takes longer than a second, its seconds show that it does not stand still. */
-internal fun runningText(hours: Double, rate: Double): String {
-    if (rate <= 0 || rate > 1.0 / 60 || !hours.isFinite()) return "running"
+internal fun runningText(hours: Double, rate: Double, p: ImpactParams): String {
+    if (p.galaxies && rate > 0 && rate < 1 / MILLION_YEARS && hours.isFinite()) return slowGalaxyText(hours)
+    if (p.galaxies || rate <= 0 || rate > 1.0 / 60 || !hours.isFinite()) return "running"
     return "and ${floor(hours.coerceAtLeast(0.0) * 3600 + 1e-4).toLong() % 60} seconds"
 }
 
@@ -71,14 +73,14 @@ internal fun ratioText(ratio: Float, escapeKms: Float): String =
 
 /** How far a run has come while nobody was watching: "3.2 h simulated". */
 /** How far a run is that nobody watches. */
-internal fun awayText(state: SimUiState): String = "${fixed(state.telemetry.hours, 1)} h simulated" +
+internal fun awayText(state: SimUiState): String = "${if (state.params.galaxies) clockWithUnit(state.telemetry.hours, state.params) else "${fixed(state.telemetry.hours, 1)} h"} simulated" +
     if (state.waiting) ". Waiting for the charger: battery below ${NightLab.RESERVE} %" else ""
 
 /** What the phone says when a run has paused out of sight, at one of the hours the user wants to be asked at. */
-internal fun pausedTitle(hours: Double): String = "Paused at ${hours.roundToInt()} hours"
-internal fun pausedText(hours: Double, every: Int): String =
-    if (every > 0) "Continue goes on to ${((hours / every + 0.01).toInt() + 1) * every} hours." else "Continue lets it go on."
-internal fun pauseText(every: Int): String = if (every > 0) "$every h" else "never"
+internal fun pausedTitle(hours: Double, p: ImpactParams): String = "Paused at ${spanText(hours.roundToInt(), p)}"
+internal fun pausedText(hours: Double, every: Int, p: ImpactParams): String =
+    if (every > 0) "Continue goes on to ${spanText(((hours / every + 0.01).toInt() + 1) * every, p)}." else "Continue lets it go on."
+internal fun pauseText(every: Int, p: ImpactParams): String = if (every <= 0) "never" else if (p.galaxies) spanText(every, p) else "$every h"
 
 internal fun savingText(progress: Float): String = "Saving ${shareText(progress)}"
 
@@ -150,24 +152,27 @@ private fun weight(value: Double): String = when {
 }
 
 internal fun weightText(body: PlacedBody): String =
-    weightText(if (body.type == BodyType.PLANET) body.mass.toDouble() else body.mass * SUN_IN_EARTHS, body.type == BodyType.STAR)
+    if (body.type == BodyType.GALAXY) galaxyWeight(body.mass.toDouble()) else weightText(if (body.type == BodyType.PLANET) body.mass.toDouble() else body.mass * SUN_IN_EARTHS, body.type == BodyType.STAR)
 
 /** What a body on screen weighs. */
 internal fun bodyMassText(lunar: Double, kind: BodyKind, p: ImpactParams): String =
-    if (p.scene) weightText(lunar / MOONS_PER_EARTH, kind == BodyKind.STAR) else massText(lunar, p)
+    if (p.galaxies) galaxyWeight(lunar / MOONS_PER_EARTH / SUN_IN_EARTHS / 1e9)
+    else if (p.scene) weightText(lunar / MOONS_PER_EARTH, kind == BodyKind.STAR) else massText(lunar, p)
 
 /** What is in a scene: "Black hole and star", "Two stars", "Black hole, 2 stars and planet". */
 internal fun sceneText(bodies: List<PlacedBody>): String {
     fun count(type: BodyType, one: String): String? = when (val n = bodies.count { it.type == type }) {
         0 -> null
         1 -> one
-        2 -> if (n == bodies.size) "two ${one}s" else "2 ${one}s"
-        else -> "$n ${one}s"
+        2 -> if (n == bodies.size) "two ${many(one)}" else "2 ${many(one)}"
+        else -> "$n ${many(one)}"
     }
-    val all = listOfNotNull(count(BodyType.HOLE, "black hole"), count(BodyType.STAR, "star"), count(BodyType.PLANET, "planet"))
+    val all = listOfNotNull(count(BodyType.HOLE, "black hole"), count(BodyType.STAR, "star"), count(BodyType.PLANET, "planet"), count(BodyType.GALAXY, "galaxy"))
     val text = if (all.size < 2) all.firstOrNull() ?: "nothing" else "${all.dropLast(1).joinToString(", ")} and ${all.last()}"
     return text.replaceFirstChar { it.uppercase() }
 }
+
+private fun many(one: String) = if (one.endsWith("xy")) "${one.dropLast(1)}ies" else "${one}s"
 
 /** What becomes of the one that goes by a black hole. */
 internal fun endText(pass: Pass): String = when (pass.end) {
@@ -184,9 +189,9 @@ internal fun massText(lunar: Double, p: ImpactParams): String =
 /** The same with its unit: "1.62 Moons" or "17 %". */
 internal fun massWithUnit(lunar: Double, p: ImpactParams): String = if (p.small) massText(lunar, p) else "${formatMass(lunar)} Moons"
 
-/** A distance in Earth radii, but for small worlds and in scenes in miles. */
+/** A distance in Earth radii, but for small worlds and in scenes in miles, and between galaxies in light-years. */
 internal fun distanceText(earthRadii: Double, p: ImpactParams): String =
-    if (p.small || p.scene) "${short(earthRadii * 3958.76)} mi" else "${fixed(earthRadii, 1)} R⊕"
+    if (p.galaxies) lightYears(earthRadii) else if (p.small || p.scene) "${short(earthRadii * 3958.76)} mi" else "${fixed(earthRadii, 1)} R⊕"
 
 private const val MOONS_PER_EARTH = 81.3006
 
@@ -251,6 +256,9 @@ internal fun paramsSummary(p: ImpactParams): String {
         }
         Encounter.of(p.bodies)?.let {
             return "${sceneText(p.bodies)}, ${p.bodies.joinToString(" and ") { b -> weightText(b) }}, ${angleText(it.angleDeg)}, ${fixed(it.speed, 2)} × escape"
+        }
+        Swing.of(p.bodies)?.let {
+            return "${sceneText(p.bodies)}, ${p.bodies.joinToString(" and ") { b -> weightText(b) }}, ${swingText(it).replaceFirstChar(Char::lowercase)}"
         }
         return sceneText(p.bodies)
     }

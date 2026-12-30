@@ -42,12 +42,11 @@ import com.issisx.theia.model.EventKind
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal val Bookmark.title: String
-    get() = when (kind) {
-        EventKind.PEAK_IMPACT -> "Impact"
-        EventKind.RECOLLISION -> "Re-impact"
-        EventKind.FLYBY -> "Closest"
-    }
+internal fun Bookmark.titleIn(p: ImpactParams): String = when (kind) {
+    EventKind.PEAK_IMPACT -> "Impact"
+    EventKind.RECOLLISION -> if (p.galaxies) "One galaxy" else "Re-impact"
+    EventKind.FLYBY -> "Closest"
+}
 
 /** What the finger is doing on the timeline: the moment under it, or null, and how much its drag is slowed. */
 internal class Scrub {

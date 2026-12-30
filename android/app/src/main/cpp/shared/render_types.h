@@ -123,6 +123,11 @@ namespace theia::gpu {
 #define GALAXY_CLOUDS 4u         // of dust in a particle of gas
 #define GALAXY_DUST_DOTS 3       // how many times as large the dots for dust are along each side
 #define GALAXY_FAR 1600u         // others far behind all of it
+#define LIGHT_OF_GIANTS 0        // colors of its stars: old ones that have grown, those like the Sun, hot ones, those born lately
+#define LIGHT_OF_SUNS 1
+#define LIGHT_OF_HOT 2
+#define LIGHT_OF_NEW 3
+#define LIGHT_OF_GAS 4           // and the gas around the youngest
 
 #define SHADOW_SIZE 1024
 #define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
@@ -186,7 +191,7 @@ struct FrameUniforms {
     VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused). Negative: a blast, strength and axis instead of rgb
     VEC4 flash[2];                // of each blast
     VEC4 materialColor[FITS];     // rock and iron of each body
-    VEC4 phaseColor[5];
+    VEC4 phaseColor[5];           // of galaxies: the colors of their stars, by LIGHT_OF_*
     VEC4 turned[WORLDS];               // before the start: where each planet's axis stands, sine and cosine of its turn
     VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, w: 1 = lava
                                   // lights up the canyons it runs in
