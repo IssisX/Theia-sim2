@@ -96,8 +96,10 @@ Steps marked **not tried** follow the tools' documentation but have not been run
 - **Pace:** the slider offers the paces the phone can hold with the particles in use and ends at full speed, which has
   no upper limit. Moving it always changes something.
 - **Load and heat:** physics gets all GPU time that drawing leaves, and the window has a picture to spare, so neither
-  waits for the screen. When drawing takes too long, the resolution of everything blurry drops, glow, vapor and liquid
-  skin; planets and balls keep at least 84 % of the display's. A quarter of a second after the last
+  waits for the screen. Pictures get every dot of the display, also while things move, and physics gives way to them. Only
+  where fewer than about 30 pictures a second would come do they get coarser, planets and balls down to 84 % of the
+  display's resolution, stars down to 45 %. With **Full sharpness** ticked on the Look page (off at first) they never do:
+  then heavy moments show fewer pictures instead, down to 5 a second. A quarter of a second after the last
   movement the picture gets every pixel. Beside physics, pictures get three quarters
   of the GPU's time at most. Where physics lags behind the pace asked for, they get no more than half of it as long as
   they would move by less than two dots from one to the next: so there are fewer of them, down to 20 or 30 a second in

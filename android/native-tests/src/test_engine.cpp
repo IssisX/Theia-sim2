@@ -1369,9 +1369,16 @@ TEST("engine/a scene with stars gets softer while its pictures take too long, an
     e.post([=](Engine& g) { g.setParams(p); });
     auto finer = [&] { return e.published().telemetry.renderScale; };
     r.launch();
-    CHECK(r.until([&] { return finer() > 0 && finer() < Governor::kScales[Governor::kStarry]; }, 60));  // a computer without a GPU never has the time
+    CHECK(r.until([&] { return finer() > 0 && finer() < 1; }, 60));  // a computer without a GPU never has the time
     r.frames(20);
-    CHECK(finer() >= Governor::kScales[Governor::kSoft]);  // its gas alone gets coarser than that
+    CHECK(finer() >= Governor::kScales[Governor::kSoft]);
+    e.post([](Engine& g) { g.setFullSharpness(true); });
+    r.frames(3);
+    CHECK(finer() == 1);
+    r.frames(20);
+    CHECK(finer() == 1);
+    e.post([](Engine& g) { g.setFullSharpness(false); });
+    CHECK(r.until([&] { return finer() < 1; }, 60));
     e.post([](Engine& g) { g.pause(); });
     CHECK([&] { for (int i = 0; i < 100; ++i) if (!r.step()) return true; return false; }());
     CHECK(finer() == 1);

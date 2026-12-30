@@ -44,6 +44,7 @@ data class SimUiState(
     /** Rock hot enough to boil is a glowing cloud. Else its particles are balls like all others. */
     val vaporCloud: Boolean = true,
     val magmaOcean: Boolean = true,
+    val fullSharpness: Boolean = false,
     val camera: CameraSnap = CameraSnap.AUTO,
     val aiming: Boolean = false,
     val aimTool: AimTool = AimTool.PULL,
@@ -120,6 +121,7 @@ interface SimActions {
     fun setDebrisRain(on: Boolean)
     fun setVaporCloud(on: Boolean)
     fun setMagmaOcean(on: Boolean)
+    fun setFullSharpness(on: Boolean)
     /** Calculates sharper shocks from now on, in a run on its way too. Not while the lab runs, which has an engine of its own. */
     fun setShockEngine(on: Boolean)
     fun snapCamera(snap: CameraSnap)

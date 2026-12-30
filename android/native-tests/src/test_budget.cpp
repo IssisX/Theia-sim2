@@ -126,7 +126,7 @@ struct Phone {
             const size_t held = size_t(kImages - 1 - kKept);
             const double image = shown.size() >= held ? shown[shown.size() - held] : 0;
             now = std::max(now, image - kLead);
-            const double fine = plan.renderScale / Governor::kScales[Governor::kStarry], slower = 1 / (1 - others);
+            const double fine = plan.renderScale / 0.68, slower = 1 / (1 - others);
             f.draw = drawMs * picture(now * 1e-3) * (stars ? 0.15 + 0.85 * fine * fine : 1) * wavers(random) * slower;
             f.known = known;
             f.handed = now + kHanding;
@@ -229,7 +229,7 @@ TEST("budget/pictures of stars come often enough to look like motion, whatever o
         std::snprintf(what, sizeof what, "%4.1f ms a picture", drawMs);
         print(what, s);
         CHECK(s.pictures > (drawMs < 60 ? 19 : 14));
-        CHECK(s.physics > 450);
+        CHECK(s.physics > 320);
         CHECK(s.idle < 0.03);
         CHECK(s.wrong < 0.03);
     }
