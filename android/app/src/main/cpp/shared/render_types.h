@@ -182,7 +182,8 @@ struct FrameUniforms {
     VEC4 turned[WORLDS];               // before the start: where each planet's axis stands, sine and cosine of its turn
     VEC4 light;                   // of the sun, that from everywhere, how much of its air a planet has kept, w: 1 = lava
                                   // lights up the canyons it runs in
-    UVEC4 worlds;                 // x: how many planets there are, Earth first, then Theia or the others of a scene
+    UVEC4 worlds;                 // x: how many planets there are, Earth first, then Theia or the others of a scene; y: whether so much rock is
+                                  // loose that the picture first finds out which one is in front, see shard_find.frag
     VEC4 world[WORLDS];           // each as it was built: radius, that of the core, spacing of the particles, how far it has
                                   // turned since the run began
     UVEC4 fitFrom[WORLDS];             // particles near the surface: first of the core, how many, first of the rock, how many
