@@ -782,6 +782,83 @@ TEST("engine/small worlds go on from a branch and from a file as the run that ne
     other.done();
 }
 
+// Nothing happens on their way through empty space, so nobody has to wait for it. On a phone with 250,000 particles the solver
+// alone would take minutes for that.
+TEST("engine/small worlds are at their crash in seconds, evenly, also when a run goes on from the middle of their way") {
+    constexpr double kFrameTime = 1.0 / 60;
+    Rig r(4, kFrameTime);  // so little time for the solver in each picture that it cannot keep up
+    r.engine.post([](Engine& e) {
+        ImpactParams p = angled(27);
+        p.totalMass = kSmallMass;
+        p.velocity = 0.89f;
+        p.massRatio = 0.2f;
+        p.targetSpin = 5;
+        e.setParams(p);
+        e.setSpeed(1000);
+    });
+    // Seconds until this moment is in the picture, and by how much code time that moves on in one frame at most.
+    double most = 0;
+    auto shown = [&](Rig& of, double hours) {
+        int frames = 0;
+        for (double was = of.engine.frameClock().hours; was < hours && frames < 6000; ++frames) {
+            of.step();
+            const double now = of.engine.frameClock().hours;
+            CHECK(now >= was);
+            most = std::max(most, now - was);
+            was = now;
+        }
+        return frames * kFrameTime;
+    };
+    // How far the middles of the two are apart, by the recording.
+    auto apart = [](const Rig& of, double hours) {
+        const Recorder& rec = of.engine.recorder();
+        const Recorder::Bracket k = rec.bracket(units::fromHours(hours));
+        double d[2];
+        for (int e = 0; e < 2; ++e) {
+            const Snapshot& at = rec[e ? k.b : k.a];
+            ParticleFrame f;
+            decodeSnapshot({at.words.get(), size_t(kParticles) * SNAPSHOT_WORDS}, f);
+            const size_t first = size_t(std::lround(kParticles * 0.8));  // those of the bigger one come first
+            Vec3d sum[2];
+            for (size_t i = 0; i < kParticles; ++i) sum[i >= first] += toDouble(f.pos[i]);
+            d[e] = length(sum[0] / double(first) - sum[1] / double(kParticles - first));
+        }
+        return std::lerp(d[0], d[1], k.fraction);
+    };
+    r.launch();
+    const double way = shown(r, 0.9);
+    std::printf("    %.1f s until shortly before they touch, at most %.4f h in one picture\n", way, most);
+    CHECK(way > 2 && way < 8);
+    CHECK_LT(most, 0.01);
+    CHECK(r.runTo(1.25));
+    r.engine.waitForAnalysis();
+    r.frames(10);
+    CHECK_LT(std::abs(r.engine.published().telemetry.energyDriftPct), 0.3);
+    CHECK(r.engine.bookmarks().size() == 1);
+    const double whole = apart(r, 0.8);
+
+    // From the middle of the way: in the same run, and in one that comes from a file.
+    r.engine.post([](Engine& e) { e.scrubTo(0.4); });
+    r.frames(2);
+    r.engine.post([](Engine& e) { e.branchHere(); });
+    r.step();
+    CHECK(r.engine.recorder().endTime() < units::fromHours(0.45));
+    const SavedRun half = throughFile(r);
+    r.engine.post([](Engine& e) { e.resume(); });
+    const double again = shown(r, 0.9);
+    Rig other(4, kFrameTime);
+    open(other, half);
+    other.engine.post([](Engine& e) { e.setSpeed(1000); e.resume(); });
+    const double opened = shown(other, 0.9);
+    std::printf("    from the middle %.1f s, from a file %.1f s; apart by %.5f, %.5f and %.5f then\n", again, opened, whole, apart(r, 0.8), apart(other, 0.8));
+    CHECK(again < way && opened < way);
+    CHECK_LT(most, 0.01);
+    CHECK_NEAR(apart(r, 0.8) / whole, 1.0, 1e-3);
+    CHECK_NEAR(apart(other, 0.8) / whole, 1.0, 1e-3);
+    r.done();
+    other.done();
+}
+
 TEST("engine/saving does not change the run, and there is nothing to save before the start") {
     Rig a;
     a.launch();

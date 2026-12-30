@@ -22,7 +22,6 @@ constexpr uint32_t kStressBytes = 48;        // stress as the neighbors see it, 
 constexpr uint32_t kSharedBuffers = 21, kOwnBuffers = 2;  // that all passes see, and that a single pass may add
 static_assert(kSharedBuffers + kOwnBuffers <= vk::kStageBuffers);
 static_assert(kMaxParticles <= 1u << 18);  // a group's walk remembers four levels of open nodes, see sim_groups.comp
-constexpr double kSurfaceDensity = 0.13;  // of rock at a planet's surface, code units
 constexpr double kContactStep = 0.15;     // kernel supports two bodies may close in per step before they touch
 constexpr float kListReach = 1.10f;        // room for what moves within a cycle
 constexpr float kSettleKeep = 0.90f;
@@ -32,7 +31,7 @@ Vec4f spinOf(const BodySpin& s) { return {s.center.x, s.center.y, s.center.z, s.
 }  // namespace
 
 const char* GpuSim::passName(Pass p) {
-    static constexpr std::array names{"sort", "drift", "tree", "search", "density", "hydro", "reach", "groups", "leaves", "lists", "fit", "gravity", "kick", "clock", "finish"};
+    static constexpr std::array names{"sort", "drift", "tree", "search", "density", "hydro", "reach", "groups", "leaves", "lists", "fit", "gravity", "kick", "clock", "finish", "flight"};
     return names[size_t(p)];
 }
 
@@ -101,13 +100,14 @@ GpuSim::GpuSim(vk::Device& device, const RadixSortPipelines& sort) : device_(dev
     snapshot_ = device.createCompute("sim_snapshot.comp", layout_);
     snapshotStress_ = device.createCompute("sim_snapstress.comp", layout_);
     launch_ = device.createCompute("sim_launch.comp", layout_);
+    flight_ = device.createCompute("sim_flight.comp", layout_);
     path_ = device.createCompute("sim_path.comp", layout_);
 }
 
 GpuSim::~GpuSim() {
     release();
     for (VkPipeline p : {kickdrift_, kickdriftHoles_, axes_, keys_, gather_, gatherMeta_, gatherStrain_, leaf_, upward_, hmax_, groups_, leaves_, lists_, fit_, density_, densityRock_, densityGas_, gravity_,
-                         hydro_, hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, path_})
+                         hydro_, hydroShock_, hydroStrength_, gatherStress_, kick_, kickRock_, kickGas_, holes_, diag_, diagRock_, diagGas_, advance_, front_, snapshot_, snapshotStress_, launch_, flight_, path_})
         vkDestroyPipeline(device_.handle(), p, nullptr);
     vkDestroyPipelineLayout(device_.handle(), layout_, nullptr);
     vkDestroyDescriptorSetLayout(device_.handle(), setLayout_, nullptr);
@@ -269,6 +269,7 @@ void GpuSim::configure(const SimSettings& s) {
         if (s.small) makeStress();
     }
     cycles_ = 0;
+    legs_.clear();
     planCycle();
 }
 
@@ -324,6 +325,7 @@ void GpuSim::copyParticles(VkCommandBuffer cmd, const vk::Buffer& staging, bool 
     const Vec4f voidCell[2] = {away, {}};
     vkCmdUpdateBuffer(cmd, nodes_.handle, VkDeviceSize(cfg_.nodeCount) * 32, 32, voidCell);
     cycles_ = 0;
+    legs_.clear();
     planCycle();
 }
 
@@ -465,6 +467,7 @@ void GpuSim::recordLaunch(VkCommandBuffer cmd, std::span<const Vec3f> velocities
     }
     resetState(cmd, start, 0.0, 1.0f);
     cycles_ = 0;
+    legs_.clear();
     planCycle();
 }
 
@@ -573,18 +576,25 @@ void GpuSim::recordHolePass(VkCommandBuffer cmd, bool drift) {
 // Invocations for the last `count` particles and, in workgroups behind them, the queue of walkers.
 uint32_t GpuSim::withWalkers(uint32_t count) const { return (count + 63) / 64 * 64 + cfg_.walkerRoom; }
 
+void GpuSim::fly(std::vector<FlightPoint> legs) {
+    if (settings_.small && legs.size() > 1) legs_ = std::move(legs);
+}
+
 // The first cycle after an upload or launch is a single step of length zero. It finds the forces
 // everything else starts from, and its smoothing lengths need a full search because no list exists yet.
+// So does the last leg of a flight, for that matter is somewhere else then. The legs before it only move the bodies.
 void GpuSim::planCycle() {
     cursor_ = 0;
     offset_ = 0;
     plan_.clear();
     auto add = [&](Pass p, bool flag = false) { plan_.push_back({p, 0, cfg_.n, flag}); };
     // What a hole swallows has to leave the order of the tree before the next tree is made.
-    const bool first = cycles_ == 0, sorts = cfg_.holes > 0 || cycles_ % kSortEvery == 0;
+    const bool flies = flying(), lands = flies && cycles_ + 1 == legs_.size();
+    if (flies && !lands) return add(Pass::Flight);
+    const bool first = cycles_ == 0 || lands, sorts = first || cfg_.holes > 0 || cycles_ % kSortEvery == 0;
     for (uint32_t step = first ? kCycle : 1; step <= kCycle; ++step) {
         const bool opens = first || step == 1, closes = step == kCycle;
-        add(Pass::Drift, opens);
+        add(lands ? Pass::Flight : Pass::Drift, opens);
         if (closes) {
             if (sorts) add(Pass::Sort);
             add(Pass::Tree);
@@ -601,6 +611,19 @@ void GpuSim::planCycle() {
         add(Pass::Kick, closes);
         add(closes ? Pass::Finish : Pass::Clock);
     }
+}
+
+// The clock says whether one is due.
+void GpuSim::recordDueSnapshot(VkCommandBuffer cmd) {
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapSet_, 0, nullptr);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshot_);
+    vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
+    if (settings_.small) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapStressSet_, 0, nullptr);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshotStress_);
+        vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
+    }
+    vk::computeBarrier(cmd);
 }
 
 void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
@@ -781,6 +804,7 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
             adv.a = tops;
             adv.b = partials * 6;
             adv.count = shockEngine_ ? ENGINE_SHOCK : ENGINE_USUAL;
+            if (plan_[0].pass == Pass::Flight) adv.v0.x = float(legs_[cycles_].time - legs_[cycles_ - 1].time);
             dispatch(cmd, advance_, 1, adv);
             vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
@@ -790,15 +814,35 @@ void GpuSim::recordSlice(VkCommandBuffer cmd, const Slice& s) {
                 dispatch(cmd, front_, n);
                 vk::computeBarrier(cmd);
             }
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapSet_, 0, nullptr);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshot_);
-            vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
-            if (settings_.small) {
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &snapStressSet_, 0, nullptr);
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, snapshotStress_);
-                vkCmdDispatchIndirect(cmd, state_.handle, offsetof(gpu::SimState, dispatchX));
+            recordDueSnapshot(cmd);
+            break;
+        }
+        case Pass::Flight: {
+            const FlightPoint &from = legs_[cycles_ - 1], &to = legs_[cycles_];
+            const float time = float(to.time - from.time);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &stressSet_, 0, nullptr);
+            float fastest = 0;
+            for (uint32_t k = 0; k < 2; ++k) {
+                const double angle = double(k ? settings_.impactor.rate : settings_.target.rate) * time;
+                push.b = k;
+                push.v0 = {from.pos[k].x, from.pos[k].y, from.pos[k].z, float(std::cos(angle))};
+                push.v1 = {from.vel[k].x, from.vel[k].y, from.vel[k].z, float(std::sin(angle))};
+                push.v2 = {to.pos[k].x, to.pos[k].y, to.pos[k].z, 0};
+                push.v3 = {to.vel[k].x, to.vel[k].y, to.vel[k].z, 0};
+                dispatch(cmd, flight_, n, push);  // each writes its own particles
+                fastest = std::max(fastest, length(to.vel[k]));
             }
             vk::computeBarrier(cmd);
+            stressTaken_ = stressKnown_;  // it has turned along, and neighbors have yet to see it
+            const bool lands = plan_.size() > 1;  // then the rest of the cycle finishes it
+            SimPush clock;
+            clock.first = lands ? 3 : 2;
+            clock.v0 = {time, fastest, 0, 0};
+            dispatch(cmd, advance_, 1, clock);
+            vk::barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+            if (!lands) recordDueSnapshot(cmd);
             break;
         }
         case Pass::Count: break;
