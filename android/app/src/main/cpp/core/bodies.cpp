@@ -469,7 +469,9 @@ void SceneWatch::track(double time, const Analysis& a, const Vec3f& shockCenter,
             if (planet && near && !planet->torn) fallIn();
             if (!hole && !planet && near && !p.touching) collide(lighter);
             if (!hole && near) crashed |= 1u << p.a | 1u << p.b;
-            if (hole && !(crashed >> other.id & 1u) && was < 0 && before < tide && p.farthest > kComesBy * before) comeBy(time);
+            if (!hole || crashed >> other.id & 1u || was >= 0 || before >= tide || p.farthest <= kComesBy * before) continue;
+            crashed |= 1u << other.id;  // seen from the other holes it is gone as well
+            comeBy(time);
             continue;
         }
         const Vec3d way = y->pos - x->pos, speed = y->vel - x->vel;

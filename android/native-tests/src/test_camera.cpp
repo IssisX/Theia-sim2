@@ -1360,6 +1360,77 @@ double lightOn(const CameraMatrices& m, const std::vector<gpu::LineSegment>& lin
     return light;
 }
 
+// A grid of 50 units to each side would be a little plate before the shadow of a giant hole, and the ring a row of dots.
+TEST("camera/grid and ring of a wide scene go around its bodies, are bent as they are, and leave the black hole alone") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    constexpr float kPx = 2.5f;
+    const auto star = [](float x, float y) { return PlacedBody{BodyType::Star, 5, 0.3f, {x, y, 0}, {}}; };
+    ScenarioBuilder builder;
+    ImpactParams params;
+    params.particleCount = 4000;
+    struct Picture { CameraMatrices m; uint32_t grid, all; };  // lines of the grid alone, and with those of the ring behind them
+    const auto draw = [&](const Scene& s, double pitch) {
+        std::array<Vec4f, MAX_HOLES> holes{};
+        for (size_t k = 0; k < s.holes.size(); ++k) holes[k] = {s.holes[k].pos.x, s.holes[k].pos.y, s.holes[k].pos.z, s.holes[k].horizon};
+        Camera camera = cameraFor(kLayouts[0], 1.0);
+        camera.setMost(1e5);
+        camera.setHoles(holes);
+        camera.jumpTo({{}, 3000, -1.1, pitch});
+        Picture p{camera.matrices(), 0, 0};
+        ScenePaint paint{s};
+        for (const float ring : {0.0f, 1.0f}) {
+            DrawList d;
+            d.begin(lines.data(), glyphs.data(), p.m, kPx);
+            paint.grid = 1;
+            paint.ring = ring;
+            paint.overlays = OVERLAY_GRID;
+            paintScene(d, paint);
+            (ring > 0 ? p.all : p.grid) = d.lineCount();
+            CHECK(d.lineCount() < Renderer::kMaxLines / 2);
+        }
+        return p;
+    };
+    // A small one keeps the grid and the ring of the planets, see grid.frag and torus.frag.
+    params.bodies = {{BodyType::Hole, 10}, star(14, 0)};
+    CHECK(draw(mixedFromStaging(builder.stage(params), 0), 0.45).all == 0);
+
+    params.bodies = {{BodyType::Hole, 4.3e6f}, star(280, 0), star(0, -607)};
+    const Scene s = mixedFromStaging(builder.stage(params), 0);
+    const float horizon = s.holes.at(0).horizon;
+    const auto spots = [&](const Picture& p, uint32_t from, uint32_t to, const auto& each) {  // from the hole, in Sun radii, with their light
+        float x0, y0, depth, x, y, away;
+        CHECK(p.m.project(s.holes[0].pos, x0, y0, depth));
+        for (uint32_t i = from; i < to; ++i)
+            for (const auto& [end, c] : {std::pair{lines[i].a, lines[i].colorA}, std::pair{lines[i].b, lines[i].colorB}})
+                if (p.m.onDisplay({end.x, end.y, end.z}, x, y, away)) each((x - x0) * p.m.pixelSize(depth), (y0 - y) * p.m.pixelSize(depth), c.w);
+    };
+    const Picture above = draw(s, 1.5);
+    float right = 0, left = 0, up = 0, down = 0, onHole = 0;
+    spots(above, 0, above.grid, [&](float x, float y, float light) {
+        if (light > 0.03f) right = std::max(right, x), left = std::max(left, -x), up = std::max(up, y), down = std::max(down, -y);
+        if (std::hypot(x, y) < 0.95f * 2.598f * horizon) onHole = std::max(onHole, light);
+    });
+    std::printf("    %u lines, %.0f Sun radii to the right, %.0f to the left, %.0f up, %.0f down, light of %.3f on the hole\n", above.grid, right, left, up, down, onHole);
+    CHECK(std::min({right, left, up, down}) > 607);
+    CHECK_NEAR(onHole, 0, 0.01);
+    // The ring is closed, and no thinner anywhere than a line that is easily seen.
+    std::array<bool, 72> seen{};
+    float thinnest = 1e9f;
+    spots(above, above.grid, above.all, [&](float x, float y, float light) {
+        if (light > 0.3f && std::abs(std::hypot(x, y) / s.roche - 1) < 0.1f) seen[size_t((std::atan2(y, x) / (2 * float(kPi)) + 0.5f) * 71.99f)] = true;
+    });
+    for (uint32_t i = above.grid; i < above.all; ++i) thinnest = std::min(thinnest, 2 * lines[i].a.w / kPx);
+    std::printf("    the ring: %u lines, %.1f dp at least\n", above.all - above.grid, thinnest);
+    CHECK(std::count(seen.begin(), seen.end(), true) == 72 && thinnest > 1);
+    // From close above the plane what of it lies behind the hole is seen over it, as a star there is.
+    const Picture low = draw(s, 0.1);
+    float highest = 0;
+    spots(low, low.grid, low.all, [&](float x, float y, float light) { if (light > 0.3f && std::abs(x) < horizon) highest = std::max(highest, y); });
+    std::printf("    from low above, the far side of the ring is seen %.0f Sun radii over the hole's middle, unbent it would be %.0f\n", highest, s.roche * std::sin(0.1));
+    CHECK(highest > 1.2f * 2.598f * horizon);
+}
+
 // A planet beside stars on its way into a hole, seen from close by, and a star. A trail up to the middle of one looks like a stick
 // in a ball, and what a hole leaves of a planet is no more than a cloud, through which one would see it.
 TEST("camera/the trail of a planet or a star fades away before it, and before what a black hole leaves of it, and never by leaps") {
