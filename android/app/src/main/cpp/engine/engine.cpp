@@ -1806,8 +1806,9 @@ void Engine::fillUniforms(uint32_t index, const CameraMatrices& m) {
     }
     const SceneBody* tracked = scene_.find(trackId_);
     u.roche = {scene_.roche, 0.1f, rocheFade_, gridFade_};
-    u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 ? OVERLAY_GRID : 0u) |
-                             (rocheFade_ > 0 ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
+    const bool wide = scene_.gridStep > 0;  // then they are drawn as lines, see paintScene()
+    u.mode = {viewMode_, (overlays_ & ~uint32_t(OVERLAY_GRID | OVERLAY_ROCHE)) | (gridFade_ > 0 && !wide ? OVERLAY_GRID : 0u) |
+                             (rocheFade_ > 0 && !wide ? OVERLAY_ROCHE : 0u) | (skinReady_ ? LOOK_LIQUID : 0u) |
                              (cutOpen_ ? LOOK_CUT : 0u) | (tiled_ ? LOOK_WORLDS : 0u) | (sunlight_ ? LOOK_SUN : 0u),
               sim_->particles(), tracked && tracked->kind != ClumpKind::Earth ? tracked->slot : 0u};
     u.range = {near, far, 1.0f / std::log(far / near), float(pacer_.shown())};
@@ -2029,6 +2030,8 @@ Renderer::Counts Engine::paintOverlays(uint32_t index, const CameraMatrices& m, 
     d.begin(in.lines, in.glyphs, m, pxPerDp_);
     ScenePaint p{scene_};
     p.overlays = overlays_;
+    p.grid = gridFade_;
+    p.ring = rocheFade_;
     p.staging = mode_ == RunMode::Staged ? &builder_.staging() : nullptr;
     p.aiming = aiming_;
     p.sling = sling_;

@@ -1108,6 +1108,36 @@ TEST("space/the way ahead of a planet leads up to it, however closely one looks"
     CHECK(e.device().validationErrors() == 0);
 }
 
+// The grid of the planets ends 50 units out: a little plate before the shadow of a giant hole.
+TEST("space/the grid of a wide scene is seen all around its black hole, and not before the shadow") {
+    View v(2048, {{BodyType::Hole, 4.3e6f}, {BodyType::Star, 5, 0.3f, {280, 0, 0}, {0, 60, 0}}, {BodyType::Star, 5, 0.3f, {-280, 0, 0}, {0, -60, 0}}}, 1);
+    if (!v.ok) return;
+    Engine& e = v.engine;
+    v.frames(60);
+    lookAt(e, {}, 2600, {0.4f, -0.8f, 0.6f});
+    const std::vector<uint8_t> without = v.rested();
+    e.post([](Engine& g) { g.setOverlays(OVERLAY_GRID | OVERLAY_ROCHE); });
+    v.frames(30);
+    const std::vector<uint8_t> with = v.rested();
+    const CameraMatrices m = e.camera().matrices();
+    float x, y, depth;
+    CHECK(m.project({}, x, y, depth));
+    const float shadow = 2.598f * e.scene().holes.at(0).horizon / m.pixelSize(depth);
+    int on = 0, off = 0;
+    for (uint32_t row = 0; row < kHigh; ++row)
+        for (uint32_t column = 0; column < kWide; ++column) {
+            const float r = std::hypot(column + 0.5f - x, row + 0.5f - y) / shadow;
+            const bool lit = brightness(with, column, row) > brightness(without, column, row) + 24;
+            on += lit && r < 0.4f;
+            off += lit && r > 2;
+        }
+    std::printf("    a shadow of %.0f dots: %d dots of lines in the middle of it, %d around it\n", shadow, on, off);
+    CHECK(shadow > 8);
+    CHECK(on == 0);
+    CHECK(off > 1500);
+    CHECK(e.device().validationErrors() == 0);
+}
+
 // All on one line: two planets, a red star, and a large planet behind it. Another star lies beside that line, between the first two.
 // From so far away the planets are points of light, or dark ones before a star, and at their rims one half sees what is behind.
 TEST("space/a planet behind a star is not seen, not even at the rim of others before it") {
