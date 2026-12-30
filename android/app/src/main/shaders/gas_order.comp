@@ -15,7 +15,6 @@ layout(std430, set = 0, binding = 10) readonly buffer HomeBlock { uint home[]; }
 #include "lens.glsl"
 #include "fit.glsl"
 #include "gas.glsl"
-#include "calm.glsl"
 #include "gas_rim.glsl"
 #include "disc_on_picture.glsl"
 layout(std430, set = 0, binding = 4) writeonly buffer SplatBlock { Splat splat[]; };
@@ -45,9 +44,9 @@ uint workOut(uint id, out float z) {
     uvec2 was = uvec2(home[2u * id], home[2u * id + 1u]);
     vec3 first = vec3(unpackSnorm2x16(was.x), unpackSnorm2x16(was.y & 0xFFFFu).x) * HOME_REACH;
     uint star = (p.attr.z >> 1) & 7u, o = star * STAR_VECS;
-    // Whether it still lies where it belongs in a star that is whole, and not farther out.
+    // Whether no shock has been there yet, and it still lies where it belongs in a star that is whole, and not farther out.
     vec3 now = toHome(o, p.posH.xyz - fit[o].xyz);
-    float calm = fr.mode.x == VIEW_THERMAL ? fit[o].w * unshocked(p, was.y) * (1.0 - smoothstep(0.28, 0.50, length(now - first))) * (1.0 - smoothstep(0.03, 0.12, length(now) - length(first))) : 0.0;
+    float calm = fr.mode.x == VIEW_THERMAL ? fit[o].w * float(p.attr.z >> 24) / 255.0 * (1.0 - smoothstep(0.28, 0.50, length(now - first))) * (1.0 - smoothstep(0.03, 0.12, length(now) - length(first))) : 0.0;
     // At the outside of a star that is whole the gas just above a cut stays, or the edge of that had dents where gas is sparse.
     // It ends at that edge, see gas_light.glsl.
     float left = over > 0.0 ? calm * edge * (1.0 - smoothstep(0.5, 1.5, over)) : 1.0;

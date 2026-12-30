@@ -1747,6 +1747,98 @@ TEST("space/the far side of a star stays calm until the shock gets there") {
     CHECK(e.device().validationErrors() == 0);
 }
 
+// The width of a particle follows its density only so fast and only so far. Whether a shock has been at its gas is told by the density
+// itself, live and played back: gas that is squeezed or drawn out stays calm, and gas that was struck does not.
+TEST("space/gas is calm or struck by its density and its heat, however wide it is drawn") {
+    struct Case { float first, more, rho, wide, million; };
+    std::vector<Case> cases;
+    const auto heatFor = [](float rho, float entropy) {  // in millions of kelvin
+        double low = -20, high = 20;  // its logarithm
+        for (int k = 0; k < 60; ++k) (gasEntropy(rho, float(std::exp(0.5 * (low + high)))) < entropy ? low : high) = 0.5 * (low + high);
+        return float(std::exp(low));
+    };
+    for (const float first : {0.0f, 4.0f, 10.0f, 25.0f})  // its entropy
+        for (const float more : {-0.1f, 0.0f, 0.1f, 0.4f, 0.7f, 3.0f})  // that a shock has added
+            for (const float rho : {2.5e-7f, 1e-4f, 0.06f, 5.0f, 200.0f})
+                for (const float wide : {0.5f, 1.0f, 2.0f}) {
+                    const float million = heatFor(rho, first + more);
+                    if (million > GAS_COLDEST && million < 1e4f) cases.push_back({first, more, rho, wide, million});
+                }
+    const uint32_t count = uint32_t(cases.size()) + 1;  // and one that a black hole has swallowed
+    CHECK(count > 200);
+    vk::Device& device = test::gpu().device;
+    SimSettings settings;
+    settings.stars = true;
+    settings.particles = count;
+    settings.totalMass = 4e-3 * count;  // so large that the thinnest of them are drawn as wide as the solver allows and no wider
+    GpuSim sim(device, *test::gpu().sort);
+    sim.configure(settings);
+    const unsigned char letter = 255;
+    Renderer renderer(device, *test::gpu().sort, VK_FORMAT_R8G8B8A8_UNORM, FontAtlas{1, 1, &letter});
+    renderer.bindSim(sim);
+    renderer.setMaterials(std::vector<uint32_t>(count), false);
+    const Renderer::SlotInputs in = renderer.inputs(0);
+    gpu::FrameUniforms& u = *in.uniforms;
+    u = {};
+    u.camForward = {0, 1, 0, 0};
+    u.planet.w = u.planetVel.w = 1;
+    u.mode = {0, LOOK_SPACE, count, 0};
+    u.gas.x = 1e9f;
+    std::vector<ParticleInit> gas(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const Case c = i + 1 < count ? cases[i] : Case{0, 0, 0, 1, 1};
+        gas[i] = {};
+        gas[i].rho = (c.rho > 0 ? c.rho : 1.0f) / (c.wide * c.wide * c.wide);  // as wide as that would be
+        gas[i].foundRho = c.rho;
+        gas[i].tempK = 1e6f * c.million;
+        gas[i].u = c.rho > 0 ? gasEnergy(c.rho, c.million) : 1.0f;
+        gas[i].surface = {0, 0, 0.5f};
+        in.homes[2 * i] = 0;
+        in.homes[2 * i + 1] = uint32_t(std::lround((c.first - HOME_ENTROPY_FROM) / HOME_ENTROPY * 65535)) << 16;
+        for (uint32_t* w : {in.snapA + i * SNAPSHOT_WORDS, in.snapB + i * SNAPSHOT_WORDS}) {
+            place(w, {}, 1, 1, gas[i].u);
+            w[4] = c.rho > 0 ? half(256 * c.rho) : 0;
+        }
+    }
+    vk::Buffer upload = device.createBuffer(sim.stagingBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Upload);
+    device.immediate([&](VkCommandBuffer cmd) { sim.recordUpload(cmd, upload, gas); });
+    const auto shown = [&](Renderer::Source source, float fresh) {
+        const bool live = source == Renderer::Source::Live;
+        u.replay = {live ? fresh : 0.0f, 0.1f, sim.config().particleMass, sim.config().eta};
+        device.immediate([&](VkCommandBuffer cmd) { renderer.recordPrepare(cmd, 0, source); });
+        return test::download<gpu::RenderParticle>(renderer.particles(), count);
+    };
+    for (const Renderer::Source source : {Renderer::Source::Replay, Renderer::Source::Live}) {
+        const std::vector<gpu::RenderParticle> p = shown(source, 1);
+        double worst = 0, wide = 0;
+        for (uint32_t i = 0; i + 1 < count; ++i) {
+            const Case& c = cases[i];
+            const double t = std::clamp((c.more - 0.2) / 0.4, 0.0, 1.0), off = std::abs((p[i].attr.z >> 24) / 255.0 - (1 - t * t * (3 - 2 * t)));
+            if (off > 0.06)
+                std::printf("    a shock has added %.1f to %.0f at a density of %.1e, %.1f times as wide: %.2f calm\n", c.more, c.first, c.rho, c.wide, (p[i].attr.z >> 24) / 255.0);
+            worst = std::max(worst, off);
+            wide = std::max(wide, std::abs(3 * std::log(double(p[i].posH.w) * std::cbrt(c.rho / sim.config().particleMass) / sim.config().eta)));
+        }
+        std::printf("    %s: %.3f off at most. By their width some would be %.1f calmer or hotter than they are\n", source == Renderer::Source::Live ? "live" : "played back", worst, wide);
+        CHECK(worst <= 0.06);
+        CHECK(wide > 1.5);  // else the scene tells nothing
+        CHECK(p.back().attr.y == 1 && p.back().attr.z >> 24 == 0);
+    }
+    // New results are blended in over some pictures. They arrive, and then nothing flickers.
+    for (uint32_t i = 0; i < count; ++i) in.homes[2 * i + 1] = i % 2 ? 0xFFFF0000u : 0;
+    shown(Renderer::Source::Live, 1);
+    for (uint32_t i = 0; i < count; ++i) in.homes[2 * i + 1] = i % 2 ? 0 : 0xFFFF0000u;
+    std::vector<gpu::RenderParticle> on;
+    for (int k = 0; k < 30; ++k) on = shown(Renderer::Source::Live, 0.3f);
+    const std::vector<gpu::RenderParticle> next = shown(Renderer::Source::Live, 0.3f), end = shown(Renderer::Source::Live, 1);
+    int late = 0, flicker = 0;
+    for (uint32_t i = 0; i < count; ++i) late += on[i].attr.z != end[i].attr.z, flicker += next[i].attr.z != on[i].attr.z;
+    std::printf("    of %u, %d do not arrive and %d flicker\n", count, late, flicker);
+    CHECK(late == 0 && flicker == 0);
+    device.destroy(upload);
+    CHECK_VALIDATION();
+}
+
 // What another star has struck off hangs in front of the surface it came from, and hides it.
 TEST("space/no sunspot is seen on the hot gas in front of it") {
     constexpr uint32_t kCount = 8192;

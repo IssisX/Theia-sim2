@@ -4,7 +4,6 @@
 // a blow has thrown out has no say. One group of invocations for each star, each adds up a part of the samples.
 #include "particle.glsl"
 #include "lens.glsl"
-#include "calm.glsl"
 layout(local_size_x = 64) in;
 layout(std430, set = 0, binding = 1) readonly buffer ParticleBlock { RenderParticle part[]; };
 layout(std430, set = 0, binding = 10) readonly buffer HomeBlock { uvec2 home[]; };
@@ -44,7 +43,7 @@ void main() {
             s.rim.y += rim;
             s.far.y += far;
             if (part[i].attr.y != 0u) continue;  // swallowed, it is nowhere
-            float calm = unshocked(part[i], w.y), share = rim * calm;
+            float calm = float(part[i].attr.z >> 24) / 255.0, share = rim * calm;  // see publish_gas.glsl
             float off = round == 0 ? 0.0 : length(p - middle - vec3(dot(rowX, h), dot(rowY, h), dot(rowZ, h))) / radius;
             // Matter that is off has a say as long as it might be the map that is wrong: less and less from round to round.
             // Else the side where another star has struck pulls the map in, and the rim on the other side would lie too far inside.

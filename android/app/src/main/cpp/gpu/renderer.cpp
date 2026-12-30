@@ -282,7 +282,7 @@ void Renderer::bindSim(const GpuSim& sim) {
         releaseParticles();
         particles_ = n;
         constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        particlesOut_ = device_.createBuffer(VkDeviceSize(n) * sizeof(gpu::RenderParticle), kStorage, vk::Memory::Device);
+        particlesOut_ = device_.createBuffer(VkDeviceSize(n) * sizeof(gpu::RenderParticle), kStorage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Memory::Device);
         visible_ = device_.createBuffer(VkDeviceSize(n) * 4 * std::max(SEA_LIST + 2, SPLAT_WORDS), kStorage, vk::Memory::Device);
         materials_ = device_.createBuffer(n + 4, kStorage, vk::Memory::Upload);
         indices_ = device_.createBuffer(VkDeviceSize(n) * 24, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, vk::Memory::Upload);
