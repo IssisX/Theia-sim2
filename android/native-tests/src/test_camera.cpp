@@ -501,6 +501,64 @@ const std::vector<PlacedBody> kCrowded[] = {
      {Planet, 0.1f, 0.3f, {-3.1f, -2.12f, 0.83f}, {0.7f, 0.17f, -0.16f}}, {Planet, 0.05f, 0.3f, {1.3f, -4.92f, -1.07f}, {-0.39f, 0.67f, 0.16f}},
      {Planet, 0.12f, 0.3f, {-3.3f, 3.38f, -0.87f}, {0.26f, -0.53f, 0.11f}}, {Planet, 0.08f, 0.3f, {6.1f, -2.72f, 1.43f}, {-0.6f, 0.12f, -0.13f}},
      {Planet, 0.15f, 0.3f, {2.3f, 6.28f, 0.43f}, {-0.07f, -0.6f, -0.04f}}, {Planet, 0.06f, 0.3f, {-7.5f, -2.92f, -1.07f}, {0.58f, 0.09f, 0.08f}}}};
+
+// How many letters lie on a dashed line of the scene as it is drawn, each time one does, or nearer to one than `within` of their
+// height.
+int lettersOnLines(std::span<const gpu::LineSegment> lines, std::span<const gpu::Glyph> glyphs, const CameraMatrices& m, float within = 0.3f) {
+    int struck = 0;
+    for (const gpu::LineSegment& l : lines) {
+        const Vec3f a{l.a.x, l.a.y, l.a.z}, b{l.b.x, l.b.y, l.b.z};
+        const float da = dot(a - m.eye, m.forward), db = dot(b - m.eye, m.forward);
+        if (l.b.w <= 0 || std::max(da, db) < m.nearest) continue;
+        float ax, ay, bx, by, depth;
+        if (!m.onDisplay(da < m.nearest ? lerp(a, b, (m.nearest - da) / (db - da)) : a, ax, ay, depth) ||
+            !m.onDisplay(db < m.nearest ? lerp(b, a, (m.nearest - db) / (da - db)) : b, bx, by, depth)) continue;
+        const Vec3f to{bx - ax, by - ay, 0};
+        for (const gpu::Glyph& c : glyphs) {
+            const Vec3f off{c.rect.x + 0.5f * c.rect.z - ax, c.rect.y + 0.5f * c.rect.w - ay, 0};
+            struck += length(off - to * std::clamp(dot(off, to) / std::max(dot(to, to), 1e-6f), 0.0f, 1.0f)) < within * c.rect.w;
+        }
+    }
+    return struck;
+}
+
+// Whether a line to a name goes through a text, or two of them across each other, and how many letters are on a body or on others.
+struct InTheWay {
+    bool through = false, across = false;
+    int covered = 0;
+};
+InTheWay inTheWay(std::span<const gpu::LineSegment> lines, std::span<const gpu::Glyph> glyphs, const Scene& scene, const CameraMatrices& m) {
+    InTheWay n;
+    struct Line { float ax, ay, bx, by; };
+    std::vector<Line> leaders;
+    for (const gpu::LineSegment& l : lines)
+        if (l.extra.x > 0) leaders.push_back({l.a.x, l.a.y, l.b.x, l.b.y});
+    const auto side = [](const Line& l, float x, float y) { return (l.bx - l.ax) * (y - l.ay) - (l.by - l.ay) * (x - l.ax); };
+    const auto cross = [&](const Line& a, const Line& b) {
+        return side(a, b.ax, b.ay) * side(a, b.bx, b.by) < 0 && side(b, a.ax, a.ay) * side(b, a.bx, a.by) < 0;
+    };
+    for (size_t i = 0; i < leaders.size(); ++i) {
+        for (size_t k = 0; k < i; ++k) n.across |= cross(leaders[i], leaders[k]);
+        for (const gpu::Glyph& g : glyphs) {
+            const auto& r = g.rect;
+            const float x0 = r.x + 0.3f * r.z, y0 = r.y + 0.3f * r.w, x1 = r.x + 0.7f * r.z, y1 = r.y + 0.7f * r.w;
+            n.through |= cross(leaders[i], {x0, y0, x1, y1}) || cross(leaders[i], {x0, y1, x1, y0});
+        }
+    }
+    for (size_t i = 0; i < glyphs.size(); ++i) {
+        const auto& a = glyphs[i].rect;
+        for (const SceneBody& b : scene.bodies) {
+            float x, y, depth;
+            if (m.project(b.pos, x, y, depth)) n.covered += std::hypot(a.x + a.z / 2 - x, a.y + a.w / 2 - y) < b.radius / m.pixelSize(depth);
+        }
+        for (size_t k = i + 1; k < glyphs.size(); ++k) {
+            const auto& b = glyphs[k].rect;
+            n.covered += std::min(a.x + a.z, b.x + b.z) - std::max(a.x, b.x) > 0.6f * std::min(a.z, b.z) &&
+                         std::min(a.y + a.w, b.y + b.w) - std::max(a.y, b.y) > 0.3f * std::min(a.w, b.w);
+        }
+    }
+    return n;
+}
 }  // namespace
 
 // Many bodies, how they are going to move, who meets whom, and the page of the scene builder beside them: there is not much room
@@ -548,37 +606,10 @@ TEST("camera/names that have little room make room for each other, and stay wher
                 }
                 before = std::exchange(last, memory);
                 ++pictures;
-                struct Line { float ax, ay, bx, by; };
-                std::vector<Line> leaders;
-                for (uint32_t i = 0; i < lineCount; ++i)
-                    if (lines[i].extra.x > 0) leaders.push_back({lines[i].a.x, lines[i].a.y, lines[i].b.x, lines[i].b.y});
-                const auto side = [](const Line& l, float x, float y) { return (l.bx - l.ax) * (y - l.ay) - (l.by - l.ay) * (x - l.ax); };
-                const auto cross = [&](const Line& a, const Line& b) {
-                    return side(a, b.ax, b.ay) * side(a, b.bx, b.by) < 0 && side(b, a.ax, a.ay) * side(b, a.bx, a.by) < 0;
-                };
-                bool cut = false, over = false;
-                for (size_t i = 0; i < leaders.size(); ++i) {
-                    for (size_t k = 0; k < i; ++k) over |= cross(leaders[i], leaders[k]);
-                    for (uint32_t k = 0; k < letters; ++k) {
-                        const auto& r = glyphs[k].rect;
-                        const float x0 = r.x + 0.3f * r.z, y0 = r.y + 0.3f * r.w, x1 = r.x + 0.7f * r.z, y1 = r.y + 0.7f * r.w;
-                        cut |= cross(leaders[i], {x0, y0, x1, y1}) || cross(leaders[i], {x0, y1, x1, y0});
-                    }
-                }
-                through += cut;
-                crossing += over;
-                for (uint32_t i = 0; i < letters; ++i) {
-                    const auto& a = glyphs[i].rect;
-                    for (const SceneBody& b : scene.bodies) {
-                        float x, y, depth;
-                        if (m.project(b.pos, x, y, depth)) covered += std::hypot(a.x + a.z / 2 - x, a.y + a.w / 2 - y) < b.radius / m.pixelSize(depth);
-                    }
-                    for (uint32_t k = i + 1; k < letters; ++k) {
-                        const auto& b = glyphs[k].rect;
-                        covered += std::min(a.x + a.z, b.x + b.z) - std::max(a.x, b.x) > 0.6f * std::min(a.z, b.z) &&
-                                   std::min(a.y + a.w, b.y + b.w) - std::max(a.y, b.y) > 0.3f * std::min(a.w, b.w);
-                    }
-                }
+                const InTheWay n = inTheWay(std::span(lines).first(lineCount), std::span(glyphs).first(letters), scene, m);
+                through += n.through;
+                crossing += n.across;
+                covered += n.covered;
             }
             missing += least < most;
         }
@@ -649,6 +680,125 @@ TEST("camera/names of a scene go where they fit best once the view rests, and st
     CHECK(turned > 1.05 * best);
     CHECK(rested < 1.08 * best);
     CHECK(again == 0);
+}
+
+// The same after a crash: a small world has been blown to pieces that fly off close to one line, seen from afar with both rings
+// around what is left. Their names lay across each other's lines, and lines went through their own names.
+TEST("camera/names after a crash make room for each other, and all texts keep off the two rings") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    ImpactParams params;
+    params.totalMass = 0.002f;
+    ScenarioBuilder builder;
+    Scene scene = sceneFromStaging(builder.stage(params));
+    scene.unit = params.unit();
+    struct Piece { ClumpKind kind; uint32_t id, ordinal; Vec3f pos; float radius; };
+    const SceneBody first = scene.earth();
+    scene.bodies.clear();
+    for (const Piece& p : {Piece{ClumpKind::Earth, 1, 1, {4.67f, -1.74f, -0.01f}, 1.052f}, {ClumpKind::Escaping, 3, 1, {-32.03f, 10.95f, 0.02f}, 0.419f},
+                           {ClumpKind::Escaping, 5, 2, {-26.76f, 7.39f, 0.09f}, 0.263f}, {ClumpKind::Clump, 4, 1, {-1.37f, -4.0f, 0.09f}, 0.263f},
+                           {ClumpKind::Escaping, 7, 3, {-19.09f, 2.54f, -0.5f}, 0.211f}, {ClumpKind::Escaping, 9, 4, {-18.55f, 1.68f, -1.79f}, 0.14f},
+                           {ClumpKind::Escaping, 8, 5, {-13.89f, -0.91f, 3.46f}, 0.133f}, {ClumpKind::Escaping, 6, 6, {-14.67f, 0.25f, 1.23f}, 0.132f}}) {
+        SceneBody b = first;
+        b.kind = p.kind, b.id = p.id, b.ordinal = p.ordinal, b.pos = p.pos, b.radius = p.radius;
+        scene.bodies.push_back(b);
+    }
+    const Vec3f earth = scene.earth().pos;
+    constexpr float kEscape = 4.4f;
+    int pictures = 0, through = 0, across = 0, covered = 0, letters = 0, onRings = 0, rested = 0;
+    for (const Panels& p : {kLayouts[2], kLayouts[4], kLayouts[9], kLayouts[10]})
+        for (const float far : {33.0f, 15.0f}) {
+            std::array<uint8_t, 64> memory{};
+            for (int step = 0; step < 360; ++step) {
+                Camera camera = cameraFor(p, 1.0);
+                camera.setMost(1e5);
+                camera.jumpTo({{}, camera.framingDistance(far, 1.0), 2 * kPi * step / 360, 0.45});
+                const CameraMatrices m = camera.matrices();
+                const auto draw = [&](bool tidy) {
+                    DrawList d;
+                    d.begin(lines.data(), glyphs.data(), m, p.width > 1000 ? 2.5f : 3.1f);
+                    ScenePaint paint{scene};
+                    paint.overlays = OVERLAY_LABELS | OVERLAY_ROCHE | OVERLAY_ESCAPE | OVERLAY_GRID;
+                    paint.escapeRadius = kEscape;
+                    paint.labelMemory = &memory;
+                    paint.tidy = tidy;
+                    paintScene(d, paint);
+                    return std::pair(std::span(lines).first(d.lineCount()), std::span(glyphs).first(d.glyphCount()));
+                };
+                const auto [drawn, written] = draw(false);
+                const InTheWay n = inTheWay(drawn, written, scene, m);
+                ++pictures;
+                through += n.through;
+                across += n.across;
+                covered += n.covered;
+                letters += int(written.size());
+                if (step % 12) continue;
+                // The view rests. The outline of the ball is a ring that lies nearer to the eye than its middle.
+                const Vec3f away = m.eye - earth, ahead = normalize(away), side = normalize(cross(m.up, ahead)), up = cross(ahead, side);
+                const float lean = kEscape / length(away), wide = kEscape * std::sqrt(1 - lean * lean);
+                const auto still = draw(true).second;
+                rested += int(still.size());
+                for (const gpu::Glyph& g : still) {
+                    bool on = false;
+                    for (int k = 0; k < 720 && !on; ++k) {
+                        const float a = float(k) * float(kPi) / 360;
+                        for (const Vec3f& at : {earth + ahead * (kEscape * lean) + (side * std::cos(a) + up * std::sin(a)) * wide,
+                                                earth + Vec3f{std::cos(a), std::sin(a), 0} * scene.roche}) {
+                            float x, y, depth;
+                            on |= m.project(at, x, y, depth) && std::abs(x - g.rect.x - g.rect.z / 2) < 0.3f * g.rect.z &&
+                                  std::abs(y - g.rect.y - g.rect.w / 2) < 0.3f * g.rect.w;
+                        }
+                    }
+                    onRings += on;
+                }
+            }
+        }
+    std::printf("    in %d pictures: a line through a text in %d, lines across each other in %d, %d of %d letters on bodies or letters\n", pictures, through,
+                across, covered, letters);
+    std::printf("    at rest %d of %d letters on a ring\n", onRings, rested);
+    CHECK(letters > 60 * pictures);
+    CHECK(through < pictures / 40);
+    CHECK(across < pictures / 40);
+    CHECK(covered == 0);
+    CHECK(onRings < rested / 200);
+}
+
+// What is told before START stands close to what it is about. Only the arrow that ends on Earth has its text there.
+TEST("camera/the numbers of a crash that is to come lie on no planet and on no line") {
+    std::vector<gpu::LineSegment> lines(Renderer::kMaxLines);
+    std::vector<gpu::Glyph> glyphs(Renderer::kMaxGlyphs);
+    int pictures = 0, letters = 0, covered = 0, struck = 0;
+    for (const Panels& p : {kLayouts[2], kLayouts[4], kLayouts[9], kLayouts[10]})
+        for (const float angle : {0.0f, 20.0f, 45.0f, 60.0f, 80.0f}) {
+            ImpactParams params;
+            params.angleDeg = angle;
+            ScenarioBuilder builder;
+            const Staging& staging = builder.stage(params);
+            const Scene scene = sceneFromStaging(staging);
+            std::array<uint8_t, 64> memory{};
+            for (int step = 0; step < 72; ++step) {
+                Camera camera = cameraFor(p, 4.0);
+                camera.jumpTo({{0.4, -0.2, 0}, camera.framingDistance(4.0, 1.0), 2 * kPi * step / 72, 0.45});
+                const CameraMatrices m = camera.matrices();
+                DrawList d;
+                d.begin(lines.data(), glyphs.data(), m, p.width > 1000 ? 2.5f : 3.1f);
+                ScenePaint paint{scene};
+                paint.overlays = OVERLAY_LABELS;
+                paint.staging = &staging;
+                paint.labelMemory = &memory;
+                paint.tidy = true;
+                paintScene(d, paint);
+                const std::span written = std::span(glyphs).first(d.glyphCount());
+                ++pictures;
+                letters += int(written.size());
+                covered += inTheWay(std::span(lines).first(d.lineCount()), written, scene, m).covered;
+                struck += lettersOnLines(std::span(lines).first(d.lineCount()), written, m);
+            }
+        }
+    std::printf("    in %d pictures %d of %d letters on a planet or on others, %d times one on a line\n", pictures, covered, letters, struck);
+    CHECK(letters > 30 * pictures);
+    CHECK(covered < letters / 100);
+    CHECK(struck < letters / 100);
 }
 
 // It does not run across the face of its body, and a way without any length would still be drawn, as a speck as wide as its line.
@@ -951,26 +1101,6 @@ TEST("camera/the orbit of a followed planet leads right to it, and its name keep
     CHECK(nearest > 1 && farthest < 12);
     CHECK(struck == 0);
     CHECK(moves > 0 && moves < 16);
-}
-
-// How many letters lie on a dashed line of the scene as it is drawn, each time one does, or nearer to one than `within` of their
-// height.
-static int lettersOnLines(std::span<const gpu::LineSegment> lines, std::span<const gpu::Glyph> glyphs, const CameraMatrices& m, float within = 0.3f) {
-    int struck = 0;
-    for (const gpu::LineSegment& l : lines) {
-        const Vec3f a{l.a.x, l.a.y, l.a.z}, b{l.b.x, l.b.y, l.b.z};
-        const float da = dot(a - m.eye, m.forward), db = dot(b - m.eye, m.forward);
-        if (l.b.w <= 0 || std::max(da, db) < m.nearest) continue;
-        float ax, ay, bx, by, depth;
-        if (!m.onDisplay(da < m.nearest ? lerp(a, b, (m.nearest - da) / (db - da)) : a, ax, ay, depth) ||
-            !m.onDisplay(db < m.nearest ? lerp(b, a, (m.nearest - db) / (da - db)) : b, bx, by, depth)) continue;
-        const Vec3f to{bx - ax, by - ay, 0};
-        for (const gpu::Glyph& c : glyphs) {
-            const Vec3f off{c.rect.x + 0.5f * c.rect.z - ax, c.rect.y + 0.5f * c.rect.w - ay, 0};
-            struck += length(off - to * std::clamp(dot(off, to) / std::max(dot(to, to), 1e-6f), 0.0f, 1.0f)) < within * c.rect.w;
-        }
-    }
-    return struck;
 }
 
 // From close by the way ahead of a star around a giant hole is a gentle bend. Told by every eighth of its points it was far beside that.

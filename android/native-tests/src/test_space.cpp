@@ -513,6 +513,49 @@ TEST("space/cut open, a star has an even edge and hides no more of the one behin
     CHECK(e.device().validationErrors() == 0);
 }
 
+TEST("space/the grid ends at the face of a star or planet that is cut open, and shows through it nowhere") {
+    // Both lie in one plane. With so few particles the edge of a star is frayed, so its face is looked at up to where it is whole.
+    for (const BodyType type : {BodyType::Star, BodyType::Planet}) {
+        View v(8192, {{type, 1.0f}}, 1);
+        if (!v.ok) return;
+        Engine& e = v.engine;
+        e.post([](Engine& g) { g.setCutOpen(true); g.snap(CameraSnap::Manual); });
+        v.frames(60);
+        const float radius = float(e.staging().bodies[0].radius);
+        int face = 0, through = 0, beside = 0;
+        for (const double yaw : {0.3, 1.2, 2.4}) {
+            const_cast<Camera&>(e.camera()).setMost(1e5);
+            const_cast<Camera&>(e.camera()).jumpTo({{}, 7.0 * radius, yaw, 0.2 + 0.25 * yaw});
+            std::array<std::vector<uint8_t>, 3> px;  // twice without, once with it: the gas of a star that waits never rests
+            for (size_t k = 0; k < px.size(); ++k) {
+                e.post([k](Engine& g) { g.setOverlays(k < 2 ? 0 : OVERLAY_GRID); });
+                v.frames(20);
+                px[k] = e.readPixels();
+            }
+            const CameraMatrices m = e.camera().matrices();
+            const float step = 0.5f * m.pixelSize(7.0f * radius), reach = 2.0f * radius;
+            for (float a = -reach; a < reach; a += step)
+                for (float b = -reach; b < reach; b += step) {
+                    const float out = std::hypot(a, b) / radius;
+                    float x, y, depth;
+                    if ((out > 0.65f && out < 1.4f) || !m.project({a, b, 0}, x, y, depth) || x < 0 || y < 0 || x >= float(kWide) || y >= float(kHigh)) continue;
+                    const size_t i = 4 * (size_t(y) * kWide + size_t(x));
+                    int moved = 0, grid = 0;
+                    for (size_t c = 0; c < 3; ++c) {
+                        moved = std::max(moved, std::abs(px[1][i + c] - px[0][i + c]));
+                        grid = std::max(grid, std::abs(px[2][i + c] - px[1][i + c]));
+                    }
+                    face += out < 1;
+                    (out < 1 ? through : beside) += grid > moved + 8;
+                }
+        }
+        std::printf("    %s: the grid shows at %d of %d places in the face, and at %d beside it\n", type == BodyType::Star ? "star" : "planet", through, face, beside);
+        CHECK(face > 20000 && beside > 2000);
+        CHECK(through == 0);
+        CHECK(e.device().validationErrors() == 0);
+    }
+}
+
 TEST("space/a star of a few dots is no dark spot in its own glow") {
     for (const float suns : {0.3f, 1.0f, 10.0f}) {
         View v(4096, {{BodyType::Star, suns}}, 1);
